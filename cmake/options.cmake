@@ -1,0 +1,43 @@
+# -------------------------------------------------------------------
+# ------------ Mandatory choice:  BUILD_ARCH = cpu | gpu ------------
+# -------------------------------------------------------------------
+set(BUILD_ARCH "gpu" CACHE STRING "cpu  or  gpu")
+set_property(CACHE BUILD_ARCH PROPERTY STRINGS cpu gpu)
+
+if(BUILD_ARCH STREQUAL "")
+    message(FATAL_ERROR
+        "\nConfig error: BUILD_ARCH is not set.\n"
+        "Configure with   cmake -DBUILD_ARCH=cpu  …   or   -DBUILD_ARCH=gpu\n")
+endif()
+
+if(MSVC AND BUILD_ARCH STREQUAL "gpu")
+    # Completely override the Release flags
+    set(CMAKE_CXX_FLAGS_RELEASE "/Od /MD /W1 /EHsc" CACHE STRING "" FORCE)
+    set(CMAKE_CUDA_FLAGS_RELEASE "-O0" CACHE STRING "" FORCE)
+endif()
+
+# -------------------------------------------------------------------
+# ------------------------ User options -----------------------------
+# -------------------------------------------------------------------
+set(TUNE "native" CACHE STRING "CPU tuning: native | other")
+set_property(CACHE TUNE PROPERTY STRINGS native other)
+
+set(ARCH "none" CACHE STRING "CUDA arch: none | all | <smNumber>")
+set_property(CACHE ARCH PROPERTY STRINGS none all 50 52 60 61 70 72 75 80 86 89 90 100 120)
+
+set(NUMA "false" CACHE STRING "Enable NUMA and set domain count")
+
+set(PRECISION "fp32" CACHE STRING "Precision: fp32 | fp64")
+set_property(CACHE PRECISION PROPERTY STRINGS fp32 fp64)
+
+set(PRETTYCMD "all" CACHE STRING "Pretty CMD: all | colors | symbols | none")
+set_property(CACHE PRETTYCMD PROPERTY STRINGS all colors symbols none)
+
+option(SFML "Enable SFML+ImGui renderer" OFF)
+option(SFML_STATIC "Use static linking for sfml" OFF)
+
+if(SFML_STATIC AND NOT SFML)
+    message(WARNING "SFML_STATIC=ON has no effect when SFML=OFF")
+endif()
+
+set(RUNTIME_DIR "${PROJECT_SOURCE_DIR}/bin" CACHE PATH "Where to put built executables")
