@@ -2,6 +2,7 @@
 // Version 1.0.1, last change: ability to import multiple format styles
 
 #pragma once
+#include <iostream>
 #include <vector>
 #include <string>
 

@@ -34,7 +34,7 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "misc/timeit.hpp"
-#include "misc/gui.hpp"
+#include "gui/phoenix_gui.hpp"
 #include "misc/solver_thread.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"

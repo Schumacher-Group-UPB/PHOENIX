@@ -1,0 +1,74 @@
+#pragma once
+
+#ifdef SFML_RENDER
+
+#include <algorithm>
+#include "imgui.h"
+
+namespace PHOENIX::Gui {
+
+// Apply scroll-wheel zoom, left-drag pan, and double-click reset to a
+// zoom/pan state.  img_cursor/img_size describe the drawn image region in
+// screen space.  is_hovered / is_active / in_image come from the
+// InvisibleButton that covers the canvas.
+// allow_pan: set to false to suppress panning (e.g. when a component drag is active).
+inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan_v,
+                                      ImVec2 img_cursor, ImVec2 img_size,
+                                      bool is_hovered, bool is_active, bool in_image,
+                                      bool allow_pan = true ) {
+    const float uv_size = 1.0f / zoom_scale;
+
+    // Scroll-wheel zoom toward cursor
+    if ( is_hovered && in_image ) {
+        const float wheel = ImGui::GetIO().MouseWheel;
+        if ( wheel != 0.0f ) {
+            const ImVec2 mouse  = ImGui::GetIO().MousePos;
+            const float  frac_c = ( mouse.x - img_cursor.x ) / img_size.x;
+            const float  frac_r = ( mouse.y - img_cursor.y ) / img_size.y;
+            const float  tex_u  = pan_u + frac_c * uv_size;
+            const float  tex_v  = pan_v + frac_r * uv_size;
+            const float  factor = ( wheel > 0.f ) ? 1.15f : ( 1.0f / 1.15f );
+            zoom_scale = std::clamp( zoom_scale * factor, 1.0f, 64.0f );
+            const float new_uv = 1.0f / zoom_scale;
+            pan_u = std::clamp( tex_u - frac_c * new_uv, 0.0f, 1.0f - new_uv );
+            pan_v = std::clamp( tex_v - frac_r * new_uv, 0.0f, 1.0f - new_uv );
+        }
+    }
+
+    // Left-drag pan (skip on the initial click frame to avoid conflict with click handlers;
+    // also suppressed when allow_pan=false, e.g. while a component drag is active)
+    if ( allow_pan && is_active && in_image && zoom_scale > 1.001f && !ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+        const ImVec2 delta  = ImGui::GetIO().MouseDelta;
+        const float  cur_uv = 1.0f / zoom_scale;
+        pan_u = std::clamp( pan_u - ( delta.x / img_size.x ) * cur_uv, 0.0f, 1.0f - cur_uv );
+        pan_v = std::clamp( pan_v - ( delta.y / img_size.y ) * cur_uv, 0.0f, 1.0f - cur_uv );
+    }
+
+    // Double-click to reset
+    if ( is_hovered && in_image && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) ) {
+        zoom_scale = 1.0f;
+        pan_u = pan_v = 0.0f;
+    }
+}
+
+// Compute the on-screen placement of a W×H image inside the available
+// region. With square_aspect the image is letterboxed so grid pixels stay
+// square; the returned cursor offset centers it. Otherwise the image
+// stretches to fill the region.
+struct LetterboxLayout {
+    ImVec2 cursor_offset; // add to the current cursor position before drawing
+    ImVec2 img_size;      // final on-screen image size
+};
+
+inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_h, bool square_aspect ) {
+    LetterboxLayout out{ { 0.f, 0.f }, avail };
+    if ( !square_aspect || img_w <= 0 || img_h <= 0 ) return out;
+    const float scale = std::min( avail.x / (float)img_w, avail.y / (float)img_h );
+    out.img_size      = ImVec2( (float)img_w * scale, (float)img_h * scale );
+    out.cursor_offset = ImVec2( ( avail.x - out.img_size.x ) * 0.5f, ( avail.y - out.img_size.y ) * 0.5f );
+    return out;
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

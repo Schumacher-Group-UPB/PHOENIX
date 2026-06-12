@@ -1,0 +1,235 @@
+#ifdef SFML_RENDER
+
+#include "source/gui/sfml/windows/control_window.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include "imgui.h"
+#include "solver/solver.hpp"
+#include "source/gui/sfml/core/dock_layout.hpp"
+#include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/core/render_window.hpp"
+#include "source/gui/sfml/core/solver_control.hpp"
+#include "source/gui/sfml/envelope/envelope_editor_window.hpp"
+#include "source/gui/sfml/panels/panel_manager.hpp"
+#include "source/gui/sfml/widgets/gui_widgets.hpp"
+#include "source/gui/sfml/widgets/mini_plot.hpp"
+#include "source/gui/sfml/windows/snapshot_manager.hpp"
+#include "source/gui/sfml/windows/window_registry.hpp"
+
+namespace PHOENIX::Gui {
+
+void ControlWindow::render( GuiContext& ctx, double sim_t, double elapsed, size_t iter ) {
+    ImGui::SetNextWindowSize( ImVec2( 290, 520 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
+    ImGui::Begin( "Control##ctrl" );
+
+    if ( ImGui::CollapsingHeader( "Simulation", ImGuiTreeNodeFlags_DefaultOpen ) )
+        renderSimulationStats( ctx, sim_t, elapsed, iter );
+
+    if ( ImGui::CollapsingHeader( "Control", ImGuiTreeNodeFlags_DefaultOpen ) )
+        renderSimulationControls( ctx );
+
+    if ( ImGui::CollapsingHeader( "Views", ImGuiTreeNodeFlags_DefaultOpen ) )
+        renderViewsSection( ctx );
+
+    ImGui::Separator();
+    ImGui::TextDisabled( "[Space] Pause    [S] Snapshot    [T] Tile    [N] New view    [E] Envelope Editor" );
+
+    ImGui::End();
+}
+
+void ControlWindow::renderSimulationStats( GuiContext& ctx, double sim_t, double elapsed, size_t iter ) {
+    auto& sys = ctx.solver.system;
+
+    // Record dt every frame
+    dt_history_.push_back( (float)sys.p.dt );
+    if ( (int)dt_history_.size() > kDtHistMax )
+        dt_history_.pop_front();
+
+    // Two-column layout: labels left, dt mini-plot right
+    if ( ImGui::BeginTable( "##sim_stats", 2, ImGuiTableFlags_None ) ) {
+        ImGui::TableSetupColumn( "labels", ImGuiTableColumnFlags_WidthStretch, 0.55f );
+        ImGui::TableSetupColumn( "plot",   ImGuiTableColumnFlags_WidthStretch, 0.45f );
+        ImGui::TableNextRow();
+
+        ImGui::TableSetColumnIndex( 0 );
+        ImGui::Text( "t     = %.4f ps", (double)sys.p.t );
+        ImGui::Text( "t_max = %.4f ps", (double)sys.t_max );
+        ImGui::Text( "dt    = %.4e ps", (double)sys.p.dt );
+
+        ImGui::TableSetColumnIndex( 1 );
+        if ( (int)dt_history_.size() >= 2 ) {
+            const std::vector<float> dtv( dt_history_.begin(), dt_history_.end() );
+            ImDrawList*  dl    = ImGui::GetWindowDrawList();
+            const ImVec2 p0    = ImGui::GetCursorScreenPos();
+            const float  col_w = ImGui::GetContentRegionAvail().x;
+            const float  col_h = 3.f * ImGui::GetTextLineHeightWithSpacing();
+            const ImVec2 p1( p0.x + col_w, p0.y + col_h );
+            char overlay[32];
+            snprintf( overlay, sizeof( overlay ), "dt=%.2e", dtv.back() );
+            drawMiniHistPlot( dl, p0, p1, dtv.data(), (int)dtv.size(),
+                              IM_COL32( 137, 224, 180, 220 ), overlay );
+            ImGui::Dummy( ImVec2( col_w, col_h ) );
+        }
+
+        ImGui::EndTable();
+    }
+
+    ImGui::PushStyleColor( ImGuiCol_PlotHistogram, ImVec4( 0.537f, 0.706f, 0.980f, 0.85f ) );
+    ImGui::ProgressBar( (float)( sys.p.t / sys.t_max ), ImVec2( -1, 0 ) );
+    ImGui::PopStyleColor();
+    if ( elapsed > 0.0 ) {
+        // Update rolling-average history
+        rate_history_.push_back( { sim_t, elapsed } );
+        if ( (int)rate_history_.size() > kRateHistMax )
+            rate_history_.pop_front();
+
+        ImGui::Text( "ps/s : %.1f", sim_t / elapsed );
+        ImGui::Text( "it/s : %.0f", (double)iter / elapsed );
+        ImGui::Text( "FPS  : %d",   ctx.window.fps );
+
+        // Rolling-average ETA
+        double eta_s = -1.0;
+        if ( rate_history_.size() >= 2 ) {
+            const auto& oldest = rate_history_.front();
+            const auto& newest = rate_history_.back();
+            double dt_wall = newest.elapsed - oldest.elapsed;
+            double dt_sim  = newest.sim_t - oldest.sim_t;
+            if ( dt_wall > 1e-9 && dt_sim > 0.0 ) {
+                double rate  = dt_sim / dt_wall;
+                double t_rem = (double)sys.t_max - sim_t;
+                if ( t_rem > 0.0 )
+                    eta_s = t_rem / rate;
+            }
+        }
+
+        if ( eta_s >= 0.0 ) {
+            int h = (int)eta_s / 3600;
+            int m = ( (int)eta_s % 3600 ) / 60;
+            int s = (int)eta_s % 60;
+            if ( h > 0 )
+                ImGui::Text( "ETA  : %dh %02dm", h, m );
+            else if ( m > 0 )
+                ImGui::Text( "ETA  : %dm %02ds", m, s );
+            else
+                ImGui::Text( "ETA  : %ds", s );
+        } else {
+            ImGui::TextDisabled( "ETA  : --" );
+        }
+    }
+}
+
+void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
+    auto& sys       = ctx.solver.system;
+    auto& snapshots = ctx.snapshots;
+
+    const bool paused = ctx.solver_ctl.paused();
+    if ( !paused ) {
+        ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( 0.20f, 0.55f, 0.35f, 0.8f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.20f, 0.65f, 0.40f, 0.9f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( 0.15f, 0.45f, 0.30f, 1.0f ) );
+    } else {
+        ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( 0.70f, 0.35f, 0.15f, 0.8f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.80f, 0.40f, 0.15f, 0.9f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( 0.60f, 0.30f, 0.10f, 1.0f ) );
+    }
+    if ( ImGui::Button( paused ? "Resume##ctrl" : "Pause##ctrl" ) )
+        ctx.solver_ctl.togglePaused();
+    ImGui::PopStyleColor( 3 );
+
+    ImGui::Separator();
+
+    ImGui::Text( "Snapshots" );
+    if ( ImGui::BeginListBox( "##snaps", ImVec2( -1, 80 ) ) ) {
+        for ( int i = 0; i < (int)snapshots.snapshots.size(); ++i ) {
+            bool selected = ( i == snapshots.selected );
+            if ( ImGui::Selectable( snapshots.snapshots[i].label.c_str(), selected ) )
+                snapshots.selected = i;
+            if ( selected )
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndListBox();
+    }
+    bool take_snap = ImGui::Button( "Snapshot" );
+    ImGui::SameLine();
+    const bool has_selection = snapshots.hasSelection();
+    if ( !has_selection ) ImGui::BeginDisabled();
+    bool delete_snap = ImGui::Button( "Delete" );
+    ImGui::SameLine();
+    if ( ImGui::SmallButton( "Rename##snapren" ) && has_selection )
+        ImGui::OpenPopup( "Rename Snapshot##snpren" );
+    bool restore_snap = ImGui::Button( "Restore Selected" );
+    if ( !has_selection ) ImGui::EndDisabled();
+    bool restore_initial = ImGui::Button( "Reset to Initial" );
+
+    // Snapshot rename popup
+    if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
+        static char snap_rename_buf[256] = {};
+        if ( ImGui::IsWindowAppearing() && has_selection ) {
+            std::strncpy( snap_rename_buf, snapshots.snapshots[snapshots.selected].label.c_str(),
+                          sizeof( snap_rename_buf ) - 1 );
+            snap_rename_buf[sizeof( snap_rename_buf ) - 1] = '\0';
+        }
+        ImGui::SetNextItemWidth( 280.f );
+        ImGui::InputText( "##snaprenin", snap_rename_buf, sizeof( snap_rename_buf ) );
+        if ( ImGui::Button( "OK##snapren_ok" ) ) {
+            if ( has_selection ) snapshots.snapshots[snapshots.selected].label = snap_rename_buf;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if ( ImGui::Button( "Cancel##snapren_can" ) ) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap );
+
+    ImGui::Separator();
+
+    if ( ImGui::Button( "Save matrices now" ) )
+        ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+
+    {
+        double out_every_d = sys.output_every;
+        ImGui::SetNextItemWidth( -1.f );
+        if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" ) )
+            sys.output_every = out_every_d;
+        attachTooltip( "Output matrices every N ps (0 = disabled)" );
+        if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
+            if ( sys.output_every == 0.0 )
+                sys.output_every = sys.p.dt;
+            sys.output_every *= 2.0;
+        }
+        ImGui::SameLine();
+        if ( ImGui::Button( "\xc3\xb7 2##out" ) )
+            sys.output_every = std::max( (double)sys.p.dt, sys.output_every / 2.0 );
+        ImGui::SameLine();
+        ImGui::TextDisabled( "out every (ps)" );
+    }
+}
+
+void ControlWindow::renderViewsSection( GuiContext& ctx ) {
+    if ( ImGui::Button( "Open new View" ) )
+        ctx.panels.add( ctx, 0 );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Tile##tile" ) )
+        ctx.dock.tileViews( ctx.panels.openTitles() );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Parameters..." ) )
+        ctx.windows.parameters.open = !ctx.windows.parameters.open;
+    ImGui::SameLine();
+    if ( ImGui::Button( "Envelope Editor" ) )
+        ctx.env_editors.add( ctx );
+    ImGui::Separator();
+    for ( auto& p : ctx.panels.panels ) {
+        bool vis = p.open;
+        if ( ImGui::Checkbox( stripImGuiId( p.title ).c_str(), &vis ) )
+            p.open = vis;
+    }
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

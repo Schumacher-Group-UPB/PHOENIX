@@ -1,20 +1,27 @@
-#include "misc/gui.hpp"
 #ifdef SFML_RENDER
-#include "misc/timeit.hpp"
+
+#include "source/gui/sfml/windows/benchmark_window.hpp"
+
 #include <algorithm>
-#include <numeric>
-#include <vector>
+#include <cstdio>
 #include <string>
+#include <vector>
+#include "imgui.h"
+#include "implot.h"
+#include "misc/timeit.hpp"
+#include "solver/solver.hpp"
+#include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/widgets/gui_widgets.hpp"
 
-namespace PHOENIX {
+namespace PHOENIX::Gui {
 
-void PhoenixGUI::renderBenchmarkWindow() {
-    if ( !show_benchmark_window_ ) return;
+void BenchmarkWindow::render( GuiContext& ctx ) {
+    if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 560, 560 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Benchmarking##bench", &show_benchmark_window_ );
+    ImGui::Begin( "Benchmarking##bench", &open );
 
-    bool& bench_on = solver_.system.benchmarking_enabled;
+    bool& bench_on = ctx.solver.system.benchmarking_enabled;
     if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) )
         PHOENIX::TimeIt::clear(); // flush stale data on toggle
     ImGui::SameLine();
@@ -50,7 +57,7 @@ void PhoenixGUI::renderBenchmarkWindow() {
     for ( const auto& [key, vec] : all_times ) {
         if ( vec.empty() ) continue;
         if ( key == "Main-Loop" ) continue; // GUI/outer-loop timer, not a kernel
-        const int n   = std::min( (int)vec.size(), bench_hist_window_ );
+        const int n   = std::min( (int)vec.size(), hist_window_ );
         const int off = (int)vec.size() - n;
         float mn  = (float)( vec[off] * 1000.0 );
         float mx  = mn;
@@ -78,18 +85,17 @@ void PhoenixGUI::renderBenchmarkWindow() {
         for ( const auto& [key, vec] : all_times )
             slider_max = std::max( slider_max, (int)vec.size() );
         slider_max = std::max( slider_max, 512 );
-        bench_hist_window_ = std::clamp( bench_hist_window_, 10, slider_max );
+        hist_window_ = std::clamp( hist_window_, 10, slider_max );
 
         char wlabel[32];
-        std::snprintf( wlabel, sizeof( wlabel ), "%d", bench_hist_window_ );
+        std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
         ImGui::SetNextItemWidth( 220.f );
-        ImGui::SliderInt( "Sample window##bench_hw", &bench_hist_window_, 10, slider_max, wlabel );
-        if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Number of recent measurements used for statistics" );
+        ImGui::SliderInt( "Sample window##bench_hw", &hist_window_, 10, slider_max, wlabel );
+        attachTooltip( "Number of recent measurements used for statistics" );
     }
 
     ImGui::Separator();
-    ImGui::Text( "Kernel breakdown  (avg over last %d samples)", bench_hist_window_ );
+    ImGui::Text( "Kernel breakdown  (avg over last %d samples)", hist_window_ );
     ImGui::Spacing();
 
     // Horizontal bar chart + statistics table — sorted by name (stable, from std::map order)
@@ -125,24 +131,23 @@ void PhoenixGUI::renderBenchmarkWindow() {
     ImGui::Separator();
 
     // History plot controls
-    ImGui::Checkbox( "Overlay all##bench_ov", &bench_overlay_all_ );
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Show all kernel histories in a single overlay plot" );
+    ImGui::Checkbox( "Overlay all##bench_ov", &overlay_all_ );
+    attachTooltip( "Show all kernel histories in a single overlay plot" );
 
-    if ( !bench_overlay_all_ ) {
+    if ( !overlay_all_ ) {
         // Single-kernel combo selector
         ImGui::SameLine();
         std::vector<const char*> names;
         names.reserve( entries.size() );
         for ( const auto& e : entries ) names.push_back( e.name.c_str() );
-        bench_selected_key_ = std::clamp( bench_selected_key_, 0, (int)names.size() - 1 );
+        selected_key_ = std::clamp( selected_key_, 0, (int)names.size() - 1 );
         ImGui::SetNextItemWidth( 220.f );
-        ImGui::Combo( "##bench_sel", &bench_selected_key_, names.data(), (int)names.size() );
+        ImGui::Combo( "##bench_sel", &selected_key_, names.data(), (int)names.size() );
     }
 
     ImGui::Spacing();
 
-    if ( bench_overlay_all_ ) {
+    if ( overlay_all_ ) {
         // --- Overlay plot: all kernels in one ImPlot graph ---
         if ( ImPlot::BeginPlot( "##bench_overlay", ImVec2( -1.f, 160.f ) ) ) {
             ImPlot::SetupAxes( "sample", "ms" );
@@ -151,7 +156,7 @@ void PhoenixGUI::renderBenchmarkWindow() {
                 auto it = all_times.find( key );
                 if ( it == all_times.end() || it->second.empty() ) continue;
                 const auto& raw = it->second;
-                const int n   = std::min( (int)raw.size(), bench_hist_window_ );
+                const int n   = std::min( (int)raw.size(), hist_window_ );
                 const int off = (int)raw.size() - n;
                 std::vector<float> samples( n );
                 for ( int j = 0; j < n; ++j )
@@ -162,12 +167,12 @@ void PhoenixGUI::renderBenchmarkWindow() {
         }
     } else {
         // --- Single-kernel history plot ---
-        if ( bench_selected_key_ >= 0 && bench_selected_key_ < (int)entries.size() ) {
-            const std::string& key = entries[bench_selected_key_].name;
+        if ( selected_key_ >= 0 && selected_key_ < (int)entries.size() ) {
+            const std::string& key = entries[selected_key_].name;
             auto it = all_times.find( key );
             if ( it != all_times.end() && !it->second.empty() ) {
                 const auto& raw = it->second;
-                const int n   = std::min( (int)raw.size(), bench_hist_window_ );
+                const int n   = std::min( (int)raw.size(), hist_window_ );
                 const int off = (int)raw.size() - n;
                 std::vector<float> samples( n );
                 for ( int i = 0; i < n; ++i )
@@ -196,5 +201,6 @@ void PhoenixGUI::renderBenchmarkWindow() {
     ImGui::End();
 }
 
-} // namespace PHOENIX
+} // namespace PHOENIX::Gui
+
 #endif // SFML_RENDER

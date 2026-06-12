@@ -1,0 +1,254 @@
+#ifdef SFML_RENDER
+
+#include <algorithm>
+#include <vector>
+#include "solver/solver.hpp"
+#include "source/gui/sfml/core/colormap_store.hpp"
+#include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/core/solver_control.hpp"
+#include "source/gui/sfml/envelope/envelope_editor_window.hpp"
+#include "source/gui/sfml/envelope/envelope_model.hpp"
+#include "source/gui/sfml/envelope/envelope_registry.hpp"
+#include "source/gui/sfml/render/value_transform.hpp"
+#include "source/gui/sfml/widgets/gui_widgets.hpp"
+
+namespace PHOENIX::Gui {
+
+// ============================================================
+// rebuildPreview - CPU-side envelope calculate → preview texture
+// ============================================================
+
+void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p ) {
+    if ( !p.preview_dirty ) return;
+    p.preview_dirty = false;
+
+    const int W = p.preview.width, H = p.preview.height;
+    if ( W == 0 || H == 0 ) return;
+    if ( !ctx.envelopes.validIndex( p.selected_target ) ) return;
+
+    const auto& desc = ctx.envelopes[p.selected_target];
+
+    auto& sys = ctx.solver.system;
+    Envelope::Dimensions dim{
+        (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
+        sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
+    };
+
+    const int N = W * H;
+
+    const bool    is_phase = isPhase( p.preview_mode );
+    ColorPalette& cp       = ctx.colormaps.resolve( p.colormap_idx, is_phase );
+
+    // Resolve seeds for all noise-bearing components
+    for ( auto& comp : p.components )
+        resolveNoiseSeed( comp.noise );
+
+    // Check whether any component has noise active (for snapshot fallback logic)
+    bool any_noise = false;
+    for ( const auto& comp : p.components )
+        if ( comp.is_noise_layer || comp.noise.enabled ) { any_noise = true; break; }
+
+    // Build envelope from non-noise-layer components (skip noise layers)
+    Envelope tmp = buildEnvelopeFromPanel( p );
+
+    // Noise layers first, then per-component noise — both applied after
+    // calculate() because calculate() zeroes the buffer unconditionally.
+    auto applyAllNoise = [&]( auto* buf_ptr ) {
+        for ( auto& comp : p.components )
+            if ( comp.is_noise_layer )
+                applyComponentNoise( comp.noise, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
+        for ( auto& comp : p.components )
+            if ( !comp.is_noise_layer )
+                applyComponentNoise( comp.noise, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
+    };
+
+    // Colorize a display-value accessor into the preview pixels.
+    auto colorize = [&]( auto&& displayVal ) {
+        const auto [vmin, vmax] = computeValueRange(
+            (size_t)N, [&]( size_t i ) { return displayVal( (int)i ); },
+            { is_phase, p.use_manual_range, p.manual_min, p.manual_max, p.log_scale } );
+        for ( int i = 0; i < N; i++ ) {
+            double t = ( displayVal( i ) - vmin ) / ( vmax - vmin );
+            t = std::max( 0.0, std::min( 1.0, t ) );
+            auto& col = cp.getColor( t );
+            p.preview.pix[i].color = sf::Color( col.r, col.g, col.b );
+        }
+    };
+
+    if ( desc.is_complex ) {
+        // Complex target: calculate into complex buffer
+        std::vector<Type::complex> buf( N, Type::complex{ 0.0, 0.0 } );
+
+        if ( !p.components.empty() && tmp.amp.size() > 0 )
+            tmp.calculate( buf.data(), Envelope::AllGroups, desc.polarization, dim );
+        else if ( p.components.empty() && !p.matrix_snapshot.empty()
+                  && (int)p.matrix_snapshot.size() == N && !any_noise )
+            buf = p.matrix_snapshot; // show current device data when no components defined
+
+        applyAllNoise( buf.data() );
+
+        colorize( [&]( int i ) {
+            return displayValue( complexComponent( buf[i], p.preview_mode ), p.log_scale, is_phase );
+        } );
+    } else {
+        // Real target (pump, potential): calculate into real buffer
+        std::vector<Type::real> buf( N, Type::real{ 0.0 } );
+
+        if ( !p.components.empty() && tmp.amp.size() > 0 )
+            tmp.calculate( buf.data(), Envelope::AllGroups, desc.polarization, dim );
+        else if ( p.components.empty() && !p.matrix_snapshot.empty()
+                  && (int)p.matrix_snapshot.size() == N && !any_noise ) {
+            for ( int i = 0; i < N; i++ ) buf[i] = CUDA::real( p.matrix_snapshot[i] );
+        }
+
+        applyAllNoise( buf.data() );
+
+        colorize( [&]( int i ) {
+            return displayValue( (double)buf[i], p.log_scale, /*is_phase=*/false );
+        } );
+    }
+
+    p.preview.upload();
+}
+
+// ============================================================
+// applyToMatrix - write editor state into the GPU matrix
+// ============================================================
+
+void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision ) {
+    // Pause the solver while writing host matrices and uploading to GPU so that
+    // syncDisplayMatrices() (device→host) cannot race with hostToDeviceSync() (host→device).
+    ScopedSolverPause pause( ctx.solver_ctl );
+
+    if ( !ctx.envelopes.validIndex( p.selected_target ) )
+        return;
+    auto& desc = ctx.envelopes[p.selected_target];
+
+    if ( !desc.available ) {
+        p.last_apply_status = "Error: matrix not allocated (run with -dense)";
+        return;
+    }
+
+    auto& sys = ctx.solver.system;
+
+    // Save current state as a revision before overwriting (skipped during live apply)
+    if ( push_revision ) {
+        EnvelopeEditorPanel::Revision rev;
+        rev.label      = "Rev " + std::to_string( p.revisions.size() + 1 )
+                       + "  (" + desc.label + ", t=" + formatScientific( sys.p.t ) + ")";
+        rev.components = p.components; // temporal is embedded per-component
+        p.revisions.push_back( std::move( rev ) );
+    }
+
+    Envelope::Dimensions dim{
+        (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
+        sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
+    };
+
+    Envelope tmp = buildEnvelopeFromPanel( p );
+
+    const size_t W = (size_t)sys.p.N_c, H = (size_t)sys.p.N_r;
+    const size_t N_apply = W * H;
+
+    // Determine how many temporal-group matrix slots the target has allocated.
+    // Startup allocates exactly groupSize() slots; if the GUI creates more distinct
+    // temporal groups than available slots, collapse to a single AllGroups group to
+    // prevent the GPU kernel from reading out-of-bounds and producing NaN/inf.
+    int num_slots = 1;
+    if ( desc.real_target && N_apply > 0 )
+        num_slots = std::max( 1, (int)( desc.real_target->getHostData().size() / N_apply ) );
+    else if ( desc.cmplx_target && N_apply > 0 )
+        num_slots = std::max( 1, (int)( desc.cmplx_target->getHostData().size() / N_apply ) );
+    const int ng_proposed = tmp.groupSize();
+    // use_per_group: write each temporal group to its own matrix slot (mirrors solver init).
+    // Falls back to false when there are more distinct temporal groups than allocated slots.
+    const bool use_per_group = ( ng_proposed > 0 ) && ( ng_proposed <= num_slots );
+
+    // Noise layers first, then per-component noise — both applied after
+    // calculate() because calculate() zeroes the buffer unconditionally.
+    auto applyAllNoise = [&]( auto* ptr ) {
+        for ( auto& comp : p.components )
+            if ( comp.is_noise_layer )
+                applyComponentNoise( comp.noise, ptr, W, H, sys.p.dx, sys.p.dy );
+        for ( auto& comp : p.components )
+            if ( !comp.is_noise_layer )
+                applyComponentNoise( comp.noise, ptr, W, H, sys.p.dx, sys.p.dy );
+    };
+
+    if ( desc.host_target ) {
+        // Initial-state target: write into host_vector, then seed wavefunction from it.
+        if ( tmp.amp.size() > 0 )
+            tmp.calculate( desc.host_target->data(), Envelope::AllGroups, desc.polarization, dim );
+        applyAllNoise( desc.host_target->data() );
+        if ( desc.cmplx_target )
+            desc.cmplx_target->setTo( *desc.host_target ).hostToDeviceSync();
+    } else if ( desc.real_target ) {
+        // Write each temporal group to its own slot (or AllGroups to slot 0 when collapsing).
+        const int ng_write = use_per_group ? ng_proposed : 1;
+        for ( int g = 0; g < ng_write; g++ ) {
+            auto* ptr = desc.real_target->getHostPtr( g );
+            if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
+            if ( tmp.amp.size() > 0 )
+                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, desc.polarization, dim );
+            applyAllNoise( ptr );
+            desc.real_target->hostToDeviceSync( g );
+        }
+    } else if ( desc.cmplx_target ) {
+        const int ng_write = use_per_group ? ng_proposed : 1;
+        for ( int g = 0; g < ng_write; g++ ) {
+            auto* ptr = desc.cmplx_target->getHostPtr( g );
+            if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
+            if ( tmp.amp.size() > 0 )
+                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, desc.polarization, dim );
+            applyAllNoise( ptr );
+            desc.cmplx_target->hostToDeviceSync( g );
+        }
+    }
+
+    // Update the SystemParameters envelope so temporal updates and file output reflect new state.
+    // Rebuild rather than copy-assign (Envelope has non-copyable unique_ptr cache member).
+    // Noise-layer components are GUI-only; they are not written back to source_env.
+    if ( desc.source_env ) {
+        *desc.source_env = Envelope{}; // clears all fields
+
+        // When there are more distinct temporal groups than available matrix slots, all components
+        // must share a single group (using the first component's temporal settings) so that
+        // groupSize() == 1 <= num_slots and the kernel loop stays in bounds.
+        float fb_t0 = 0.f, fb_sigma = 1.f, fb_freq = 0.f; int fb_type = 0;
+        for ( const auto& comp : p.components )
+            if ( !comp.is_noise_layer ) { fb_t0 = comp.temporal.t0; fb_sigma = comp.temporal.sigma;
+                                          fb_freq = comp.temporal.freq; fb_type = comp.temporal.type_idx; break; }
+
+        for ( const auto& comp : p.components ) {
+            if ( comp.is_noise_layer ) continue;
+            desc.source_env->addSpacial(
+                comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
+                envTypeString( comp ),
+                kPolarizationNames[comp.polarization_idx],
+                kBehaviorNames[comp.behavior_idx],
+                std::to_string( comp.m ),
+                comp.k0_x, comp.k0_y,
+                static_cast<Envelope::AdsMode>( comp.ads_idx ),
+                (Type::real)comp.ads_value
+            );
+            if ( use_per_group )
+                desc.source_env->addTemporal( comp.temporal.t0, comp.temporal.sigma, comp.temporal.freq,
+                                              kTemporalNames[comp.temporal.type_idx] );
+            else
+                // Collapse all components into a single group; addTemporal() deduplicates by key.
+                desc.source_env->addTemporal( fb_t0, fb_sigma, fb_freq, kTemporalNames[fb_type] );
+        }
+        // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
+        // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.
+        const int ng = desc.source_env->groupSize();
+        desc.source_env->temporal_envelope.assign( ng > 0 ? ng : 1, Type::complex{ 1.0, 0.0 } );
+    }
+
+    ctx.solver_ctl.markParametersDirty();
+
+    p.last_apply_status = "Applied at t=" + formatScientific( sys.p.t ) + " ps";
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

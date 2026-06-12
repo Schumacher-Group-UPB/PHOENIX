@@ -1,0 +1,271 @@
+#include "gui/phoenix_gui.hpp"
+
+#include <iostream>
+#include "misc/commandline_io.hpp"
+#include "misc/solver_thread.hpp"
+#include "solver/solver.hpp"
+
+#ifdef SFML_RENDER
+
+#include <cstdio>
+#include "imgui.h"
+#include "imgui-SFML.h"
+#include "implot.h"
+#include "implot3d.h"
+
+#include "source/gui/sfml/core/colormap_store.hpp"
+#include "source/gui/sfml/core/dock_layout.hpp"
+#include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/core/gui_theme.hpp"
+#include "source/gui/sfml/core/matrix_registry.hpp"
+#include "source/gui/sfml/core/render_window.hpp"
+#include "source/gui/sfml/core/solver_control.hpp"
+#include "source/gui/sfml/envelope/envelope_editor_window.hpp"
+#include "source/gui/sfml/envelope/envelope_registry.hpp"
+#include "source/gui/sfml/panels/matrix_panel_window.hpp"
+#include "source/gui/sfml/panels/panel_manager.hpp"
+#include "source/gui/sfml/windows/envelope_plot_window.hpp"
+#include "source/gui/sfml/windows/snapshot_manager.hpp"
+#include "source/gui/sfml/windows/tracked_cuts.hpp"
+#include "source/gui/sfml/windows/tracked_points.hpp"
+#include "source/gui/sfml/windows/window_registry.hpp"
+
+namespace PHOENIX::Gui {
+
+// ============================================================
+// GuiApp - application shell: owns all services, models and
+// windows, runs the per-frame event/update/render sequence.
+// ============================================================
+
+class GuiApp {
+   public:
+    explicit GuiApp( Solver& solver )
+        : solver_( solver ),
+          solver_ctl_( solver ),
+          ctx_{ solver_, window_, solver_ctl_, colormaps_, matrices_, envelopes_,
+                dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
+                env_histories_, snapshots_, windows_ } {}
+
+    ~GuiApp() {
+        ImPlot3D::DestroyContext();
+        ImPlot::DestroyContext();
+        ImGui::SFML::Shutdown();
+    }
+
+    void init() {
+        window_.create( 1920, 1080, "PHOENIX" );
+
+        colormaps_.build();
+
+        (void)ImGui::SFML::Init( window_.window );
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+        applyPhoenixTheme();
+
+        ImPlot::CreateContext();
+        ImPlot3D::CreateContext();
+        colormaps_.registerWithPlotLibs();
+
+        matrices_.build( solver_ );
+        env_histories_.build( solver_.system );
+        panels_.add( ctx_, 0 );
+        envelopes_.build( solver_ );
+
+        windows_.parameters.saved = solver_.system.kernel_parameters;
+    }
+
+    bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {
+        solver_ctl_.attachThreadState( &st );
+
+        bool alive = doFrame( simulation_time, elapsed_time, iterations );
+        if ( !alive ) return false;
+
+        // Keep UI responsive while paused (solver is blocked on pause_cv)
+        while ( solver_ctl_.paused() && window_.window.isOpen() ) {
+            doFrame( simulation_time, elapsed_time, iterations );
+            sf::sleep( sf::milliseconds( 16 ) );
+        }
+        // Unblock solver on resume (handles resume via the pause loop's doFrame() toggling pause)
+        st.paused.store( false );
+        st.pause_cv.notify_all();
+
+        return window_.window.isOpen();
+    }
+
+    bool paused() const { return solver_ctl_.paused(); }
+
+   private:
+    Solver& solver_;
+
+    // Core services
+    RenderWindow          window_;
+    SolverControl         solver_ctl_;
+    ColormapStore         colormaps_;
+    MatrixRegistry        matrices_;
+    EnvelopeRegistry      envelopes_;
+    DockLayout            dock_;
+
+    // Shared models
+    PanelManager          panels_;
+    EnvelopeEditorManager env_editors_;
+    TrackedPointSeries    tracked_points_;
+    TrackedCutSeries      tracked_cuts_;
+    EnvelopeHistorySet    env_histories_;
+    SnapshotManager       snapshots_;
+
+    // Singleton windows
+    WindowRegistry windows_;
+
+    // Aggregated references handed to every render()/sample() call.
+    // Must be initialized after all referenced members above.
+    GuiContext ctx_;
+
+    bool first_frame_ = true; // used to apply startup-paused logic once
+
+    bool doFrame( double sim_t, double elapsed, size_t iter ) {
+        // --- Start paused when no arguments were supplied ---
+        if ( first_frame_ ) {
+            first_frame_ = false;
+            if ( solver_.system.started_without_args )
+                solver_ctl_.setPaused( true );
+        }
+
+        // --- Event handling ---
+        bool kb_snapshot = false, kb_tile = false, kb_new_panel = false, kb_env_editor = false;
+        while ( const auto event = window_.window.pollEvent() ) {
+            ImGui::SFML::ProcessEvent( window_.window, *event );
+            if ( event->getIf<sf::Event::Closed>() )
+                window_.window.close();
+            if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
+                if ( !ImGui::GetIO().WantCaptureKeyboard ) {
+                    switch ( kp->code ) {
+                        case sf::Keyboard::Key::Space: solver_ctl_.togglePaused(); break;
+                        case sf::Keyboard::Key::S:     kb_snapshot   = true;       break;
+                        case sf::Keyboard::Key::T:     kb_tile       = true;       break;
+                        case sf::Keyboard::Key::N:     kb_new_panel  = true;       break;
+                        case sf::Keyboard::Key::E:     kb_env_editor = true;       break;
+                        default: break;
+                    }
+                }
+            }
+        }
+        if ( !window_.window.isOpen() ) return false;
+
+        ImGui::SFML::Update( window_.window, window_.tick() );
+
+        // --- Handle keyboard shortcuts (require an active ImGui frame) ---
+        if ( kb_snapshot )   snapshots_.handle( solver_, true, false, false, false );
+        if ( kb_tile )       dock_.tileViews( panels_.openTitles() );
+        if ( kb_new_panel )  panels_.add( ctx_, 0 );
+        if ( kb_env_editor ) env_editors_.add( ctx_ );
+
+        // --- Update texture data and tracked series (skip when paused) ---
+        if ( !solver_ctl_.paused() ) {
+            panels_.updateAll( ctx_ );
+            env_histories_.sample( solver_.system );
+            tracked_points_.sample( ctx_ );
+            tracked_cuts_.sample( ctx_ );
+        }
+
+        // --- Remove panels the user closed via the × button ---
+        panels_.removeClosed();
+        env_editors_.removeClosed();
+
+        // --- Fullscreen dockspace host (transparent central node) ---
+        dock_.renderDockspaceHost( panels_.panels.empty() ? "" : panels_.panels[0].title.c_str() );
+
+        // --- Update window title ---
+        {
+            auto& sys = solver_.system;
+            char title_buf[80];
+            snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %.2f / %.2f ps",
+                      (double)sys.p.t, (double)sys.t_max );
+            window_.window.setTitle( title_buf );
+        }
+
+        // --- Clear & render ---
+        window_.window.clear( sf::Color( 13, 13, 20 ) );
+
+        windows_.menu_bar.render( ctx_ );
+        windows_.control.render( ctx_, sim_t, elapsed, iter );
+        for ( auto& p : panels_.panels ) renderMatrixPanelWindow( ctx_, p );
+        env_editors_.renderAll( ctx_ );
+        windows_.parameters.render( ctx_ );
+        windows_.plots.render( ctx_ );
+        windows_.envelope_plots.render( ctx_ );
+        windows_.tracked_points.render( ctx_ );
+        windows_.tracked_cuts.render( ctx_ );
+        windows_.benchmark.render( ctx_ );
+        windows_.runstring.render( ctx_ );
+        windows_.config.render( ctx_ );
+
+        ImGui::SFML::Render( window_.window );
+        window_.window.display();
+        return true;
+    }
+};
+
+} // namespace PHOENIX::Gui
+
+namespace PHOENIX {
+
+// ============================================================
+// PhoenixGUI facade
+// ============================================================
+
+PhoenixGUI::PhoenixGUI( Solver& solver )
+    : solver_( solver ) {
+    init();
+}
+
+PhoenixGUI::~PhoenixGUI() = default;
+
+void PhoenixGUI::init() {
+    if ( solver_.system.disableRender ) {
+        std::cout << CLIO::prettyPrint( "SFML Renderer disabled", CLIO::Control::Warning ) << std::endl;
+        return;
+    }
+    impl_ = std::make_unique<Gui::GuiApp>( solver_ );
+    impl_->init();
+}
+
+bool PhoenixGUI::update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {
+    if ( !impl_ ) return true;
+    return impl_->update( simulation_time, elapsed_time, iterations, st );
+}
+
+bool PhoenixGUI::is_paused() const {
+    return impl_ ? impl_->paused() : false;
+}
+
+} // namespace PHOENIX
+
+#else // !SFML_RENDER
+
+namespace PHOENIX {
+
+// Headless stubs: the GUI compiles to a no-op when SFML is disabled.
+namespace Gui {
+class GuiApp {};
+}
+
+PhoenixGUI::PhoenixGUI( Solver& solver )
+    : solver_( solver ) {
+    init();
+}
+
+PhoenixGUI::~PhoenixGUI() = default;
+
+void PhoenixGUI::init() {}
+
+bool PhoenixGUI::update( double, double, size_t, SolverThreadState& ) {
+    return true;
+}
+
+bool PhoenixGUI::is_paused() const {
+    return false;
+}
+
+} // namespace PHOENIX
+
+#endif // SFML_RENDER

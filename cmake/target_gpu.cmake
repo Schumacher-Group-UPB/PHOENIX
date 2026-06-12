@@ -32,6 +32,8 @@ target_compile_options(${EXE_NAME} PRIVATE
         --expt-extended-lambda
         --expt-relaxed-constexpr
         $<$<CXX_COMPILER_ID:MSVC>:-Xcompiler=/std:c++20>
+        # CUDA >= 13 ships CCCL headers that require the standard-conforming MSVC preprocessor
+        $<$<CXX_COMPILER_ID:MSVC>:-Xcompiler=/Zc:preprocessor>
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=-std=c++20>
         -x cu
         -Wno-deprecated-gpu-targets

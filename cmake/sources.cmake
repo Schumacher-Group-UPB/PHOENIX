@@ -1,18 +1,13 @@
 file(GLOB_RECURSE CPP_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.cpp")
 file(GLOB_RECURSE CU_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.cu")
 
-# Exclude gui backends from auto-glob; add the single active backend explicitly.
+# Exclude gui backends from auto-glob; re-add the single active backend.
+# The SFML backend is globbed like the rest of source/ so new modules are
+# picked up automatically (CONFIGURE_DEPENDS re-runs CMake when files change).
 list(FILTER CU_SOURCES  EXCLUDE REGEX ".*/source/gui/.*")
 list(FILTER CPP_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
-list(FILTER CU_SOURCES  EXCLUDE REGEX ".*/source/misc/gui\\.cu$")
-list(APPEND CU_SOURCES
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui.cu"
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui_matrix_panel.cu"
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui_control.cu"
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui_envelope_editor.cu"
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui_runstring_config.cu"
-    "${PROJECT_SOURCE_DIR}/source/gui/sfml/gui_benchmark.cu"
-)
+file(GLOB_RECURSE GUI_SFML_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/sfml/*.cu")
+list(APPEND CU_SOURCES ${GUI_SFML_CU})
 
 # implot3d and implot sources added after the glob so they are not wiped by GLOB_RECURSE
 if(SFML)
@@ -29,6 +24,8 @@ include_directories("${PROJECT_SOURCE_DIR}/include")
 include_directories("${PROJECT_SOURCE_DIR}/")
 
 # ---- wrapper files (for *.cu in CPU build and *.cpp in GPU build) --
+# NOTE: wrapper names are derived from the file base name only (NAME_WE),
+# so every .cu source must have a globally unique base name across source/.
 if(BUILD_ARCH STREQUAL "cpu")
     set(CPU_WRAPPERS)
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/cpu_wrappers")
