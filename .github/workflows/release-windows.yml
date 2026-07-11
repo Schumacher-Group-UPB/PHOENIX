@@ -1,0 +1,48 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install CUDA Toolkit
+      uses: Jimver/cuda-toolkit@v0.2.35
+      with:
+        cuda: '12.8.0'
+
+    - name: Build GPU fp32
+      shell: bash
+      run: |
+        cmake -B build_fp32 -S . \
+          -DBUILD_ARCH=gpu -DPRECISION=fp32 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          "-DARCH=86;89;90;100;120" -DTUNE=other
+        cmake --build build_fp32 -j8 --config Release
+
+    - name: Build GPU fp64
+      shell: bash
+      run: |
+        cmake -B build_fp64 -S . \
+          -DBUILD_ARCH=gpu -DPRECISION=fp64 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          "-DARCH=86;89;90;100;120" -DTUNE=other
+        cmake --build build_fp64 -j8 --config Release
+
+    - name: Upload to release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          bin/gpu/PHOENIX_gpu_fp32_sfml_s.exe
+          bin/gpu/PHOENIX_gpu_fp64_sfml_s.exe

@@ -1,0 +1,74 @@
+name: Release Linux
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          build-essential \
+          libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxext-dev \
+          libudev-dev libfreetype-dev libharfbuzz-dev libgl-dev
+
+    - name: Install CUDA Toolkit
+      uses: Jimver/cuda-toolkit@v0.2.35
+      with:
+        cuda: '12.8.0'
+
+    - name: Build GPU fp32
+      run: |
+        cmake -B build_gpu_fp32 -S . \
+          -DBUILD_ARCH=gpu -DPRECISION=fp32 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          "-DARCH=86;89;90;100;120" -DTUNE=other
+        cmake --build build_gpu_fp32 -j$(nproc) --config Release
+
+    - name: Build GPU fp64
+      run: |
+        cmake -B build_gpu_fp64 -S . \
+          -DBUILD_ARCH=gpu -DPRECISION=fp64 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          "-DARCH=86;89;90;100;120" -DTUNE=other
+        cmake --build build_gpu_fp64 -j$(nproc) --config Release
+
+    - name: Build CPU fp32
+      run: |
+        cmake -B build_cpu_fp32 -S . \
+          -DBUILD_ARCH=cpu -DPRECISION=fp32 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          -DTUNE=other
+        cmake --build build_cpu_fp32 -j$(nproc) --config Release
+
+    - name: Build CPU fp64
+      run: |
+        cmake -B build_cpu_fp64 -S . \
+          -DBUILD_ARCH=cpu -DPRECISION=fp64 \
+          -DSFML=ON -DSFML_STATIC=ON \
+          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
+          -DTUNE=other
+        cmake --build build_cpu_fp64 -j$(nproc) --config Release
+
+    - name: Upload to release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          bin/gpu/PHOENIX_gpu_fp32_sfml_s
+          bin/gpu/PHOENIX_gpu_fp64_sfml_s
+          bin/cpu/PHOENIX_cpu_fp32_sfml_s
+          bin/cpu/PHOENIX_cpu_fp64_sfml_s
