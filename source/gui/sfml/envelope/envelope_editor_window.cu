@@ -119,7 +119,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
             for ( int i = 0; i < (int)p.components.size(); i++ ) {
                 const auto& c = p.components[i];
                 char buf[96];
-                const char* prefix = c.is_noise_layer ? "[N]" : ( c.locked ? "[L]" : "   " );
+                const char* prefix = c.is_noise_layer ? "[N]" : ( c.locked ? "[L]" : ( c.enabled ? "   " : "[X]" ) );
                 snprintf( buf, sizeof( buf ), "%s[%d] amp=%.2f  (%.1f,%.1f)  %.2f×%.2f",
                           prefix, i, c.amp, c.x, c.y, c.width_x, c.width_y );
                 bool sel = ( p.selected_component == i );
@@ -139,6 +139,14 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
             p.components.erase( p.components.begin() + p.selected_component );
             p.selected_component = std::min( p.selected_component, (int)p.components.size() - 1 );
             p.preview_dirty = true;
+        }
+        ImGui::SameLine();
+        if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
+            auto& sc = p.components[p.selected_component];
+            if ( ImGui::Button( sc.enabled ? "Disable" : "Enable" ) ) {
+                sc.enabled = !sc.enabled;
+                p.preview_dirty = true;
+            }
         }
     }
 
@@ -229,76 +237,55 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     auto markDirty = [&]() { p.preview_dirty = true; };
 
-    // -- Lock toggle --
-    if ( ImGui::Checkbox( "Lock##complock", &c.locked ) ) markDirty();
-    attachTooltip( "Prevent this component from being moved or resized via the preview canvas." );
+    // -- Lock + layer type tabs --
+    {
+        if ( ImGui::Checkbox( "Lock##complock", &c.locked ) ) markDirty();
+        attachTooltip( "Prevent this component from being moved or resized via the preview canvas." );
+        ImGui::SameLine();
+        ImGui::Spacing(); ImGui::SameLine();
+
+        int layer_type = c.is_noise_layer ? 1 : 0;
+        static const char* layer_type_names[] = { "Regular", "Noise" };
+        if ( radioRow( layer_type_names, 2, layer_type ) ) {
+            c.is_noise_layer = ( layer_type == 1 );
+            if ( c.is_noise_layer ) c.noise.enabled = true;
+            markDirty();
+        }
+    }
 
     if ( c.locked ) ImGui::BeginDisabled();
 
-    if ( labeledFloat( "Amplitude", "##amp",  c.amp      ) ) markDirty();
-    if ( labeledFloat( "Width X",   "##wx",   c.width_x  ) ) markDirty();
-    if ( labeledFloat( "Width Y",   "##wy",   c.width_y  ) ) markDirty();
-    if ( labeledFloat( "Center X",  "##cx",   c.x        ) ) markDirty();
-    if ( labeledFloat( "Center Y",  "##cy",   c.y        ) ) markDirty();
-    if ( labeledFloat( "Exponent",  "##exp",  c.exponent ) ) markDirty();
-    if ( labeledFloat( "k0_x",      "##k0x",  c.k0_x     ) ) markDirty();
-    if ( labeledFloat( "k0_y",      "##k0y",  c.k0_y     ) ) markDirty();
-    if ( labeledInt(   "Charge m",  "##m",    c.m        ) ) markDirty();
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted( "Type flags:" );
-    if ( ImGui::Checkbox( "Gauss##fg",    &c.flag_gauss    ) ) markDirty();  ImGui::SameLine();
-    if ( ImGui::Checkbox( "Ring##fr",     &c.flag_ring     ) ) markDirty();  ImGui::SameLine();
-    if ( ImGui::Checkbox( "NoDivide##fn", &c.flag_noDivide ) ) markDirty();
-    if ( ImGui::Checkbox( "OuterExp##fo", &c.flag_outerExp ) ) markDirty();  ImGui::SameLine();
-    if ( ImGui::Checkbox( "Local##fl",    &c.flag_local    ) ) markDirty();
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted( "Polarization:" );
-    if ( radioRow( kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
-
-    ImGui::TextUnformatted( "Behavior:" );
-    // Disable "complex" behavior for real (pump/potential) targets
-    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
-                                   ? ctx.envelopes[p.selected_target].is_complex : true;
-    if ( radioRow( kBehaviorNames, 5, c.behavior_idx, is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
-
-    // -- Adaptive timestep (ads) per component --
-    ImGui::Spacing();
-    ImGui::TextUnformatted( "Adaptive dt (ads):" );
-    static const char* s_ads_names[] = { "none", "auto", "value" };
-    ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::Combo( "##ads_mode", &c.ads_idx, s_ads_names, 3 ) ) markDirty();
-    attachTooltip( "Pseudo-adaptive dt:\n"
-                   "  none  - no effect\n"
-                   "  auto  - dt = sigma/10 over the pulse window\n"
-                   "  value - use this fixed dt over the pulse window" );
-    if ( c.ads_idx == 2 ) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputFloat( "##ads_val", &c.ads_value, 0.f, 0.f, "%.4f" ) ) markDirty();
-    }
-
-    // -- Noise-layer / noise overlay --
-    ImGui::Spacing();
-    if ( ImGui::Checkbox( "Noise layer##isnl", &c.is_noise_layer ) ) markDirty();
-    attachTooltip( "When enabled this component contributes only noise (no spatial envelope shape).\n"
-                   "Noise layers are applied first so regular envelopes are placed on top." );
-
-    // Show noise controls for noise layers (always) and regular components (when noise enabled)
-    const bool show_noise_controls = c.is_noise_layer || c.noise.enabled;
+    // ---- Regular layer parameters (hidden for noise layers) ----
     if ( !c.is_noise_layer ) {
-        if ( ImGui::Checkbox( "Add noise##cnoise", &c.noise.enabled ) ) markDirty();
-        attachTooltip( "Add noise on top of this envelope component." );
+        ImGui::Spacing();
+        if ( labeledFloat( "Amplitude", "##amp",  c.amp      ) ) markDirty();
+        if ( labeledFloat( "Width X",   "##wx",   c.width_x  ) ) markDirty();
+        if ( labeledFloat( "Width Y",   "##wy",   c.width_y  ) ) markDirty();
+        if ( labeledFloat( "Center X",  "##cx",   c.x        ) ) markDirty();
+        if ( labeledFloat( "Center Y",  "##cy",   c.y        ) ) markDirty();
+        if ( labeledFloat( "Exponent",  "##exp",  c.exponent ) ) markDirty();
+        if ( labeledFloat( "k0_x",      "##k0x",  c.k0_x     ) ) markDirty();
+        if ( labeledFloat( "k0_y",      "##k0y",  c.k0_y     ) ) markDirty();
+        if ( labeledInt(   "Charge m",  "##m",    c.m        ) ) markDirty();
+
+        ImGui::Spacing();
+        ImGui::TextUnformatted( "Type flags:" );
+        if ( ImGui::Checkbox( "Gauss##fg",    &c.flag_gauss    ) ) markDirty();  ImGui::SameLine();
+        if ( ImGui::Checkbox( "Ring##fr",     &c.flag_ring     ) ) markDirty();  ImGui::SameLine();
+        if ( ImGui::Checkbox( "NoDivide##fn", &c.flag_noDivide ) ) markDirty();
+        if ( ImGui::Checkbox( "OuterExp##fo", &c.flag_outerExp ) ) markDirty();  ImGui::SameLine();
+        if ( ImGui::Checkbox( "Local##fl",    &c.flag_local    ) ) markDirty();
     }
-    if ( show_noise_controls || c.noise.enabled ) {
+
+    // ---- Noise layer parameters (hidden for regular layers) ----
+    if ( c.is_noise_layer ) {
+        ImGui::Spacing();
+        if ( ImGui::DragFloat( "Amplitude##noiseamp", &c.noise.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
+        attachTooltip( "Uniform: max absolute value; Gaussian/Correlated: std-dev." );
+
         static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
         ImGui::SetNextItemWidth( 120.f );
         if ( ImGui::Combo( "Type##cntype", &c.noise.type_idx, noise_type_names, 3 ) ) markDirty();
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::DragFloat( "Amp##cnamp", &c.noise.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
-        attachTooltip( "Uniform: max absolute value; Gaussian/Correlated: std-dev." );
         if ( c.noise.type_idx == 2 ) {
             ImGui::SetNextItemWidth( 140.f );
             if ( ImGui::DragFloat( "Corr.##cncorr", &c.noise.correlation_length, 0.01f, 0.f, 1000.f, "%.2f" ) ) markDirty();
@@ -317,8 +304,65 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             ImGui::TextDisabled( "seed: %u", c.noise.last_used_seed );
     }
 
+    // ---- Common: Polarization, Behavior, Adaptive dt ----
+    ImGui::Spacing();
+    ImGui::Separator();
+
+    ImGui::TextUnformatted( "Polarization:" );
+    if ( radioRow( kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
+
+    ImGui::TextUnformatted( "Behavior:" );
+    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
+                                   ? ctx.envelopes[p.selected_target].is_complex : true;
+    if ( radioRow( kBehaviorNames, 5, c.behavior_idx, is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
+
+    ImGui::TextUnformatted( "Adaptive dt (ads):" );
+    static const char* s_ads_names[] = { "none", "auto", "value" };
+    ImGui::SetNextItemWidth( 90.f );
+    if ( ImGui::Combo( "##ads_mode", &c.ads_idx, s_ads_names, 3 ) ) markDirty();
+    attachTooltip( "Pseudo-adaptive dt:\n"
+                   "  none  - no effect\n"
+                   "  auto  - dt = sigma/10 over the pulse window\n"
+                   "  value - use this fixed dt over the pulse window" );
+    if ( c.ads_idx == 2 ) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::InputFloat( "##ads_val", &c.ads_value, 0.f, 0.f, "%.4f" ) ) markDirty();
+    }
+
+    // -- Noise overlay for regular layers --
+    if ( !c.is_noise_layer ) {
+        ImGui::Spacing();
+        ImGui::Separator();
+        if ( ImGui::Checkbox( "Add noise##cnoise", &c.noise.enabled ) ) markDirty();
+        attachTooltip( "Add noise on top of this envelope component." );
+        if ( c.noise.enabled ) {
+            static const char* onoise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
+            ImGui::SetNextItemWidth( 120.f );
+            if ( ImGui::Combo( "Overlay type##ontype", &c.noise.type_idx, onoise_type_names, 3 ) ) markDirty();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 100.f );
+            if ( ImGui::DragFloat( "Amp##onamp", &c.noise.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
+            if ( c.noise.type_idx == 2 ) {
+                ImGui::SetNextItemWidth( 140.f );
+                if ( ImGui::DragFloat( "Corr.##oncorr", &c.noise.correlation_length, 0.01f, 0.f, 1000.f, "%.2f" ) ) markDirty();
+                attachTooltip( "Spatial correlation length (same units as L_x / L_y)." );
+            }
+            ImGui::SetNextItemWidth( 100.f );
+            if ( ImGui::InputInt( "Seed##onseed", &c.noise.seed ) ) {
+                if ( c.noise.seed < 0 ) c.noise.seed = 0;
+                c.noise.last_used_seed = 0;
+                markDirty();
+            }
+            attachTooltip( "0 = new random seed each preview rebuild." );
+            ImGui::SameLine();
+            if ( ImGui::Button( "Re-roll##onreroll" ) ) { c.noise.last_used_seed = 0; markDirty(); }
+        }
+    }
+
     // -- Temporal section (per component) --
     ImGui::Spacing();
+    ImGui::Separator();
     if ( ImGui::CollapsingHeader( "Temporal##ctmp" ) ) {
         auto& t = c.temporal;
         ImGui::TextUnformatted( "Type:" );

@@ -59,12 +59,16 @@ inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t 
 template <typename T>
 inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
                            T* buf, size_t W, size_t H, Type::real dx, Type::real dy ) {
-    for ( const auto& comp : comps )
+    for ( const auto& comp : comps ) {
+        if ( !comp.enabled ) continue;
         if ( comp.is_noise_layer )
             applyComponentNoise( comp.noise, buf, W, H, dx, dy );
-    for ( const auto& comp : comps )
+    }
+    for ( const auto& comp : comps ) {
+        if ( !comp.enabled ) continue;
         if ( !comp.is_noise_layer )
             applyComponentNoise( comp.noise, buf, W, H, dx, dy );
+    }
 }
 
 // Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).

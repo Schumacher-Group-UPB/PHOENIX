@@ -23,7 +23,7 @@ std::string envTypeString( const SpatialComponentEdit& c ) {
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p ) {
     Envelope tmp;
     for ( const auto& comp : p.components ) {
-        if ( comp.is_noise_layer ) continue; // noise layers handled separately
+        if ( comp.is_noise_layer || !comp.enabled ) continue; // noise layers and disabled handled separately
         tmp.addSpacial(
             comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
             envTypeString( comp ),

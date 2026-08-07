@@ -206,11 +206,11 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         // groupSize() == 1 <= num_slots and the kernel loop stays in bounds.
         float fb_t0 = 0.f, fb_sigma = 1.f, fb_freq = 0.f; int fb_type = 0;
         for ( const auto& comp : p.components )
-            if ( !comp.is_noise_layer ) { fb_t0 = comp.temporal.t0; fb_sigma = comp.temporal.sigma;
+            if ( !comp.is_noise_layer && comp.enabled ) { fb_t0 = comp.temporal.t0; fb_sigma = comp.temporal.sigma;
                                           fb_freq = comp.temporal.freq; fb_type = comp.temporal.type_idx; break; }
 
         for ( const auto& comp : p.components ) {
-            if ( comp.is_noise_layer ) continue;
+            if ( comp.is_noise_layer || !comp.enabled ) continue;
             desc.source_env->addSpacial(
                 comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
                 envTypeString( comp ),

@@ -51,6 +51,8 @@ struct SpatialComponentEdit {
     TemporalComponentEdit temporal;
     // Lock: prevent editing and dragging this component via the UI
     bool locked = false;
+    // Enable: toggling off skips this component in preview and apply (without deleting)
+    bool enabled = true;
     // Noise layer: static noise applied first (before envelope components)
     bool is_noise_layer = false;
     // Per-component noise overlay
