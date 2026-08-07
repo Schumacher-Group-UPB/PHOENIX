@@ -17,6 +17,8 @@ if(SFML)
         "${implot3d_SOURCE_DIR}/implot3d_meshes.cpp"
         "${implot_SOURCE_DIR}/implot.cpp"
         "${implot_SOURCE_DIR}/implot_items.cpp"
+        "${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp"
+        "${PROJECT_SOURCE_DIR}/source/gui/sfml/core/imgui_spectrum.cpp"
     )
 endif()
 

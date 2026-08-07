@@ -1,12 +1,13 @@
 #pragma once
 
+// DEPRECATED — A1 replaced with ImGui::Spectrum::StyleColorsSpectrum().
+// Kept as reference; remove once Spectrum is fully validated.
 #ifdef SFML_RENDER
 
 #include "imgui.h"
 
 namespace PHOENIX::Gui {
 
-// Modern dark IDE theme shared by the whole GUI.
 inline void applyPhoenixTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
     ImVec4*     c     = style.Colors;

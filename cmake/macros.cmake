@@ -26,7 +26,9 @@ macro(enable_sfml tgt)
         # Link SFML (fetched via FetchContent) and imgui-sfml
         target_link_libraries(${tgt} PRIVATE
             sfml-graphics sfml-window sfml-system
-            ImGui-SFML::ImGui-SFML)
+            ImGui-SFML::ImGui-SFML
+            nlohmann_json::nlohmann_json
+            nfd)
         target_compile_definitions(${tgt} PRIVATE SFML_RENDER)
 
         if(SFML_STATIC)

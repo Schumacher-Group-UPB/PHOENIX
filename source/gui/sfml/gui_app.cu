@@ -16,7 +16,7 @@
 #include "source/gui/sfml/core/colormap_store.hpp"
 #include "source/gui/sfml/core/dock_layout.hpp"
 #include "source/gui/sfml/core/gui_context.hpp"
-#include "source/gui/sfml/core/gui_theme.hpp"
+#include "source/gui/sfml/core/imgui_spectrum.h"
 #include "source/gui/sfml/core/matrix_registry.hpp"
 #include "source/gui/sfml/core/render_window.hpp"
 #include "source/gui/sfml/core/solver_control.hpp"
@@ -60,7 +60,7 @@ class GuiApp {
         (void)ImGui::SFML::Init( window_.window );
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
-        applyPhoenixTheme();
+        ImGui::Spectrum::StyleColorsSpectrum(true);
 
         ImPlot::CreateContext();
         ImPlot3D::CreateContext();
