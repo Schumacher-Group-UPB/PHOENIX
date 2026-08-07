@@ -9,6 +9,7 @@
 #include "misc/commandline_io.hpp"
 #include "solver/solver.hpp"
 #include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/core/parameter_registry.hpp"
 #include "source/gui/sfml/core/solver_control.hpp"
 
 namespace PHOENIX::Gui {
@@ -105,7 +106,6 @@ void ConfigDialogs::renderLoadDialog( GuiContext& ctx ) {
 void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* filepath ) {
     load_.status_msg.clear();
 
-    // --- Read file into tokens (same logic as readConfigFromFile) ---
     std::ifstream f( filepath );
     if ( !f.is_open() ) {
         load_.status_msg = std::string( "ERROR: cannot open " ) + filepath;
@@ -119,75 +119,66 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
         std::istringstream iss( line );
         std::string word;
         while ( iss >> word ) {
-            if ( word[0] == '#' ) break; // rest of line is a comment
+            if ( word[0] == '#' ) break;
             token_strings.push_back( word );
         }
     }
 
-    // Build char* array (tokens own their storage via token_strings)
     std::vector<char*> argv;
     for ( auto& s : token_strings )
         argv.push_back( const_cast<char*>( s.c_str() ) );
     int argc = static_cast<int>( argv.size() );
 
     auto& sys = ctx.solver.system;
-    auto& p   = sys.kernel_parameters;
+    auto& kp  = sys.kernel_parameters;
 
-    // --- Detect non-updatable params and warn ---
+    // Build key list from registry aliases (space-separated, "--"-prefixed by findInArgv)
+    auto collectKeys = []( const ParameterDescriptor& d ) -> std::vector<std::string> {
+        std::vector<std::string> keys;
+        keys.push_back( d.cli_key );
+        if ( d.aliases ) {
+            std::istringstream iss( d.aliases );
+            std::string alias;
+            while ( iss >> alias ) keys.push_back( alias );
+        }
+        return keys;
+    };
+
+    // Detect structural (non-updatable) params → generate warning
     bool has_structural = false;
-    for ( const auto& key : { "--N", "--L", "--subgrids", "--boundary", "--pump", "--potential",
-                               "--pulse", "--fftMask", "--initState", "--initialState",
-                               "--initReservoir", "--initialReservoir", "-tetm", "-dense" } ) {
-        if ( CLIO::findInArgv( key, argc, argv.data() ) != -1 ) {
+    for ( const auto& d : ParameterRegistry::all() ) {
+        if ( d.runtime_updatable ) continue;
+        if ( CLIO::findInArgv( d.cli_key, argc, argv.data() ) != -1 ) {
             has_structural = true;
             break;
         }
     }
 
-    // --- Apply updatable physics params under pause ---
+    // Apply all single-value updatable params
     bool any_applied = false;
-    int idx = 0;
-
-    auto tryReal = [&]( const std::vector<std::string>& keys, Type::real& target ) -> bool {
-        if ( ( idx = CLIO::findInArgv( keys, argc, argv.data(), 0, "--" ) ) != -1 ) {
-            target = CLIO::getNextInput( argv.data(), argc, keys.front().c_str(), ++idx );
-            return true;
-        }
-        return false;
-    };
-    auto tryRealSingle = [&]( const char* key, Type::real& target ) -> bool {
-        if ( ( idx = CLIO::findInArgv( key, argc, argv.data() ) ) != -1 ) {
-            target = CLIO::getNextInput( argv.data(), argc, key, ++idx );
-            return true;
-        }
-        return false;
-    };
-
     {
         ScopedSolverPause pause( ctx.solver_ctl );
 
-        any_applied |= tryReal( { "gammaC", "gamma_C", "gammac", "gamma_c" }, p.gamma_c );
-        any_applied |= tryReal( { "gammaR", "gamma_R", "gammar", "gamma_r" }, p.gamma_r );
-        any_applied |= tryReal( { "gc", "g_c" }, p.g_c );
-        any_applied |= tryReal( { "gr", "g_r" }, p.g_r );
-        any_applied |= tryRealSingle( "--R", p.R );
-        any_applied |= tryReal( { "g_pm", "gpm", "g_PM" }, p.g_pm );
-        any_applied |= tryReal( { "deltaLT", "delta_LT", "deltalt", "dlt" }, p.delta_LT );
-        any_applied |= tryReal( { "meff", "m_eff" }, p.m_eff );
-        any_applied |= tryRealSingle( "--dw", p.stochastic_amplitude );
+        for ( const auto& d : ParameterRegistry::all() ) {
+            if ( !d.runtime_updatable ) continue;
+            if ( !d.kernel_member && !d.system_member ) continue;
+            if ( d.cli_key == std::string( "--rkvdt" ) ) continue; // 2-value arg, handled below
 
-        // Time params
-        any_applied |= tryReal( { "tmax", "tend" }, sys.t_max );
-        any_applied |= tryRealSingle( "--outEvery", sys.output_every );
-        any_applied |= tryRealSingle( "--fftEvery", sys.fft_every );
-        any_applied |= tryRealSingle( "--tol", sys.tolerance );
-        if ( ( idx = CLIO::findInArgv( "--rkvdt", argc, argv.data() ) ) != -1 ) {
-            sys.dt_min = CLIO::getNextInput( argv.data(), argc, "dt_min", ++idx );
-            sys.dt_max = CLIO::getNextInput( argv.data(), argc, "dt_max", idx );
+            auto keys = collectKeys( d );
+            int idx = CLIO::findInArgv( keys, argc, argv.data(), 0, "--" );
+            if ( idx == -1 ) continue;
+
+            Type::real& target = d.kernel_member ? kp.*(d.kernel_member) : sys.*(d.system_member);
+            target = CLIO::getNextInput( argv.data(), argc, d.cli_key, ++idx );
             any_applied = true;
         }
-        if ( ( idx = CLIO::findInArgv( { "tstep", "dt" }, argc, argv.data(), 0, "--" ) ) != -1 ) {
-            p.dt = CLIO::getNextInput( argv.data(), argc, "dt", ++idx );
+
+        // --rkvdt takes 2 values (dt_min, dt_max) — handle separately
+        int rk_idx = CLIO::findInArgv( "--rkvdt", argc, argv.data() );
+        if ( rk_idx != -1 ) {
+            ++rk_idx;
+            sys.dt_min = CLIO::getNextInput( argv.data(), argc, "dt_min", rk_idx );
+            sys.dt_max = CLIO::getNextInput( argv.data(), argc, "dt_max", rk_idx );
             any_applied = true;
         }
 
@@ -195,7 +186,6 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
             ctx.solver_ctl.markParametersDirty();
     }
 
-    // --- Build status message ---
     if ( any_applied )
         load_.status_msg = "Applied physics/time params from: " + std::string( filepath );
     else
