@@ -272,6 +272,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( "--benchmark", argc, argv ) != -1 )
         benchmarking_enabled = true;
 
+    if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline", argc, argv ) ) != -1 )
+        timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );
+
     if ( PHOENIX::CLIO::findInArgv( "-dense", argc, argv ) != -1 ) {
         use_dense      = true;
         use_reservoir  = true;
@@ -408,6 +411,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( fft_mask.size() > 0 )        ss << fft_mask.toRunstring( "fftMask" );
     if ( initial_state.size() > 0 )   ss << initial_state.toRunstring( "initialState" );
     if ( initial_reservoir.size() > 0 ) ss << initial_reservoir.toRunstring( "initialReservoir" );
+
+    if ( !timeline_filepath.empty() )
+        ss << "--timeline " << timeline_filepath << "\n";
 
     return ss.str();
 }

@@ -56,6 +56,7 @@ endif()
 
 add_precision_definitions (${EXE_NAME})
 add_prettycmd_definitions (${EXE_NAME})
+target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})
 
 if(MSVC)

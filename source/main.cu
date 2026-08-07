@@ -36,13 +36,13 @@
 #include "misc/timeit.hpp"
 #include "gui/phoenix_gui.hpp"
 #include "misc/solver_thread.hpp"
+#include "misc/commandline_io.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
+#include "system/change_timeline.hpp"
 
-static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters& system, PHOENIX::SolverThreadState& st, int cuda_device ) {
-    // Initialize the CUDA context on this thread. Each std::thread starts with
-    // no current CUDA context; cudaSetDevice() activates the primary context
-    // for the given device, enabling all CUDA and thrust calls from this thread.
+static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters& system,
+                              PHOENIX::SolverThreadState& st, int cuda_device ) {
 #ifndef USE_CPU
     cudaSetDevice( cuda_device );
 #else
@@ -53,12 +53,11 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
     PHOENIX::Type::uint32 out_every_iterations = 1;
 
     while ( system.p.t < system.t_max && !st.stop.load() ) {
-        // Block while paused
         {
             std::unique_lock<std::mutex> lk( st.pause_mutex );
-            st.solver_actually_paused.store( true );  // signal: idle, safe for GUI to write matrices
+            st.solver_actually_paused.store( true );
             st.pause_cv.wait( lk, [&] { return !st.paused.load() || st.stop.load(); } );
-            st.solver_actually_paused.store( false ); // signal: resuming
+            st.solver_actually_paused.store( false );
         }
         if ( st.stop.load() ) break;
 
@@ -77,17 +76,25 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
                 }
                 auto result = solver.iterate( force_fixed_time_step );
                 if ( force_fixed_time_step ) { force_fixed_time_step = false; system.p.dt = dt; }
+
+                // Apply timeline events matching current simulation time
+                if ( !system.timeline_filepath.empty() ) {
+                    auto& tl = system.timeline;
+                    while ( auto* ev = tl.peek() ) {
+                        if ( system.p.t < ev->sim_time ) break;
+                        PHOENIX::applyTimelineEvent( system, *ev );
+                        tl.advanceEvent();
+                    }
+                }
+
                 if ( !result ) break;
             }
 
             if ( st.paused.load() ) { interrupted_by_pause = true; }
 
-            // Skip all post-processing when paused so the displayed time freezes
-            // immediately and out_every_iterations is not advanced.
             if ( !interrupted_by_pause ) {
                 out_every_iterations++;
 
-                // GPU->CPU sync + cache under display_mutex so GUI reads consistent data
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );
                     if ( !system.disableRender ) {
@@ -97,7 +104,6 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
                     solver.cacheMatrices();
                 }
 
-                // Publish display scalars
                 st.display_t.store( system.p.t );
                 st.display_iteration.store( system.iteration );
                 complete_duration = PHOENIX::TimeIt::totalRuntime();
@@ -109,27 +115,30 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
 }
 
 int main( int argc, char* argv[] ) {
-    // Try and read-in any config file
     auto config = PHOENIX::readConfigFromFile( argc, argv );
-
-    // Convert input arguments to system and handler variables
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
 
-    // Create Solver Class
     auto solver = PHOENIX::SolverFactory::create( system );
 #ifndef USE_CPU
     cudaSetDevice( system.cuda_device );
 #endif
     solver->initialize();
 
-    // Create Main Plotwindow. Needs to be compiled with -DSFML_RENDER
+    // Load timeline for replay if --timeline was provided
+    if ( !system.timeline_filepath.empty() ) {
+        if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
+                + " events from " + system.timeline_filepath, PHOENIX::CLIO::Control::Info ) << std::endl;
+        } else {
+            std::cerr << PHOENIX::CLIO::prettyPrint(
+                "Timeline: failed to load " + system.timeline_filepath, PHOENIX::CLIO::Control::Error ) << std::endl;
+        }
+    }
+
     auto gui_window = PHOENIX::PhoenixGUI(*solver.get());
 
-    // Some Helper Variables
     bool running = true;
-    // Main Loop
-    // Pass the user-selected CUDA device to the solver thread so it can
-    // activate the same context (cudaSetDevice is required on every new std::thread).
 #ifndef USE_CPU
     int cuda_device = system.cuda_device;
 #else
@@ -137,7 +146,8 @@ int main( int argc, char* argv[] ) {
 #endif
 
     PHOENIX::SolverThreadState st;
-    std::thread solver_thread( solverThreadFunc, std::ref( *solver ), std::ref( system ), std::ref( st ), cuda_device );
+    std::thread solver_thread( solverThreadFunc, std::ref( *solver ), std::ref( system ),
+                               std::ref( st ), cuda_device );
 
     while ( system.p.t < system.t_max and running ) {
         running = gui_window.update( st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load(), st );
@@ -148,11 +158,8 @@ int main( int argc, char* argv[] ) {
     solver_thread.join();
 
     system.finishCMD();
-
-    // Fileoutput
     solver->finalize();
 
-    // Print Time statistics and output to file
     system.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     PHOENIX::TimeIt::toFile( system.filehandler.getFile( "times", "txt" ) );
 

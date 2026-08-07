@@ -14,6 +14,26 @@ namespace PHOENIX {
 // TODO: Because the envelope calculation is now fully cpu sided, use a vector of structs instead of a struct of vectors to store the envelope parameters
 class Envelope {
    public:
+    /**
+     * @brief User-provided default constructor.
+     *
+     * This MUST be user-provided (empty body), NOT defaulted with = default.
+     *
+     * In C++20 mode (used by nvcc), a class with only a user-declared = default
+     * constructor remains an aggregate.  When Envelope objects are embedded as
+     * members of SystemParameters, MSVC's Release-mode optimiser may then treat
+     * them as a POD and bulk-initialise the whole SystemParameters object via
+     * memset, corrupting the internal state of std::vector, std::string,
+     * std::map and std::unique_ptr members.
+     *
+     * A user-provided constructor body (even empty) makes the class non-
+     * aggregate, which forces the compiler to call the proper per-member
+     * constructors and prevents the POD shortcut.
+     *
+     * GCC and Clang do not exhibit this bug.
+     */
+    Envelope() {}
+
     // Parameters to Construct the Envelope from
     std::vector<PHOENIX::Type::real> amp, width_x, width_y, x, y, exponent, k0_x, k0_y;
     std::vector<int> m;

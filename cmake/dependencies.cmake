@@ -1,3 +1,13 @@
+# --- A1: Core dependency (serialisation backbone, needed for timeline I/O) ---
+
+# Serialisation (must precede VisualNodeSystem — first-declare wins)
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG        v3.12.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
 if(SFML)
     # Optimize SFML Build by disabling peripheral components
     set(SFML_BUILD_EXAMPLES   OFF CACHE BOOL "" FORCE)
@@ -75,14 +85,6 @@ if(SFML)
 
     # --- A1: Additional GUI dependencies ---
 
-    # Serialisation backbone (must precede VisualNodeSystem — first-declare wins)
-    FetchContent_Declare(nlohmann_json
-        GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG        v3.12.0
-        GIT_SHALLOW    TRUE
-    )
-    FetchContent_MakeAvailable(nlohmann_json)
-
     # Native OS file dialogs
     FetchContent_Declare(nativefiledialog-extended
         GIT_REPOSITORY https://github.com/btzy/nativefiledialog-extended.git
@@ -91,23 +93,12 @@ if(SFML)
     )
     FetchContent_MakeAvailable(nativefiledialog-extended)
 
-    # Timeline node-graph widget
-    FetchContent_Declare(VisualNodeSystem
-        GIT_REPOSITORY https://github.com/Azzinoth/VisualNodeSystem.git
-        GIT_TAG        v0.2.0
+    # Timeline node-graph widget (C++17, minimal deps, RelWithDebInfo-friendly)
+    FetchContent_Declare(ImNodeFlow
+        GIT_REPOSITORY https://github.com/Fattorino/ImNodeFlow.git
+        GIT_TAG        master
         GIT_SHALLOW    TRUE
     )
-    FetchContent_MakeAvailable(VisualNodeSystem)
-    include_directories("${VisualNodeSystem_SOURCE_DIR}")
-    target_include_directories(VisualNodeSystem PRIVATE "${imgui_SOURCE_DIR}")
-
-    # Patch: VisualNodeSystem v0.2.0 uses ImGui 1.92 PushFont(ptr, size) — shim to 1.91 PushFont(ptr)
-    file(READ "${VisualNodeSystem_SOURCE_DIR}/SubSystems/VisualNodeArea/VisualNodeAreaRendering.cpp" _vnar)
-    string(REPLACE "ImGui::PushFont(nullptr, GetNodeTitleHeight(Node) * 0.9f);"
-                   "ImGui::PushFont(nullptr);"
-                   _vnar "${_vnar}")
-    string(REPLACE "ImGui::PushFont(NODE_CORE.Fonts[0], 16.0f * Zoom);"
-                   "ImGui::PushFont(NODE_CORE.Fonts[0]);"
-                   _vnar "${_vnar}")
-    file(WRITE "${VisualNodeSystem_SOURCE_DIR}/SubSystems/VisualNodeArea/VisualNodeAreaRendering.cpp" "${_vnar}")
+    FetchContent_MakeAvailable(ImNodeFlow)
+    include_directories("${imnodeflow_SOURCE_DIR}/include")
 endif()

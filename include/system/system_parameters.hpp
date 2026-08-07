@@ -10,6 +10,7 @@
 #include "cuda/typedef.cuh"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
+#include "system/change_timeline.hpp"
 
 namespace PHOENIX {
 
@@ -110,6 +111,10 @@ class SystemParameters {
     bool benchmarking_enabled = false;
     bool use_dense = false; // When true, all matrices are allocated regardless of envelope presence
     bool started_without_args = false; // True when the program was launched with no CLI arguments
+
+    // Change Recording timeline (for --timeline playback / recording)
+    std::string    timeline_filepath;  // Set via --timeline <file>
+    ChangeTimeline timeline;           // Replay engine: events loaded from file
 
     // Output of Variables
     std::vector<std::string> output_keys;

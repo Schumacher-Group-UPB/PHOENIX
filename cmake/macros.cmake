@@ -29,7 +29,9 @@ macro(enable_sfml tgt)
             ImGui-SFML::ImGui-SFML
             nlohmann_json::nlohmann_json
             nfd)
-        target_compile_definitions(${tgt} PRIVATE SFML_RENDER)
+        target_compile_definitions(${tgt} PRIVATE
+            SFML_RENDER
+            IMGUI_DEFINE_MATH_OPERATORS)
 
         if(SFML_STATIC)
             target_compile_definitions(${tgt} PRIVATE SFML_STATIC)

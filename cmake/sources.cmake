@@ -9,7 +9,8 @@ list(FILTER CPP_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
 file(GLOB_RECURSE GUI_SFML_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/sfml/*.cu")
 list(APPEND CU_SOURCES ${GUI_SFML_CU})
 
-# implot3d and implot sources added after the glob so they are not wiped by GLOB_RECURSE
+# implot3d, implot, and imnodeflow sources added after the glob so they are not
+# wiped by GLOB_RECURSE
 if(SFML)
     list(APPEND CPP_SOURCES
         "${implot3d_SOURCE_DIR}/implot3d.cpp"
@@ -19,6 +20,7 @@ if(SFML)
         "${implot_SOURCE_DIR}/implot_items.cpp"
         "${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp"
         "${PROJECT_SOURCE_DIR}/source/gui/sfml/core/imgui_spectrum.cpp"
+        "${imnodeflow_SOURCE_DIR}/src/ImNodeFlow.cpp"
     )
 endif()
 

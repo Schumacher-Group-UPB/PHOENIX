@@ -26,6 +26,7 @@ target_compile_definitions(${EXE_NAME} PRIVATE USE_CPU)
 add_precision_definitions (${EXE_NAME})
 add_prettycmd_definitions (${EXE_NAME})
 add_numa                  (${EXE_NAME})
+target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})
 
 set(cpu_runtime_dir "${RUNTIME_DIR}/cpu")
