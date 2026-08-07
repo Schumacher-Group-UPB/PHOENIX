@@ -54,12 +54,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     // Noise layers first, then per-component noise — both applied after
     // calculate() because calculate() zeroes the buffer unconditionally.
     auto applyAllNoise = [&]( auto* buf_ptr ) {
-        for ( auto& comp : p.components )
-            if ( comp.is_noise_layer )
-                applyComponentNoise( comp.noise, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
-        for ( auto& comp : p.components )
-            if ( !comp.is_noise_layer )
-                applyComponentNoise( comp.noise, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
+        Gui::applyAllNoise( p.components, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
     };
 
     // Colorize a display-value accessor into the preview pixels.
@@ -167,12 +162,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     // Noise layers first, then per-component noise — both applied after
     // calculate() because calculate() zeroes the buffer unconditionally.
     auto applyAllNoise = [&]( auto* ptr ) {
-        for ( auto& comp : p.components )
-            if ( comp.is_noise_layer )
-                applyComponentNoise( comp.noise, ptr, W, H, sys.p.dx, sys.p.dy );
-        for ( auto& comp : p.components )
-            if ( !comp.is_noise_layer )
-                applyComponentNoise( comp.noise, ptr, W, H, sys.p.dx, sys.p.dy );
+        Gui::applyAllNoise( p.components, ptr, W, H, sys.p.dx, sys.p.dy );
     };
 
     if ( desc.host_target ) {

@@ -26,10 +26,7 @@ void PlotsWindow::render( GuiContext& ctx ) {
 
     for ( auto& p : ctx.panels.panels ) {
         if ( p.hist_max.empty() ) continue;
-        const int total_p  = (int)p.hist_max.size();
-        const int window_p = std::min( hist_window_, total_p );
-        const int offset_p = total_p - window_p;
-        std::vector<float> maxv( p.hist_max.begin() + offset_p, p.hist_max.end() );
+        const auto maxv = lastN( p.hist_max, (size_t)hist_window_ );
         char overlay[64];
         snprintf( overlay, sizeof( overlay ), "max=%.3e", maxv.back() );
         ImGui::Text( "%s  %s", stripImGuiId( p.title ).c_str(), overlay );

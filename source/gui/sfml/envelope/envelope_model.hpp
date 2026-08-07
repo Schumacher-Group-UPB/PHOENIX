@@ -3,6 +3,7 @@
 #ifdef SFML_RENDER
 
 #include <string>
+#include <vector>
 #include "system/envelope.hpp"
 #include "system/noise.hpp"
 #include "source/gui/sfml/envelope/envelope_edit_state.hpp"
@@ -51,6 +52,30 @@ inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t 
                      (Type::real)ns.correlation_length, dx, dy ); break;
         default: Noise::addUniformNoise( buf, W * H, amp, s ); break;
     }
+}
+
+// Apply noise layers + per-component noise to a W×H buffer.
+// Noise layers go first, then per-component noise.
+template <typename T>
+inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
+                           T* buf, size_t W, size_t H, Type::real dx, Type::real dy ) {
+    for ( const auto& comp : comps )
+        if ( comp.is_noise_layer )
+            applyComponentNoise( comp.noise, buf, W, H, dx, dy );
+    for ( const auto& comp : comps )
+        if ( !comp.is_noise_layer )
+            applyComponentNoise( comp.noise, buf, W, H, dx, dy );
+}
+
+// Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).
+inline int temporalTypeFromString( const std::string& name ) {
+    for ( int i = 0; i < 4; i++ )
+        if ( name == kTemporalNames[i] ) return i;
+    return 0;
+}
+
+inline const char* temporalTypeToString( int idx ) {
+    return ( idx >= 0 && idx < 4 ) ? kTemporalNames[idx] : kTemporalNames[0];
 }
 
 } // namespace PHOENIX::Gui

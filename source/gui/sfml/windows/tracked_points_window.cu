@@ -33,13 +33,6 @@ const CompInfo kComps[] = {
     { "z",    { 1.f,   0.8f,  0.2f,  1.f } }, // gold — complex FFT input
 };
 
-// Windowed slice from a deque
-std::vector<float> sliceDeque( const std::deque<float>& dq, int window ) {
-    const int total = (int)dq.size();
-    const int w     = std::min( window, total );
-    return std::vector<float>( dq.begin() + ( total - w ), dq.end() );
-}
-
 } // namespace
 
 void TrackedPointsWindow::render( GuiContext& ctx ) {
@@ -105,7 +98,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     // Abs^2 computed on-the-fly
     auto sliceAbs2 = [&]( const TrackedPoint& tp ) {
-        auto v = sliceDeque( tp.values_abs, hist_window_ );
+        auto v = lastN( tp.values_abs, hist_window_ );
         for ( auto& x : v ) x *= x;
         return v;
     };
@@ -140,7 +133,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     // Plot every visible time-series component of one point. The time vector
     // and optional preview window are rebuilt per point.
     auto plotPointSeries = [&]( const TrackedPoint& tp, bool use_point_color, const std::string& sn ) {
-        auto tv = sliceDeque( tp.times, hist_window_ );
+        auto tv = lastN( tp.times, hist_window_ );
         const int n = (int)tv.size();
         if ( n < 1 ) return;
 
@@ -165,18 +158,18 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             }
         };
 
-        if ( tp.show_abs  ) { auto v = sliceDeque( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, kComps[0] ); }
+        if ( tp.show_abs  ) { auto v = lastN( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, kComps[0] ); }
         if ( tp.show_abs2 ) { auto v = sliceAbs2( tp );                           applyWin( v ); plotComp( v, kComps[1] ); }
-        if ( tp.show_re   ) { auto v = sliceDeque( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, kComps[2] ); }
-        if ( tp.show_im   ) { auto v = sliceDeque( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, kComps[3] ); }
-        if ( tp.show_arg  ) { auto v = sliceDeque( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, kComps[4] ); }
+        if ( tp.show_re   ) { auto v = lastN( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, kComps[2] ); }
+        if ( tp.show_im   ) { auto v = lastN( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, kComps[3] ); }
+        if ( tp.show_arg  ) { auto v = lastN( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, kComps[4] ); }
     };
 
     // Plot every enabled FFT component of one point and cache the first
     // plotted spectrum for the peak-analysis window.
     auto plotPointFfts = [&]( const TrackedPoint& tp, int idx, bool use_point_color, const std::string& sn ) {
         const int fft_w = std::min( hist_window_, (int)tp.times.size() );
-        auto tv = sliceDeque( tp.times, fft_w );
+        auto tv = lastN( tp.times, fft_w );
         const int n = (int)tv.size();
         if ( n < 2 ) return;
         // Use full history for mean_dt so the frequency axis stays stable
@@ -192,11 +185,11 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             wfn_ptr = wfn_buf.data();
         }
 
-        auto absv    = sliceDeque( tp.values_abs, fft_w );
+        auto absv    = lastN( tp.values_abs, fft_w );
         auto abs2src = absv; for ( auto& x : abs2src ) x *= x;
-        auto rev     = sliceDeque( tp.values_re,  fft_w );
-        auto imv     = sliceDeque( tp.values_im,  fft_w );
-        auto argv    = sliceDeque( tp.values_arg, fft_w );
+        auto rev     = lastN( tp.values_re,  fft_w );
+        auto imv     = lastN( tp.values_im,  fft_w );
+        auto argv    = lastN( tp.values_arg, fft_w );
 
         // Track the first plotted FFT for peak caching (highest-priority component)
         bool cached = false;
