@@ -186,6 +186,41 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
 
     snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap );
 
+    // "Reset to Initial": also restore startup kernel parameters and re-queue
+    // all timeline events for replay (backend logic lives in SystemParameters).
+    if ( restore_initial ) {
+        ctx.solver.system.resetSimulationState();
+        ctx.solver.parameters_are_dirty.store( true );
+    }
+
+    if ( take_snap )
+        ctx.timeline_recorder.record(
+            EventCategory::Snapshot, "snapshot",
+            snapshots.snapshots.back().label,
+            sys.iteration, sys.p.t );
+    if ( restore_snap && snapshots.hasSelection() )
+        ctx.timeline_recorder.record(
+            EventCategory::Snapshot, "restore",
+            snapshots.snapshots[snapshots.selected].label,
+            sys.iteration, sys.p.t );
+
+    ImGui::Separator();
+
+    // Timeline recording toggle
+    {
+        auto& rec = ctx.timeline_recorder;
+        if ( rec.recording ) {
+            ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( 0.70f, 0.15f, 0.15f, 0.8f ) );
+            ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.80f, 0.20f, 0.20f, 0.9f ) );
+            ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( 0.60f, 0.10f, 0.10f, 1.0f ) );
+        }
+        if ( ImGui::Button( rec.recording ? "Stop Recording##rec" : "Start Recording##rec" ) )
+            rec.toggleRecording();
+        if ( rec.recording ) ImGui::PopStyleColor( 3 );
+        ImGui::SameLine();
+        ImGui::Text( "%zu events", rec.timeline.eventCount() );
+    }
+
     ImGui::Separator();
 
     if ( ImGui::Button( "Save matrices now" ) )

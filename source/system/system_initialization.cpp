@@ -275,6 +275,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline", argc, argv ) ) != -1 )
         timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );
 
+    if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline-offset", argc, argv ) ) != -1 )
+        timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
+
     if ( PHOENIX::CLIO::findInArgv( "-dense", argc, argv ) != -1 ) {
         use_dense      = true;
         use_reservoir  = true;
@@ -414,6 +417,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
 
     if ( !timeline_filepath.empty() )
         ss << "--timeline " << timeline_filepath << "\n";
+
+    if ( timeline.time_offset != Type::real( 0 ) )
+        ss << "--timeline-offset " << timeline.time_offset << "\n";
 
     return ss.str();
 }

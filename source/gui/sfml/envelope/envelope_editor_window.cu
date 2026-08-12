@@ -160,8 +160,24 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float btn_w = avail * 0.65f;
-        if ( ImGui::Button( "Apply to Matrix", ImVec2( btn_w, 0 ) ) )
+        if ( ImGui::Button( "Apply to Matrix", ImVec2( btn_w, 0 ) ) ) {
             applyToMatrix( ctx, p );
+
+            // Record timeline event
+            if ( ctx.envelopes.validIndex( p.selected_target ) ) {
+                const auto& desc = ctx.envelopes[p.selected_target];
+                if ( desc.source_env && desc.source_env->size() > 0 ) {
+                    std::string key = desc.label;
+                    // Strip polarization suffix (e.g. "pulse+" → "pulse")
+                    if ( !key.empty() && ( key.back() == '+' || key.back() == '-' ) )
+                        key.pop_back();
+                    ctx.timeline_recorder.record(
+                        EventCategory::Envelope, key,
+                        desc.source_env->toRunstring( key ),
+                        ctx.solver.system.iteration, ctx.solver.system.p.t );
+                }
+            }
+        }
         ImGui::SameLine();
         bool live_apply_before = p.live_apply;
         ImGui::Checkbox( "Live##live_apply", &p.live_apply );

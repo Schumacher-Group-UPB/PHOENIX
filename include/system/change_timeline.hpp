@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include "cuda/typedef.cuh"
@@ -18,6 +19,7 @@ struct TimelineEvent {
     std::string       key;
     std::string       value;
     std::uint64_t     rng_seed = 0;
+    bool              applied  = false; // set by the backend when the event fires
 };
 
 class ChangeTimeline {
@@ -36,6 +38,7 @@ class ChangeTimeline {
 
     std::vector<TimelineEvent> events;
     Metadata                   meta;
+    Type::real                 time_offset = 0;  // Subtracted from event t during replay
 
     void record( EventCategory cat, const std::string& key, const std::string& value,
                  std::uint64_t iter, Type::real t, std::uint64_t seed ) {
@@ -45,12 +48,28 @@ class ChangeTimeline {
     bool saveToFile( const std::string& path ) const;
     bool loadFromFile( const std::string& path );
 
+    // Re-queue all events for replay and clear their applied flags.
+    void resetReplay() {
+        cursor_ = 0;
+        for ( auto& e : events ) e.applied = false;
+    }
+
     size_t nextEventIndex() const { return cursor_; }
     size_t eventCount()    const { return events.size(); }
     void   advanceEvent()  { if ( cursor_ < events.size() ) cursor_++; }
 
-    const TimelineEvent* peek() const {
-        return ( cursor_ < events.size() ) ? &events[cursor_] : nullptr;
+    // Copy of the next not-yet-applied event, or nullopt when exhausted.
+    // The copy is returned so the caller never holds a reference/pointer into
+    // the owning vector; markCurrentApplied() flags the stored event.
+    std::optional<TimelineEvent> peek() const {
+        if ( cursor_ < events.size() ) return events[cursor_];
+        return std::nullopt;
+    }
+
+    // Flag the currently-cursored event as applied (called after applying the
+    // result of peek()). No-op when the cursor is exhausted.
+    void markCurrentApplied() {
+        if ( cursor_ < events.size() ) events[cursor_].applied = true;
     }
 
    private:

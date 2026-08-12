@@ -80,10 +80,12 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
                 // Apply timeline events matching current simulation time
                 if ( !system.timeline_filepath.empty() ) {
                     auto& tl = system.timeline;
-                    while ( auto* ev = tl.peek() ) {
-                        if ( system.p.t < ev->sim_time ) break;
+                    while ( auto ev = tl.peek() ) {
+                        if ( system.p.t < ev->sim_time - tl.time_offset ) break;
                         PHOENIX::applyTimelineEvent( system, *ev );
+                        tl.markCurrentApplied();
                         tl.advanceEvent();
+                        solver.parameters_are_dirty.store( true );
                     }
                 }
 

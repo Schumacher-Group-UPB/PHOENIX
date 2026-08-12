@@ -10,6 +10,7 @@
 #include "source/gui/sfml/windows/parameters_window.hpp"
 #include "source/gui/sfml/windows/plots_window.hpp"
 #include "source/gui/sfml/windows/runstring_window.hpp"
+#include "source/gui/sfml/windows/timeline_window.hpp"
 #include "source/gui/sfml/windows/tracked_cuts_window.hpp"
 #include "source/gui/sfml/windows/tracked_points_window.hpp"
 
@@ -29,6 +30,7 @@ struct WindowRegistry {
     BenchmarkWindow     benchmark;
     RunstringWindow     runstring;
     ConfigDialogs       config;
+    TimelineWindow      timeline;
 };
 
 } // namespace PHOENIX::Gui

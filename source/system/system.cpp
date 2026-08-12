@@ -186,6 +186,14 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     validateInputs();
 
     filehandler.init( argc, argv );
+
+    // Snapshot the resolved startup parameters so "Reset to Initial" can restore them.
+    initial_kernel_parameters = kernel_parameters;
+}
+
+void PHOENIX::SystemParameters::resetSimulationState() {
+    kernel_parameters = initial_kernel_parameters;
+    timeline.resetReplay();
 }
 
 bool PHOENIX::SystemParameters::evaluateStochastic() {

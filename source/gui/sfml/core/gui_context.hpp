@@ -6,6 +6,8 @@ namespace PHOENIX {
 class Solver;
 }
 
+#include "source/gui/sfml/core/timeline_recorder.hpp"
+
 namespace PHOENIX::Gui {
 
 struct RenderWindow;
@@ -40,6 +42,7 @@ struct GuiContext {
     TrackedCutSeries&      tracked_cuts;
     EnvelopeHistorySet&    env_histories;
     SnapshotManager&       snapshots;
+    TimelineRecorder&      timeline_recorder;
     WindowRegistry&        windows;
 };
 

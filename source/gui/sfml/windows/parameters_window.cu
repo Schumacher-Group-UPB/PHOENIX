@@ -42,10 +42,15 @@ void ParametersWindow::render( GuiContext& ctx ) {
         if ( !section_open ) continue;
 
         Type::real& val = d.kernel_member ? kp.*(d.kernel_member) : sys.*(d.system_member);
+        const Type::real old_val = val;
 
         if ( inputReal( d.display_name, val ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             ctx.solver_ctl.markParametersDirty();
+            ctx.timeline_recorder.record(
+                EventCategory::Parameter, d.cli_key,
+                std::to_string( (double)val ),
+                sys.iteration, sys.p.t );
         }
         if ( d.tooltip && ImGui::IsItemHovered() )
             ImGui::SetTooltip( "%s", d.tooltip );

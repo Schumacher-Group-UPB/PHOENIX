@@ -21,6 +21,7 @@ void MenuBar::render( GuiContext& ctx ) {
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
             ImGui::MenuItem( "Kymograph",      nullptr, &w.tracked_cuts.open );
             ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );
+            ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
             if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
                 ctx.env_editors.add( ctx );
             ImGui::EndMenu();

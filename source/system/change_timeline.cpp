@@ -21,6 +21,7 @@ bool ChangeTimeline::saveToFile( const std::string& path ) const {
     j["iterator"]        = meta.iterator_name;
     j["dt"]              = meta.dt;
     j["t_max"]           = meta.t_max;
+    j["time_offset"]     = time_offset;
     j["grid"]            = { { "N", { meta.N_c, meta.N_r } },
                              { "L", { meta.L_x, meta.L_y } } };
 
@@ -60,6 +61,7 @@ bool ChangeTimeline::loadFromFile( const std::string& path ) {
         meta.iterator_name   = j.value( "iterator", "" );
         meta.dt              = j.value( "dt", 0.0 );
         meta.t_max           = j.value( "t_max", 0.0 );
+        time_offset          = j.value( "time_offset", Type::real( 0 ) );
 
         if ( j.contains( "grid" ) ) {
             const auto& g = j["grid"];

@@ -42,9 +42,10 @@ class GuiApp {
     explicit GuiApp( Solver& solver )
         : solver_( solver ),
           solver_ctl_( solver ),
+          timeline_recorder_( solver.system.timeline ),
           ctx_{ solver_, window_, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
-                env_histories_, snapshots_, windows_ } {}
+                env_histories_, snapshots_, timeline_recorder_, windows_ } {}
 
     ~GuiApp() {
         ImPlot3D::DestroyContext();
@@ -112,6 +113,7 @@ class GuiApp {
     TrackedCutSeries      tracked_cuts_;
     EnvelopeHistorySet    env_histories_;
     SnapshotManager       snapshots_;
+    TimelineRecorder      timeline_recorder_;
 
     // Singleton windows
     WindowRegistry windows_;
@@ -198,6 +200,7 @@ class GuiApp {
         windows_.benchmark.render( ctx_ );
         windows_.runstring.render( ctx_ );
         windows_.config.render( ctx_ );
+        windows_.timeline.render( ctx_ );
 
         ImGui::SFML::Render( window_.window );
         window_.window.display();

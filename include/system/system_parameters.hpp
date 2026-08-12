@@ -24,6 +24,13 @@ class SystemParameters {
    public:
     // System Parameters. These are also passed to the Kernels
     struct KernelParameters {
+        // User-provided default constructor (see the Envelope() comment in
+        // envelope.hpp for why this MUST not be = default or omitted).
+        // Prevents MSVC Release from treating KernelParameters as an aggregate
+        // POD and bulk-initialising SystemParameters via memset, which would
+        // corrupt the std::vector members of the neighbouring Envelope objects.
+        KernelParameters() {}
+
         // Size Variables
         Type::uint32 N_c, N_r, N2;
         // Subgrid and Halo
@@ -116,6 +123,11 @@ class SystemParameters {
     std::string    timeline_filepath;  // Set via --timeline <file>
     ChangeTimeline timeline;           // Replay engine: events loaded from file
 
+    // Snapshot of the kernel parameters as resolved at startup (after init,
+    // calculateAuto, buildDtScheduleFromEnvelopes, validateInputs). Restored by
+    // resetSimulationState() ("Reset to Initial" in the GUI).
+    KernelParameters initial_kernel_parameters;
+
     // Output of Variables
     std::vector<std::string> output_keys;
 
@@ -135,6 +147,11 @@ class SystemParameters {
     }
 
     bool evaluateStochastic();
+
+    // Restore kernel parameters to the startup snapshot and re-queue all
+    // timeline events for replay (backend logic; called by the GUI's
+    // "Reset to Initial"). Does not touch wavefunction matrices.
+    void resetSimulationState();
 
     void init( int argc, char** argv );
     void calculateAuto();
