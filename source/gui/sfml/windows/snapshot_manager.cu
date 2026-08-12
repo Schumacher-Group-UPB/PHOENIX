@@ -55,12 +55,20 @@ void SnapshotManager::handle( Solver& solver, bool take, bool restore_snap, bool
 
     if ( restore_initial ) {
         mat.wavefunction_plus.setTo( mat.initial_state_plus ).hostToDeviceSync();
-        if ( sys.use_reservoir )
+        // RK/adaptive buffers must be restored too, else the next swapBuffers()
+        // brings stale propagated data back as the active wavefunction.
+        mat.buffer_wavefunction_plus.setTo( mat.initial_state_plus ).hostToDeviceSync();
+        if ( sys.use_reservoir ) {
             mat.reservoir_plus.setTo( mat.initial_reservoir_plus ).hostToDeviceSync();
+            mat.buffer_reservoir_plus.setTo( mat.initial_reservoir_plus ).hostToDeviceSync();
+        }
         if ( sys.use_twin_mode ) {
             mat.wavefunction_minus.setTo( mat.initial_state_minus ).hostToDeviceSync();
-            if ( sys.use_reservoir )
+            mat.buffer_wavefunction_minus.setTo( mat.initial_state_minus ).hostToDeviceSync();
+            if ( sys.use_reservoir ) {
                 mat.reservoir_minus.setTo( mat.initial_reservoir_minus ).hostToDeviceSync();
+                mat.buffer_reservoir_minus.setTo( mat.initial_reservoir_minus ).hostToDeviceSync();
+            }
         }
         sys.p.t = 0.0;
         std::cout << CLIO::prettyPrint( "Reset to Initial!", CLIO::Control::Info ) << std::endl;

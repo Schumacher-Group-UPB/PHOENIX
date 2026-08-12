@@ -192,8 +192,26 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 }
 
 void PHOENIX::SystemParameters::resetSimulationState() {
+    // The grid geometry (halo + subgrid layout) is derived by Solver::initialize()
+    // AFTER initial_kernel_parameters is snapshotted, so it must be preserved
+    // across the restore. Reverting it to the snapshot's zero values would make
+    // every kernel read garbage (broken halo offset / subgrid stride).
+    const Type::uint32 saved_halo_size         = kernel_parameters.halo_size;
+    const Type::uint32 saved_subgrid_N_c       = kernel_parameters.subgrid_N_c;
+    const Type::uint32 saved_subgrid_N_r       = kernel_parameters.subgrid_N_r;
+    const Type::uint32 saved_subgrid_N2        = kernel_parameters.subgrid_N2;
+    const Type::uint32 saved_subgrid_N2_halo   = kernel_parameters.subgrid_N2_with_halo;
+    const Type::uint32 saved_subgrid_row_off   = kernel_parameters.subgrid_row_offset;
+
     kernel_parameters = initial_kernel_parameters;
     timeline.resetReplay();
+
+    kernel_parameters.halo_size           = saved_halo_size;
+    kernel_parameters.subgrid_N_c         = saved_subgrid_N_c;
+    kernel_parameters.subgrid_N_r         = saved_subgrid_N_r;
+    kernel_parameters.subgrid_N2          = saved_subgrid_N2;
+    kernel_parameters.subgrid_N2_with_halo = saved_subgrid_N2_halo;
+    kernel_parameters.subgrid_row_offset  = saved_subgrid_row_off;
 }
 
 bool PHOENIX::SystemParameters::evaluateStochastic() {

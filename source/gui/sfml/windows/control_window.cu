@@ -184,13 +184,24 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
         ImGui::EndPopup();
     }
 
-    snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap );
+    // Snapshot take/restore/reset mutates solver matrices AND device memory
+    // (setTo().hostToDeviceSync() writes the shared device_data_full staging
+    // buffer that the solver thread also uses). Must run with the solver parked
+    // or the GUI thread races the solver thread on host_data + CUDA graph memory.
+    // Only pause when a snapshot action actually fired — pausing every frame
+    // would thrash the solver and break the display update cadence.
+    const bool snap_action = take_snap || restore_snap || restore_initial || delete_snap;
+    if ( snap_action ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap );
 
-    // "Reset to Initial": also restore startup kernel parameters and re-queue
-    // all timeline events for replay (backend logic lives in SystemParameters).
-    if ( restore_initial ) {
-        ctx.solver.system.resetSimulationState();
-        ctx.solver.parameters_are_dirty.store( true );
+        // "Reset to Initial": also restore startup kernel parameters and re-queue
+        // all timeline events for replay (backend logic lives in SystemParameters).
+        // Done inside the same pause so params + matrices restore atomically.
+        if ( restore_initial ) {
+            ctx.solver.system.resetSimulationState();
+            ctx.solver.parameters_are_dirty.store( true );
+        }
     }
 
     if ( take_snap )
