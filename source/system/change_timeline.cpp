@@ -144,57 +144,34 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
     }
 
     if ( e.category == EventCategory::Envelope ) {
-        Envelope* target = nullptr;
-        if      ( e.key == "pulse"     ) target = &sys.pulse;
-        else if ( e.key == "pump"      ) target = &sys.pump;
-        else if ( e.key == "potential" ) target = &sys.potential;
-        else if ( e.key == "mask"      ) target = &sys.mask;
-        else if ( e.key == "fft_mask"  ) target = &sys.fft_mask;
-        else if ( e.key == "initial_state"      ) target = &sys.initial_state;
-        else if ( e.key == "initial_reservoir"  ) target = &sys.initial_reservoir;
+        // Normalize timeline keys to the canonical runstring keys used by
+        // SystemParameters::rebuildEnvelope / toRunstring().
+        std::string key = e.key;
+        if ( key == "fft_mask"          ) key = "fftMask";
+        if ( key == "initial_state"     ) key = "initialState";
+        if ( key == "initial_reservoir" ) key = "initialReservoir";
 
-        if ( !target ) {
+        if ( key != "pulse" && key != "pump" && key != "potential" && key != "mask" &&
+             key != "fftMask" && key != "initialState" && key != "initialReservoir" ) {
             std::cerr << "ChangeTimeline: unknown envelope target '" << e.key << "'" << std::endl;
             return;
         }
 
-        if ( e.value.empty() ) {
-            *target = Envelope{};
-            std::cout << "ChangeTimeline: cleared envelope " << e.key << std::endl;
-            return;
-        }
+        sys.rebuildEnvelope( key, e.value );
+        Envelope* target = &sys.pulse;
+        if      ( key == "pump"             ) target = &sys.pump;
+        else if ( key == "potential"        ) target = &sys.potential;
+        else if ( key == "mask"             ) target = &sys.mask;
+        else if ( key == "fftMask"          ) target = &sys.fft_mask;
+        else if ( key == "initialState"     ) target = &sys.initial_state;
+        else if ( key == "initialReservoir" ) target = &sys.initial_reservoir;
 
-        // Parse the value string as a runstring, then rebuild the envelope.
-        // split by newlines → simulate argv tokens
-        std::vector<std::string> tokens;
-        {
-            std::istringstream stream( e.value );
-            std::string token;
-            while ( stream >> token )
-                tokens.push_back( token );
-        }
-
-        if ( tokens.empty() ) {
-            *target = Envelope{};
-            return;
-        }
-
-        std::vector<const char*> argv;
-        argv.push_back( "phoenix" ); // dummy argv[0]
-        for ( auto& t : tokens ) argv.push_back( t.c_str() );
-
-        Envelope rebuilt = Envelope::fromCommandlineArguments(
-            (int)argv.size(), const_cast<char**>( argv.data() ), e.key, true );
-
-        if ( rebuilt.size() > 0 ) {
-            *target = std::move( rebuilt );
-            std::cout << "ChangeTimeline: applied envelope " << e.key
+        if ( target->size() > 0 )
+            std::cout << "ChangeTimeline: applied envelope " << key
                       << " (" << target->size() << " spatial, "
                       << target->groupSize() << " temporal groups)" << std::endl;
-        } else {
-            *target = Envelope{};
-            std::cout << "ChangeTimeline: parsed empty envelope for " << e.key << " (cleared)" << std::endl;
-        }
+        else
+            std::cout << "ChangeTimeline: cleared envelope " << key << std::endl;
         return;
     }
 

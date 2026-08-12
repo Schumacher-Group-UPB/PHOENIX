@@ -2,9 +2,11 @@
 
 #ifdef SFML_RENDER
 
+#include <map>
 #include <string>
 #include <vector>
 #include "cuda/typedef.cuh"
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX {
 class Solver;
@@ -12,24 +14,56 @@ class Solver;
 
 namespace PHOENIX::Gui {
 
+// Where a snapshot's wavefunction/reservoir data is stored.
+enum class SnapshotStorage {
+    RAM,  // host vectors in memory (fast restore)
+    Disk, // files under <outputPath>/snapshots/ (async save)
+    Both, // RAM copy + async disk write
+};
+
 // Wavefunction/reservoir snapshots taken at runtime, restorable from the
-// Control window (or the S key).
+// Control window (or the S key). Captures the FULL simulation state so a
+// restore can reconstruct envelopes + parameters + matrices as they were.
+// Matrix data is ALWAYS kept host-side (RAM host_vector or disk files).
 class SnapshotManager {
    public:
     struct Snapshot {
         std::string label;
         double      time = 0.0;
+        SnapshotStorage storage = SnapshotStorage::RAM;
+
+        // RAM-backed wavefunction/reservoir (empty for pure disk snapshots).
         Type::host_vector<Type::complex> wf_plus, wf_minus;
         Type::host_vector<Type::complex> rv_plus, rv_minus;
+
+        // Disk file paths (empty for pure RAM snapshots).
+        std::string path_wf_plus, path_wf_minus;
+        std::string path_rv_plus, path_rv_minus;
+
+        // Full-state capture: envelope runstrings (keyed by CLI key: "pulse",
+        // "pump", ...) and the kernel parameters at capture time. Restoring
+        // rebuilds envelopes + matrices so the pulse/pump/potential layout
+        // matches the snapshot, not just the wavefunction.
+        std::map<std::string, std::string> envelopes;
+        SystemParameters::KernelParameters params;
     };
 
     std::vector<Snapshot> snapshots;
     int                   selected = -1;
 
+    // Storage mode for NEW snapshots (set from the Control window dropdown).
+    SnapshotStorage storage_mode = SnapshotStorage::RAM;
+
     bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
 
     // Execute the requested snapshot actions against the solver matrices.
-    void handle( Solver& solver, bool take, bool restore_snap, bool restore_initial, bool delete_snap );
+    // reset_flags = SystemParameters::ResetFlag bitmask controlling whether
+    // restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
+    void handle( Solver& solver, bool take, bool restore_snap, bool restore_initial, bool delete_snap, int reset_flags );
+
+    // For a disk-backed snapshot: load its host vectors from disk into the
+    // snapshot's RAM fields (used before restore). No-op for RAM snapshots.
+    void loadToRam( Solver& solver, Snapshot& s );
 };
 
 } // namespace PHOENIX::Gui

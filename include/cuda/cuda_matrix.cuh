@@ -171,6 +171,20 @@ class CUDAMatrix : CUDAMatrixBase {
     }
 
     /**
+     * Overwrites the matrix contents with a HOST buffer and uploads it to the
+     * device. This is the intended path for restoring snapshots / initial
+     * conditions: the source of truth lives in RAM (host_vector) and is copied
+     * host -> device. It never performs a device -> device copy, so the shared
+     * device_data_full staging buffer is not involved. Equivalent to
+     * setTo(host).hostToDeviceSync() but named for the snapshot use case.
+     * @param data: host buffer of exactly N_c*N_r*num_matrices elements.
+     */
+    CUDAMatrix<T>& setFromHost( const Type::host_vector<T>& data ) {
+        setTo( data );
+        return hostToDeviceSync();
+    }
+
+    /**
      * Destructor. Destroys both the host and the device Matrix.
      */
     ~CUDAMatrix() {

@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <ranges>
 #include <random>
+#include <sstream>
+#include <vector>
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
@@ -189,9 +191,48 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     // Snapshot the resolved startup parameters so "Reset to Initial" can restore them.
     initial_kernel_parameters = kernel_parameters;
+
+    // Capture the startup envelope state (as runstrings) so "Reset to Initial"
+    // can rebuild envelopes exactly as launched. Keyed by the envelope CLI key.
+    const auto captureEnv = [&]( const char* key, const PHOENIX::Envelope& env ) {
+        if ( env.size() > 0 ) initial_envelopes_[key] = env.toRunstring( key );
+    };
+    captureEnv( "pulse",            pulse );
+    captureEnv( "pump",             pump );
+    captureEnv( "potential",        potential );
+    captureEnv( "mask",             mask );
+    captureEnv( "fftMask",          fft_mask );
+    captureEnv( "initialState",     initial_state );
+    captureEnv( "initialReservoir", initial_reservoir );
 }
 
-void PHOENIX::SystemParameters::resetSimulationState() {
+void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const std::string& runstring ) {
+    Envelope* target = nullptr;
+    if      ( key == "pulse"            ) target = &pulse;
+    else if ( key == "pump"             ) target = &pump;
+    else if ( key == "potential"        ) target = &potential;
+    else if ( key == "mask"             ) target = &mask;
+    else if ( key == "fftMask"          ) target = &fft_mask;
+    else if ( key == "initialState"     ) target = &initial_state;
+    else if ( key == "initialReservoir" ) target = &initial_reservoir;
+    if ( !target ) return;
+
+    if ( runstring.empty() ) { *target = Envelope{}; return; }
+
+    std::istringstream stream( runstring );
+    std::vector<std::string> tokens;
+    std::string tok;
+    while ( stream >> tok ) tokens.push_back( tok );
+    if ( tokens.empty() ) { *target = Envelope{}; return; }
+
+    std::vector<const char*> argv;
+    argv.push_back( "phoenix" ); // dummy argv[0]
+    for ( auto& t : tokens ) argv.push_back( t.c_str() );
+    *target = PHOENIX::Envelope::fromCommandlineArguments(
+        (int)argv.size(), const_cast<char**>( argv.data() ), key, true );
+}
+
+void PHOENIX::SystemParameters::resetSimulationState( int flags ) {
     // The grid geometry (halo + subgrid layout) is derived by Solver::initialize()
     // AFTER initial_kernel_parameters is snapshotted, so it must be preserved
     // across the restore. Reverting it to the snapshot's zero values would make
@@ -203,9 +244,18 @@ void PHOENIX::SystemParameters::resetSimulationState() {
     const Type::uint32 saved_subgrid_N2_halo   = kernel_parameters.subgrid_N2_with_halo;
     const Type::uint32 saved_subgrid_row_off   = kernel_parameters.subgrid_row_offset;
 
-    kernel_parameters = initial_kernel_parameters;
+    if ( flags & ResetParams )
+        kernel_parameters = initial_kernel_parameters;
+
+    if ( flags & ResetEnvelopes ) {
+        for ( const auto& [key, run] : initial_envelopes_ )
+            rebuildEnvelope( key, run );
+    }
+
+    // Always re-queue timeline events so the (reset) replay starts over.
     timeline.resetReplay();
 
+    // Restore the solver-derived grid geometry (unchanged by the reset).
     kernel_parameters.halo_size           = saved_halo_size;
     kernel_parameters.subgrid_N_c         = saved_subgrid_N_c;
     kernel_parameters.subgrid_N_r         = saved_subgrid_N_r;

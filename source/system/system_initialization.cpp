@@ -411,6 +411,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( pump.size() > 0 )            ss << pump.toRunstring( "pump" );
     if ( potential.size() > 0 )       ss << potential.toRunstring( "potential" );
     if ( pulse.size() > 0 )           ss << pulse.toRunstring( "pulse" );
+    if ( mask.size() > 0 )            ss << mask.toRunstring( "mask" );
     if ( fft_mask.size() > 0 )        ss << fft_mask.toRunstring( "fftMask" );
     if ( initial_state.size() > 0 )   ss << initial_state.toRunstring( "initialState" );
     if ( initial_reservoir.size() > 0 ) ss << initial_reservoir.toRunstring( "initialReservoir" );

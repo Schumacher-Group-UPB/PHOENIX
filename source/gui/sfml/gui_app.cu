@@ -159,7 +159,12 @@ class GuiApp {
         ImGui::SFML::Update( window_.window, window_.tick() );
 
         // --- Handle keyboard shortcuts (require an active ImGui frame) ---
-        if ( kb_snapshot )   snapshots_.handle( solver_, true, false, false, false );
+        if ( kb_snapshot ) {
+            // Snapshot take does a device->host read while the solver runs — park
+            // it so the read is consistent and doesn't race the CUDA graph.
+            ScopedSolverPause pause( solver_ctl_ );
+            snapshots_.handle( solver_, true, false, false, false, PHOENIX::SystemParameters::ResetAll );
+        }
         if ( kb_tile )       dock_.tileViews( panels_.openTitles() );
         if ( kb_new_panel )  panels_.add( ctx_, 0 );
         if ( kb_env_editor ) env_editors_.add( ctx_ );
@@ -204,6 +209,7 @@ class GuiApp {
         windows_.runstring.render( ctx_ );
         windows_.config.render( ctx_ );
         windows_.timeline.render( ctx_ );
+        windows_.snapshot_preview.render( ctx_ );
 
         ImGui::SFML::Render( window_.window );
         window_.window.display();

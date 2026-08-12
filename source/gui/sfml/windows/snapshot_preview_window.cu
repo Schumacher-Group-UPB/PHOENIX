@@ -1,0 +1,167 @@
+#ifdef SFML_RENDER
+
+#include "source/gui/sfml/windows/snapshot_preview_window.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include "imgui.h"
+#include "solver/solver.hpp"
+#include "source/gui/sfml/core/gui_context.hpp"
+#include "source/gui/sfml/core/parameter_registry.hpp"
+#include "source/gui/sfml/core/colormap_store.hpp"
+
+namespace PHOENIX::Gui {
+
+namespace {
+// Downsample factor so the preview stays small regardless of grid size.
+constexpr int kPreviewSize = 160;
+} // namespace
+
+void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
+    preview_dirty_ = false;
+    preview_index_ = snapshot_index;
+    if ( snapshot_index < 0 || snapshot_index >= (int)ctx.snapshots.snapshots.size() )
+        return;
+
+    auto& s = ctx.snapshots.snapshots[snapshot_index];
+    if ( s.wf_plus.empty() )
+        return; // disk-only not yet loaded; nothing to show
+
+    const int W = kPreviewSize, H = kPreviewSize;
+    preview_.init( W, H );
+
+    // Downsample wf_plus abs2 into the preview pixels.
+    const size_t Nc = ctx.solver.system.p.N_c;
+    const size_t Nr = ctx.solver.system.p.N_r;
+    if ( Nc == 0 || Nr == 0 ) return;
+
+    // Determine value range from the (downsampled) data.
+    double vmin = 1e30, vmax = -1e30;
+    for ( int r = 0; r < H; r++ ) {
+        for ( int c = 0; c < W; c++ ) {
+            const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
+            const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
+            const auto&   z = s.wf_plus[sr * Nc + sc];
+            double v = 0.0;
+            if      ( preview_mode_ == 1 ) v = (double)CUDA::real( z );
+            else if ( preview_mode_ == 2 ) v = (double)CUDA::imag( z );
+            else                           v = (double)CUDA::abs2( z );
+            vmin = std::min( vmin, v );
+            vmax = std::max( vmax, v );
+        }
+    }
+    if ( vmax - vmin < 1e-30 ) { vmax = vmin + 1e-30; }
+
+    ColorPalette& cp = ctx.colormaps.resolve( colormap_idx_, /*is_phase=*/false );
+    for ( int r = 0; r < H; r++ ) {
+        for ( int c = 0; c < W; c++ ) {
+            const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
+            const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
+            const auto&   z = s.wf_plus[sr * Nc + sc];
+            double v = 0.0;
+            if      ( preview_mode_ == 1 ) v = (double)CUDA::real( z );
+            else if ( preview_mode_ == 2 ) v = (double)CUDA::imag( z );
+            else                           v = (double)CUDA::abs2( z );
+            const double t = ( v - vmin ) / ( vmax - vmin );
+            auto& col = cp.getColor( t );
+            preview_.pix[r * W + c] = sf::Vertex( sf::Vector2f( c + 0.5f, r + 0.5f ),
+                                                  sf::Color( col.r, col.g, col.b ) );
+        }
+    }
+    preview_.upload();
+}
+
+void SnapshotPreviewWindow::render( GuiContext& ctx ) {
+    if ( !open ) return;
+    if ( snapshot_index < 0 || snapshot_index >= (int)ctx.snapshots.snapshots.size() ) {
+        open = false;
+        return;
+    }
+
+    auto& s = ctx.snapshots.snapshots[snapshot_index];
+
+    ImGui::SetNextWindowSize( ImVec2( 480, 460 ), ImGuiCond_FirstUseEver );
+    if ( !ImGui::Begin( "Snapshot Preview##snapprev", &open ) ) {
+        ImGui::End();
+        return;
+    }
+
+    // ---- Header ----
+    ImGui::TextUnformatted( s.label.c_str() );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "t = %.4g ps", (double)s.time );
+    ImGui::Separator();
+
+    // ---- Controls ----
+    {
+        static const char* modes[] = { "Abs\u00b2", "Real", "Imag" };
+        int mode = preview_mode_;
+        if ( ImGui::Combo( "##snaprev_mode", &mode, modes, 3 ) ) {
+            preview_mode_  = mode;
+            preview_dirty_ = true;
+        }
+        ImGui::SameLine();
+        if ( ctx.colormaps.combo( "##snaprev_cmap", colormap_idx_ ) )
+            preview_dirty_ = true;
+        ImGui::SameLine();
+        if ( ImGui::Button( "Refresh##snaprev" ) )
+            preview_dirty_ = true;
+    }
+
+    // ---- Matrix image ----
+    if ( s.wf_plus.empty() ) {
+        ImGui::TextWrapped( "Snapshot has no RAM matrix data (disk-only, not loaded). "
+                            "Restore it first, or it will load on restore." );
+    } else {
+        if ( preview_dirty_ || preview_index_ != snapshot_index )
+            rebuildPreview( ctx );
+        if ( preview_.valid() )
+            ImGui::Image( preview_.imguiTextureId(), ImVec2( 300, 300 ) );
+    }
+
+    ImGui::Separator();
+
+    // ---- Parameters list ----
+    if ( ImGui::CollapsingHeader( "Parameters", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+        if ( ImGui::BeginTable( "##snaprev_params", 2,
+                                ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg ) ) {
+            ImGui::TableSetupColumn( "Parameter", ImGuiTableColumnFlags_WidthStretch );
+            ImGui::TableSetupColumn( "Value", ImGuiTableColumnFlags_WidthStretch );
+            ImGui::TableHeadersRow();
+            for ( const auto& d : ParameterRegistry::all() ) {
+                if ( !d.runtime_updatable ) continue;
+                if ( !d.kernel_member ) continue; // system-level params not captured in snapshot
+                const double v = (double)( s.params.*( d.kernel_member ) );
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::TextUnformatted( d.display_name );
+                ImGui::TableSetColumnIndex( 1 );
+                char buf[64];
+                snprintf( buf, sizeof( buf ), "%.6g", v );
+                ImGui::TextUnformatted( buf );
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // ---- Envelopes summary ----
+    if ( ImGui::CollapsingHeader( "Envelopes", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+        for ( const auto& [key, run] : s.envelopes ) {
+            int spatial = 0;
+            for ( char c : run ) if ( c == '\n' ) spatial++;
+            ImGui::TextUnformatted( key.c_str() );
+            ImGui::SameLine();
+            ImGui::TextDisabled( "%d component(s)", spatial );
+        }
+        if ( s.envelopes.empty() )
+            ImGui::TextDisabled( "(no envelopes captured)" );
+    }
+
+    ImGui::End();
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

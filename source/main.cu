@@ -77,15 +77,23 @@ static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters
                 auto result = solver.iterate( force_fixed_time_step );
                 if ( force_fixed_time_step ) { force_fixed_time_step = false; system.p.dt = dt; }
 
-                // Apply timeline events matching current simulation time
-                if ( !system.timeline_filepath.empty() ) {
+                // Apply timeline events matching current simulation time.
+                // Runs for BOTH a --timeline file AND live-recorded events (the
+                // shared system.timeline is written by the GUI recorder). peek()
+                // returns nullopt when empty, so this is a cheap no-op otherwise.
+                {
                     auto& tl = system.timeline;
                     while ( auto ev = tl.peek() ) {
                         if ( system.p.t < ev->sim_time - tl.time_offset ) break;
-                        PHOENIX::applyTimelineEvent( system, *ev );
-                        tl.markCurrentApplied();
+                        // Live-recorded events were already applied when recorded
+                        // (applied == true), so skip them but keep advancing so the
+                        // cursor tracks replay position for reset().
+                        if ( !ev->applied ) {
+                            PHOENIX::applyTimelineEvent( system, *ev );
+                            tl.markCurrentApplied();
+                            solver.parameters_are_dirty.store( true );
+                        }
                         tl.advanceEvent();
-                        solver.parameters_are_dirty.store( true );
                     }
                 }
 

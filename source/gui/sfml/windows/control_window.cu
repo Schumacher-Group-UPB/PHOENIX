@@ -143,10 +143,26 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     ImGui::Separator();
 
     ImGui::Text( "Snapshots" );
+    // Storage mode for new snapshots: RAM / Disk / Both.
+    {
+        const char* mode_names[] = { "RAM", "Disk", "Both" };
+        int mode = (int)snapshots.storage_mode;
+        ImGui::SetNextItemWidth( 90.f );
+        if ( ImGui::Combo( "##snap_mode", &mode, mode_names, 3 ) )
+            snapshots.storage_mode = (SnapshotStorage)mode;
+        ImGui::SameLine();
+        ImGui::TextDisabled( "storage" );
+    }
     if ( ImGui::BeginListBox( "##snaps", ImVec2( -1, 80 ) ) ) {
         for ( int i = 0; i < (int)snapshots.snapshots.size(); ++i ) {
+            const auto& s = snapshots.snapshots[i];
             bool selected = ( i == snapshots.selected );
-            if ( ImGui::Selectable( snapshots.snapshots[i].label.c_str(), selected ) )
+            char buf[256];
+            const char* icon = s.storage == SnapshotStorage::Disk ? "\xe2\x97\x8f"   // ●
+                             : s.storage == SnapshotStorage::Both ? "\xe2\x97\x8b\xe2\x97\x8f" // ○●
+                             : "\xe2\x97\x8b"; // ○
+            snprintf( buf, sizeof( buf ), "%s %s", icon, s.label.c_str() );
+            if ( ImGui::Selectable( buf, selected ) )
                 snapshots.selected = i;
             if ( selected )
                 ImGui::SetItemDefaultFocus();
@@ -162,8 +178,18 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     if ( ImGui::SmallButton( "Rename##snapren" ) && has_selection )
         ImGui::OpenPopup( "Rename Snapshot##snpren" );
     bool restore_snap = ImGui::Button( "Restore Selected" );
+    ImGui::SameLine();
+    renderResetFlagsPopup( "##restore_snap_opts" );
     if ( !has_selection ) ImGui::EndDisabled();
     bool restore_initial = ImGui::Button( "Reset to Initial" );
+    ImGui::SameLine();
+    renderResetFlagsPopup( "##reset_initial_opts" );
+    ImGui::Separator();
+    // Preview the selected snapshot in a separate window (matrix + params).
+    if ( !has_selection ) ImGui::BeginDisabled();
+    if ( ImGui::Button( "Preview##snapprev" ) && snapshots.hasSelection() )
+        ctx.windows.snapshot_preview.openFor( snapshots.selected );
+    if ( !has_selection ) ImGui::EndDisabled();
 
     // Snapshot rename popup
     if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
@@ -193,13 +219,11 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     const bool snap_action = take_snap || restore_snap || restore_initial || delete_snap;
     if ( snap_action ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap );
+        snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap, reset_flags_ );
 
-        // "Reset to Initial": also restore startup kernel parameters and re-queue
-        // all timeline events for replay (backend logic lives in SystemParameters).
-        // Done inside the same pause so params + matrices restore atomically.
-        if ( restore_initial ) {
-            ctx.solver.system.resetSimulationState();
+        // Restore/reset may have re-initialized matrices (device pointers
+        // changed) or rebuilt envelopes/params — force a CUDA graph recapture.
+        if ( restore_snap || restore_initial ) {
             ctx.solver.parameters_are_dirty.store( true );
         }
     }
@@ -274,6 +298,33 @@ void ControlWindow::renderViewsSection( GuiContext& ctx ) {
         if ( ImGui::Checkbox( stripImGuiId( p.title ).c_str(), &vis ) )
             p.open = vis;
     }
+}
+
+// Dropdown for selecting which state parts "Reset to Initial" / "Restore
+// Selected" revert: matrices, parameters, envelopes (any combination).
+// The flag bits match SystemParameters::ResetFlag.
+bool ControlWindow::renderResetFlagsPopup( const char* id ) {
+    bool changed = false;
+    char btn[64];
+    snprintf( btn, sizeof( btn ), "\xe2\x8b\xb1##%s", id ); // ⋱
+    if ( ImGui::SmallButton( btn ) )
+        ImGui::OpenPopup( id );
+    if ( ImGui::BeginPopup( id ) ) {
+        ImGui::TextUnformatted( "Restore:" );
+        ImGui::Separator();
+        bool m = ( reset_flags_ & 1 ) != 0;
+        bool p = ( reset_flags_ & 2 ) != 0;
+        bool e = ( reset_flags_ & 4 ) != 0;
+        if ( ImGui::Checkbox( "Matrices", &m ) ) { reset_flags_ = ( reset_flags_ & ~1 ) | ( m ? 1 : 0 ); changed = true; }
+        if ( ImGui::Checkbox( "Parameters", &p ) ) { reset_flags_ = ( reset_flags_ & ~2 ) | ( p ? 2 : 0 ); changed = true; }
+        if ( ImGui::Checkbox( "Envelopes", &e ) ) { reset_flags_ = ( reset_flags_ & ~4 ) | ( e ? 4 : 0 ); changed = true; }
+        ImGui::Separator();
+        if ( ImGui::Button( "All" ) ) { reset_flags_ = 7; changed = true; }
+        ImGui::SameLine();
+        if ( ImGui::Button( "None" ) ) { reset_flags_ = 0; changed = true; }
+        ImGui::EndPopup();
+    }
+    return changed;
 }
 
 } // namespace PHOENIX::Gui

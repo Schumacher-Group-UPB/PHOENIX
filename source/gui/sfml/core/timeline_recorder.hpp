@@ -34,7 +34,11 @@ class TimelineRecorder {
     void record( EventCategory cat, const std::string& key, const std::string& value,
                  uint64_t iter, Type::real t, uint64_t seed = 0 ) {
         if ( !recording ) return;
-        timeline.record( cat, key, value, iter, t, seed );
+        // Live-recorded events were ALREADY applied to the running system when
+        // they were recorded (params edited, envelope applied, snapshot taken).
+        // Mark applied immediately so the "Done" column shows ✓ and replay skips
+        // them; resetReplay() clears the flag so they re-apply on "Reset".
+        timeline.record( cat, key, value, iter, t, seed, /*applied=*/true );
     }
 };
 

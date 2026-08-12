@@ -129,8 +129,19 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ImGui::TextUnformatted( "Edit Event" );
             ImGui::Separator();
 
-            ImGui::Text( "t = %.4g ps   iter = %llu", (double)e.sim_time, (unsigned long long)e.iteration );
+            ImGui::Text( "iter = %llu", (unsigned long long)e.iteration );
             ImGui::Text( "Category: %s", categoryLabel( e.category ) );
+
+            // Editable simulation time — auto-saves to the shared timeline and
+            // re-sorts events so replay order stays chronological.
+            {
+                double t_val = (double)e.sim_time;
+                ImGui::SetNextItemWidth( -1.f );
+                if ( ImGui::InputDouble( "t [ps]##tltime", &t_val, 0.0, 0.0, "%.6g" ) ) {
+                    e.sim_time = (Type::real)t_val;
+                    rec.timeline.resort();
+                }
+            }
 
             // Editable fields
             {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -41,12 +42,21 @@ class ChangeTimeline {
     Type::real                 time_offset = 0;  // Subtracted from event t during replay
 
     void record( EventCategory cat, const std::string& key, const std::string& value,
-                 std::uint64_t iter, Type::real t, std::uint64_t seed ) {
-        events.push_back( { iter, t, cat, key, value, seed } );
+                 std::uint64_t iter, Type::real t, std::uint64_t seed = 0, bool applied = false ) {
+        events.push_back( { iter, t, cat, key, value, seed, applied } );
     }
 
     bool saveToFile( const std::string& path ) const;
     bool loadFromFile( const std::string& path );
+
+    // Re-sort events by sim_time so replay order stays chronological after the
+    // user edits an event's time.
+    void resort() {
+        std::sort( events.begin(), events.end(),
+                   []( const TimelineEvent& a, const TimelineEvent& b ) {
+                       return a.sim_time < b.sim_time;
+                   } );
+    }
 
     // Re-queue all events for replay and clear their applied flags.
     void resetReplay() {

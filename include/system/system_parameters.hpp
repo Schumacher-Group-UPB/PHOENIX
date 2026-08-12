@@ -128,6 +128,11 @@ class SystemParameters {
     // resetSimulationState() ("Reset to Initial" in the GUI).
     KernelParameters initial_kernel_parameters;
 
+    // Startup envelope runstrings, captured at end of the argv ctor so
+    // "Reset to Initial" can rebuild pulse/pump/potential/... exactly as
+    // launched. Keyed by the envelope CLI key ("pulse", "pump", ...).
+    std::map<std::string, std::string> initial_envelopes_;
+
     // Output of Variables
     std::vector<std::string> output_keys;
 
@@ -154,10 +159,24 @@ class SystemParameters {
 
     bool evaluateStochastic();
 
-    // Restore kernel parameters to the startup snapshot and re-queue all
-    // timeline events for replay (backend logic; called by the GUI's
-    // "Reset to Initial"). Does not touch wavefunction matrices.
-    void resetSimulationState();
+    // What resetSimulationState() / "Reset to Initial" should restore.
+    // Any combination of the three.
+    enum ResetFlag : int {
+        ResetNone      = 0,
+        ResetMatrices  = 1 << 0, // wavefunction/reservoir (+ buffers) to initial
+        ResetParams    = 1 << 1, // kernel parameters to startup snapshot
+        ResetEnvelopes = 1 << 2, // envelopes to startup runstrings
+        ResetAll       = ResetMatrices | ResetParams | ResetEnvelopes,
+    };
+
+    // Restore kernel parameters / envelopes to the startup snapshot and re-queue
+    // all timeline events for replay (backend logic; called by the GUI's
+    // "Reset to Initial"). Only restores the parts selected in `flags`.
+    void resetSimulationState( int flags = ResetAll );
+
+    // Rebuild the named envelope (e.g. "pulse") from a runstring. Used by
+    // snapshot restore and reset. No-op if `runstring` is empty (clears it).
+    void rebuildEnvelope( const std::string& key, const std::string& runstring );
 
     void init( int argc, char** argv );
     void calculateAuto();

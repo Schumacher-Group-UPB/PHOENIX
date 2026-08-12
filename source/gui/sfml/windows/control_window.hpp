@@ -27,9 +27,17 @@ class ControlWindow {
     std::deque<RateSample> rate_history_;
     static constexpr int kRateHistMax = 100;
 
+    // Which parts "Reset to Initial" / "Restore Selected" revert. Mirrors
+    // SystemParameters::ResetFlag bit values (Matrices=1, Params=2, Envelopes=4).
+    int reset_flags_ = 7; // all three selected by default
+
     void renderSimulationStats( GuiContext& ctx, double sim_t, double elapsed, size_t iter );
     void renderSimulationControls( GuiContext& ctx );
     void renderViewsSection( GuiContext& ctx );
+
+    // Dropdown (three checkboxes) for selecting which state parts to restore.
+    // Returns true when the user changed the selection.
+    bool renderResetFlagsPopup( const char* label );
 };
 
 } // namespace PHOENIX::Gui
