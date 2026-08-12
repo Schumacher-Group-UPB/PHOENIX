@@ -84,6 +84,10 @@ class Solver {
         cudaEvent_t start = nullptr;
         cudaEvent_t stop  = nullptr;
         std::string label; // named 'label' to avoid conflict with the 'name' macro parameter in CALL_SUBGRID_KERNEL
+
+        // Destroy the CUDA events on destruction to avoid leaking them.
+        // Defined out-of-line in solver.cu (CUDA API call is not host-safe in a header).
+        ~BenchEvent();
     };
     std::vector<BenchEvent> bench_events_;
 #else
@@ -107,6 +111,10 @@ class Solver {
     std::map<std::string, std::vector<Type::real>> cache_map_scalar;
 
     Solver( PHOENIX::SystemParameters& system ) : system( system ), filehandler( system.filehandler ) {}
+
+    // Non-copyable: owns CUDA graph handles that would otherwise double-free.
+    Solver( const Solver& ) = delete;
+    Solver& operator=( const Solver& ) = delete;
 
     void initialize();
     void initializeMatricesFromSystem(); // Evaluates the envelopes and initializes the matrices

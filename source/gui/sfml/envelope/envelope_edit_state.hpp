@@ -61,6 +61,14 @@ struct SpatialComponentEdit {
 
 // Full envelope editor panel state.
 struct EnvelopeEditorPanel {
+    // Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
+    EnvelopeEditorPanel() = default;
+    EnvelopeEditorPanel( const EnvelopeEditorPanel& ) = delete;
+    EnvelopeEditorPanel& operator=( const EnvelopeEditorPanel& ) = delete;
+    EnvelopeEditorPanel( EnvelopeEditorPanel&& ) noexcept = default;
+    EnvelopeEditorPanel& operator=( EnvelopeEditorPanel&& ) noexcept = default;
+    ~EnvelopeEditorPanel() = default;
+
     int         panel_id = 0;
     bool        open     = true;
     std::string title;

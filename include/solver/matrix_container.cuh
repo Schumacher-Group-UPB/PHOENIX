@@ -59,6 +59,14 @@ struct MatrixContainer {
     // Empty Constructor
     MatrixContainer() = default;
 
+    // Owns CUDAMatrices (GPU memory). Move-only: copying would double-account
+    // device memory and duplicate GPU allocations. Explicit for clarity.
+    MatrixContainer( const MatrixContainer& ) = delete;
+    MatrixContainer& operator=( const MatrixContainer& ) = delete;
+    MatrixContainer( MatrixContainer&& ) = default;
+    MatrixContainer& operator=( MatrixContainer&& ) = default;
+    ~MatrixContainer() = default;
+
     // Construction Chain.
     void constructAll( const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size ) {
         // Cache triggers

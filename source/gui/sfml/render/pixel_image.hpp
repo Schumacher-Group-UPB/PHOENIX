@@ -18,6 +18,14 @@ struct PixelImage {
     int                                width  = 0;
     int                                height = 0;
 
+    // Move-only: owns a unique_ptr<sf::RenderTexture>. Explicit for clarity.
+    PixelImage() = default;
+    PixelImage( const PixelImage& ) = delete;
+    PixelImage& operator=( const PixelImage& ) = delete;
+    PixelImage( PixelImage&& ) noexcept = default;
+    PixelImage& operator=( PixelImage&& ) noexcept = default;
+    ~PixelImage() = default;
+
     bool valid() const { return tex != nullptr && width > 0 && height > 0; }
 
     // (Re)allocate the texture and the vertex grid, one point per pixel.

@@ -16,6 +16,14 @@ struct MatrixPanel {
     int     panel_id      = 0; // stable unique ID (never changes)
     ImGuiID saved_dock_id = 0; // last known dock node - restored on title change
 
+    // Move-only (owns a PixelImage). Lives in std::vector, so move must stay.
+    MatrixPanel() = default;
+    MatrixPanel( const MatrixPanel& ) = delete;
+    MatrixPanel& operator=( const MatrixPanel& ) = delete;
+    MatrixPanel( MatrixPanel&& ) noexcept = default;
+    MatrixPanel& operator=( MatrixPanel&& ) noexcept = default;
+    ~MatrixPanel() = default;
+
     PixelImage  image;
     bool        open = true;
     std::string title; // ImGui window ID: "Label##view_N"

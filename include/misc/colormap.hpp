@@ -11,9 +11,7 @@ class ColorPalette {
     class Color {
        public:
         int r, g, b;
-        /* Constructor */
-        Color() : r( 0 ), g( 0 ), b( 0 ) {
-        }
+        /* Constructor (all args default to black) */
         Color( int r = 0, int g = 0, int b = 0 ) : r( r ), g( g ), b( b ) {
         }
     };

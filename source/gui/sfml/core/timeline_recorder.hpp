@@ -22,6 +22,13 @@ class TimelineRecorder {
 
     ChangeTimeline& timeline;
 
+    // Non-copyable/non-movable: holds a reference to the backend timeline.
+    TimelineRecorder( const TimelineRecorder& ) = delete;
+    TimelineRecorder& operator=( const TimelineRecorder& ) = delete;
+    TimelineRecorder( TimelineRecorder&& ) = delete;
+    TimelineRecorder& operator=( TimelineRecorder&& ) = delete;
+    ~TimelineRecorder() = default;
+
     void toggleRecording() { recording = !recording; }
 
     void record( EventCategory cat, const std::string& key, const std::string& value,

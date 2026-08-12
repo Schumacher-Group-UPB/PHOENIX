@@ -23,6 +23,13 @@ class PhoenixGUI {
     explicit PhoenixGUI( Solver& solver );
     ~PhoenixGUI();
 
+    // Non-copyable/non-movable: holds a reference to the solver plus a pimpl
+    // unique_ptr. Deleting explicitly for clarity.
+    PhoenixGUI( const PhoenixGUI& ) = delete;
+    PhoenixGUI& operator=( const PhoenixGUI& ) = delete;
+    PhoenixGUI( PhoenixGUI&& ) = delete;
+    PhoenixGUI& operator=( PhoenixGUI&& ) = delete;
+
     void init();
 
     // Per-frame entry point driven by the main loop. Returns false when the

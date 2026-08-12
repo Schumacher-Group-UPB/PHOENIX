@@ -141,6 +141,12 @@ class SystemParameters {
     // CMD Argument Constructor; Initializes passed variables according to the CMD arguments
     SystemParameters( int argc, char** argv );
 
+    // Non-copyable: owns a reference member (p) plus non-copyable members
+    // (Envelope, FileHandler). Deleting explicitly to make the intent clear.
+    SystemParameters( const SystemParameters& ) = delete;
+    SystemParameters& operator=( const SystemParameters& ) = delete;
+    ~SystemParameters() = default;
+
     template <typename... Args>
     bool doOutput( const Args&... args ) {
         return ( ( std::find( output_keys.begin(), output_keys.end(), args ) != output_keys.end() ) || ... );

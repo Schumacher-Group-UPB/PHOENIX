@@ -10,6 +10,16 @@
 
 namespace PHOENIX {
 
+#ifndef USE_CPU
+// Destroys the CUDA events owned by this benchmark event. The declaration is in
+// solver.hpp; the definition lives here because cudaEventDestroy is a CUDA call
+// that must not be invoked from a plain host-compiled translation unit.
+Solver::BenchEvent::~BenchEvent() {
+    if ( start ) cudaEventDestroy( start );
+    if ( stop )  cudaEventDestroy( stop );
+}
+#endif
+
 /*
 * Helper variable for caching the current time for FFT evaluations.
 * We dont need this variable anywhere else, so we just create it

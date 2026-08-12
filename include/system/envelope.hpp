@@ -34,6 +34,14 @@ class Envelope {
      */
     Envelope() {}
 
+    // Move-only: owns unique_ptr cache members, so copying is impossible.
+    // Deleted explicitly to make the intent clear (not just implicitly).
+    Envelope( const Envelope& ) = delete;
+    Envelope& operator=( const Envelope& ) = delete;
+    Envelope( Envelope&& ) noexcept = default;
+    Envelope& operator=( Envelope&& ) noexcept = default;
+    ~Envelope() = default;
+
     // Parameters to Construct the Envelope from
     std::vector<PHOENIX::Type::real> amp, width_x, width_y, x, y, exponent, k0_x, k0_y;
     std::vector<int> m;

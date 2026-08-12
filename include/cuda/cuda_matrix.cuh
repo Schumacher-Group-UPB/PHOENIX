@@ -72,6 +72,21 @@ class CUDAMatrix : CUDAMatrixBase {
     // Is constructed flag
     bool is_constructed = false;
 
+    // After a deep copy (or any allocation) the subgrid pointer table must be
+    // rebuilt to point into this instance's own device_data allocations.
+    // Pointers are NOT copied across instances: device_data is a vector of
+    // subgrid allocations, so each instance needs its own table.
+    void rebuildSubgridPointers() {
+        if ( !is_constructed || num_matrices == 0 || device_data.size() != total_num_subgrids )
+            return;
+        subgrid_pointers_device.resize( num_matrices );
+        for ( int nm = 0; nm < (int)num_matrices; nm++ )
+            subgrid_pointers_device[nm] = Type::device_vector<T*>( total_num_subgrids );
+        for ( int i = 0; i < (int)total_num_subgrids; i++ )
+            for ( int nm = 0; nm < (int)num_matrices; nm++ )
+                subgrid_pointers_device[nm][i] = GET_RAW_PTR( device_data[i] ) + nm * subgrid_size_with_halo;
+    }
+
    public:
     CUDAMatrix() {
         name = "unnamed";
@@ -83,18 +98,24 @@ class CUDAMatrix : CUDAMatrixBase {
         host_is_ahead = true;
     };
 
-    CUDAMatrix( CUDAMatrix& other ) : rows( other.rows ), cols( other.cols ), total_size_host( other.total_size_host ), total_size_device( other.total_size_device ), name( other.name ), device_data( other.device_data ), host_data( other.host_data ) {
-        other.total_size_host = 0;
-        other.total_size_device = 0;
-        other.cols = 0;
-        other.rows = 0;
+    // Deep copy: copies the device/host data AND rebuilds the subgrid pointer
+    // table so the copy's subgrid_pointers_device point into the copy's own
+    // device_data (not the source's). Copy-assignment uses copy-and-swap.
+    CUDAMatrix( const CUDAMatrix& other )
+        : rows( other.rows ), cols( other.cols ),
+          subgrid_rows( other.subgrid_rows ), subgrid_cols( other.subgrid_cols ),
+          subgrid_rows_with_halo( other.subgrid_rows_with_halo ), subgrid_cols_with_halo( other.subgrid_cols_with_halo ),
+          total_size_host( other.total_size_host ), total_size_device( other.total_size_device ),
+          subgrids_columns( other.subgrids_columns ), subgrids_rows( other.subgrids_rows ),
+          total_num_subgrids( other.total_num_subgrids ),
+          subgrid_size( other.subgrid_size ), subgrid_size_with_halo( other.subgrid_size_with_halo ),
+          halo_size( other.halo_size ), num_matrices( other.num_matrices ), name( other.name ),
+          device_data( other.device_data ), host_data( other.host_data ),
+          size_in_mb_host( other.size_in_mb_host ), size_in_mb_device( other.size_in_mb_device ),
+          host_is_ahead( other.host_is_ahead ), is_constructed( other.is_constructed ) {
+        rebuildSubgridPointers();
     }
-    CUDAMatrix( CUDAMatrix&& other ) : rows( other.rows ), cols( other.cols ), total_size_host( other.total_size_host ), total_size_device( other.total_size_device ), name( other.name ), device_data( other.device_data ), host_data( other.host_data ) {
-        other.total_size_host = 0;
-        other.total_size_device = 0;
-        other.cols = 0;
-        other.rows = 0;
-    }
+    CUDAMatrix( CUDAMatrix&& other ) noexcept = default;
 
     CUDAMatrix( Type::uint32 rows, Type::uint32 cols, const std::string& name ) : rows( rows ), cols( cols ), name( name ) {
         construct( rows, cols, name );
@@ -556,6 +577,17 @@ class CUDAMatrix : CUDAMatrixBase {
         swap( host_is_ahead, other.host_is_ahead );
         swap( is_constructed, other.is_constructed );
         // note: we do *not* swap the static device_data_full map
+    }
+
+    // Copy/move assignment via copy-and-swap. No-ops on self-assignment.
+    CUDAMatrix& operator=( const CUDAMatrix& other ) {
+        CUDAMatrix tmp( other );
+        swap( tmp );
+        return *this;
+    }
+    CUDAMatrix& operator=( CUDAMatrix&& other ) noexcept {
+        swap( other );
+        return *this;
     }
 
     // MARK: Transformations on Device Data
