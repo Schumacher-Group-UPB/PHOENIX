@@ -8,6 +8,7 @@
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 
@@ -32,6 +33,41 @@ void PanelManager::add( GuiContext& ctx, int initial_selected ) {
     p.image.init( W, H );
 
     panels.push_back( std::move( p ) );
+}
+
+bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state ) {
+    if ( state.panel_id >= next_panel_id_ )
+        next_panel_id_ = state.panel_id + 1;
+
+    int idx = -1;
+    for ( int i = 0; i < ctx.matrices.count(); i++ ) {
+        if ( ctx.matrices[i].label == state.matrix_label ) {
+            idx = i;
+            break;
+        }
+    }
+    if ( idx < 0 ) return false;
+
+    const int W = (int)ctx.solver.system.p.N_c;
+    const int H = (int)ctx.solver.system.p.N_r;
+
+    MatrixPanel p;
+    p.selected      = idx;
+    p.panel_id      = state.panel_id;
+    p.open          = true;
+    p.title         = ctx.matrices[idx].label + "##view_" + std::to_string( state.panel_id );
+    p.saved_dock_id = 0; // let the restored imgui.ini re-dock by window ID
+    p.subsample_3d  = std::max( 1, std::max( W, H ) / 200 );
+    p.image.init( W, H );
+
+    applyPanelLayoutState( p, state );
+
+    panels.push_back( std::move( p ) );
+    return true;
+}
+
+void PanelManager::clear() {
+    panels.clear();
 }
 
 void PanelManager::removeClosed() {

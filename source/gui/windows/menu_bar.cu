@@ -3,7 +3,9 @@
 #include "gui/windows/menu_bar.hpp"
 
 #include "imgui.h"
+#include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/layout_io.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/windows/window_registry.hpp"
 
@@ -35,6 +37,23 @@ void MenuBar::render( GuiContext& ctx ) {
                 if ( w.runstring.open )
                     w.runstring.refresh( ctx.solver );
             }
+            ImGui::EndMenu();
+        }
+        if ( ImGui::BeginMenu( "Layout" ) ) {
+            const std::string out_dir = ctx.solver.system.filehandler.outputPath;
+            if ( ImGui::MenuItem( "Save Layout..." ) ) {
+                const std::string p = pickLayoutSavePath( out_dir, "workspace.layout" );
+                if ( !p.empty() ) ctx.pending_save_layout = p;
+            }
+            if ( ImGui::MenuItem( "Load Layout..." ) ) {
+                const std::string p = pickLayoutOpenPath( out_dir );
+                if ( !p.empty() ) ctx.pending_load_layout = p;
+            }
+            ImGui::Separator();
+            if ( ImGui::MenuItem( "Save as Default" ) )
+                ctx.pending_save_layout = out_dir + "default.layout";
+            if ( ImGui::MenuItem( "Load Default" ) )
+                ctx.pending_load_layout = out_dir + "default.layout";
             ImGui::EndMenu();
         }
         ImGui::EndMainMenuBar();

@@ -8,6 +8,8 @@
 #ifdef SFML_RENDER
 
 #include <cstdio>
+#include <filesystem>
+#include <iostream>
 #include "imgui.h"
 #include "imgui-SFML.h"
 #include "implot.h"
@@ -18,6 +20,7 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/gui_fonts.hpp"
 #include "gui/core/imgui_spectrum.h"
+#include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
@@ -72,7 +75,19 @@ class GuiApp {
 
         matrices_.build( solver_ );
         env_histories_.build( solver_.system );
-        panels_.add( ctx_, 0 );
+
+        // Auto-load a saved default layout (in the program's data folder) if
+        // present — replaces the default single-panel split.
+        {
+            const std::string def = solver_.system.filehandler.outputPath + "default.layout";
+            if ( std::filesystem::exists( def ) ) {
+                const std::string msg = loadLayout( def, ctx_ );
+                if ( !msg.empty() )
+                    std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
+            }
+        }
+        if ( panels_.panels.empty() )
+            panels_.add( ctx_, 0 );
         envelopes_.build( solver_ );
 
         windows_.parameters.saved = solver_.system.kernel_parameters;
@@ -156,6 +171,15 @@ class GuiApp {
         }
         if ( !window_.window.isOpen() ) return false;
 
+        // --- Apply a pending layout load before NewFrame (imgui.ini is
+        // consumed there; window geometry/docking must be in place first) ---
+        if ( ctx_.pending_load_layout ) {
+            const std::string msg = loadLayout( *ctx_.pending_load_layout, ctx_ );
+            ctx_.pending_load_layout.reset();
+            if ( !msg.empty() )
+                std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
+        }
+
         ImGui::SFML::Update( window_.window, window_.tick() );
 
         // --- Handle keyboard shortcuts (require an active ImGui frame) ---
@@ -212,6 +236,14 @@ class GuiApp {
         windows_.snapshot_preview.render( ctx_ );
 
         ImGui::SFML::Render( window_.window );
+
+        // --- Capture a pending layout save after Render so the imgui.ini
+        // snapshot reflects the finished frame's window geometry ---
+        if ( ctx_.pending_save_layout ) {
+            saveLayout( *ctx_.pending_save_layout, ctx_ );
+            ctx_.pending_save_layout.reset();
+        }
+
         window_.window.display();
         return true;
     }

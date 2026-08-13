@@ -11,6 +11,7 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 struct MatrixDescriptor;
+struct PanelLayoutState;
 
 // Owns all matrix viewer panels: creation, per-frame texture updates
 // (GPU host-mirror → colorized pixels) and removal of closed panels.
@@ -21,6 +22,14 @@ class PanelManager {
     // Create a new panel viewing the given registry entry, docked into the
     // default right-side node.
     void add( GuiContext& ctx, int initial_selected = 0 );
+
+    // Restore a panel from persisted layout state. Resolves the stored matrix
+    // label back to a registry index; returns false when the matrix is not
+    // present in this simulation (caller should warn and skip).
+    bool addFromState( GuiContext& ctx, const PanelLayoutState& state );
+
+    // Close every panel (used when applying a loaded layout).
+    void clear();
 
     // Drop panels the user closed via the × button.
     void removeClosed();
