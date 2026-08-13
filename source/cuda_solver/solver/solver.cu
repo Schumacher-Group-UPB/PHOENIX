@@ -11,9 +11,29 @@
 namespace PHOENIX {
 
 #ifndef USE_CPU
-// Destroys the CUDA events owned by this benchmark event. The declaration is in
-// solver.hpp; the definition lives here because cudaEventDestroy is a CUDA call
-// that must not be invoked from a plain host-compiled translation unit.
+// CUDA event lifetime management for the benchmark event pool. Declarations are
+// in solver.hpp; definitions live here because the CUDA API calls are not
+// host-safe in a plain host-compiled translation unit.
+
+Solver::BenchEvent::BenchEvent( BenchEvent&& other ) noexcept
+    : start( other.start ), stop( other.stop ), label( std::move( other.label ) ) {
+    other.start = nullptr;
+    other.stop  = nullptr;
+}
+
+Solver::BenchEvent& Solver::BenchEvent::operator=( BenchEvent&& other ) noexcept {
+    if ( this != &other ) {
+        if ( start ) cudaEventDestroy( start );
+        if ( stop )  cudaEventDestroy( stop );
+        start = other.start;
+        stop  = other.stop;
+        label = std::move( other.label );
+        other.start = nullptr;
+        other.stop  = nullptr;
+    }
+    return *this;
+}
+
 Solver::BenchEvent::~BenchEvent() {
     if ( start ) cudaEventDestroy( start );
     if ( stop )  cudaEventDestroy( stop );

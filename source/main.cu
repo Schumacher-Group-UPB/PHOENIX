@@ -33,6 +33,7 @@
 #include "cuda/typedef.cuh"
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
+#include "misc/benchmark_export.hpp"
 #include "misc/timeit.hpp"
 #include "gui/phoenix_gui.hpp"
 #include "misc/solver_thread.hpp"
@@ -166,6 +167,19 @@ int main( int argc, char* argv[] ) {
     st.stop.store( true );
     st.pause_cv.notify_all();
     solver_thread.join();
+
+    // Auto-dump benchmark results at simulation end (decision D11). Covers both
+    // headless --benchmark runs and GUI runs that reach t_max; files land in
+    // the --path output directory. Skipped when the run was aborted early.
+    if ( system.benchmarking_enabled && system.p.t >= system.t_max ) {
+        const auto run_id = PHOENIX::BenchmarkExport::exportRun( system, system.filehandler.outputPath );
+        if ( !run_id.empty() )
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                "Benchmark exported: " + system.filehandler.outputPath + "benchmark_" + run_id + ".{json,csv}",
+                PHOENIX::CLIO::Control::Info ) << std::endl;
+        else
+            std::cerr << PHOENIX::CLIO::prettyPrint( "Benchmark export failed", PHOENIX::CLIO::Control::Error ) << std::endl;
+    }
 
     system.finishCMD();
     solver->finalize();

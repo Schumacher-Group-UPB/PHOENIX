@@ -2,6 +2,8 @@
 
 #ifdef SFML_RENDER
 
+#include <string>
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
@@ -15,9 +17,10 @@ class BenchmarkWindow {
     void render( GuiContext& ctx );
 
    private:
-    int  hist_window_  = 256;
-    int  selected_key_ = 0;
-    bool overlay_all_  = false;
+    int         hist_window_  = 256;
+    int         selected_key_ = 0;
+    bool        overlay_all_  = false;
+    std::string export_status_; // result message of the last manual export
 };
 
 } // namespace PHOENIX::Gui

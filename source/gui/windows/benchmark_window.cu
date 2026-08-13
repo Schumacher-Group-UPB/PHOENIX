@@ -8,6 +8,8 @@
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
+#include "nfd.h"
+#include "misc/benchmark_export.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
@@ -27,6 +29,23 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     ImGui::SameLine();
     ImGui::TextDisabled( bench_on ? "active  (one sync/step overhead)"
                                   : "off  (no overhead)" );
+
+    // Manual export: pick a directory, write benchmark_<run_id>.{json,csv}.
+    ImGui::SameLine();
+    if ( ImGui::Button( "Export JSON+CSV..." ) ) {
+        nfdchar_t* out = nullptr;
+        if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
+            const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.solver.system, out );
+            export_status_ = run_id.empty()
+                                 ? "ERROR: benchmark export failed"
+                                 : std::string( "Exported benchmark_" ) + run_id + ".{json,csv} to " + out;
+            NFD_FreePath( out );
+        }
+    }
+    if ( !export_status_.empty() ) {
+        ImGui::SameLine();
+        ImGui::TextDisabled( "%s", export_status_.c_str() );
+    }
     ImGui::Separator();
 
     const auto& all_times = PHOENIX::TimeIt::getTimes();

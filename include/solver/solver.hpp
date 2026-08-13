@@ -85,8 +85,18 @@ class Solver {
         cudaEvent_t stop  = nullptr;
         std::string label; // named 'label' to avoid conflict with the 'name' macro parameter in CALL_SUBGRID_KERNEL
 
-        // Destroy the CUDA events on destruction to avoid leaking them.
+        BenchEvent() = default;
+
+        // BenchEvent OWNS its cudaEvent_t handles, so it must be move-only:
+        // copying would leave two objects referencing the same events and the
+        // source would double-destroy them (vector reallocation + push_back of
+        // a temporary used to do exactly that). Move transfers the handles and
+        // nulls the source so its destructor is a no-op.
         // Defined out-of-line in solver.cu (CUDA API call is not host-safe in a header).
+        BenchEvent( const BenchEvent& ) = delete;
+        BenchEvent& operator=( const BenchEvent& ) = delete;
+        BenchEvent( BenchEvent&& ) noexcept;
+        BenchEvent& operator=( BenchEvent&& ) noexcept;
         ~BenchEvent();
     };
     std::vector<BenchEvent> bench_events_;

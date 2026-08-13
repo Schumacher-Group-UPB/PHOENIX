@@ -262,10 +262,9 @@
         {                                                                                 \
             if ( bench_active ) {                                                         \
                 while ( (int)bench_events.size() <= _bench_idx ) {                        \
-                    Solver::BenchEvent _be;                                               \
-                    cudaEventCreateWithFlags( &_be.start, cudaEventDefault );             \
-                    cudaEventCreateWithFlags( &_be.stop,  cudaEventDefault );             \
-                    bench_events.push_back( _be );                                        \
+                    bench_events.emplace_back();                                          \
+                    cudaEventCreateWithFlags( &bench_events.back().start, cudaEventDefault ); \
+                    cudaEventCreateWithFlags( &bench_events.back().stop,  cudaEventDefault ); \
                 }                                                                         \
                 bench_events[_bench_idx].label = (name);                                  \
                 cudaEventRecord( bench_events[_bench_idx].start, stream );                \

@@ -4,10 +4,8 @@
 
 void PHOENIX::Solver::finalize() {
 #ifndef USE_CPU
-    for ( auto& be : bench_events_ ) {
-        if ( be.start ) cudaEventDestroy( be.start );
-        if ( be.stop  ) cudaEventDestroy( be.stop );
-    }
+    // BenchEvent owns its CUDA events; clear() destroys each element (and thus
+    // its events) via the destructor. No manual cudaEventDestroy here.
     bench_events_.clear();
 #endif
     // Wait for any asynchronous I/O to complete
