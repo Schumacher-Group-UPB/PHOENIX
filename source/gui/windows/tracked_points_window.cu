@@ -8,7 +8,7 @@
 #include <deque>
 #include "implot.h"
 #include "solver/solver.hpp"
-#include "gui/analysis/gui_spectrum.hpp"
+#include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
@@ -16,6 +16,8 @@
 #include "gui/windows/tracked_points.hpp"
 
 namespace PHOENIX::Gui {
+
+using namespace PHOENIX::Analysis;
 
 namespace {
 
@@ -211,7 +213,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         auto doFftLine = [&]( bool show, const std::vector<float>& dat, const CompInfo& ci ) {
             if ( !show || (int)dat.size() < 2 ) return;
             std::vector<float> ffreq, fmag;
-            computeDisplayFFT( dat.data(), (int)dat.size(), mean_dt, ffreq, fmag, wfn_ptr );
+            computeSpectrum( dat.data(), (int)dat.size(), mean_dt, ffreq, fmag, wfn_ptr );
             if ( fmag.empty() ) return;
             plotSpectrum( ffreq, fmag, ci );
         };
@@ -222,7 +224,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         doFftLine( tp.fft_show_arg,  argv,    kComps[4] );
         if ( tp.fft_show_z && (int)rev.size() >= 2 && (int)imv.size() >= 2 ) {
             std::vector<float> ffreq, fmag;
-            computeComplexDisplayFFT( rev.data(), imv.data(), (int)rev.size(), mean_dt, ffreq, fmag, wfn_ptr );
+            computeComplexSpectrum( rev.data(), imv.data(), (int)rev.size(), mean_dt, ffreq, fmag, wfn_ptr );
             if ( !fmag.empty() )
                 plotSpectrum( ffreq, fmag, kComps[5] );
         }

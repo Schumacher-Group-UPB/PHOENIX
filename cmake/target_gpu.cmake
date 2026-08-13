@@ -54,6 +54,12 @@ if(TARGET CUDA::cudadevrt)
     target_link_libraries(${EXE_NAME} PRIVATE CUDA::cudadevrt)
 endif()
 
+# Host-side FFTW (Compute::Host::FFT, GUI analysis) — provided by cmake/fftw.cmake.
+target_link_libraries(${EXE_NAME} PRIVATE PHOENIX::fftw PHOENIX::fftwf)
+if(NOT FFTW_FOUND)
+    add_dependencies(${EXE_NAME} fftw3-build fftw3f-build)
+endif()
+
 add_precision_definitions (${EXE_NAME})
 add_prettycmd_definitions (${EXE_NAME})
 target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)

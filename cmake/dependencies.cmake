@@ -8,6 +8,10 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+# FFTW for every build (CPU + GPU): PHOENIX::fftw (double) + PHOENIX::fftwf (single).
+# System package preferred; official 3.3.11 tarball built otherwise (see cmake/fftw.cmake).
+include(cmake/fftw.cmake)
+
 if(SFML)
     # Optimize SFML Build by disabling peripheral components
     set(SFML_BUILD_EXAMPLES   OFF CACHE BOOL "" FORCE)

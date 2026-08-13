@@ -13,12 +13,11 @@ endif()
 find_package(OpenMP REQUIRED)
 target_link_libraries(${EXE_NAME} PRIVATE OpenMP::OpenMP_CXX)
 
-find_package(FFTW QUIET COMPONENTS Float Double)
-if(FFTW_FOUND)
-    target_link_libraries(${EXE_NAME} PRIVATE FFTW::Float FFTW::Double)
-else()
-    message(WARNING "FFTW not found – cpu target will link successfully only if FFTW symbols are not required at run-time.")
-    target_link_libraries(${EXE_NAME} PRIVATE fftw3f fftw3)
+# FFTW (double + single) — provided by cmake/fftw.cmake for every build.
+target_link_libraries(${EXE_NAME} PRIVATE PHOENIX::fftw PHOENIX::fftwf)
+if(NOT FFTW_FOUND)
+    # Fallback build: the PHOENIX exe must be ordered after the FFTW libs.
+    add_dependencies(${EXE_NAME} fftw3-build fftw3f-build)
 endif()
 
 target_compile_definitions(${EXE_NAME} PRIVATE USE_CPU)

@@ -10,12 +10,15 @@
 #include "imgui.h"
 #include "implot.h"
 #include "solver/solver.hpp"
-#include "gui/analysis/gui_spectrum.hpp"
+#include "analysis/spectrum.hpp"
+#include "compute/host/fft.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
+
+using namespace PHOENIX::Analysis;
 
 void TrackedCutsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -256,7 +259,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                         float v = row[c];
                         buf[c] = { ( do_abs2 ? v * v : v ) * w, 0.f };
                     }
-                    fftInplace( buf );
+                    PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_sfft, PHOENIX::Compute::Host::FFT::Direction::forward );
                     for ( int k = 0; k < half_s; ++k )
                         tc.sfft_flat[(size_t)r * (size_t)half_s + k] = std::abs( buf[k] ) / (float)n_cols;
                 }
@@ -308,7 +311,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                         col_data[r] = do_abs2 ? v * v : v;
                     }
                     std::vector<float> ffreq, fmag;
-                    computeDisplayFFT( col_data.data(), n_frames, mean_dt, ffreq, fmag );
+                    computeSpectrum( col_data.data(), n_frames, mean_dt, ffreq, fmag );
                     const int n_freq = (int)fmag.size();
                     for ( int k = 0; k < n_freq && k < half_t; ++k )
                         tc.tfft_flat[(size_t)k * (size_t)n_cols + c] = fmag[k];

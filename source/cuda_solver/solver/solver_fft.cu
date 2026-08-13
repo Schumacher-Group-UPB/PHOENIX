@@ -3,12 +3,9 @@
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
 #include "misc/commandline_io.hpp"
+#include "compute/host/fft.hpp"
 
-#ifdef USE_CPU
-
-    #include <fftw3.h>
-
-#else
+#ifdef USE_CUDA
 
     #include <cufft.h>
     #include <curand_kernel.h>
@@ -105,15 +102,10 @@ void PHOENIX::Solver::calculateFFT( Type::complex* device_ptr_in, Type::complex*
     auto plan = getFFTPlan( system.p.N_c, system.p.N_r );
     CHECK_CUDA_ERROR( FFTSOLVER( plan, reinterpret_cast<fft_type*>( device_ptr_in ), reinterpret_cast<fft_type*>( device_ptr_out ), dir == FFT::inverse ? CUFFT_INVERSE : CUFFT_FORWARD ), "FFT Exec" );
 #else
-    // auto [plan_forward, plan_inverse] = getFFTPlan(system.p.N_c, system.p.N_r, device_ptr_in, device_ptr_out);
-    #ifdef USE_32_BIT_PRECISION
-    auto plan = fftwf_plan_dft_2d( system.p.N_c, system.p.N_r, reinterpret_cast<fftwf_complex*>( device_ptr_in ), reinterpret_cast<fftwf_complex*>( device_ptr_out ), dir == FFT::inverse ? FFTW_BACKWARD : FFTW_FORWARD, FFTW_ESTIMATE );
-    fftwf_execute( plan );
-    fftwf_destroy_plan( plan );
-    #else
-    auto plan = fftw_plan_dft_2d( system.p.N_c, system.p.N_r, reinterpret_cast<fftw_complex*>( device_ptr_in ), reinterpret_cast<fftw_complex*>( device_ptr_out ), dir == FFT::inverse ? FFTW_BACKWARD : FFTW_FORWARD, FFTW_ESTIMATE );
-    fftw_execute( plan );
-    fftw_destroy_plan( plan );
-    #endif
+    // Host FFT via the compute backend (FFTW-backed, plan-cached).
+    Compute::Host::FFT::transform_2d(
+        device_ptr_in, device_ptr_out,
+        static_cast<int>( system.p.N_c ), static_cast<int>( system.p.N_r ),
+        dir == FFT::inverse ? Compute::Host::FFT::Direction::inverse : Compute::Host::FFT::Direction::forward );
 #endif
 }
