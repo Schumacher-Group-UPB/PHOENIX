@@ -2,12 +2,14 @@ file(GLOB_RECURSE CPP_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.
 file(GLOB_RECURSE CU_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.cu")
 
 # Exclude gui backends from auto-glob; re-add the single active backend.
-# The SFML backend is globbed like the rest of source/ so new modules are
-# picked up automatically (CONFIGURE_DEPENDS re-runs CMake when files change).
+# The gui tree is globbed like the rest of source/ so new modules are picked
+# up automatically (CONFIGURE_DEPENDS re-runs CMake when files change).
+# source/gui/*.cu covers both the generic source/gui/<category>/ modules and
+# the SFML-specific source/gui/sfml/ backend.
 list(FILTER CU_SOURCES  EXCLUDE REGEX ".*/source/gui/.*")
 list(FILTER CPP_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
-file(GLOB_RECURSE GUI_SFML_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/sfml/*.cu")
-list(APPEND CU_SOURCES ${GUI_SFML_CU})
+file(GLOB_RECURSE GUI_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/*.cu")
+list(APPEND CU_SOURCES ${GUI_CU})
 
 # implot3d, implot, and imnodeflow sources added after the glob so they are not
 # wiped by GLOB_RECURSE
@@ -19,7 +21,7 @@ if(SFML)
         "${implot_SOURCE_DIR}/implot.cpp"
         "${implot_SOURCE_DIR}/implot_items.cpp"
         "${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp"
-        "${PROJECT_SOURCE_DIR}/source/gui/sfml/core/imgui_spectrum.cpp"
+        "${PROJECT_SOURCE_DIR}/source/gui/core/imgui_spectrum.cpp"
         "${imnodeflow_SOURCE_DIR}/src/ImNodeFlow.cpp"
     )
 endif()

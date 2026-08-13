@@ -1,6 +1,6 @@
 #ifdef SFML_RENDER
 
-#include "source/gui/sfml/windows/snapshot_preview_window.hpp"
+#include "gui/windows/snapshot_preview_window.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,9 +8,9 @@
 #include <string>
 #include "imgui.h"
 #include "solver/solver.hpp"
-#include "source/gui/sfml/core/gui_context.hpp"
-#include "source/gui/sfml/core/parameter_registry.hpp"
-#include "source/gui/sfml/core/colormap_store.hpp"
+#include "gui/core/gui_context.hpp"
+#include "gui/core/parameter_registry.hpp"
+#include "gui/core/colormap_store.hpp"
 
 namespace PHOENIX::Gui {
 

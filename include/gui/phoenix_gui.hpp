@@ -12,7 +12,8 @@ namespace Gui {
 class GuiApp;
 }
 
-// Public facade of the SFML/ImGui GUI (see source/gui/sfml/README.md).
+// Public facade of the SFML/ImGui GUI (see source/gui/sfml/README.md for the
+// layout: headers in include/gui/, SFML-specific sources in source/gui/sfml/).
 //
 // The implementation lives behind a pimpl so that main.cu does not pull in
 // any SFML/ImGui headers. When compiled without -DSFML=ON (no SFML_RENDER)

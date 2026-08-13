@@ -1,15 +1,15 @@
 #ifdef SFML_RENDER
 
-#include "source/gui/sfml/panels/matrix_panel_window.hpp"
+#include "gui/panels/matrix_panel_window.hpp"
 
 #include <algorithm>
 #include <string>
 #include "solver/solver.hpp"
-#include "source/gui/sfml/core/colormap_store.hpp"
-#include "source/gui/sfml/core/gui_context.hpp"
-#include "source/gui/sfml/core/matrix_registry.hpp"
-#include "source/gui/sfml/core/render_window.hpp"
-#include "source/gui/sfml/widgets/gui_widgets.hpp"
+#include "gui/core/colormap_store.hpp"
+#include "gui/core/gui_context.hpp"
+#include "gui/core/matrix_registry.hpp"
+#include "gui/core/render_window.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 

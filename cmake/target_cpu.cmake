@@ -40,4 +40,13 @@ set_target_properties(${EXE_NAME} PROPERTIES
 
 target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_VERSION="${PHOENIX_VERSION}")
 
+if(PHOENIX_DEV_BUILD)
+    add_custom_command(TARGET ${EXE_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:${EXE_NAME}>
+            "${cpu_runtime_dir}/${EXE_NAME}_development_${DEV_TIMESTAMP}${CMAKE_EXECUTABLE_SUFFIX}"
+        VERBATIM
+    )
+endif()
+
 add_dependencies(FinalMessage ${EXE_NAME})
