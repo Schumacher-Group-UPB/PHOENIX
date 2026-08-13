@@ -3,7 +3,10 @@
 #include "gui/windows/benchmark_window.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "imgui.h"
@@ -17,20 +20,66 @@
 
 namespace PHOENIX::Gui {
 
+namespace {
+
+// Group label for a kernel name (used by the grouping view).
+std::string groupOf( const std::string& name ) {
+    if ( name.rfind( "Sum for K", 0 ) == 0 || name == "Sum for Error" ) return "RK sums";
+    if ( name.size() >= 2 && name[0] == 'K' && std::isdigit( (unsigned char)name[1] ) ) return "RK stages";
+    if ( name.rfind( "FFT", 0 ) == 0 ) return "FFT";
+    if ( name.rfind( "Synchronization", 0 ) == 0 ) return "Sync";
+    if ( name.rfind( "random_number", 0 ) == 0 ) return "RNG";
+    return "Other";
+}
+
+// Fixed group display order (RK first, other last).
+int groupRank( const std::string& g ) {
+    if ( g == "RK stages" ) return 0;
+    if ( g == "RK sums" )   return 1;
+    if ( g == "FFT" )       return 2;
+    if ( g == "Sync" )      return 3;
+    if ( g == "RNG" )       return 4;
+    return 5;
+}
+
+struct Row {
+    std::string name;
+    std::string group;
+    double percent = 0.0;
+    double mean_us = 0.0, min_us = 0.0, max_us = 0.0, std_us = 0.0, cv = 0.0;
+    long long calls = 0;
+    double total_us = 0.0;
+    bool   has_delta = false;
+    double delta_pct = 0.0;
+};
+
+} // namespace
+
 void BenchmarkWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 560, 560 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Benchmarking##bench", &open );
+    auto& sys = ctx.solver.system;
+    const auto& all_times = PHOENIX::TimeIt::getTimes();
 
-    bool& bench_on = ctx.solver.system.benchmarking_enabled;
+    ImGui::SetNextWindowSize( ImVec2( 760, 620 ), ImGuiCond_FirstUseEver );
+    if ( !ImGui::Begin( "Benchmarking##bench", &open ) ) {
+        ImGui::End();
+        return;
+    }
+
+    // ---- Control bar ----
+    bool& bench_on = sys.benchmark.enabled;
     if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) )
         PHOENIX::TimeIt::clear(); // flush stale data on toggle
     ImGui::SameLine();
-    ImGui::TextDisabled( bench_on ? "active  (one sync/step overhead)"
-                                  : "off  (no overhead)" );
-
-    // Manual export: pick a directory, write benchmark_<run_id>.{json,csv}.
+    {
+        const bool cache_full = bench_on && !sys.benchmarkingActive() &&
+                                PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
+        ImGui::TextDisabled( sys.benchmarkingActive() ? "recording  (one sync/step)"
+                            : cache_full            ? "cache full — recording stopped"
+                            : bench_on              ? "outside record window"
+                                                    : "off  (no overhead)" );
+    }
     ImGui::SameLine();
     if ( ImGui::Button( "Export JSON+CSV..." ) ) {
         nfdchar_t* out = nullptr;
@@ -38,7 +87,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
             const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.solver.system, out );
             export_status_ = run_id.empty()
                                  ? "ERROR: benchmark export failed"
-                                 : std::string( "Exported benchmark_" ) + run_id + ".{json,csv} to " + out;
+                                 : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
             NFD_FreePath( out );
         }
     }
@@ -46,171 +95,336 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         ImGui::TextDisabled( "%s", export_status_.c_str() );
     }
+
+    // ---- Record window (same backend config the CLI parses) ----
+    double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
+    ImGui::Text( "Record window [ps]" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    if ( ImGui::InputDouble( "##bench_from", &w_from, 0.0, 0.0, "%.3g" ) )
+        sys.benchmark.from = (PHOENIX::Type::real)w_from;
+    ImGui::SameLine();
+    ImGui::TextUnformatted( "to" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    if ( ImGui::InputDouble( "##bench_to", &w_to, 0.0, 0.0, "%.3g" ) )
+        sys.benchmark.to = (PHOENIX::Type::real)w_to;
+    ImGui::SameLine();
+    ImGui::TextDisabled( "0 = t_end" );
+    attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
+
+    // ---- Filters / limits (above the table) ----
+    ImGui::Text( "Export filter:" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 130.f );
+    char filt_buf[128];
+    std::strncpy( filt_buf, sys.benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
+    filt_buf[sizeof( filt_buf ) - 1] = '\0';
+    if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) )
+        sys.benchmark.filter = filt_buf;
+    attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
+
+    ImGui::SameLine();
+    ImGui::Text( "Max cache [MB]:" );
+    ImGui::SameLine();
+    double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
+    ImGui::SetNextItemWidth( 90.f );
+    if ( ImGui::InputDouble( "##bench_max_space", &max_mb, 0.0, 0.0, "%.0f" ) ) {
+        sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0; // 0 -> default 1 GB
+    }
+    attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
+                   "Recording stops once this is reached — min(with the record window)." );
+
+    ImGui::SameLine();
+    ImGui::Text( "Sample window:" );
+    ImGui::SameLine();
+    {
+        int slider_max = 512;
+        for ( const auto& [key, vec] : all_times )
+            slider_max = std::max( slider_max, (int)vec.size() );
+        hist_window_ = std::clamp( hist_window_, 10, slider_max );
+        char wlabel[32];
+        std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
+        ImGui::SetNextItemWidth( 160.f );
+        ImGui::SliderInt( "##bench_hw", &hist_window_, 10, slider_max, wlabel );
+        attachTooltip( "Number of recent samples used for statistics" );
+    }
     ImGui::Separator();
 
-    const auto& all_times = PHOENIX::TimeIt::getTimes();
-    if ( !bench_on && all_times.empty() ) {
-        ImGui::TextDisabled( "Enable benchmarking above to start collecting timing data." );
-        ImGui::End();
-        return;
-    }
+    // ---- Aggregate (backend) ----
     if ( all_times.empty() ) {
-        ImGui::TextDisabled( "No timing data yet — start the simulation." );
+        ImGui::TextDisabled( "No timing data yet — start the simulation with benchmarking enabled." );
         ImGui::End();
         return;
     }
 
-    // Collect kernel-level timers only — exclude "Main-Loop" (outer batch timer, includes GUI)
-    struct TimerEntry {
-        std::string name;
-        float mean_ms = 0.f;
-        float min_ms  = 0.f;
-        float max_ms  = 0.f;
-        int   count   = 0;
-    };
+    PHOENIX::BenchmarkExport::AggregateOptions opts;
+    opts.warmup      = sys.benchmark.warmup;
+    opts.max_samples = hist_window_;
+    auto stats = PHOENIX::BenchmarkExport::aggregateKernels( opts ); // unfiltered for display
 
-    std::vector<TimerEntry> entries;
-    float total_ms = 0.f;
-
-    // std::map iterates in alphabetical order — use that directly (stable, no flicker)
-    for ( const auto& [key, vec] : all_times ) {
-        if ( vec.empty() ) continue;
-        if ( key == "Main-Loop" ) continue; // GUI/outer-loop timer, not a kernel
-        const int n   = std::min( (int)vec.size(), hist_window_ );
-        const int off = (int)vec.size() - n;
-        float mn  = (float)( vec[off] * 1000.0 );
-        float mx  = mn;
-        float sum = 0.f;
-        for ( int i = off; i < (int)vec.size(); ++i ) {
-            float v = (float)( vec[i] * 1000.0 );
-            mn  = std::min( mn, v );
-            mx  = std::max( mx, v );
-            sum += v;
-        }
-        float mean = sum / n;
-        entries.push_back( { key, mean, mn, mx, (int)vec.size() } );
-        total_ms += mean;
-    }
-
-    if ( entries.empty() ) {
+    if ( stats.empty() ) {
         ImGui::TextDisabled( "No kernel timing data yet." );
         ImGui::End();
         return;
     }
 
-    // History window slider
+    double total_mean = 0.0;
+    for ( const auto& s : stats ) total_mean += s.mean_us;
+
+    std::vector<Row> rows;
+    rows.reserve( stats.size() );
+    for ( const auto& s : stats ) {
+        Row r;
+        r.name     = s.name;
+        r.group    = groupOf( s.name );
+        r.percent  = total_mean > 0.0 ? s.mean_us / total_mean * 100.0 : 0.0;
+        r.mean_us  = s.mean_us;
+        r.min_us   = s.min_us;
+        r.max_us   = s.max_us;
+        r.std_us   = s.std_us;
+        r.cv       = s.mean_us > 0.0 ? s.std_us / s.mean_us * 100.0 : 0.0;
+        r.calls    = s.calls;
+        r.total_us = s.total_us;
+        auto it = reference_.find( s.name );
+        if ( has_reference_ && it != reference_.end() && it->second > 0.0 ) {
+            r.has_delta = true;
+            r.delta_pct = ( s.mean_us - it->second ) / it->second * 100.0;
+        }
+        rows.push_back( std::move( r ) );
+    }
+
+    // ---- KPI strip ----
     {
-        int slider_max = 0;
-        for ( const auto& [key, vec] : all_times )
-            slider_max = std::max( slider_max, (int)vec.size() );
-        slider_max = std::max( slider_max, 512 );
-        hist_window_ = std::clamp( hist_window_, 10, slider_max );
-
-        char wlabel[32];
-        std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
-        ImGui::SetNextItemWidth( 220.f );
-        ImGui::SliderInt( "Sample window##bench_hw", &hist_window_, 10, slider_max, wlabel );
-        attachTooltip( "Number of recent measurements used for statistics" );
-    }
-
-    ImGui::Separator();
-    ImGui::Text( "Kernel breakdown  (avg over last %d samples)", hist_window_ );
-    ImGui::Spacing();
-
-    // Horizontal bar chart + statistics table — sorted by name (stable, from std::map order)
-    const float bar_width = 180.f;
-    for ( int i = 0; i < (int)entries.size(); ++i ) {
-        const auto& e    = entries[i];
-        const float frac = ( total_ms > 0.f ) ? e.mean_ms / total_ms : 0.f;
-        const float hue  = (float)i / std::max( 1, (int)entries.size() - 1 );
-
-        ImVec4 col{ 0.2f + 0.6f * hue, 0.55f - 0.3f * hue, 0.9f - 0.5f * hue, 0.85f };
-        ImGui::PushStyleColor( ImGuiCol_PlotHistogram, col );
-        ImGui::ProgressBar( frac, ImVec2( bar_width, 0.f ) );
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::Text( "%-22s  %6.3f ms  (%5.1f%%)  min %.3f  max %.3f  n=%d",
-                     e.name.c_str(), (double)e.mean_ms, (double)( frac * 100.f ),
-                     (double)e.min_ms, (double)e.max_ms, e.count );
-    }
-
-    if ( total_ms > 0.f ) {
-        ImGui::Spacing();
-        ImGui::Text( "Total kernel (avg per step): %.3f ms", (double)total_ms );
-        const auto& totals = PHOENIX::TimeIt::getTimesTotal();
-        double grand = 0.0;
-        for ( const auto& [k, v] : totals ) {
-            if ( k == "Main-Loop" ) continue;
-            grand += v;
+        double cur_step = 0.0;
+        for ( const auto& [key, vec] : all_times ) {
+            if ( key == "Main-Loop" || vec.empty() ) continue;
+            cur_step += vec.back() * 1e6;
         }
-        if ( grand > 0.0 )
-            ImGui::Text( "Cumulative kernel wall time : %.3f s", grand );
+        long long calls_total = 0;
+        for ( const auto& s : stats ) calls_total += s.calls;
+
+        char kpi[384];
+        int len = std::snprintf( kpi, sizeof( kpi ),
+                                 "avg per step: %.1f us   current: %.1f us   cumulative wall: %.2f s   samples: %lld   [units: us]",
+                                 total_mean, cur_step, PHOENIX::TimeIt::totalRuntime(), calls_total );
+        if ( sys.benchmark.warmup > 0 )
+            std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", sys.benchmark.warmup );
+        ImGui::TextUnformatted( kpi );
+
+        // Cache budget: how much of the max-space cap is used.
+        const double used_mb = PHOENIX::TimeIt::memoryBytes() / ( 1024.0 * 1024.0 );
+        const double max_mb  = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
+        char cache[128];
+        std::snprintf( cache, sizeof( cache ), "benchmark cache: %.1f MB / %.1f MB", used_mb, max_mb );
+        ImGui::TextDisabled( "%s", cache );
     }
 
-    ImGui::Separator();
-
-    // History plot controls
-    ImGui::Checkbox( "Overlay all##bench_ov", &overlay_all_ );
-    attachTooltip( "Show all kernel histories in a single overlay plot" );
-
-    if ( !overlay_all_ ) {
-        // Single-kernel combo selector
-        ImGui::SameLine();
-        std::vector<const char*> names;
-        names.reserve( entries.size() );
-        for ( const auto& e : entries ) names.push_back( e.name.c_str() );
-        selected_key_ = std::clamp( selected_key_, 0, (int)names.size() - 1 );
-        ImGui::SetNextItemWidth( 220.f );
-        ImGui::Combo( "##bench_sel", &selected_key_, names.data(), (int)names.size() );
-    }
-
-    ImGui::Spacing();
-
-    if ( overlay_all_ ) {
-        // --- Overlay plot: all kernels in one ImPlot graph ---
-        if ( ImPlot::BeginPlot( "##bench_overlay", ImVec2( -1.f, 160.f ) ) ) {
-            ImPlot::SetupAxes( "sample", "ms" );
-            for ( int i = 0; i < (int)entries.size(); ++i ) {
-                const std::string& key = entries[i].name;
-                auto it = all_times.find( key );
-                if ( it == all_times.end() || it->second.empty() ) continue;
-                const auto& raw = it->second;
-                const int n   = std::min( (int)raw.size(), hist_window_ );
-                const int off = (int)raw.size() - n;
-                std::vector<float> samples( n );
-                for ( int j = 0; j < n; ++j )
-                    samples[j] = (float)( raw[off + j] * 1000.0 );
-                ImPlot::PlotLine( entries[i].name.c_str(), samples.data(), n );
-            }
-            ImPlot::EndPlot();
+    // ---- Reference bar + grouping toggle ----
+    if ( !has_reference_ ) {
+        if ( ImGui::Button( "Set reference##bench_ref" ) ) {
+            reference_.clear();
+            for ( const auto& s : stats ) reference_[s.name] = s.mean_us;
+            has_reference_ = true;
         }
+        attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
     } else {
-        // --- Single-kernel history plot ---
-        if ( selected_key_ >= 0 && selected_key_ < (int)entries.size() ) {
-            const std::string& key = entries[selected_key_].name;
-            auto it = all_times.find( key );
-            if ( it != all_times.end() && !it->second.empty() ) {
-                const auto& raw = it->second;
-                const int n   = std::min( (int)raw.size(), hist_window_ );
-                const int off = (int)raw.size() - n;
-                std::vector<float> samples( n );
-                for ( int i = 0; i < n; ++i )
-                    samples[i] = (float)( raw[off + i] * 1000.0 );
+        ImGui::TextColored( ImVec4( 0.6f, 0.8f, 0.6f, 1.f ), "Reference set" );
+        ImGui::SameLine();
+        if ( ImGui::Button( "Clear reference##bench_ref" ) ) {
+            reference_.clear();
+            has_reference_ = false;
+        }
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox( "Group by stage##bench_group", &grouped_ );
 
-                float s_min = *std::min_element( samples.begin(), samples.end() );
-                float s_max = *std::max_element( samples.begin(), samples.end() );
-                if ( s_max - s_min < 1e-9f ) s_max = s_min + 1e-9f;
+    ImGui::Separator();
 
-                char overlay[32];
-                std::snprintf( overlay, sizeof( overlay ), "%.3f ms", (double)samples.back() );
-                ImGui::TextUnformatted( overlay );
-                if ( ImPlot::BeginPlot( "##bench_hist_plot", ImVec2( -1.f, 120.f ),
-                                        ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
-                                        ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect ) ) {
-                    ImPlot::SetupAxes( "sample", "ms" );
-                    ImPlot::SetupAxisLimits( ImAxis_Y1, s_min * 0.9, s_max * 1.1, ImPlotCond_Always );
-                    { ImPlotSpec _s; _s.LineColor = ImVec4( 0.980f, 0.706f, 0.537f, 0.9f );
-                      ImPlot::PlotLine( "##bench_line", samples.data(), n, 1.0, 0.0, _s ); }
+    // ---- Kernel table (sortable via its own header row, above the data) ----
+    const int ncols = has_reference_ ? 10 : 9;
+    if ( ImGui::BeginTable( "##bench_table", ncols,
+                            ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
+                            ImVec2( 0.f, 0.f ) ) ) {
+        ImGui::TableSetupColumn( "kernel", ImGuiTableColumnFlags_WidthStretch, 0.0f, (ImGuiID)SortCol::Name );
+        ImGui::TableSetupColumn( "share", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, 115.f, (ImGuiID)SortCol::Percent );
+        ImGui::TableSetupColumn( "mean", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Mean );
+        ImGui::TableSetupColumn( "min", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Min );
+        ImGui::TableSetupColumn( "max", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Max );
+        ImGui::TableSetupColumn( "std", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Std );
+        ImGui::TableSetupColumn( "CV", ImGuiTableColumnFlags_WidthFixed, 50.f, (ImGuiID)SortCol::CV );
+        ImGui::TableSetupColumn( "calls", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Calls );
+        ImGui::TableSetupColumn( "total", ImGuiTableColumnFlags_WidthFixed, 80.f, (ImGuiID)SortCol::Total );
+        if ( has_reference_ ) ImGui::TableSetupColumn( "delta", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Delta );
+        ImGui::TableSetupScrollFreeze( 0, 1 );
+        ImGui::TableHeadersRow();
+
+        // Re-sort rows per the header's current sort spec (clicking a header
+        // flips it). Grouped view sorts within each stage group.
+        if ( ImGuiTableSortSpecs* sort_specs = ImGui::TableGetSortSpecs() ) {
+            if ( sort_specs->SpecsCount > 0 ) {
+                const auto& spec = sort_specs->Specs[0];
+                const SortCol col = (SortCol)spec.ColumnUserID;
+                const bool asc  = ( spec.SortDirection == ImGuiSortDirection_Ascending );
+
+                auto keyLess = [&]( const Row& a, const Row& b ) -> int {
+                    switch ( col ) {
+                        case SortCol::Name:    return a.name < b.name ? -1 : ( a.name > b.name ? 1 : 0 );
+                        case SortCol::Percent: return a.percent < b.percent ? -1 : ( a.percent > b.percent ? 1 : 0 );
+                        case SortCol::Mean:    return a.mean_us < b.mean_us ? -1 : ( a.mean_us > b.mean_us ? 1 : 0 );
+                        case SortCol::Min:     return a.min_us < b.min_us ? -1 : ( a.min_us > b.min_us ? 1 : 0 );
+                        case SortCol::Max:     return a.max_us < b.max_us ? -1 : ( a.max_us > b.max_us ? 1 : 0 );
+                        case SortCol::Std:     return a.std_us < b.std_us ? -1 : ( a.std_us > b.std_us ? 1 : 0 );
+                        case SortCol::CV:      return a.cv < b.cv ? -1 : ( a.cv > b.cv ? 1 : 0 );
+                        case SortCol::Calls:   return a.calls < b.calls ? -1 : ( a.calls > b.calls ? 1 : 0 );
+                        case SortCol::Total:   return a.total_us < b.total_us ? -1 : ( a.total_us > b.total_us ? 1 : 0 );
+                        case SortCol::Delta: {
+                            double da = a.has_delta ? a.delta_pct : -1e300;
+                            double db = b.has_delta ? b.delta_pct : -1e300;
+                            return da < db ? -1 : ( da > db ? 1 : 0 );
+                        }
+                    }
+                    return 0;
+                };
+
+                if ( grouped_ ) {
+                    std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
+                        int gr = groupRank( a.group ) - groupRank( b.group );
+                        if ( gr != 0 ) return gr < 0;
+                        int c = keyLess( a, b );
+                        return asc ? c < 0 : c > 0;
+                    } );
+                } else {
+                    std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
+                        int c = keyLess( a, b );
+                        return asc ? c < 0 : c > 0;
+                    } );
+                }
+                sort_specs->SpecsDirty = false;
+            }
+        }
+
+        if ( selected_name_.empty() && !rows.empty() ) selected_name_ = rows[0].name;
+
+        std::string last_group;
+        for ( const auto& r : rows ) {
+            if ( grouped_ && r.group != last_group ) {
+                double gsum = 0.0;
+                int gcnt = 0;
+                for ( const auto& rr : rows )
+                    if ( rr.group == r.group ) { gsum += rr.mean_us; gcnt++; }
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::TextColored( ImVec4( 0.6f, 0.7f, 1.f, 1.f ), "%s   (%d kernels, %.1f us/step)",
+                                    r.group.c_str(), gcnt, gsum );
+                last_group = r.group;
+            }
+
+            ImGui::TableNextRow();
+            bool is_sel = ( r.name == selected_name_ );
+            if ( ImGui::TableSetColumnIndex( 0 ) ) {
+                if ( ImGui::Selectable( r.name.c_str(), &is_sel, ImGuiSelectableFlags_SpanAllColumns ) )
+                    selected_name_ = r.name;
+            }
+            if ( ImGui::TableSetColumnIndex( 1 ) ) {
+                ImGui::ProgressBar( (float)( total_mean > 0.0 ? r.mean_us / total_mean : 0.0 ), ImVec2( 60.f, 0.f ) );
+                ImGui::SameLine();
+                ImGui::Text( "%.1f%%", r.percent );
+            }
+            if ( ImGui::TableSetColumnIndex( 2 ) ) ImGui::Text( "%.1f", r.mean_us );
+            if ( ImGui::TableSetColumnIndex( 3 ) ) ImGui::Text( "%.1f", r.min_us );
+            if ( ImGui::TableSetColumnIndex( 4 ) ) ImGui::Text( "%.1f", r.max_us );
+            if ( ImGui::TableSetColumnIndex( 5 ) ) ImGui::Text( "%.1f", r.std_us );
+            if ( ImGui::TableSetColumnIndex( 6 ) ) ImGui::Text( "%.1f", r.cv );
+            if ( ImGui::TableSetColumnIndex( 7 ) ) ImGui::Text( "%lld", r.calls );
+            if ( ImGui::TableSetColumnIndex( 8 ) ) ImGui::Text( "%.0f", r.total_us );
+            if ( has_reference_ && ImGui::TableSetColumnIndex( 9 ) ) {
+                if ( r.has_delta ) {
+                    ImVec4 col = r.delta_pct <= 0.0 ? ImVec4( 0.4f, 0.85f, 0.4f, 1.f ) : ImVec4( 0.9f, 0.4f, 0.4f, 1.f );
+                    ImGui::TextColored( col, "%+.1f%%", r.delta_pct );
+                } else {
+                    ImGui::TextDisabled( "-" );
+                }
+            }
+        }
+        ImGui::EndTable();
+    }
+
+    ImGui::Separator();
+
+    // ---- Detail: histogram / trend of the selected kernel ----
+    if ( selected_name_.empty() ) {
+        ImGui::TextDisabled( "Select a kernel to inspect its distribution and trend." );
+    } else {
+        ImGui::Text( "Detail: %s", selected_name_.c_str() );
+        ImGui::SameLine();
+        const char* mode_label = ( detail_mode_ == DetailMode::Histogram ) ? "Histogram" : "Trend";
+        ImGui::SetNextItemWidth( 140.f );
+        if ( ImGui::BeginCombo( "##bench_mode", mode_label ) ) {
+            if ( ImGui::Selectable( "Histogram", detail_mode_ == DetailMode::Histogram ) )
+                detail_mode_ = DetailMode::Histogram;
+            if ( ImGui::Selectable( "Trend", detail_mode_ == DetailMode::Trend ) )
+                detail_mode_ = DetailMode::Trend;
+            ImGui::EndCombo();
+        }
+        attachTooltip( "Histogram: distribution of the windowed samples.\n"
+                       "Trend: rolling mean with min/max envelope — shows drift over the run." );
+
+        auto it = all_times.find( selected_name_ );
+        if ( it != all_times.end() && !it->second.empty() ) {
+            const auto& raw = it->second;
+            const int total = (int)raw.size();
+            int start = std::min( sys.benchmark.warmup, total );
+            int n = total - start;
+            n = std::min( n, hist_window_ );
+            const int off = total - n;
+
+            std::vector<float> xs( std::max( n, 0 ) ), ys( std::max( n, 0 ) );
+            for ( int i = 0; i < n; ++i ) {
+                xs[i] = (float)i;
+                ys[i] = (float)( raw[off + i] * 1e6 );
+            }
+
+            if ( n == 0 ) {
+                ImGui::TextDisabled( "No samples in the current window." );
+            } else if ( detail_mode_ == DetailMode::Histogram ) {
+                const int bins = 40;
+                float lo = *std::min_element( ys.begin(), ys.end() );
+                float hi = *std::max_element( ys.begin(), ys.end() );
+                if ( hi - lo < 1e-9f ) hi = lo + 1e-9f;
+                std::vector<float> bc( bins ), bv( bins, 0.f );
+                for ( int b = 0; b < bins; ++b ) bc[b] = lo + ( hi - lo ) * ( b + 0.5f ) / bins;
+                for ( float v : ys ) {
+                    int b = (int)( ( v - lo ) / ( hi - lo ) * bins );
+                    b = std::clamp( b, 0, bins - 1 );
+                    bv[b] += 1.f;
+                }
+                if ( ImPlot::BeginPlot( "##bench_hist", ImVec2( -1.f, 150.f ) ) ) {
+                    ImPlot::SetupAxes( "time [us]", "count" );
+                    ImPlot::PlotBars( "##count", bc.data(), bv.data(), bins, ( hi - lo ) / bins * 0.8f );
+                    ImPlot::EndPlot();
+                }
+            } else {
+                const int roll = std::max( 1, std::min( 25, n ) );
+                std::vector<float> rmean( n ), rmin( n ), rmax( n );
+                for ( int i = 0; i < n; ++i ) {
+                    const int rlo = std::max( 0, i - roll + 1 );
+                    float s = 0.f, mn = ys[i], mx = ys[i];
+                    for ( int j = rlo; j <= i; ++j ) {
+                        s += ys[j];
+                        mn = std::min( mn, ys[j] );
+                        mx = std::max( mx, ys[j] );
+                    }
+                    const int cnt = i - rlo + 1;
+                    rmean[i] = s / cnt;
+                    rmin[i]  = mn;
+                    rmax[i]  = mx;
+                }
+                if ( ImPlot::BeginPlot( "##bench_trend", ImVec2( -1.f, 150.f ) ) ) {
+                    ImPlot::SetupAxes( "sample", "us" );
+                    ImPlot::SetupLegend( ImPlotLocation_NorthWest );
+                    ImPlot::PlotShaded( "min/max", xs.data(), rmin.data(), rmax.data(), n );
+                    ImPlot::PlotLine( "roll. mean", xs.data(), rmean.data(), n );
                     ImPlot::EndPlot();
                 }
             }

@@ -38,7 +38,61 @@ Solver::BenchEvent::~BenchEvent() {
     if ( start ) cudaEventDestroy( start );
     if ( stop )  cudaEventDestroy( stop );
 }
+
+// ---- Benchmarking event plumbing (see solver.hpp) ----
+
+void Solver::benchStart( const std::string& name ) {
+    if ( !system.benchmarkingActive() ) return;
+    while ( bench_events_.size() <= bench_idx_ ) {
+        bench_events_.emplace_back();
+        cudaEventCreateWithFlags( &bench_events_.back().start, cudaEventDefault );
+        cudaEventCreateWithFlags( &bench_events_.back().stop,  cudaEventDefault );
+    }
+    bench_events_[bench_idx_].label = name;
+    cudaEventRecord( bench_events_[bench_idx_].start, 0 );
+}
+
+void Solver::benchStop() {
+    if ( !system.benchmarkingActive() ) return;
+    cudaEventRecord( bench_events_[bench_idx_].stop, 0 );
+    bench_idx_++;
+}
+
+void Solver::benchFlush() {
+    // Always reset the cursor (and the thread-local sink) so a later re-enable
+    // starts from slot 0.
+    const size_t count = bench_idx_;
+    bench_idx_ = 0;
+    PHOENIX::Bench::current() = nullptr;
+    if ( !system.benchmarkingActive() ) return;
+
+    cudaDeviceSynchronize();
+    std::map<std::string, double> sums;
+    for ( size_t i = 0; i < count && i < bench_events_.size(); ++i ) {
+        auto& be = bench_events_[i];
+        float ms = 0.f;
+        cudaEventElapsedTime( &ms, be.start, be.stop );
+        sums[be.label] += ms / 1000.0;
+    }
+    for ( auto& [n, d] : sums )
+        TimeIt::addTime( n, d );
+}
 #endif
+
+// PHOENIX::Bench::Sink implementation.
+void Solver::begin( const std::string& name ) {
+#ifndef USE_CPU
+    benchStart( name );
+#else
+    (void)name;
+#endif
+}
+
+void Solver::end() {
+#ifndef USE_CPU
+    benchStop();
+#endif
+}
 
 /*
 * Helper variable for caching the current time for FFT evaluations.
@@ -69,6 +123,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     if ( system.p.t >= system.t_max )
         return false;
 
+    // Install the benchmark sink for the kernel launches of this step (solver
+    // thread). Cleared by benchFlush (GPU) or explicitly below (CPU).
+    PHOENIX::Bench::current() = system.benchmarkingActive() ? this : nullptr;
+
     // If required, calculate new set of random numbers.
     // TODO: move this back into subgrids, because for large number of subgrids this will look very correlated!
     if ( system.evaluateStochastic() ) {
@@ -97,12 +155,20 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     system.iteration++;
 
     // FFT Guard
-    if ( system.p.t - fft_cached_t < system.fft_every )
-        return true;
+    if ( system.p.t - fft_cached_t >= system.fft_every ) {
+        // Calculate the FFT
+        fft_cached_t = system.p.t;
+        applyFFTFilter( system.fft_mask.size() > 0 );
+    }
 
-    // Calculate the FFT
-    fft_cached_t = system.p.t;
-    applyFFTFilter( system.fft_mask.size() > 0 );
+    // One cudaDeviceSynchronize + drain of all benchmark events per step
+    // (covers RNG, solver kernels, normalization, and FFT). No-op when idle.
+    // CPU builds time kernels inline in the launch macros instead.
+#ifndef USE_CPU
+    benchFlush();
+#else
+    PHOENIX::Bench::current() = nullptr;
+#endif
 
     return true;
 }

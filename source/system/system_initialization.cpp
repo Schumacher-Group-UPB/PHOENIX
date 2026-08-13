@@ -1,5 +1,6 @@
 #include <memory>
 #include <algorithm>
+#include <cctype>
 #include <ranges>
 #include <random>
 #include <sstream>
@@ -11,6 +12,27 @@
 #include "system/envelope.hpp"
 #include "solver/iterator_config.hpp" // TODO: weg
 #include "omp.h"
+
+namespace {
+
+// Parses a size like "1073741824", "1g", "512mb", "10kb" (case-insensitive) into
+// bytes. Returns 0 for an unknown suffix so the caller can fall back.
+size_t parseSizeBytes( const std::string& s ) {
+    size_t i = 0;
+    while ( i < s.size() && ( std::isdigit( (unsigned char)s[i] ) || s[i] == '.' ) ) i++;
+    double val = 0.0;
+    if ( i > 0 ) val = std::stod( s.substr( 0, i ) );
+    std::string suf = s.substr( i );
+    for ( auto& c : suf ) c = (char)std::tolower( (unsigned char)c );
+    size_t mult = 1;
+    if ( suf == "k" || suf == "kb" )          mult = 1024ull;
+    else if ( suf == "m" || suf == "mb" )     mult = 1024ull * 1024;
+    else if ( suf == "g" || suf == "gb" )     mult = 1024ull * 1024 * 1024;
+    else if ( !suf.empty() && suf != "b" )    return 0; // unknown suffix
+    return (size_t)( val * mult );
+}
+
+} // namespace
 
 void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Initialize system
@@ -269,8 +291,51 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         use_reservoir = false;
     }
 
-    if ( PHOENIX::CLIO::findInArgv( "--benchmark", argc, argv ) != -1 )
-        benchmarking_enabled = true;
+    // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-benchmark", "--benchmark" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            benchmark.enabled = true;
+            int i = flag_idx + 1;
+            while ( i < argc ) {
+                std::string tok = argv[i];
+                if ( !tok.empty() && tok[0] == '-' && tok != "-" ) break; // next flag
+                if ( tok == "from" && i + 1 < argc ) {
+                    benchmark.from = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.from", ++i );
+                } else if ( tok == "to" && i + 1 < argc ) {
+                    benchmark.to = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.to", ++i );
+                } else if ( tok == "filter" && i + 1 < argc ) {
+                    benchmark.filter = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.filter", ++i );
+                } else if ( tok == "path" && i + 1 < argc ) {
+                    benchmark.path = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.path", ++i );
+                } else if ( tok == "warmup" && i + 1 < argc ) {
+                    benchmark.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.warmup", ++i );
+                } else if ( tok == "iter" && i + 1 < argc ) {
+                    benchmark.iter = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.iter", ++i );
+                } else if ( tok == "max-space" && i + 1 < argc ) {
+                    benchmark.max_space = parseSizeBytes( argv[++i] );
+                    if ( benchmark.max_space == 0 ) {
+                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + std::string( argv[i] ) + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        benchmark.max_space = 0; // 0 == default
+                    }
+                } else if ( tok == "verbose" ) {
+                    benchmark.verbose = 1;
+                } else {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                }
+                i++;
+            }
+            std::cout << PHOENIX::CLIO::prettyPrint( "Benchmarking enabled" + ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
+                                                     "  window=[" + PHOENIX::CLIO::to_str( benchmark.from ) + ".." +
+                                                     ( benchmark.to > 0.0 ? PHOENIX::CLIO::to_str( benchmark.to ) : std::string( "t_end" ) ) + "] ps" +
+                                                     ( benchmark.path.empty() ? "" : "  path='" + benchmark.path + "'" ) +
+                                                     ( benchmark.warmup > 0 ? "  warmup=" + std::to_string( benchmark.warmup ) : "" ) +
+                                                     ( benchmark.iter > 0 ? "  iter=" + std::to_string( benchmark.iter ) : "" ) +
+                                                     "  max-space=" + std::to_string( benchmark.maxSpaceBytes() / ( 1024ull * 1024 ) ) + "MB" +
+                                                     ( benchmark.verbose ? "  verbose" : "" ),
+                                                     PHOENIX::CLIO::Control::Info ) << std::endl;
+        }
+    }
 
     if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline", argc, argv ) ) != -1 )
         timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );

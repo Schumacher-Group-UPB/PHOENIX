@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <string>
 #include <nlohmann/json.hpp>
 #include "system/system_parameters.hpp"
@@ -54,6 +56,32 @@ std::string csvEscape( const std::string& s ) {
     return out;
 }
 
+char toLower( char c ) {
+    return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c;
+}
+
+// Case-insensitive glob matching supporting '*' and '?'. Iterative backtracking
+// matcher (no recursion), used for the --benchmark filter keyword.
+bool globMatch( const std::string& pat, const std::string& text ) {
+    size_t p = 0, t = 0, star = std::string::npos, mark = 0;
+    while ( t < text.size() ) {
+        if ( p < pat.size() && ( pat[p] == '?' || toLower( pat[p] ) == toLower( text[t] ) ) ) {
+            p++;
+            t++;
+        } else if ( p < pat.size() && pat[p] == '*' ) {
+            star = p++;
+            mark = t;
+        } else if ( star != std::string::npos ) {
+            p = star + 1;
+            t = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while ( p < pat.size() && pat[p] == '*' ) p++;
+    return p == pat.size();
+}
+
 } // namespace
 
 std::string makeRunId() {
@@ -93,34 +121,43 @@ Metadata collectMetadata( const SystemParameters& system ) {
     return m;
 }
 
-std::vector<KernelStats> aggregateKernels() {
-    const auto& all   = TimeIt::getTimes();
-    const auto& total = TimeIt::getTimesTotal();
+std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
+    const auto& all = TimeIt::getTimes();
 
     std::vector<KernelStats> stats;
     for ( const auto& [key, vec] : all ) {
         if ( vec.empty() ) continue;
         if ( key == "Main-Loop" ) continue; // GUI/outer-loop timer, not a kernel
+        if ( !opts.filter.empty() && !globMatch( opts.filter, key ) ) continue;
+
+        // Slice the samples: skip warmup, then keep the last max_samples.
+        const int n_total = (int)vec.size();
+        int start = std::min( opts.warmup, n_total );
+        int n = n_total - start;
+        if ( opts.max_samples > 0 ) n = std::min( n, opts.max_samples );
+        int off = n_total - n;
+        if ( n <= 0 ) continue;
 
         KernelStats k;
         k.name  = key;
-        k.calls = (long long)vec.size();
+        k.calls = n;
 
-        double sum = 0.0, mn = vec.front(), mx = vec.front();
-        for ( double v : vec ) {
-            sum += v;
-            mn = std::min( mn, v );
-            mx = std::max( mx, v );
+        double sum = 0.0, mn = vec[off], mx = vec[off];
+        for ( int i = off; i < off + n; ++i ) {
+            sum += vec[i];
+            mn = std::min( mn, vec[i] );
+            mx = std::max( mx, vec[i] );
         }
         k.total_us = sum * 1e6;
-        k.mean_us  = k.calls ? ( sum / k.calls ) * 1e6 : 0.0;
+        k.mean_us  = ( sum / n ) * 1e6;
         k.min_us   = mn * 1e6;
         k.max_us   = mx * 1e6;
-
-        // Prefer the accumulated total for consistency with the window's
-        // "Cumulative kernel wall time" readout.
-        auto it = total.find( key );
-        if ( it != total.end() ) k.total_us = it->second * 1e6;
+        double var = 0.0;
+        for ( int i = off; i < off + n; ++i ) {
+            double d = vec[i] * 1e6 - k.mean_us;
+            var += d * d;
+        }
+        k.std_us = n > 1 ? std::sqrt( var / ( n - 1 ) ) : 0.0;
 
         stats.push_back( k );
     }
@@ -174,6 +211,22 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
     return f.good();
 }
 
+bool exportSeriesCsv( const std::string& path, const std::string& filter ) {
+    const auto& all = TimeIt::getTimes();
+    std::ofstream f( path );
+    if ( !f.is_open() ) return false;
+
+    f << "kernel,sample,time_us\n";
+    f << std::fixed << std::setprecision( 3 );
+    for ( const auto& [key, vec] : all ) {
+        if ( vec.empty() || key == "Main-Loop" ) continue;
+        if ( !filter.empty() && !globMatch( filter, key ) ) continue;
+        for ( size_t i = 0; i < vec.size(); ++i )
+            f << csvEscape( key ) << "," << i << "," << vec[i] * 1e6 << "\n";
+    }
+    return f.good();
+}
+
 std::string exportRun( const SystemParameters& system, const std::string& dir ) {
     std::error_code ec;
     std::filesystem::create_directories( dir, ec );
@@ -181,15 +234,54 @@ std::string exportRun( const SystemParameters& system, const std::string& dir ) 
 
     const auto run_id  = makeRunId();
     const auto meta    = collectMetadata( system );
-    const auto kernels = aggregateKernels();
 
-    const std::string json_path = ( std::filesystem::path( dir ) / ( "benchmark_" + run_id + ".json" ) ).string();
-    const std::string csv_path  = ( std::filesystem::path( dir ) / ( "benchmark_" + run_id + ".csv" ) ).string();
+    // Honor the benchmark config's export filter + warmup.
+    AggregateOptions opts;
+    opts.filter = system.benchmark.filter;
+    opts.warmup = system.benchmark.warmup;
+    const auto kernels = aggregateKernels( opts );
+
+    const std::string json_path    = ( std::filesystem::path( dir ) / ( "benchmark_" + run_id + ".json" ) ).string();
+    const std::string csv_path     = ( std::filesystem::path( dir ) / ( "benchmark_" + run_id + ".csv" ) ).string();
+    const std::string series_path  = ( std::filesystem::path( dir ) / ( "benchmark_" + run_id + "_series.csv" ) ).string();
 
     if ( !exportToJson( json_path, meta, kernels ) ) return {};
     if ( !exportToCsv( csv_path, kernels ) ) return {};
+    if ( !exportSeriesCsv( series_path, system.benchmark.filter ) ) return {};
 
     return run_id;
+}
+
+std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& kernels ) {
+    std::ostringstream ss;
+    ss << "========== Benchmark Summary ==========\n";
+    ss << "  device   : " << meta.gpu_name << "\n";
+    ss << "  grid     : " << meta.N_c << " x " << meta.N_r << "\n";
+    ss << "  iterator : " << meta.iterator << "\n";
+    ss << "  precision: " << meta.precision << "\n";
+    ss << "  commit   : " << meta.git_commit << "\n";
+    ss << "  time     : " << meta.timestamp << "\n";
+    ss << std::left << std::setw( 20 ) << "kernel"
+       << std::setw( 8 ) << "calls"
+       << std::setw( 12 ) << "mean_us"
+       << std::setw( 12 ) << "min_us"
+       << std::setw( 12 ) << "max_us"
+       << std::setw( 14 ) << "total_us" << "\n";
+    ss << std::string( 78, '-' ) << "\n";
+    for ( const auto& k : kernels ) {
+        ss << std::left << std::setw( 20 ) << k.name
+           << std::setw( 8 ) << k.calls
+           << std::setw( 12 ) << std::fixed << std::setprecision( 3 ) << k.mean_us
+           << std::setw( 12 ) << k.min_us
+           << std::setw( 12 ) << k.max_us
+           << std::setw( 14 ) << k.total_us << "\n";
+    }
+    double per_step = 0.0;
+    for ( const auto& k : kernels ) per_step += k.mean_us;
+    ss << std::string( 78, '-' ) << "\n";
+    ss << "  total kernel time per step: " << std::fixed << std::setprecision( 3 ) << per_step << " us\n";
+    ss << "  total wall time           : " << TimeIt::totalRuntime() << " s\n";
+    return ss.str();
 }
 
 } // namespace PHOENIX::BenchmarkExport

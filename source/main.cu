@@ -169,16 +169,28 @@ int main( int argc, char* argv[] ) {
     solver_thread.join();
 
     // Auto-dump benchmark results at simulation end (decision D11). Covers both
-    // headless --benchmark runs and GUI runs that reach t_max; files land in
-    // the --path output directory. Skipped when the run was aborted early.
-    if ( system.benchmarking_enabled && system.p.t >= system.t_max ) {
-        const auto run_id = PHOENIX::BenchmarkExport::exportRun( system, system.filehandler.outputPath );
+    // headless --benchmark runs and GUI runs that reach t_max. Output goes to the
+    // benchmark's path override, or the --path output directory by default.
+    // Skipped when the run was aborted early.
+    if ( system.benchmark.enabled && system.p.t >= system.t_max ) {
+        const std::string out_dir = system.benchmark.path.empty() ? system.filehandler.outputPath
+                                                                  : system.benchmark.path;
+        const auto run_id = PHOENIX::BenchmarkExport::exportRun( system, out_dir );
         if ( !run_id.empty() )
             std::cout << PHOENIX::CLIO::prettyPrint(
-                "Benchmark exported: " + system.filehandler.outputPath + "benchmark_" + run_id + ".{json,csv}",
+                "Benchmark exported: " + out_dir + "benchmark_" + run_id + ".json/.csv/_series.csv",
                 PHOENIX::CLIO::Control::Info ) << std::endl;
         else
             std::cerr << PHOENIX::CLIO::prettyPrint( "Benchmark export failed", PHOENIX::CLIO::Control::Error ) << std::endl;
+
+        if ( system.benchmark.verbose ) {
+            PHOENIX::BenchmarkExport::AggregateOptions opts;
+            opts.filter = system.benchmark.filter;
+            opts.warmup = system.benchmark.warmup;
+            const auto meta    = PHOENIX::BenchmarkExport::collectMetadata( system );
+            const auto kernels = PHOENIX::BenchmarkExport::aggregateKernels( opts );
+            std::cout << PHOENIX::BenchmarkExport::textSummary( meta, kernels ) << std::endl;
+        }
     }
 
     system.finishCMD();

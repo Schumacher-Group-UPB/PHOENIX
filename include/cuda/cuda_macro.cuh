@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include "misc/timeit.hpp"
+#include "misc/bench_sink.hpp"
 
 // Macro to copy to contents of the buffers into shared memory. The threads can then use threadIdx.x to access the shared memory.
 #ifdef USE_CPU
@@ -251,52 +252,35 @@
     // are used as launch parameters and for debugging.
     // Don't use shared_mem_size for now, as it is not used and will result in large grids crashing the kernel launch.
     //size_t shared_mem_size = sizeof( Type::complex ) * ( 2 * system.p.subgrid_row_offset + system.block_size + 1 );
-// Disable the CUDA graph at runtime when benchmarking is active so kernels run directly
+// Disable the CUDA graph at runtime while benchmarking is active so kernels run directly
 // and CUDA events can be timed. Graph stays enabled otherwise.
-#define PHOENIX_EFFECTIVE_WITH_GRAPH(x) ( (x) && !this->system.benchmarking_enabled )
+#define PHOENIX_EFFECTIVE_WITH_GRAPH(x) ( (x) && !this->system.benchmarkingActive() )
 
-    // bench_events, bench_active, _bench_idx are injected into scope by SOLVER_SEQUENCE
-    // via PHOENIX_BENCH_DECLARE_EVENTS. When bench_active=false the else-branch compiles
-    // to the same single kernel launch as the non-benchmarking build.
+    // Benchmarking-aware kernel launches. When a benchmark sink is installed on
+    // this thread (Solver::iterate with benchmarking active) the kernel is
+    // wrapped in sink begin/end (CUDA events on the launch stream); otherwise it
+    // launches directly. Works for both subgrid kernels and full kernels, inside
+    // AND outside SOLVER_SEQUENCE, and in any class (Solver or CUDAMatrix).
+    // One cudaDeviceSynchronize + drain happens per step via Solver::benchFlush.
     #define CALL_SUBGRID_KERNEL( func, name, grid, block, stream, ... )                  \
         {                                                                                 \
-            if ( bench_active ) {                                                         \
-                while ( (int)bench_events.size() <= _bench_idx ) {                        \
-                    bench_events.emplace_back();                                          \
-                    cudaEventCreateWithFlags( &bench_events.back().start, cudaEventDefault ); \
-                    cudaEventCreateWithFlags( &bench_events.back().stop,  cudaEventDefault ); \
-                }                                                                         \
-                bench_events[_bench_idx].label = (name);                                  \
-                cudaEventRecord( bench_events[_bench_idx].start, stream );                \
+            if ( PHOENIX::Bench::active() ) {                                             \
+                PHOENIX::Bench::current()->begin( name );                                 \
                 func<<<grid, block, 0, stream>>>( 0, __VA_ARGS__ );                       \
-                cudaEventRecord( bench_events[_bench_idx].stop,  stream );                \
-                _bench_idx++;                                                             \
+                PHOENIX::Bench::current()->end();                                         \
             } else {                                                                      \
                 func<<<grid, block, 0, stream>>>( 0, __VA_ARGS__ );                       \
             }                                                                             \
         }
-    #define CALL_FULL_KERNEL( func, name, grid, block, stream, ... ) \
-        { func<<<grid, block, 0, stream>>>( 0, __VA_ARGS__ ); }
-
-    // PHOENIX_BENCH_DECLARE_EVENTS injects bench_events (pool ref), bench_active (runtime flag),
-    // and _bench_idx (call counter) into SOLVER_SEQUENCE scope so CALL_SUBGRID_KERNEL can use them.
-    // PHOENIX_BENCH_FLUSH: one cudaDeviceSynchronize per step (only when bench_active), then drains
-    // all (start,stop) event pairs into TimeIt.
-    #define PHOENIX_BENCH_DECLARE_EVENTS( pool, active, idx )                              \
-        auto& bench_events = (pool); const bool bench_active = (active); int idx = 0;
-    #define PHOENIX_BENCH_FLUSH( pool )                                                \
-        {                                                                              \
-            if ( bench_active ) {                                                      \
-                cudaDeviceSynchronize();                                               \
-                std::map<std::string, double> _bench_sums;                             \
-                for ( auto& _be : (pool) ) {                                           \
-                    float _ms = 0.f;                                                   \
-                    cudaEventElapsedTime( &_ms, _be.start, _be.stop );                 \
-                    _bench_sums[_be.label] += _ms / 1000.0;                            \
-                }                                                                      \
-                for ( auto& [_n, _d] : _bench_sums )                                   \
-                    PHOENIX::TimeIt::addTime( _n, _d );                                 \
-            }                                                                          \
+    #define CALL_FULL_KERNEL( func, name, grid, block, stream, ... )                      \
+        {                                                                                 \
+            if ( PHOENIX::Bench::active() ) {                                             \
+                PHOENIX::Bench::current()->begin( name );                                 \
+                func<<<grid, block, 0, stream>>>( 0, __VA_ARGS__ );                       \
+                PHOENIX::Bench::current()->end();                                         \
+            } else {                                                                      \
+                func<<<grid, block, 0, stream>>>( 0, __VA_ARGS__ );                       \
+            }                                                                             \
         }
 
     // Wraps the successive calls to the CUDA Kernels into a single CUDA Graph.
@@ -311,8 +295,6 @@
             auto &nodes     = this->cuda_graph_nodes_;                                                                                                                                                             \
             auto &num_nodes = this->cuda_graph_num_nodes_;                                                                                                                                                         \
             const bool _eff_with_graph = PHOENIX_EFFECTIVE_WITH_GRAPH( with_graph );                                                                                                                               \
-            /* Benchmark event pool: injected into scope so CALL_SUBGRID_KERNEL can see them. */              \
-            PHOENIX_BENCH_DECLARE_EVENTS( this->bench_events_, this->system.benchmarking_enabled, _bench_idx ) \
             /* Recapture if: first time, graphs disabled, or parameters changed at runtime. */                                                                                                                     \
             if ( not cuda_graph_created or not _eff_with_graph or this->parameters_are_dirty ) {                                                                                                                   \
                 /* Destroy stale resources before recapturing. */                                                                                                                                                   \
@@ -359,8 +341,7 @@
                     cudaGraphGetNodes( graph, nodes, &num_nodes );                                                                                                                                                 \
                     std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl; \
                 }                                                                                                                                                                                                  \
-                /* When benchmarking (_eff_with_graph=false): sync once and read all event pairs. */               \
-                PHOENIX_BENCH_FLUSH( bench_events )                                                                 \
+                /* Benchmark flushing happens once per step at the end of Solver::iterate() (see solver.cu). */ \
             } else {                                                                                                                                                                                               \
                 cudaGraphLaunch( instance, stream );                                                                \
             }                                                                                                                                                                                                      \
@@ -386,7 +367,7 @@
                     func( index_start + col, __VA_ARGS__ );                                          \
                 }                                                                                    \
             }                                                                                        \
-            if ( system.benchmarking_enabled ) {                                                     \
+            if ( PHOENIX::Bench::active() ) {                                                     \
                 auto _bench_t1 = std::chrono::high_resolution_clock::now();                          \
                 PHOENIX::TimeIt::addTime( name,                                                       \
                     std::chrono::duration_cast<std::chrono::nanoseconds>(                             \
@@ -395,9 +376,16 @@
         }
     #define CALL_FULL_KERNEL( func, name, grid, block, stream, ... )                                              \
         {                                                                                                         \
+            auto _bench_t0 = std::chrono::high_resolution_clock::now();                                            \
             const Type::uint32 execution_range = block.x * grid.x;                                                \
             _Pragma( "omp parallel for schedule(static)" ) for ( Type::uint32 i = 0; i < execution_range; ++i ) { \
                 func( i, __VA_ARGS__ );                                                                           \
+            }                                                                                                     \
+            if ( PHOENIX::Bench::active() ) {                                                                     \
+                auto _bench_t1 = std::chrono::high_resolution_clock::now();                                        \
+                PHOENIX::TimeIt::addTime( name,                                                                   \
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(                                         \
+                        _bench_t1 - _bench_t0 ).count() / 1E9 );                                                 \
             }                                                                                                     \
         }
     // Merges the Kernel calls into a single function call. This is not required on the CPU.

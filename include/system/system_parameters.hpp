@@ -11,6 +11,7 @@
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
 #include "system/change_timeline.hpp"
+#include "misc/timeit.hpp"
 
 namespace PHOENIX {
 
@@ -115,9 +116,39 @@ class SystemParameters {
 
     // Flags for the different system branches. These will be set after the input is read.
     bool use_reservoir, use_pulses, use_pumps, use_potentials, use_stochastic, use_twin_mode, use_fft_mask;
-    bool benchmarking_enabled = false;
     bool use_dense = false; // When true, all matrices are allocated regardless of envelope presence
     bool started_without_args = false; // True when the program was launched with no CLI arguments
+
+    // Benchmarking configuration (backend). CLI-parsed at startup, live-editable
+    // from the benchmark window; both drive the same per-step active check.
+    struct BenchmarkConfig {
+        bool        enabled = false;
+        Type::real  from    = 0.0;  // ps; start of the record window
+        Type::real  to      = 0.0;  // ps; end of the record window, 0 == t_end
+        std::string filter;         // export-only kernel-name glob ("" = all kernels)
+        std::string path;           // output dir override ("" = filehandler.outputPath)
+        int         warmup  = 0;    // discard the first N samples per kernel from stats
+        int         iter    = 0;    // stop recording after N steps (0 = unlimited)
+        int         verbose = 0;    // print a text summary at simulation end
+        size_t      max_space = 0;  // bytes cap for the in-memory benchmark cache (0 = 1 GB)
+
+        // Effective cache cap: explicit value or the default 1 GB.
+        size_t maxSpaceBytes() const {
+            return max_space > 0 ? max_space : ( size_t )1024 * 1024 * 1024;
+        }
+    } benchmark;
+
+    // Active for the current simulation step: enabled AND inside the record
+    // window AND within the step limit AND below the cache-size cap.
+    // Evaluated per step by the kernels.
+    bool benchmarkingActive() const {
+        if ( !benchmark.enabled ) return false;
+        if ( p.t < benchmark.from ) return false;
+        if ( benchmark.to > 0.0 && p.t > benchmark.to ) return false;
+        if ( benchmark.iter > 0 && (int)iteration >= benchmark.iter ) return false;
+        if ( PHOENIX::TimeIt::memoryBytes() >= benchmark.maxSpaceBytes() ) return false;
+        return true;
+    }
 
     // Change Recording timeline (for --timeline playback / recording)
     std::string    timeline_filepath;  // Set via --timeline <file>

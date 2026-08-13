@@ -2,6 +2,7 @@
 
 std::map<std::string, std::vector<double>> times;
 std::map<std::string, double> times_total;
+size_t times_bytes = 0;
 
 double PHOENIX::TimeIt::get( std::string name ) {
     if ( times[name].size() == 0 )
@@ -37,11 +38,17 @@ void PHOENIX::TimeIt::addTime( const std::string& name, double duration ) {
         times_total[name] = 0;
     times[name].emplace_back( duration );
     times_total[name] += duration;
+    times_bytes += sizeof( double );
 }
 
 void PHOENIX::TimeIt::clear() {
     times.clear();
     times_total.clear();
+    times_bytes = 0;
+}
+
+size_t PHOENIX::TimeIt::memoryBytes() {
+    return times_bytes;
 }
 
 std::map<std::string, std::vector<double>>& PHOENIX::TimeIt::getTimes() {

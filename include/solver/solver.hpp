@@ -11,6 +11,7 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
+#include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
 
 namespace PHOENIX {
@@ -20,7 +21,7 @@ namespace PHOENIX {
  * Implements RK4, RK45, FFT calculations.
  *
  */
-class Solver {
+class Solver : public PHOENIX::Bench::Sink {
    public:
     // References to system and filehandler so we dont need to pass them around all the time
     PHOENIX::SystemParameters& system;
@@ -100,9 +101,33 @@ class Solver {
         ~BenchEvent();
     };
     std::vector<BenchEvent> bench_events_;
+
+    // Benchmark event-pool cursor: benchStart/benchStop advance it, benchFlush
+    // resets it to 0. The pool only grows to the max number of kernels per step.
+    size_t bench_idx_ = 0;
+
+    // Benchmarking event plumbing (CUDA). benchStart/benchStop wrap a single
+    // kernel launch with CUDA events; benchFlush syncs once per step and drains
+    // all recorded (start,stop) pairs into TimeIt. Called by CALL_SUBGRID_KERNEL /
+    // CALL_FULL_KERNEL (via the thread-local Bench::Sink) and at the end of
+    // iterate(). Defined in solver.cu.
+    void benchStart( const std::string& name );
+    void benchStop();
+    void benchFlush();
+
+    // PHOENIX::Bench::Sink: the kernel-launch macros route through the installed
+    // sink. begin/end forward to benchStart/benchStop on the GPU; no-ops on CPU
+    // (the CPU launch macros time themselves inline).
+    void begin( const std::string& name ) override;
+    void end() override;
 #else
     bool cuda_graph_created_ = false;
     std::vector<KernelArguments> cpu_kernel_arguments_;
+
+    // PHOENIX::Bench::Sink (CPU): the CPU launch macros only need active();
+    // begin/end are no-ops.
+    void begin( const std::string& name ) override;
+    void end() override;
 #endif
 
     // Fixed Kernel Arguments. Every Compute Kernel will take one of these.

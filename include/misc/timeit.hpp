@@ -18,6 +18,10 @@ void addTime( const std::string& name, double duration );
 
 void clear();
 
+// Total bytes of per-sample data currently stored (used by the benchmark
+// cache-size cap). Roughly sizeof(double) per stored sample.
+size_t memoryBytes();
+
 std::map<std::string, std::vector<double>>& getTimes();
 
 std::map<std::string, double>& getTimesTotal();
