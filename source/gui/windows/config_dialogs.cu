@@ -131,25 +131,6 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
 
     auto& sys = ctx.solver.system;
 
-    // Registry keys are stored with leading dashes ("--gammaC"); argv matching
-    // needs the bare name so the prefix is applied exactly once ("--gammaC",
-    // aliases without dashes, single-dash flags). The old code prefixed the
-    // already-prefixed key and never matched canonical runstring keys.
-    auto bare = []( const char* k ) {
-        std::string s = k ? k : "";
-        while ( !s.empty() && s[0] == '-' ) s.erase( s.begin() );
-        return s;
-    };
-    auto collectKeys = [&]( const ParameterDescriptor& d ) -> std::vector<std::string> {
-        std::vector<std::string> keys{ bare( d.cli_key ) };
-        if ( d.aliases ) {
-            std::istringstream iss( d.aliases );
-            std::string alias;
-            while ( iss >> alias ) keys.push_back( bare( alias.c_str() ) );
-        }
-        return keys;
-    };
-
     // Detect structural (non-updatable) params → generate warning
     bool has_structural = false;
     for ( const auto& d : ParameterRegistry::all() ) {
@@ -160,33 +141,15 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
         }
     }
 
-    // Apply all single-value updatable params through the registry setters.
-    // Restart-required and multi-token args (--rkvdt, --historyMatrix,
-    // --dt-adaptive, ...) are skipped here; the scalar ones below cover rkvdt.
+    // Apply all single-value updatable params through the registry setters (the
+    // same DRY path as CLI startup). Restart-required and multi-token args
+    // (--rkvdt, --historyMatrix, --dt-adaptive, ...) are skipped here; rkvdt is
+    // handled explicitly below.
     bool any_applied = false;
     {
         ScopedSolverPause pause( ctx.solver_ctl );
 
-        for ( const auto& d : ParameterRegistry::all() ) {
-            if ( !d.runtime_updatable || d.requires_restart || d.multi_value || !d.set ) continue;
-
-            const std::string prefix = d.is_flag ? "-" : "--";
-            const int idx = CLIO::findInArgv( collectKeys( d ), argc, argv.data(), 0, prefix );
-            if ( idx == -1 ) continue;
-
-            if ( d.is_flag ) {
-                d.set( sys, ParamValue{ true } );
-            } else {
-                if ( idx + 1 >= argc ) continue;
-                try {
-                    d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
-                } catch ( const std::exception& ex ) {
-                    load_.status_msg = std::string( "ERROR: " ) + ex.what();
-                    return;
-                }
-            }
-            any_applied = true;
-        }
+        any_applied = ParameterRegistry::applyParametersFromArgv( sys, argc, argv.data(), /*include_restart_required=*/false ) > 0;
 
         // --rkvdt takes 2 values (dt_min, dt_max) — apply both registered entries.
         const int rk_idx = CLIO::findInArgv( "--rkvdt", argc, argv.data() );

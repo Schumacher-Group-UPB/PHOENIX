@@ -6,6 +6,7 @@
 #include <sstream>
 #include <limits>
 #include "system/system_parameters.hpp"
+#include "system/parameter_registry.hpp"
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
@@ -40,57 +41,44 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     started_without_args = ( argc <= 1 );
 
-    // Structure
+    // Defaults that CLI parsing may override (see applyParametersFromArgv below).
     use_twin_mode = false;
-    if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 ) {
+    iterator = "RK4";
+    use_adaptive_timestep = false;
+    imag_time_amplitude = 0.0;
+    random_seed = 0;
+    omp_max_threads = 4;
+#ifdef _OPENMP
+    omp_set_num_threads( omp_max_threads );
+#endif
+
+    if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 )
         use_twin_mode = true;
+
+    // Registry-driven single-value/flag parsing: the same ParameterRegistry table
+    // drives CLI startup, the GUI, config load, and timeline replay (DRY). Only
+    // multi-value args (--N, --L, --rkvdt, --historyMatrix, ...) and flags with
+    // side effects remain as dedicated blocks below.
+    ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
+
+    // -ssfm is a convenience alias for --iterator SSFM; --iterator wins if both given.
+    if ( PHOENIX::CLIO::findInArgv( "-ssfm", argc, argv ) != -1 &&
+         PHOENIX::CLIO::findInArgv( "--iterator", argc, argv ) == -1 )
+        iterator = "SSFM";
+
+    // --tstep additionally disables the magic-timestep overwrite in calculateAuto().
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "tstep", "dt" }, argc, argv, 0, "--" ) ) != -1 ) {
+        do_overwrite_dt = false;
+        std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ), PHOENIX::CLIO::Control::Warning ) << std::endl;
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "gammaC", "gamma_C", "gammac", "gamma_c" }, argc, argv, 0, "--" ) ) != -1 )
-        p.gamma_c = PHOENIX::CLIO::getNextInput( argv, argc, "gamma_c", ++index );
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "gammaR", "gamma_R", "gammar", "gamma_r" }, argc, argv, 0, "--" ) ) != -1 )
-        p.gamma_r = PHOENIX::CLIO::getNextInput( argv, argc, "gamma_r", ++index );
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "gc", "g_c" }, argc, argv, 0, "--" ) ) != -1 )
-        p.g_c = PHOENIX::CLIO::getNextInput( argv, argc, "g_c", ++index );
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "gr", "g_r" }, argc, argv, 0, "--" ) ) != -1 )
-        p.g_r = PHOENIX::CLIO::getNextInput( argv, argc, "g_r", ++index );
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--R", argc, argv ) ) != -1 ) {
-        p.R = PHOENIX::CLIO::getNextInput( argv, argc, "R", ++index );
-    }
+    if ( use_adaptive_timestep )
+        std::cout << PHOENIX::CLIO::prettyPrint( "Adaptive timestep enabled", PHOENIX::CLIO::Control::Info ) << std::endl;
+
+    // Grid geometry
     if ( ( index = PHOENIX::CLIO::findInArgv( { "L", "gridlength", "xmax" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.L_x = PHOENIX::CLIO::getNextInput( argv, argc, "L", ++index );
         p.L_y = PHOENIX::CLIO::getNextInput( argv, argc, "L", index );
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "g_pm", "gpm", "g_PM" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.g_pm = PHOENIX::CLIO::getNextInput( argv, argc, "gm", ++index );
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "deltaLT", "delta_LT", "deltalt", "dlt" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.delta_LT = PHOENIX::CLIO::getNextInput( argv, argc, "deltaLT", ++index );
-    }
-
-    omp_max_threads = 4;
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--threads", argc, argv ) ) != -1 )
-        omp_max_threads = (int)PHOENIX::CLIO::getNextInput( argv, argc, "threads", ++index );
-    omp_set_num_threads( omp_max_threads );
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--blocksize", argc, argv ) ) != -1 )
-        block_size = (int)PHOENIX::CLIO::getNextInput( argv, argc, "block_size", ++index );
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--gpu", argc, argv ) ) != -1 )
-        cuda_device = (int)PHOENIX::CLIO::getNextInput( argv, argc, "cuda_device", ++index );
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "output", "fileoutput", "FO" }, argc, argv, 0, "--" ) ) != -1 ) {
-        output_keys.clear();
-        auto output_string = PHOENIX::CLIO::getNextStringInput( argv, argc, "output", ++index );
-        // Split output_string at ","
-        for ( auto range : output_string | std::views::split( ',' ) ) {
-            std::string split_str;
-            for ( auto ch : range ) {
-                split_str += ch;
-            }
-            output_keys.emplace_back( split_str );
-            //output_keys.emplace_back( std::string{ std::ranges::begin( range ), std::ranges::end( range ) } );
-        }
     }
 
     // Numerik
@@ -112,16 +100,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         disableRender = false;
 #endif
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "tmax", "tend" }, argc, argv, 0, "--" ) ) != -1 )
-        t_max = PHOENIX::CLIO::getNextInput( argv, argc, "s_t_max", ++index );
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "tstep", "dt" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.dt = PHOENIX::CLIO::getNextInput( argv, argc, "t_step", ++index );
-        do_overwrite_dt = false;
-        std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ), PHOENIX::CLIO::Control::Warning ) << std::endl;
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--tol", argc, argv ) ) != -1 ) {
-        tolerance = PHOENIX::CLIO::getNextInput( argv, argc, "tol", ++index );
-    }
     if ( ( index = PHOENIX::CLIO::findInArgv( { "dt-adaptive", "tstep-adaptive" }, argc, argv, 0, "--" ) ) != -1 ) {
         index++;
         while ( index + 1 < argc && argv[index][0] != '-' ) {
@@ -138,29 +116,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "--rkvdt", argc, argv ) ) != -1 ) {
         dt_min = PHOENIX::CLIO::getNextInput( argv, argc, "dt_min", ++index );
         dt_max = PHOENIX::CLIO::getNextInput( argv, argc, "dt_max", index );
-    }
-    imag_time_amplitude = 0.0;
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--imagTime", argc, argv ) ) != -1 ) {
-        imag_time_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "imag_time_amplitude", ++index );
-    }
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--fftEvery", argc, argv ) ) != -1 ) {
-        fft_every = PHOENIX::CLIO::getNextInput( argv, argc, "fft_every", ++index );
-    }
-
-    // Choose the iterator
-    iterator = "RK4";
-    if ( ( index = PHOENIX::CLIO::findInArgv( "-ssfm", argc, argv ) ) != -1 ) {
-        iterator = "SSFM";
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--iterator", argc, argv ) ) != -1 ) {
-        std::string it = PHOENIX::CLIO::getNextStringInput( argv, argc, "iterator", ++index );
-        iterator = it;
-    }
-    use_adaptive_timestep = false;
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "adaptive", "adaptiveTimestep" }, argc, argv, 0, "-" ) ) != -1 ) {
-        use_adaptive_timestep = true;
-        std::cout << PHOENIX::CLIO::prettyPrint( "Adaptive timestep enabled", PHOENIX::CLIO::Control::Info ) << std::endl;
     }
 
 
@@ -191,13 +146,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten random seed to " + std::to_string( random_seed ), PHOENIX::CLIO::Control::Info ) << std::endl;
         }
     }
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--dw", argc, argv ) ) != -1 ) {
-        p.stochastic_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "dw", ++index );
-    }
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--outEvery", argc, argv ) ) != -1 )
-        output_every = PHOENIX::CLIO::getNextInput( argv, argc, "output_every", ++index );
 
     if ( ( index = PHOENIX::CLIO::findInArgv( { "fileout-precision", "fileoutPrecision" }, argc, argv, 0, "--" ) ) != -1 )
         filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
@@ -257,9 +205,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( { "hbarscaled", "hbar_scaled", "hbars" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.h_bar_s = PHOENIX::CLIO::getNextInput( argv, argc, "hbars", ++index );
     }
-    // Same goes for the scaled mass.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "meff", "m_eff" }, argc, argv, 0, "--" ) ) != -1 )
-        p.m_eff = PHOENIX::CLIO::getNextInput( argv, argc, "m_eff", ++index );
 
     //////////////////////////////
     // Custom Read-Ins go here! //

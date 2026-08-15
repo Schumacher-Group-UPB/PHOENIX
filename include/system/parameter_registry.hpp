@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 #include "system/system_parameters.hpp"
+#include "misc/commandline_io.hpp"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -35,6 +36,17 @@ inline const char* categoryTitle( ParamCategory c ) {
         case ParamCategory::Misc:    return "Misc";
     }
     return "Misc";
+}
+
+// Human-readable type label (used in --help output).
+inline const char* paramTypeName( ParamType t ) {
+    switch ( t ) {
+        case ParamType::Real:   return "<real>";
+        case ParamType::Int:    return "<int>";
+        case ParamType::Bool:   return "<flag>";
+        case ParamType::String: return "<string>";
+    }
+    return "";
 }
 
 // Deserialize a CLI/timeline value string into a typed ParamValue.
@@ -139,6 +151,11 @@ struct ParameterDescriptor {
     // by snapshots (snapshot-preview table). Never used for editing — KernelParameters
     // stays a plain POD handed to the kernels; live edits go through get/set.
     Type::real SystemParameters::KernelParameters::*kernel_member = nullptr;
+
+    // True when this parameter is reachable from the CLI (listed in --help).
+    // False for GUI-only composite keys whose real CLI form is a multi-value
+    // arg (e.g. history-matrix sub-fields are set via --historyMatrix).
+    bool cli_arg = true;
 };
 
 // Convenience accessor factories so the table below stays compact. The
@@ -237,7 +254,7 @@ inline const std::vector<ParameterDescriptor>& all() {
 
         // ---- Physics ----
         { "--gammaC", "Gamma C (\xce\xb3_c)",
-          "Polariton decay rate [ps\u207b\xb9], must be \u2265 0",
+          "Polariton decay rate [ps\xE2\x81\xBB\xC2\xB9], must be \xE2\x89\xA5 0",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::gamma_c ), setK( &K::gamma_c ),
           false, false, false, false, false,
@@ -245,7 +262,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           "gamma_C gammac gamma_c", &K::gamma_c },
 
         { "--gammaR", "Gamma R (\xce\xb3_r)",
-          "Reservoir decay rate [ps\u207b\xb9], must be \u2265 0",
+          "Reservoir decay rate [ps\xE2\x81\xBB\xC2\xB9], must be \xE2\x89\xA5 0",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::gamma_r ), setK( &K::gamma_r ),
           false, false, false, false, false,
@@ -253,7 +270,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           "gamma_R gammar gamma_r", &K::gamma_r },
 
         { "--gc", "g_c",
-          "Polariton-polariton interaction strength [ps\u207b\xb9 \u03bcm\u00b2], can be negative",
+          "Polariton-polariton interaction strength [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2], can be negative",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::g_c ), setK( &K::g_c ),
           false, false, false, false, false,
@@ -261,7 +278,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           "g_c", &K::g_c },
 
         { "--gr", "g_r",
-          "Polariton-reservoir interaction strength [ps\u207b\xb9 \u03bcm\u00b2]",
+          "Polariton-reservoir interaction strength [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2]",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::g_r ), setK( &K::g_r ),
           false, false, false, false, false,
@@ -269,7 +286,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           "g_r", &K::g_r },
 
         { "--R", "R",
-          "Stimulated scattering rate from reservoir to polariton mode [ps\u207b\xb9 \u03bcm\u00b2]",
+          "Stimulated scattering rate from reservoir to polariton mode [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2]",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::R ), setK( &K::R ),
           false, false, false, false, false,
@@ -293,7 +310,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           "delta_LT deltalt dlt", &K::delta_LT },
 
         { "--meff", "m_eff",
-          "Effective mass ratio relative to free exciton-polariton mass (1 = standard), must be \u2260 0",
+          "Effective mass ratio relative to free exciton-polariton mass (1 = standard), must be \xE2\x89\xA0 0",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::m_eff ), setK( &K::m_eff ),
           false, false, false, false, false,
@@ -395,7 +412,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getS( &S::output_history_start_time ), setS( &S::output_history_start_time ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         { "--historyEvery", "History interval",
           "Write history matrices every N output steps",
@@ -403,7 +420,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getU( &S::output_history_matrix_every ), setU( &S::output_history_matrix_every ),
           false, false, false, false, false,
           Type::real( 1 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         { "--historyStartX", "History region X",
           "History matrix region start column",
@@ -411,7 +428,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getU( &S::history_matrix_start_x ), setU( &S::history_matrix_start_x ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         { "--historyStartY", "History region Y",
           "History matrix region start row",
@@ -419,7 +436,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getU( &S::history_matrix_start_y ), setU( &S::history_matrix_start_y ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         { "--historyEndX", "History region X end",
           "History matrix region end column",
@@ -427,7 +444,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getU( &S::history_matrix_end_x ), setU( &S::history_matrix_end_x ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         { "--historyEndY", "History region Y end",
           "History matrix region end row",
@@ -435,7 +452,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           getU( &S::history_matrix_end_y ), setU( &S::history_matrix_end_y ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, false },
 
         // ---- Structural (runtime_updatable = false) ----
         { "--N", "N",         nullptr, ParamCategory::Misc, ParamType::Real, false },
@@ -463,6 +480,54 @@ inline const ParameterDescriptor* findParameter( const char* cli_key ) {
     for ( const auto& d : all() )
         if ( d.cli_key && std::strcmp( d.cli_key, cli_key ) == 0 ) return &d;
     return nullptr;
+}
+
+// Apply every registry parameter whose CLI key/alias is present in argv, via the
+// descriptor setters (single source of truth for CLI parsing — used by startup
+// init(), config load, and any argv-like source). Single-value args and flags
+// are applied; multi-value args (--rkvdt, --historyMatrix, ...) are skipped and
+// must be handled by the caller. `include_restart_required` is true at startup
+// (iterator/device are set from the CLI) and false for live config loads.
+inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv,
+                                    bool include_restart_required ) {
+    int applied = 0;
+    for ( const auto& d : all() ) {
+        if ( !d.set || d.multi_value ) continue;
+        if ( d.requires_restart && !include_restart_required ) continue;
+
+        // Registry keys carry leading dashes; argv matching uses the bare name so
+        // the prefix is applied exactly once ("--gammaC", single-dash flags).
+        std::vector<std::string> keys;
+        {
+            std::string bare_k = d.cli_key ? d.cli_key : "";
+            while ( !bare_k.empty() && bare_k[0] == '-' ) bare_k.erase( bare_k.begin() );
+            keys.push_back( bare_k );
+            if ( d.aliases ) {
+                std::istringstream iss( d.aliases );
+                std::string a;
+                while ( iss >> a ) {
+                    while ( !a.empty() && a[0] == '-' ) a.erase( a.begin() );
+                    keys.push_back( a );
+                }
+            }
+        }
+        const std::string prefix = d.is_flag ? "-" : "--";
+        const int idx = CLIO::findInArgv( keys, argc, argv, 0, prefix );
+        if ( idx == -1 ) continue;
+
+        if ( d.is_flag ) {
+            d.set( sys, ParamValue{ true } );
+        } else {
+            if ( idx + 1 >= argc ) continue;
+            try {
+                d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
+            } catch ( const std::exception& ) {
+                continue; // unparseable value — leave the default in place
+            }
+        }
+        ++applied;
+    }
+    return applied;
 }
 
 } // namespace ParameterRegistry

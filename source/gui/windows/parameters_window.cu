@@ -21,12 +21,19 @@ void ParametersWindow::captureDefaults( SystemParameters& sys ) {
             saved_defaults_.emplace( d.display_name, d.get( sys ) );
 }
 
+void ParametersWindow::renderParamLabel( const ParameterDescriptor& d ) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( d.display_name );
+    if ( d.tooltip && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", d.tooltip );
+}
+
 void ParametersWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     auto& sys = ctx.solver.system;
 
-    ImGui::SetNextWindowSize( ImVec2( 340, 560 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 380, 580 ), ImGuiCond_FirstUseEver );
     ImGui::Begin( "Parameters", &open );
 
     // "Revert to Default" restores the values captured the first time the window
@@ -65,6 +72,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
             continue;
 
         if ( std::strcmp( d.cli_key, "--iterator" ) == 0 ) {
+            renderParamLabel( d );
+            ImGui::SameLine();
             renderIteratorCombo( ctx, d );
             continue;
         }
@@ -77,6 +86,9 @@ void ParametersWindow::render( GuiContext& ctx ) {
         const bool seed_disabled = std::strcmp( d.cli_key, "--seed" ) == 0 &&
                                    sys.p.stochastic_amplitude == 0.0 &&
                                    !sys.randomly_initialize_system;
+
+        renderParamLabel( d );
+        ImGui::SameLine();
         if ( seed_disabled ) ImGui::BeginDisabled();
 
         bool invalid = false;
@@ -96,9 +108,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
         } else if ( invalid ) {
             any_invalid = true;
         }
-
-        if ( d.tooltip && ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "%s", d.tooltip );
 
         if ( seed_disabled ) ImGui::EndDisabled();
     }
@@ -143,7 +152,8 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
     for ( auto& k : keys ) names.push_back( k.c_str() );
 
     ImGui::SetNextItemWidth( -1.f );
-    if ( ImGui::Combo( d.display_name, &sel, names.data(), (int)names.size() ) ) {
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
+    if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel >= 0 && keys[sel] != sys.iterator )
             pending_restart_ = { d.display_name, keys[sel] };
     }
@@ -169,8 +179,10 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         ImGui::PushID( (int)i );
         double t = (double)schedule_edit_[i].first;
         double dt = (double)schedule_edit_[i].second;
+        ImGui::SetNextItemWidth( 75.f );
         const bool t_ch = ImGui::InputDouble( "t##sched", &t, 0.0, 0.0, "%.5g" );
         ImGui::SameLine();
+        ImGui::SetNextItemWidth( 75.f );
         const bool dt_ch = ImGui::InputDouble( "dt##sched", &dt, 0.0, 0.0, "%.5g" );
         ImGui::SameLine();
         if ( ImGui::SmallButton( "\xc3\x97##sched" ) ) to_erase.push_back( i );

@@ -96,7 +96,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
 
     // ---- Controls ----
     {
-        static const char* modes[] = { "Abs\u00b2", "Real", "Imag" };
+        static const char* modes[] = { "Abs\xC2\xB2", "Real", "Imag" };
         int mode = preview_mode_;
         if ( ImGui::Combo( "##snaprev_mode", &mode, modes, 3 ) ) {
             preview_mode_  = mode;

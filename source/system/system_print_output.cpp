@@ -4,7 +4,9 @@
 #include <ranges> // std::views::split
 #include <any>
 #include <map>
+#include <set>
 #include "system/system_parameters.hpp"
+#include "system/parameter_registry.hpp"
 #include "cuda/cuda_matrix_base.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
@@ -666,6 +668,24 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
 #ifdef USE_CPU
     std::cout << PHOENIX::CLIO::unifyLength( "--threads", "<int>", "Default is " + std::to_string( omp_max_threads ) + " Threads", L1, L2, L3 ) << std::endl;
 #endif
+
+    // Complete parameter list, generated from the ParameterRegistry (the single
+    // source of truth). Guarantees every CLI-able parameter — including
+    // --dw/--blocksize/--gpu/--seed/--dt-adaptive — is listed here.
+    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+    std::cout << "ParameterRegistry (complete CLI parameter list):" << std::endl;
+    {
+        std::set<std::string> printed;
+        for ( const auto& d : ParameterRegistry::all() ) {
+            if ( !d.cli_arg || !d.set || !d.cli_key ) continue;
+            if ( !printed.insert( d.cli_key ).second ) continue; // dedupe --rkvdt etc.
+            std::string desc = std::string( d.display_name ? d.display_name : "" );
+            if ( d.tooltip ) desc += " - " + std::string( d.tooltip );
+            if ( d.requires_restart ) desc += " (restart required)";
+            if ( d.multi_value ) desc += " (multi-value)";
+            std::cout << PHOENIX::CLIO::unifyLength( d.cli_key, paramTypeName( d.type ), desc, L1, L2, L3 ) << std::endl;
+        }
+    }
 
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << std::endl;
 }

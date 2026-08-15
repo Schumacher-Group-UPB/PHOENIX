@@ -34,8 +34,8 @@ std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
         std::snprintf( buf, sizeof( buf ), "[%g, %g]", (double)*d.min, (double)*d.max );
         return buf;
     }
-    if ( d.min ) return std::string( "\u2265 " ) + std::to_string( (double)*d.min );
-    if ( d.max ) return std::string( "\u2264 " ) + std::to_string( (double)*d.max );
+    if ( d.min ) return std::string( "\xE2\x89\xA5 " ) + std::to_string( (double)*d.min );
+    if ( d.max ) return std::string( "\xE2\x89\xA4 " ) + std::to_string( (double)*d.max );
     return "";
 }
 
@@ -144,7 +144,9 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                                                        bool& invalid ) {
     if ( !d.get ) return std::nullopt;
 
-    const std::string id = d.display_name ? d.display_name : "";
+    // The widget renders WITHOUT a visible label ("##…"); the caller draws the
+    // display name first so long labels are never clipped by the editor width.
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     const auto buffer_it = g_param_edits.find( id );
 
     switch ( d.type ) {
