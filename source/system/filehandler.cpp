@@ -151,7 +151,7 @@ void PHOENIX::FileHandler::processQueue() {
     }
 }
 
-bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) {
+bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const {
     std::ifstream filein;
     filein.open( filepath, std::ios::in );
     std::istringstream inputstring;
@@ -191,7 +191,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
     return true;
 }
 
-bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) {
+bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) const {
     std::ifstream filein;
     filein.open( filepath, std::ios::in );
     std::istringstream inputstring;
@@ -456,12 +456,30 @@ std::string PHOENIX::FileHandler::toPath( const std::string& name, const std::st
     return outputPath + ( outputPath.back() == '/' ? "" : "/" ) + outputName + ( outputName.empty() ? "" : "_" ) + name + "." + filetype;
 }
 
+// Directory the history-matrix output lands in (files are written with the
+// "timeoutput/" name prefix, so they end up in <outputPath>[outputName_]timeoutput).
+std::string PHOENIX::FileHandler::historyOutputDir() const {
+    return outputPath + outputName + ( outputName.empty() ? "" : "_" ) + "timeoutput";
+}
+
 std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
     if ( files.find( name ) == files.end() ) {
+        const std::string path = toPath( name, filetype );
+        // Ensure the target directory exists. History output can be enabled at
+        // runtime (GUI/config/timeline) after startup, when no subdirectory was
+        // created yet — without this the open fails ("File is not open").
+        const std::filesystem::path parent = std::filesystem::path( path ).parent_path();
+        if ( !parent.empty() ) {
+            try {
+                std::filesystem::create_directories( parent );
+            } catch ( const std::filesystem::filesystem_error& ) {
+                // fall through — the open below will fail loudly if it's really broken
+            }
+        }
         if ( filetype == "npy" || filetype == "mat" )
-            files[name] = std::ofstream( toPath( name, filetype ), std::ios::binary );
+            files[name] = std::ofstream( path, std::ios::binary );
         else
-            files[name] = std::ofstream( toPath( name, filetype ) );
+            files[name] = std::ofstream( path );
     }
     return files[name];
 }

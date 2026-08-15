@@ -10,6 +10,7 @@ class Solver;
 #include <string>
 
 #include "gui/core/timeline_recorder.hpp"
+#include "gui/core/notifications.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -46,6 +47,7 @@ struct GuiContext {
     EnvelopeHistorySet&    env_histories;
     SnapshotManager&       snapshots;
     TimelineRecorder&      timeline_recorder;
+    NotificationCenter&    notifications;
     WindowRegistry&        windows;
 
     // Pending layout operations, set by the menu bar and consumed by GuiApp at

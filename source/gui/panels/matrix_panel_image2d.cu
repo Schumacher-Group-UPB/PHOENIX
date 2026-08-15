@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 #include <vector>
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/image_overlays.hpp"
@@ -16,6 +18,42 @@
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+// Map the dragged screen-space rectangle to raw matrix indices (undoing
+// fft_shift, clamped to the grid) and write it into the global history-matrix
+// region under a solver pause. The region end indices are exclusive.
+void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, ImVec2 img_size ) {
+    auto& sys = ctx.solver.system;
+    if ( p.image.width <= 0 || p.image.height <= 0 ) return;
+
+    const float uv_size = 1.0f / p.zoom_scale;
+    const auto rawIdx = [&]( ImVec2 pt, int w, int h ) {
+        const float frac_c = ( pt.x - img_cursor.x ) / img_size.x;
+        const float frac_r = ( pt.y - img_cursor.y ) / img_size.y;
+        const float u      = std::clamp( p.pan_u + frac_c * uv_size, 0.f, 1.f );
+        const float v      = std::clamp( p.pan_v + frac_r * uv_size, 0.f, 1.f );
+        const int   ci     = std::max( 0, std::min( w - 1, (int)( u * w ) ) );
+        const int   ri     = std::max( 0, std::min( h - 1, (int)( v * h ) ) );
+        const int   sc     = p.fft_shift ? ( ci + w / 2 ) % w : ci;
+        const int   sr     = p.fft_shift ? ( ri + h / 2 ) % h : ri;
+        return std::pair<int, int>{ sc, sr };
+    };
+
+    const auto [c0, r0] = rawIdx( p.region_anchor, p.image.width, p.image.height );
+    const auto [c1, r1] = rawIdx( p.region_current, p.image.width, p.image.height );
+    const int x0 = std::min( c0, c1 ), x1 = std::max( c0, c1 );
+    const int y0 = std::min( r0, r1 ), y1 = std::max( r0, r1 );
+
+    ScopedSolverPause pause( ctx.solver_ctl );
+    sys.history_matrix_start_x = (Type::uint32)x0;
+    sys.history_matrix_end_x   = (Type::uint32)( x1 + 1 );
+    sys.history_matrix_start_y = (Type::uint32)y0;
+    sys.history_matrix_end_y   = (Type::uint32)( y1 + 1 );
+    sys.do_output_history_matrix = true; // drawing a region implies wanting history output
+    ctx.solver_ctl.markParametersDirty();
+}
+} // namespace
 
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     auto& sys = ctx.solver.system;
@@ -74,7 +112,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const float prev_zoom = p.zoom_scale, prev_u = p.pan_u, prev_v = p.pan_v;
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
-                             is_hovered, is_active, in_image );
+                             is_hovered, is_active, in_image,
+                             /*allow_pan=*/!p.history_region_active ); // region drag replaces pan
 
     // ---- Propagate zoom/pan to other linked panels ----
     if ( p.linked_zoom &&
@@ -84,6 +123,59 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             other.zoom_scale = p.zoom_scale;
             other.pan_u      = p.pan_u;
             other.pan_v      = p.pan_v;
+        }
+    }
+
+    // ---- History matrix region: drag a rectangle on the image ----
+    if ( p.history_region_active && in_image ) {
+        if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+            p.region_anchor   = mouse;
+            p.region_current  = mouse;
+            p.region_dragging = true;
+        } else if ( p.region_dragging && is_active ) {
+            p.region_current = mouse;
+        }
+        if ( p.region_dragging && ImGui::IsMouseReleased( ImGuiMouseButton_Left ) ) {
+            p.region_dragging = false;
+            commitHistoryRegion( ctx, p, img_cursor, img_size );
+        }
+        if ( p.region_dragging ) {
+            const ImVec2 r0( std::min( p.region_anchor.x, p.region_current.x ),
+                             std::min( p.region_anchor.y, p.region_current.y ) );
+            const ImVec2 r1( std::max( p.region_anchor.x, p.region_current.x ),
+                             std::max( p.region_anchor.y, p.region_current.y ) );
+            dl->AddRectFilled( r0, r1, IM_COL32( 255, 200, 80, 40 ) );
+            dl->AddRect( r0, r1, IM_COL32( 255, 200, 80, 230 ), 0.f, 0, 1.5f );
+        }
+    }
+
+    // ---- History region overlay (global region; drawn on every 2D panel) ----
+    if ( sys.do_output_history_matrix || p.history_region_active ) {
+        const int w = p.image.width, h = p.image.height;
+        if ( w > 0 && h > 0 ) {
+            const float reg_uv = 1.0f / p.zoom_scale;
+            const auto toScreen = [&]( int c, int r ) {
+                const float u = ( c + 0.5f ) / (float)w;
+                const float v = ( r + 0.5f ) / (float)h;
+                return ImVec2( img_cursor.x + ( ( u - p.pan_u ) / reg_uv ) * img_size.x,
+                               img_cursor.y + ( ( v - p.pan_v ) / reg_uv ) * img_size.y );
+            };
+            const auto toDisplay = [&]( int raw_c, int raw_r ) {
+                return std::pair<int, int>{ p.fft_shift ? ( raw_c + w / 2 ) % w : raw_c,
+                                            p.fft_shift ? ( raw_r + h / 2 ) % h : raw_r };
+            };
+            // end indices are exclusive — draw over [start, end-1]
+            const auto [c0, r0] = toDisplay( (int)sys.history_matrix_start_x, (int)sys.history_matrix_start_y );
+            const auto [c1, r1] = toDisplay( std::max( 0, (int)sys.history_matrix_end_x - 1 ),
+                                             std::max( 0, (int)sys.history_matrix_end_y - 1 ) );
+            ImVec2 s0 = toScreen( c0, r0 );
+            ImVec2 s1 = toScreen( c1, r1 );
+            // clamp to the visible image
+            s0.x = std::clamp( s0.x, img_cursor.x, img_p1.x );
+            s0.y = std::clamp( s0.y, img_cursor.y, img_p1.y );
+            s1.x = std::clamp( s1.x, img_cursor.x, img_p1.x );
+            s1.y = std::clamp( s1.y, img_cursor.y, img_p1.y );
+            dl->AddRect( s0, s1, IM_COL32( 255, 200, 80, 255 ), 0.f, 0, 1.5f );
         }
     }
 

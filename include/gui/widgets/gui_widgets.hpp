@@ -45,6 +45,14 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 // label_on may be nullptr to reuse label_off in both states.
 bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
 
+// Reusable modal message box. `id` doubles as the window title (e.g.
+// "Requires Restart##params" — ImGui strips the "##" suffix). The caller opens
+// it once via ImGui::OpenPopup(id). A fixed content width keeps TextWrapped
+// from collapsing into ~6-char lines (the AlwaysAutoResize quirk). Returns true
+// when the user dismissed the box (OK / close), so the caller can drop the
+// underlying event.
+bool renderMessageBox( const char* id, const char* message, const char* ok_label = "OK" );
+
 // Full-width history-window slider labelled "Window: N" / "Window: All".
 bool histWindowSlider( const char* id, int& value, int min_value, int max_value );
 

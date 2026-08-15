@@ -189,6 +189,13 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
                        : "Link zoom/pan with other panels that also have this enabled" );
     }
 
+    if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
+        ImGui::SameLine();
+        if ( ImGui::Button( p.history_region_active ? "Hide History Region##hr" : "Show History Region##hr" ) )
+            p.history_region_active = !p.history_region_active;
+        attachTooltip( "Show the history-matrix output region; drag on the image to draw a new one" );
+    }
+
     // ---- Manual range inputs (Row 4, only when Fix range is active) ----
     if ( p.use_manual_range ) {
         ImGui::SetNextItemWidth( 130.f );

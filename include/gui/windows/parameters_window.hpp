@@ -39,6 +39,9 @@ class ParametersWindow {
     // Iterator combo populated from the solver factory (restart-required).
     void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
+    // CUDA device combo populated from Compute::Device (restart-required).
+    void renderCudaDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
+
     // dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause.
     void renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d );
     std::vector<std::pair<Type::real, Type::real>> schedule_edit_;

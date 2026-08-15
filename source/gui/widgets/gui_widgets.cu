@@ -232,6 +232,21 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
     return std::nullopt;
 }
 
+bool renderMessageBox( const char* id, const char* message, const char* ok_label ) {
+    // A fixed content width prevents TextWrapped from collapsing to a handful of
+    // characters per line inside an AlwaysAutoResize modal.
+    ImGui::SetNextWindowContentSize( ImVec2( 420, 0 ) );
+    if ( !ImGui::BeginPopupModal( id, nullptr, ImGuiWindowFlags_AlwaysAutoResize ) )
+        return false;
+
+    ImGui::TextWrapped( "%s", message ? message : "" );
+    ImGui::Separator();
+    const bool dismissed = ImGui::Button( ok_label ? ok_label : "OK" );
+    if ( dismissed ) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return dismissed;
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

@@ -6,6 +6,7 @@
 #include "gui/windows/config_dialogs.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/envelope_plot_window.hpp"
+#include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
 #include "gui/windows/parameters_window.hpp"
 #include "gui/windows/plots_window.hpp"
@@ -33,6 +34,7 @@ struct WindowRegistry {
     ConfigDialogs       config;
     TimelineWindow      timeline;
     SnapshotPreviewWindow snapshot_preview;
+    HistoryViewerWindow   history_viewer;
 };
 
 } // namespace PHOENIX::Gui

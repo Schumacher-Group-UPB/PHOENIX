@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include "imgui.h"
+#include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
 #include "gui/core/gui_context.hpp"
@@ -13,6 +14,14 @@
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+bool isAdaptiveSolver( const std::string& iterator ) {
+    const auto solvers = SolverFactory::available_solvers();
+    const auto it = solvers.find( iterator );
+    return it != solvers.end() && it->second.is_adaptive;
+}
+} // namespace
 
 void ParametersWindow::captureDefaults( SystemParameters& sys ) {
     saved_defaults_.clear();
@@ -77,6 +86,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
             renderIteratorCombo( ctx, d );
             continue;
         }
+        if ( std::strcmp( d.cli_key, "--gpu" ) == 0 ) {
+            renderParamLabel( d );
+            ImGui::SameLine();
+            renderCudaDeviceCombo( ctx, d );
+            continue;
+        }
         if ( std::strcmp( d.cli_key, "--dt-adaptive" ) == 0 ) {
             renderDtScheduleEditor( ctx, d );
             continue;
@@ -91,25 +106,54 @@ void ParametersWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( seed_disabled ) ImGui::BeginDisabled();
 
-        bool invalid = false;
-        if ( auto newval = editParameterValue( d, sys, invalid ) ) {
-            if ( d.requires_restart ) {
-                pending_restart_ = { d.display_name, paramValueToString( *newval ) };
-            } else {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                d.set( sys, *newval );
-                ctx.solver_ctl.markParametersDirty();
-                if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
-                    ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
-                ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
-                                              paramValueToString( *newval ),
-                                              sys.iteration, sys.p.t );
+        std::optional<ParamValue> newval;
+        {
+            bool invalid = false;
+            newval = editParameterValue( d, sys, invalid );
+            if ( newval ) {
+                if ( d.requires_restart ) {
+                    pending_restart_ = { d.display_name, paramValueToString( *newval ) };
+                } else {
+                    ScopedSolverPause pause( ctx.solver_ctl );
+                    d.set( sys, *newval );
+                    ctx.solver_ctl.markParametersDirty();
+                    if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
+                        ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
+                    ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
+                                                  paramValueToString( *newval ),
+                                                  sys.iteration, sys.p.t );
+                }
+            } else if ( invalid ) {
+                any_invalid = true;
             }
-        } else if ( invalid ) {
-            any_invalid = true;
         }
 
         if ( seed_disabled ) ImGui::EndDisabled();
+
+        // Adaptive timestep mismatch: toast on the toggle, plus a persistent
+        // inline warning while the state stays mismatched (covers config/timeline too).
+        if ( std::strcmp( d.cli_key, "-adaptive" ) == 0 ) {
+            const bool mismatch = sys.use_adaptive_timestep && !isAdaptiveSolver( sys.iterator );
+            if ( mismatch && newval && std::get<bool>( *newval ) )
+                ctx.notifications.push( NotificationLevel::Warning, "Adaptive timestep",
+                                        sys.iterator + " does not support variable timestep - a fixed dt will be used." );
+            if ( mismatch )
+                ImGui::TextColored( ImVec4( 0.95f, 0.60f, 0.20f, 1.f ),
+                                    "Selected solver uses a fixed timestep." );
+        }
+
+        // Last history-region field: offer a one-click reset to the full grid.
+        if ( std::strcmp( d.cli_key, "--historyEndY" ) == 0 ) {
+            if ( ImGui::SmallButton( "Reset History Matrix Region##hist" ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.history_matrix_start_x = 0;
+                sys.history_matrix_start_y = 0;
+                sys.history_matrix_end_x   = sys.p.N_c;
+                sys.history_matrix_end_y   = sys.p.N_r;
+                ctx.solver_ctl.markParametersDirty();
+            }
+            attachTooltip( "Reset the history-matrix region to the full grid" );
+        }
     }
 
     if ( section_open ) ImGui::Separator();
@@ -159,6 +203,36 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderCudaDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    const int n = Compute::Device::count();
+    const int cur = sys.cuda_device;
+
+    ImGui::SetNextItemWidth( -1.f );
+    if ( n <= 0 ) {
+        ImGui::BeginDisabled();
+        ImGui::TextUnformatted( "No CUDA devices" );
+        ImGui::EndDisabled();
+        return;
+    }
+
+    std::vector<std::string> labels;
+    for ( int i = 0; i < n; ++i )
+        labels.push_back( std::to_string( i ) + " - " + Compute::Device::name( i ) );
+    std::vector<const char*> names;
+    for ( auto& s : labels ) names.push_back( s.c_str() );
+
+    int sel = ( cur >= 0 && cur < n ) ? cur : 0;
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
+    if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
+        if ( sel != cur )
+            pending_restart_ = { d.display_name, std::to_string( sel ) };
+    }
+    if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", Compute::Device::description( sel ).c_str() );
 }
 
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
@@ -217,13 +291,9 @@ void ParametersWindow::renderRestartPopup() {
         pending_restart_ = std::nullopt;
         ImGui::OpenPopup( "Requires Restart##params" );
     }
-    if ( ImGui::BeginPopupModal( "Requires Restart##params", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
-        ImGui::TextWrapped( "%s cannot be changed during a running simulation.", restart_msg_.c_str() );
-        ImGui::TextWrapped( "Restart PHOENIX with the matching CLI argument to apply it." );
-        ImGui::Separator();
-        if ( ImGui::Button( "OK" ) ) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
+    renderMessageBox( "Requires Restart##params",
+                      ( restart_msg_ + " cannot be changed during a running simulation.\n"
+                        "Restart PHOENIX with the matching CLI argument to apply it." ).c_str() );
 }
 
 } // namespace PHOENIX::Gui

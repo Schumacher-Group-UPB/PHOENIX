@@ -22,6 +22,7 @@
 #include "gui/core/imgui_spectrum.h"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/core/notifications.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
@@ -49,7 +50,7 @@ class GuiApp {
           timeline_recorder_( solver.system.timeline ),
           ctx_{ solver_, window_, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
-                env_histories_, snapshots_, timeline_recorder_, windows_ } {}
+                env_histories_, snapshots_, timeline_recorder_, notifications_, windows_ } {}
 
     ~GuiApp() {
         ImPlot3D::DestroyContext();
@@ -132,6 +133,7 @@ class GuiApp {
     EnvelopeHistorySet    env_histories_;
     SnapshotManager       snapshots_;
     TimelineRecorder      timeline_recorder_;
+    NotificationCenter    notifications_;
 
     // Singleton windows
     WindowRegistry windows_;
@@ -234,6 +236,9 @@ class GuiApp {
         windows_.config.render( ctx_ );
         windows_.timeline.render( ctx_ );
         windows_.snapshot_preview.render( ctx_ );
+        windows_.history_viewer.render( ctx_ );
+
+        renderNotifications( notifications_ );
 
         ImGui::SFML::Render( window_.window );
 

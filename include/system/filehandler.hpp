@@ -80,10 +80,13 @@ class FileHandler {
 
     std::string toPath( const std::string& name, const std::string& filetype );
 
+    // Directory the history-matrix output lands in (see filehandler.cpp).
+    std::string historyOutputDir() const;
+
     std::ofstream& getFile( const std::string& name, const std::string& filetype = "txt" );
 
-    bool loadMatrixFromFile( const std::string& filepath, Type::complex* buffer );
-    bool loadMatrixFromFile( const std::string& filepath, Type::real* buffer );
+    bool loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const;
+    bool loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) const;
 
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name );
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
