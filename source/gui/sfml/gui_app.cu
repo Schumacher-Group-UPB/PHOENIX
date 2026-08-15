@@ -90,7 +90,7 @@ class GuiApp {
             panels_.add( ctx_, 0 );
         envelopes_.build( solver_ );
 
-        windows_.parameters.saved = solver_.system.kernel_parameters;
+        windows_.parameters.initDefaults( solver_.system );
     }
 
     bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {

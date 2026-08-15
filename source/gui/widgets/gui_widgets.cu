@@ -5,10 +5,55 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
+#include <unordered_map>
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+// Per-descriptor edit buffers: hold an out-of-range value typed by the user so
+// the red validation border persists until the input is corrected (ImGui editors
+// otherwise snap back to the last committed value on the next frame).
+std::unordered_map<std::string, PHOENIX::ParamValue> g_param_edits;
+
+constexpr ImVec4 kInvalidColor{ 0.75f, 0.20f, 0.20f, 0.55f };
+
+bool inRealRange( const PHOENIX::ParameterDescriptor& d, Type::real v ) {
+    if ( d.min && v < *d.min ) return false;
+    if ( d.max && v > *d.max ) return false;
+    return true;
+}
+
+std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
+    if ( d.min && d.max ) {
+        char buf[96];
+        std::snprintf( buf, sizeof( buf ), "[%g, %g]", (double)*d.min, (double)*d.max );
+        return buf;
+    }
+    if ( d.min ) return std::string( "\u2265 " ) + std::to_string( (double)*d.min );
+    if ( d.max ) return std::string( "\u2264 " ) + std::to_string( (double)*d.max );
+    return "";
+}
+
+// Split a descriptor "v1 v2 ..." choices string into a stable C-string array.
+const std::vector<const char*>& choicesList( const char* choices ) {
+    static std::unordered_map<std::string, std::vector<std::string>> storage;
+    static std::vector<const char*> out;
+    auto& strings = storage[choices ? choices : ""];
+    if ( strings.empty() && choices ) {
+        std::istringstream iss( choices );
+        std::string tok;
+        while ( iss >> tok ) strings.push_back( tok );
+    }
+    out.clear();
+    for ( auto& s : strings ) out.push_back( s.c_str() );
+    return out;
+}
+} // namespace
 
 void attachTooltip( const char* fmt, ... ) {
     if ( !ImGui::IsItemHovered() ) return;
@@ -45,15 +90,6 @@ bool labeledInt( const char* label, const char* id, int& v ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );
     return ImGui::InputInt( id, &v );
-}
-
-bool inputReal( const char* label, Type::real& v ) {
-    double d = static_cast<double>( v );
-    if ( ImGui::InputDouble( label, &d, 0.0, 0.0, "%.6g" ) ) {
-        v = static_cast<Type::real>( d );
-        return true;
-    }
-    return false;
 }
 
 bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color ) {
@@ -101,6 +137,97 @@ std::string formatScientific( Type::real in ) {
     std::stringstream ss;
     ss << std::scientific << std::setprecision( 2 ) << in;
     return ss.str();
+}
+
+std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
+                                                       PHOENIX::SystemParameters& sys,
+                                                       bool& invalid ) {
+    if ( !d.get ) return std::nullopt;
+
+    const std::string id = d.display_name ? d.display_name : "";
+    const auto buffer_it = g_param_edits.find( id );
+
+    switch ( d.type ) {
+        case ParamType::Real: {
+            const Type::real live = std::get<Type::real>( d.get( sys ) );
+            double v = buffer_it != g_param_edits.end() ? (double)std::get<Type::real>( buffer_it->second )
+                                                        : (double)live;
+            const bool was_invalid = buffer_it != g_param_edits.end();
+            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
+
+            ImGui::SetNextItemWidth( -1.f );
+            const bool edited = ImGui::InputDouble( id.c_str(), &v, 0.0, 0.0, "%.6g" );
+
+            if ( was_invalid ) ImGui::PopStyleColor();
+            if ( was_invalid && ImGui::IsItemHovered() )
+                ImGui::SetTooltip( "Valid range: %s", rangeString( d ).c_str() );
+
+            if ( edited ) {
+                const Type::real nv = (Type::real)v;
+                if ( !inRealRange( d, nv ) ) {
+                    g_param_edits[id] = ParamValue{ nv };
+                    invalid = true;
+                } else {
+                    g_param_edits.erase( id );
+                    return ParamValue{ nv };
+                }
+            }
+            break;
+        }
+        case ParamType::Int: {
+            const int live = std::get<int>( d.get( sys ) );
+            int v = buffer_it != g_param_edits.end() ? std::get<int>( buffer_it->second ) : live;
+            const bool was_invalid = buffer_it != g_param_edits.end();
+            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
+
+            bool edited = false;
+            if ( d.choices && d.choices[0] != '\0' ) {
+                const auto& opts = choicesList( d.choices );
+                int sel = -1;
+                for ( int i = 0; i < (int)opts.size(); ++i )
+                    if ( (int)std::strtol( opts[i], nullptr, 10 ) == v ) { sel = i; break; }
+                ImGui::SetNextItemWidth( -1.f );
+                edited = ImGui::Combo( id.c_str(), &sel, opts.data(), (int)opts.size() );
+                if ( edited && sel >= 0 && sel < (int)opts.size() )
+                    v = (int)std::strtol( opts[sel], nullptr, 10 );
+            } else {
+                ImGui::SetNextItemWidth( -1.f );
+                edited = ImGui::InputInt( id.c_str(), &v );
+            }
+
+            if ( was_invalid ) ImGui::PopStyleColor();
+            if ( was_invalid && ImGui::IsItemHovered() )
+                ImGui::SetTooltip( "Valid range: %s", rangeString( d ).c_str() );
+
+            if ( edited ) {
+                if ( !inRealRange( d, (Type::real)v ) ) {
+                    g_param_edits[id] = ParamValue{ v };
+                    invalid = true;
+                } else {
+                    g_param_edits.erase( id );
+                    return ParamValue{ v };
+                }
+            }
+            break;
+        }
+        case ParamType::Bool: {
+            bool v = std::get<bool>( d.get( sys ) );
+            if ( ImGui::Checkbox( id.c_str(), &v ) )
+                return ParamValue{ v };
+            break;
+        }
+        case ParamType::String: {
+            const std::string cur = std::get<std::string>( d.get( sys ) );
+            char buf[512];
+            std::strncpy( buf, cur.c_str(), sizeof( buf ) - 1 );
+            buf[sizeof( buf ) - 1] = '\0';
+            ImGui::SetNextItemWidth( -1.f );
+            if ( ImGui::InputText( id.c_str(), buf, sizeof( buf ) ) )
+                return ParamValue{ std::string{ buf } };
+            break;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace PHOENIX::Gui

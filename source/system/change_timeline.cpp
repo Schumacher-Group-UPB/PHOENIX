@@ -109,32 +109,33 @@ bool ChangeTimeline::loadFromFile( const std::string& path ) {
 }
 
 bool applyParameterChange( SystemParameters& sys, const std::string& key, const std::string& value ) {
+    bool matched = false;
+    bool applied = false;
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( key != d.cli_key ) continue;
+        matched = true;
         if ( !d.runtime_updatable ) {
             std::cerr << "ChangeTimeline: key '" << key << "' is not runtime-updatable" << std::endl;
-            return false;
+            continue;
         }
-        if ( !d.kernel_member && !d.system_member ) {
-            std::cerr << "ChangeTimeline: key '" << key << "' has no scalar target (envelope key?)" << std::endl;
-            return false;
+        if ( d.requires_restart || d.multi_value || !d.set ) {
+            std::cerr << "ChangeTimeline: key '" << key << "' is not live-applicable (requires restart / multi-value / no setter)" << std::endl;
+            continue;
         }
         try {
-            const Type::real v = static_cast<Type::real>( std::strtod( value.c_str(), nullptr ) );
-            Type::real& target = d.kernel_member
-                ? sys.kernel_parameters.*( d.kernel_member )
-                : sys.*( d.system_member );
-            target = v;
-            std::cout << "ChangeTimeline: " << key << " = " << v << std::endl;
-            return true;
+            d.set( sys, parseParamValue( d.type, value ) );
+            applied = true;
+            std::cout << "ChangeTimeline: " << key << " = " << value << std::endl;
         } catch ( const std::exception& ex ) {
-            std::cerr << "ChangeTimeline: failed to parse '" << value
+            std::cerr << "ChangeTimeline: failed to apply '" << value
                       << "' for '" << key << "': " << ex.what() << std::endl;
-            return false;
         }
     }
-    std::cerr << "ChangeTimeline: unknown key '" << key << "'" << std::endl;
-    return false;
+    if ( !matched )
+        std::cerr << "ChangeTimeline: unknown key '" << key << "'" << std::endl;
+    else if ( !applied )
+        std::cerr << "ChangeTimeline: key '" << key << "' matched but not applicable" << std::endl;
+    return applied;
 }
 
 void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {

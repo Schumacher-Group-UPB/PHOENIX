@@ -130,16 +130,22 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
     int argc = static_cast<int>( argv.size() );
 
     auto& sys = ctx.solver.system;
-    auto& kp  = sys.kernel_parameters;
 
-    // Build key list from registry aliases (space-separated, "--"-prefixed by findInArgv)
-    auto collectKeys = []( const ParameterDescriptor& d ) -> std::vector<std::string> {
-        std::vector<std::string> keys;
-        keys.push_back( d.cli_key );
+    // Registry keys are stored with leading dashes ("--gammaC"); argv matching
+    // needs the bare name so the prefix is applied exactly once ("--gammaC",
+    // aliases without dashes, single-dash flags). The old code prefixed the
+    // already-prefixed key and never matched canonical runstring keys.
+    auto bare = []( const char* k ) {
+        std::string s = k ? k : "";
+        while ( !s.empty() && s[0] == '-' ) s.erase( s.begin() );
+        return s;
+    };
+    auto collectKeys = [&]( const ParameterDescriptor& d ) -> std::vector<std::string> {
+        std::vector<std::string> keys{ bare( d.cli_key ) };
         if ( d.aliases ) {
             std::istringstream iss( d.aliases );
             std::string alias;
-            while ( iss >> alias ) keys.push_back( alias );
+            while ( iss >> alias ) keys.push_back( bare( alias.c_str() ) );
         }
         return keys;
     };
@@ -154,31 +160,42 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
         }
     }
 
-    // Apply all single-value updatable params
+    // Apply all single-value updatable params through the registry setters.
+    // Restart-required and multi-token args (--rkvdt, --historyMatrix,
+    // --dt-adaptive, ...) are skipped here; the scalar ones below cover rkvdt.
     bool any_applied = false;
     {
         ScopedSolverPause pause( ctx.solver_ctl );
 
         for ( const auto& d : ParameterRegistry::all() ) {
-            if ( !d.runtime_updatable ) continue;
-            if ( !d.kernel_member && !d.system_member ) continue;
-            if ( d.cli_key == std::string( "--rkvdt" ) ) continue; // 2-value arg, handled below
+            if ( !d.runtime_updatable || d.requires_restart || d.multi_value || !d.set ) continue;
 
-            auto keys = collectKeys( d );
-            int idx = CLIO::findInArgv( keys, argc, argv.data(), 0, "--" );
+            const std::string prefix = d.is_flag ? "-" : "--";
+            const int idx = CLIO::findInArgv( collectKeys( d ), argc, argv.data(), 0, prefix );
             if ( idx == -1 ) continue;
 
-            Type::real& target = d.kernel_member ? kp.*(d.kernel_member) : sys.*(d.system_member);
-            target = CLIO::getNextInput( argv.data(), argc, d.cli_key, ++idx );
+            if ( d.is_flag ) {
+                d.set( sys, ParamValue{ true } );
+            } else {
+                if ( idx + 1 >= argc ) continue;
+                try {
+                    d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
+                } catch ( const std::exception& ex ) {
+                    load_.status_msg = std::string( "ERROR: " ) + ex.what();
+                    return;
+                }
+            }
             any_applied = true;
         }
 
-        // --rkvdt takes 2 values (dt_min, dt_max) — handle separately
-        int rk_idx = CLIO::findInArgv( "--rkvdt", argc, argv.data() );
+        // --rkvdt takes 2 values (dt_min, dt_max) — apply both registered entries.
+        const int rk_idx = CLIO::findInArgv( "--rkvdt", argc, argv.data() );
         if ( rk_idx != -1 ) {
-            ++rk_idx;
-            sys.dt_min = CLIO::getNextInput( argv.data(), argc, "dt_min", rk_idx );
-            sys.dt_max = CLIO::getNextInput( argv.data(), argc, "dt_max", rk_idx );
+            int val_idx = rk_idx + 1;
+            for ( const auto& d : ParameterRegistry::all() ) {
+                if ( d.cli_key && std::string( d.cli_key ) == "--rkvdt" && d.set && val_idx < argc )
+                    d.set( sys, parseParamValue( d.type, argv[val_idx++] ) );
+            }
             any_applied = true;
         }
 

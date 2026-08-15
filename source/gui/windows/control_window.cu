@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <vector>
 #include "imgui.h"
 #include "solver/solver.hpp"
@@ -262,21 +263,30 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
         ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
 
     {
-        double out_every_d = sys.output_every;
-        ImGui::SetNextItemWidth( -1.f );
-        if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" ) )
-            sys.output_every = out_every_d;
-        attachTooltip( "Output matrices every N ps (0 = disabled)" );
-        if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
-            if ( sys.output_every == 0.0 )
-                sys.output_every = sys.p.dt;
-            sys.output_every *= 2.0;
+        const auto* d = ParameterRegistry::findParameter( "--outEvery" );
+        if ( d && d->get && d->set ) {
+            double out_every_d = (double)std::get<Type::real>( d->get( sys ) );
+            std::optional<double> new_val;
+            ImGui::SetNextItemWidth( -1.f );
+            if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" ) )
+                new_val = out_every_d;
+            attachTooltip( "Output matrices every N ps (0 = disabled)" );
+            if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
+                if ( out_every_d == 0.0 ) out_every_d = (double)sys.p.dt;
+                new_val = out_every_d * 2.0;
+            }
+            ImGui::SameLine();
+            if ( ImGui::Button( "\xc3\xb7 2##out" ) )
+                new_val = std::max( (double)sys.p.dt, out_every_d / 2.0 );
+            ImGui::SameLine();
+            ImGui::TextDisabled( "out every (ps)" );
+
+            if ( new_val ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                d->set( sys, ParamValue{ (Type::real)*new_val } );
+                ctx.solver_ctl.markParametersDirty();
+            }
         }
-        ImGui::SameLine();
-        if ( ImGui::Button( "\xc3\xb7 2##out" ) )
-            sys.output_every = std::max( (double)sys.p.dt, sys.output_every / 2.0 );
-        ImGui::SameLine();
-        ImGui::TextDisabled( "out every (ps)" );
     }
 }
 

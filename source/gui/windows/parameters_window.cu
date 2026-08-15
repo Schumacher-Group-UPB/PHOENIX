@@ -2,8 +2,11 @@
 
 #include "gui/windows/parameters_window.hpp"
 
+#include <algorithm>
+#include <cstring>
 #include "imgui.h"
 #include "solver/solver.hpp"
+#include "solver/solver_factory.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
@@ -11,63 +14,204 @@
 
 namespace PHOENIX::Gui {
 
+void ParametersWindow::captureDefaults( SystemParameters& sys ) {
+    saved_defaults_.clear();
+    for ( const auto& d : ParameterRegistry::all() )
+        if ( d.runtime_updatable && d.get )
+            saved_defaults_.emplace( d.display_name, d.get( sys ) );
+}
+
 void ParametersWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     auto& sys = ctx.solver.system;
-    auto& kp  = sys.kernel_parameters;
 
-    ImGui::SetNextWindowSize( ImVec2( 300, 520 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 340, 560 ), ImGuiCond_FirstUseEver );
     ImGui::Begin( "Parameters", &open );
+
+    // "Revert to Default" restores the values captured the first time the window
+    // opened (i.e. the CLI defaults — they are baked in, not persisted).
+    if ( saved_defaults_.empty() )
+        captureDefaults( sys );
+
+    const auto* dt_sched_desc = ParameterRegistry::findParameter( "--dt-adaptive" );
+    if ( !schedule_synced_ && dt_sched_desc && dt_sched_desc->get ) {
+        schedule_edit_ = decodeDtSchedule( std::get<std::string>( dt_sched_desc->get( sys ) ) );
+        schedule_synced_ = true;
+    }
 
     ParamCategory current_cat = static_cast<ParamCategory>( -1 );
     bool section_open = false;
+    bool any_invalid = false;
 
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !d.runtime_updatable ) continue;
+#ifdef USE_CPU
+        if ( d.gpu_only ) continue;
+#else
+        if ( d.cpu_only ) continue;
+#endif
 
         if ( d.category != current_cat ) {
             if ( section_open ) ImGui::Separator();
             current_cat = d.category;
-            section_open = ImGui::CollapsingHeader( [&]() -> const char* {
-                switch ( d.category ) {
-                    case ParamCategory::Time:    return "Time Control";
-                    case ParamCategory::Physics: return "Physics";
-                    case ParamCategory::Solver:  return "Solver";
-                    default:                     return "Other";
-                }
-            }() );
+            section_open = ImGui::CollapsingHeader( categoryTitle( d.category ) );
         }
-
         if ( !section_open ) continue;
 
-        Type::real& val = d.kernel_member ? kp.*(d.kernel_member) : sys.*(d.system_member);
-        const Type::real old_val = val;
+        // Adaptive-dependent fields only make sense while adaptive stepping is on.
+        if ( !sys.use_adaptive_timestep &&
+             ( std::strcmp( d.cli_key, "--rkvdt" ) == 0 || std::strcmp( d.cli_key, "--tol" ) == 0 ) )
+            continue;
 
-        if ( inputReal( d.display_name, val ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            ctx.solver_ctl.markParametersDirty();
-            ctx.timeline_recorder.record(
-                EventCategory::Parameter, d.cli_key,
-                std::to_string( (double)val ),
-                sys.iteration, sys.p.t );
+        if ( std::strcmp( d.cli_key, "--iterator" ) == 0 ) {
+            renderIteratorCombo( ctx, d );
+            continue;
         }
+        if ( std::strcmp( d.cli_key, "--dt-adaptive" ) == 0 ) {
+            renderDtScheduleEditor( ctx, d );
+            continue;
+        }
+
+        // The seed only matters while noise is active (or the initial state is random).
+        const bool seed_disabled = std::strcmp( d.cli_key, "--seed" ) == 0 &&
+                                   sys.p.stochastic_amplitude == 0.0 &&
+                                   !sys.randomly_initialize_system;
+        if ( seed_disabled ) ImGui::BeginDisabled();
+
+        bool invalid = false;
+        if ( auto newval = editParameterValue( d, sys, invalid ) ) {
+            if ( d.requires_restart ) {
+                pending_restart_ = { d.display_name, paramValueToString( *newval ) };
+            } else {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                d.set( sys, *newval );
+                ctx.solver_ctl.markParametersDirty();
+                if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
+                    ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
+                ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
+                                              paramValueToString( *newval ),
+                                              sys.iteration, sys.p.t );
+            }
+        } else if ( invalid ) {
+            any_invalid = true;
+        }
+
         if ( d.tooltip && ImGui::IsItemHovered() )
             ImGui::SetTooltip( "%s", d.tooltip );
+
+        if ( seed_disabled ) ImGui::EndDisabled();
     }
 
     if ( section_open ) ImGui::Separator();
 
+    if ( any_invalid )
+        ImGui::TextColored( ImVec4( 0.90f, 0.35f, 0.35f, 1.f ),
+                            "Invalid value \xe2\x80\x94 correct it to apply." );
+
     if ( ImGui::Button( "Save as Default" ) )
-        saved = kp;
+        captureDefaults( sys );
     ImGui::SameLine();
     if ( ImGui::Button( "Revert to Default" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        kp = saved;
+        for ( const auto& d : ParameterRegistry::all() ) {
+            if ( !d.runtime_updatable || d.requires_restart || !d.set ) continue;
+            const auto it = saved_defaults_.find( d.display_name );
+            if ( it != saved_defaults_.end() ) d.set( sys, it->second );
+        }
         ctx.solver_ctl.markParametersDirty();
+        schedule_synced_ = false; // re-read the schedule on the next frame
     }
 
+    renderRestartPopup();
+
     ImGui::End();
+}
+
+void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    const auto solvers = SolverFactory::available_solvers(); // sorted by key
+    std::vector<std::string> keys;
+    for ( const auto& entry : solvers ) keys.push_back( entry.first );
+
+    int sel = -1;
+    for ( int i = 0; i < (int)keys.size(); ++i )
+        if ( keys[i] == sys.iterator ) { sel = i; break; }
+
+    std::vector<const char*> names;
+    for ( auto& k : keys ) names.push_back( k.c_str() );
+
+    ImGui::SetNextItemWidth( -1.f );
+    if ( ImGui::Combo( d.display_name, &sel, names.data(), (int)names.size() ) ) {
+        if ( sel >= 0 && keys[sel] != sys.iterator )
+            pending_restart_ = { d.display_name, keys[sel] };
+    }
+    if ( d.tooltip && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    ImGui::TextDisabled( "dt schedule: trigger time (ps) -> dt (ps)" );
+    ImGui::SameLine();
+    if ( ImGui::SmallButton( "Load##sched" ) ) {
+        if ( d.get ) schedule_edit_ = decodeDtSchedule( std::get<std::string>( d.get( sys ) ) );
+    }
+    ImGui::SameLine();
+    if ( ImGui::SmallButton( "Clear##sched" ) )
+        schedule_edit_.clear();
+
+    std::vector<size_t> to_erase;
+    bool changed = false;
+    for ( size_t i = 0; i < schedule_edit_.size(); ++i ) {
+        ImGui::PushID( (int)i );
+        double t = (double)schedule_edit_[i].first;
+        double dt = (double)schedule_edit_[i].second;
+        const bool t_ch = ImGui::InputDouble( "t##sched", &t, 0.0, 0.0, "%.5g" );
+        ImGui::SameLine();
+        const bool dt_ch = ImGui::InputDouble( "dt##sched", &dt, 0.0, 0.0, "%.5g" );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "\xc3\x97##sched" ) ) to_erase.push_back( i );
+        if ( t_ch || dt_ch ) {
+            schedule_edit_[i].first = (Type::real)t;
+            schedule_edit_[i].second = (Type::real)dt;
+            changed = true;
+        }
+        ImGui::PopID();
+    }
+    for ( size_t i = to_erase.size(); i-- > 0; )
+        schedule_edit_.erase( schedule_edit_.begin() + to_erase[i] );
+    if ( !to_erase.empty() ) changed = true;
+
+    if ( ImGui::SmallButton( "Add row##sched" ) ) {
+        schedule_edit_.emplace_back( 0.0, 0.0 );
+        changed = true;
+    }
+
+    if ( changed ) {
+        std::sort( schedule_edit_.begin(), schedule_edit_.end(),
+                   []( const auto& a, const auto& b ) { return a.first < b.first; } );
+        ScopedSolverPause pause( ctx.solver_ctl );
+        if ( d.set ) d.set( sys, ParamValue{ encodeDtSchedule( schedule_edit_ ) } );
+        ctx.solver_ctl.markParametersDirty();
+    }
+}
+
+void ParametersWindow::renderRestartPopup() {
+    if ( pending_restart_ ) {
+        restart_msg_ = pending_restart_->first + " (" + pending_restart_->second + ")";
+        pending_restart_ = std::nullopt;
+        ImGui::OpenPopup( "Requires Restart##params" );
+    }
+    if ( ImGui::BeginPopupModal( "Requires Restart##params", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
+        ImGui::TextWrapped( "%s cannot be changed during a running simulation.", restart_msg_.c_str() );
+        ImGui::TextWrapped( "Restart PHOENIX with the matching CLI argument to apply it." );
+        ImGui::Separator();
+        if ( ImGui::Button( "OK" ) ) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 }
 
 } // namespace PHOENIX::Gui

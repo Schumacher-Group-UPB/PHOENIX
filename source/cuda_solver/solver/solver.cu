@@ -101,7 +101,6 @@ void Solver::end() {
 */
 // TODO: Make these member variables of the solver class
 PHOENIX::Type::real fft_cached_t = 0.0;
-bool first_time = true;
 
 bool Solver::iterate( bool force_fixed_time_step ) {
     // Pseudo-adaptive dt schedule: advance through sorted (trigger_time, new_dt) pairs.
@@ -132,8 +131,8 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     if ( system.evaluateStochastic() ) {
         auto args = generateKernelArguments();
         auto [block_size, grid_size] = getLaunchParameters( 1, system.p.subgrid_N2_with_halo );
-        if ( first_time ) {
-            first_time = false;
+        if ( !rng_initialized_ ) {
+            rng_initialized_ = true;
             CALL_FULL_KERNEL( Kernel::initialize_random_number_generator, "random_number_init", grid_size, block_size, 0, system.random_seed, args.dev_ptrs.random_state, system.p.subgrid_N2_with_halo );
             std::cout << CLIO::prettyPrint( "Initialized Random Number Generator", CLIO::Control::Info ) << std::endl;
         }
@@ -206,6 +205,12 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     }
     
     return false;
+}
+
+void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
+    system.random_seed = seed;
+    rng_initialized_ = false; // force re-init of the device RNG state on the next stochastic step
+    parameters_are_dirty.store( true );
 }
 
 void Solver::swapBuffers() {

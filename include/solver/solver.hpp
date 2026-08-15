@@ -62,6 +62,14 @@ class Solver : public PHOENIX::Bench::Sink {
     // SOLVER_SEQUENCE will tear down and recapture the CUDA graph on the next call.
     std::atomic<bool> parameters_are_dirty { false };
 
+    // Re-initialize the noise RNG state with a new seed. Takes effect on the next
+    // iterate() step; must be called under ScopedSolverPause. Initial-state noise
+    // (solver_initialization) is NOT re-applied.
+    void reseedRandomNumberGenerator( Type::uint32 seed );
+
+    // True once the noise RNG state has been initialized on-device (see solver.cu).
+    bool rng_initialized_ = false;
+
     // The parameters are all pointers so that the cuda compute graph uses the updated values
     struct KernelArguments {
         TemporalEvelope::Pointers pulse_pointers;     // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.

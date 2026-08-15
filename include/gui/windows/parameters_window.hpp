@@ -2,23 +2,49 @@
 
 #ifdef SFML_RENDER
 
-#include "system/system_parameters.hpp"
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+#include "system/parameter_registry.hpp"
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// "Parameters" window: live editing of updatable physics/time parameters.
-// Every edited section pauses the solver and marks the kernel parameters
-// dirty so the solver picks the changes up safely.
+// "Parameters" window: live editing of all runtime-updatable parameters, driven
+// entirely by the ParameterRegistry (typed getters/setters) for layout,
+// validation, and apply. Every applied edit pauses the solver and marks the
+// kernel parameters dirty so the solver picks the changes up safely.
 class ParametersWindow {
    public:
     bool open = false;
 
-    // Defaults for "Revert to Default"; initialized at startup.
-    SystemParameters::KernelParameters saved {};
-
     void render( GuiContext& ctx );
+
+    // Capture the current values as the "Revert to Default" baseline. Called at
+    // startup (GuiApp) with the resolved startup parameters; render() also
+    // captures lazily if this was never called.
+    void initDefaults( SystemParameters& sys ) { captureDefaults( sys ); }
+
+   private:
+    // Snapshot of every runtime-updatable value at startup (the CLI defaults,
+    // since defaults are baked in). In-memory only.
+    void captureDefaults( SystemParameters& sys );
+    std::map<std::string, ParamValue> saved_defaults_;
+
+    // Iterator combo populated from the solver factory (restart-required).
+    void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
+
+    // dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause.
+    void renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d );
+    std::vector<std::pair<Type::real, Type::real>> schedule_edit_;
+    bool schedule_synced_ = false;
+
+    // Restart-required change pending user acknowledgement.
+    std::optional<std::pair<std::string, std::string>> pending_restart_;
+    std::string restart_msg_;
+    void renderRestartPopup();
 };
 
 } // namespace PHOENIX::Gui

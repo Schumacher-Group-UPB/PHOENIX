@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <deque>
+#include <optional>
 #include <string>
 #include <vector>
 #include "imgui.h"
 #include "cuda/typedef.cuh"
+#include "system/parameter_registry.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -27,8 +29,17 @@ bool labeledFloat( const char* label, const char* id, float& v, const char* form
 // "Label" line followed by a full-width int input.
 bool labeledInt( const char* label, const char* id, int& v );
 
-// InputDouble bound to a Type::real (fp32 or fp64 depending on build).
-bool inputReal( const char* label, Type::real& v );
+// Editor for one registry parameter bound to a live SystemParameters. Renders the
+// widget matching the descriptor's ParamType (Real/Int/Bool/String, combo for
+// Int-with-choices). On a VALID edit returns the new value WITHOUT applying it —
+// callers commit under ScopedSolverPause via d.set (single apply path). On an
+// out-of-range edit returns nullopt and sets `invalid` (red border + tooltip;
+// the offending value is kept in a per-descriptor buffer until corrected).
+// Restart-required descriptors still return the proposed value; the caller
+// decides to show a restart prompt instead of applying.
+std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
+                                                       PHOENIX::SystemParameters& sys,
+                                                       bool& invalid );
 
 // Small toggle button tinted with base_color while active.
 // label_on may be nullptr to reuse label_off in both states.
