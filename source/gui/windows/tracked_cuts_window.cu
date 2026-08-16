@@ -35,14 +35,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         cuts.clear();
     ImGui::SameLine();
     {
-        hist_window_ = std::clamp( hist_window_, 10, max_hist );
-        char wlabel[32];
-        if ( hist_window_ >= max_hist )
-            std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
-        else
-            std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", hist_window_ );
-        ImGui::SetNextItemWidth( -220.f );
-        ImGui::SliderInt( "##kymo_win", &hist_window_, 10, max_hist, wlabel );
+        histWindowSlider( "##kymo_win", hist_window_, 10, max_hist );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 120.f );
         ImGui::InputInt( "Max##kymo_mxh", &max_hist, 64, 256 );
@@ -68,6 +61,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             std::snprintf( fname, sizeof( fname ), "kymo_%s_t%d.csv", safe.c_str(), (int)sys.p.t );
             FILE* f = std::fopen( fname, "w" );
             if ( !f ) continue;
+            if ( tc.slice_len <= 0 ) { std::fclose( f ); continue; }
             const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
             const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
             std::fprintf( f, "time_ps" );
@@ -207,7 +201,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
         // Resolve colormap (auto = vik, the first registered)
         const int cmap_id = ctx.colormaps.implotColormap( tc.colormap_idx );
-        ImPlotColormap cmap = ( cmap_id >= 0 ) ? (ImPlotColormap)cmap_id : ImPlotColormap_Viridis;
+        ImPlotColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlotColormap>( cmap_id ) : ImPlotColormap_Viridis;
 
         // --- Main kymograph heatmap ---
         ImPlot::PushColormap( cmap );

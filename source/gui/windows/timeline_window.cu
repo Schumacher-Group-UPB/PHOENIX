@@ -25,15 +25,6 @@ const char* categoryLabel( EventCategory cat ) {
     }
 }
 
-const char* categoryColor( EventCategory cat ) {
-    switch ( cat ) {
-        case EventCategory::Envelope:   return "\xef\x80\x97"; // fa-puzzle-piece
-        case EventCategory::Snapshot:   return "\xef\x80\x83"; // fa-camera
-        case EventCategory::ManualEdit: return "\xef\x81\x80"; // fa-pencil
-        default:                        return "\xef\x83\x97"; // fa-sliders
-    }
-}
-
 } // namespace
 
 void TimelineWindow::render( GuiContext& ctx ) {
@@ -71,6 +62,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
     }
     ImGui::SameLine();
     if ( ImGui::Button( "Clear##tlclear" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         rec.timeline.events.clear();
         selected_event_ = -1;
     }
@@ -124,7 +116,9 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::BeginChild( "##tl_edit", ImVec2( 0, 0 ), true );
     {
         if ( selected_event_ >= 0 && selected_event_ < (int)rec.timeline.events.size() ) {
-            auto& e = rec.timeline.events[selected_event_];
+            // NOTE: a copy, not a reference, because resort() below reorders the
+            // vector in place and would invalidate any held reference/index.
+            TimelineEvent e = rec.timeline.events[selected_event_];
 
             ImGui::TextUnformatted( "Edit Event" );
             ImGui::Separator();
@@ -133,13 +127,26 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ImGui::Text( "Category: %s", categoryLabel( e.category ) );
 
             // Editable simulation time — auto-saves to the shared timeline and
-            // re-sorts events so replay order stays chronological.
+            // re-sorts events so replay order stays chronological. After the
+            // resort we re-locate the edited event by content so the selection
+            // keeps pointing at it.
             {
                 double t_val = (double)e.sim_time;
                 ImGui::SetNextItemWidth( -1.f );
                 if ( ImGui::InputDouble( "t [ps]##tltime", &t_val, 0.0, 0.0, "%.6g" ) ) {
+                    ScopedSolverPause pause( ctx.solver_ctl );
                     e.sim_time = (Type::real)t_val;
                     rec.timeline.resort();
+                    selected_event_ = -1;
+                    for ( int i = 0; i < (int)rec.timeline.events.size(); ++i ) {
+                        const auto& cand = rec.timeline.events[i];
+                        if ( cand.sim_time == e.sim_time && cand.iteration == e.iteration &&
+                             cand.category == e.category && cand.key == e.key &&
+                             cand.value == e.value ) {
+                            selected_event_ = i;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -149,29 +156,36 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 std::strncpy( key_buf, e.key.c_str(), sizeof( key_buf ) - 1 );
                 key_buf[sizeof( key_buf ) - 1] = '\0';
                 ImGui::SetNextItemWidth( -1.f );
-                if ( ImGui::InputText( "Key##tlkey", key_buf, sizeof( key_buf ) ) )
-                    e.key = key_buf;
+                if ( ImGui::InputText( "Key##tlkey", key_buf, sizeof( key_buf ) ) ) {
+                    ScopedSolverPause pause( ctx.solver_ctl );
+                    rec.timeline.events[selected_event_].key = key_buf;
+                }
             }
             {
                 char val_buf[1024];
                 std::strncpy( val_buf, e.value.c_str(), sizeof( val_buf ) - 1 );
                 val_buf[sizeof( val_buf ) - 1] = '\0';
                 ImGui::SetNextItemWidth( -1.f );
-                if ( ImGui::InputText( "Value##tlval", val_buf, sizeof( val_buf ) ) )
-                    e.value = val_buf;
+                if ( ImGui::InputText( "Value##tlval", val_buf, sizeof( val_buf ) ) ) {
+                    ScopedSolverPause pause( ctx.solver_ctl );
+                    rec.timeline.events[selected_event_].value = val_buf;
+                }
             }
 
             ImGui::Separator();
 
             if ( ImGui::Button( "Delete Event", ImVec2( -1, 0 ) ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
                 rec.timeline.events.erase( rec.timeline.events.begin() + selected_event_ );
                 if ( selected_event_ >= (int)rec.timeline.events.size() )
                     selected_event_ = (int)rec.timeline.events.size() - 1;
             }
 
             ImGui::Separator();
-            if ( ImGui::Button( "Apply to System Now", ImVec2( -1, 0 ) ) )
-                PHOENIX::applyTimelineEvent( ctx.solver.system, e );
+            if ( ImGui::Button( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                PHOENIX::applyTimelineEvent( ctx.solver.system, rec.timeline.events[selected_event_] );
+            }
         } else {
             ImGui::TextDisabled( "Select an event to edit" );
         }

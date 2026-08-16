@@ -54,21 +54,21 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() ) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 80.f );
-        int mode_int = (int)p.display_mode;
+        int mode_int = static_cast<int>( p.display_mode );
         if ( displayModeCombo( "##dmode", mode_int ) )
-            p.display_mode = (DisplayMode)mode_int;
+            p.display_mode = static_cast<DisplayMode>( mode_int );
     }
 
     ImGui::SameLine();
     {
         static const char* view_labels[] = { "Image", "Line cut", "3D" };
-        int vm = (int)p.view_mode;
+        int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
         ImGui::SetNextItemWidth( 90.f );
         if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
-            for ( int i = 0; i < 3; i++ ) {
+            for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
                 bool sel = ( vm == i );
                 if ( ImGui::Selectable( view_labels[i], sel ) )
-                    p.view_mode = (MatrixPanel::ViewMode)i;
+                    p.view_mode = static_cast<MatrixPanel::ViewMode>( i );
                 if ( sel ) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();

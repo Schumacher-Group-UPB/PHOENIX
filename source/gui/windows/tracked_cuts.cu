@@ -7,6 +7,7 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -63,13 +64,11 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
         tc.frames_arg.push_back( std::move( arg_f ) );
 
         const int max_h = std::max( 10, max_hist );
-        while ( (int)tc.times.size() > max_h ) {
-            tc.times.pop_front();
-            tc.frames_abs.pop_front();
-            tc.frames_re.pop_front();
-            tc.frames_im.pop_front();
-            tc.frames_arg.pop_front();
-        }
+        trimFront( tc.times,     max_h );
+        trimFront( tc.frames_abs, max_h );
+        trimFront( tc.frames_re,  max_h );
+        trimFront( tc.frames_im,  max_h );
+        trimFront( tc.frames_arg, max_h );
     }
 }
 

@@ -23,16 +23,22 @@ namespace {
 // drift. `open` is a member of a nested window object, so it is reached via a
 // captureless lambda converted to a function pointer.
 constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = {
-    { "parameters",      []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
-    { "plots",           []( WindowRegistry& w ) -> bool& { return w.plots.open; } },
-    { "envelope_plots",  []( WindowRegistry& w ) -> bool& { return w.envelope_plots.open; } },
-    { "tracked_points",  []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
-    { "tracked_cuts",    []( WindowRegistry& w ) -> bool& { return w.tracked_cuts.open; } },
-    { "benchmark",       []( WindowRegistry& w ) -> bool& { return w.benchmark.open; } },
-    { "runstring",       []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
-    { "timeline",        []( WindowRegistry& w ) -> bool& { return w.timeline.open; } },
+    { "parameters",       []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
+    { "plots",            []( WindowRegistry& w ) -> bool& { return w.plots.open; } },
+    { "envelope_plots",   []( WindowRegistry& w ) -> bool& { return w.envelope_plots.open; } },
+    { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
+    { "tracked_cuts",     []( WindowRegistry& w ) -> bool& { return w.tracked_cuts.open; } },
+    { "benchmark",        []( WindowRegistry& w ) -> bool& { return w.benchmark.open; } },
+    { "runstring",        []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
+    { "timeline",         []( WindowRegistry& w ) -> bool& { return w.timeline.open; } },
     { "snapshot_preview", []( WindowRegistry& w ) -> bool& { return w.snapshot_preview.open; } },
+    { "history_viewer",   []( WindowRegistry& w ) -> bool& { return w.history_viewer.open; } },
 };
+
+// Valid index ranges for the persisted enum-like fields (values come from
+// untrusted .layout files and are cast back to enums).
+constexpr int kViewModeCount  = 3; // MatrixPanel::ViewMode
+constexpr int kDisplayModeCount = 5; // DisplayMode
 
 #ifdef PHOENIX_VERSION
 constexpr const char* kPhoenixVersion = PHOENIX_VERSION;
@@ -50,37 +56,40 @@ std::string versionFamily( const std::string& v ) {
 } // namespace
 
 // ---------------------------------------------------------------------------
-// JSON conversion (DRY single source for every field a layout captures)
+// JSON conversion. to_json/from_json read/write raw values + defaults; the
+// per-field validation (enum range, min clamps) is applied in the single
+// field table in panelLayoutStateFrom/applyPanelLayoutState below — so it
+// lives in exactly one place.
 // ---------------------------------------------------------------------------
 
 void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
-    j = nlohmann::json{
-        { "panel_id",         s.panel_id },
-        { "matrix",           s.matrix_label },
-        { "view_mode",        s.view_mode },
-        { "display_mode",     s.display_mode },
-        { "colormap",         s.colormap_idx },
-        { "log_scale",        s.log_scale },
-        { "use_manual_range", s.use_manual_range },
-        { "manual_min",       s.manual_min },
-        { "manual_max",       s.manual_max },
-        { "slice_axis",       s.slice_axis },
-        { "slice_index",      s.slice_index },
-        { "show_abs_curve",   s.show_abs_curve },
-        { "show_re_curve",    s.show_re_curve },
-        { "show_im_curve",    s.show_im_curve },
-        { "show_arg_curve",   s.show_arg_curve },
-        { "zoom",             s.zoom_scale },
-        { "pan_x",            s.pan_u },
-        { "pan_y",            s.pan_v },
-        { "square_aspect",    s.square_aspect },
-        { "fft_shift",        s.fft_shift },
-        { "frozen",           s.frozen },
-        { "linked_zoom",      s.linked_zoom },
-        { "show_colorbar",    s.show_colorbar },
-        { "show_axis_ticks",  s.show_axis_ticks },
-        { "download_every",   s.download_every },
-    };
+    j = nlohmann::json::object();
+    j["panel_id"]         = s.panel_id;
+    j["matrix"]           = s.matrix_label;
+    j["view_mode"]        = s.view_mode;
+    j["display_mode"]     = s.display_mode;
+    j["colormap"]         = s.colormap_idx;
+    j["log_scale"]        = s.log_scale;
+    j["use_manual_range"] = s.use_manual_range;
+    j["manual_min"]       = s.manual_min;
+    j["manual_max"]       = s.manual_max;
+    j["slice_axis"]       = s.slice_axis;
+    j["slice_index"]      = s.slice_index;
+    j["show_abs_curve"]   = s.show_abs_curve;
+    j["show_re_curve"]    = s.show_re_curve;
+    j["show_im_curve"]    = s.show_im_curve;
+    j["show_arg_curve"]   = s.show_arg_curve;
+    j["zoom"]             = s.zoom_scale;
+    j["pan_x"]            = s.pan_u;
+    j["pan_y"]            = s.pan_v;
+    j["square_aspect"]    = s.square_aspect;
+    j["fft_shift"]        = s.fft_shift;
+    j["frozen"]           = s.frozen;
+    j["linked_zoom"]      = s.linked_zoom;
+    j["show_colorbar"]    = s.show_colorbar;
+    j["show_axis_ticks"]  = s.show_axis_ticks;
+    j["download_every"]   = s.download_every;
+    j["subsample_3d"]     = s.subsample_3d;
 }
 
 void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
@@ -108,67 +117,64 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.linked_zoom       = j.value( "linked_zoom", false );
     s.show_colorbar     = j.value( "show_colorbar", true );
     s.show_axis_ticks   = j.value( "show_axis_ticks", false );
-    s.download_every    = std::max( 1, j.value( "download_every", 1 ) );
+    s.download_every    = j.value( "download_every", 1 );
+    s.subsample_3d      = j.value( "subsample_3d", 1 );
 }
 
 // ---------------------------------------------------------------------------
-// Live panel <-> persisted state
+// Live panel <-> persisted state. ONE field table drives both copy directions
+// (and the from_json normalizations), so the two directions can never drift.
 // ---------------------------------------------------------------------------
+
+// Emits the panel<->state statements for one field. `normalize` is applied
+// when writing back into the panel (matches from_json's per-field validation).
+#define LAYOUT_PANEL_FIELD( state_member, from_panel, to_panel ) \
+    s.state_member = from_panel;                                  \
+    to_panel;
+
+#define LAYOUT_PANEL_FIELDS()                                                                                    \
+    LAYOUT_PANEL_FIELD( view_mode,        (int)p.view_mode,        p.view_mode = static_cast<MatrixPanel::ViewMode>( std::clamp( s.view_mode, 0, kViewModeCount - 1 ) ) ) \
+    LAYOUT_PANEL_FIELD( display_mode,     (int)p.display_mode,     p.display_mode = static_cast<DisplayMode>( std::clamp( s.display_mode, 0, kDisplayModeCount - 1 ) ) ) \
+    LAYOUT_PANEL_FIELD( colormap_idx,     p.colormap_idx,          p.colormap_idx = s.colormap_idx ) \
+    LAYOUT_PANEL_FIELD( log_scale,        p.log_scale,             p.log_scale = s.log_scale ) \
+    LAYOUT_PANEL_FIELD( use_manual_range, p.use_manual_range,      p.use_manual_range = s.use_manual_range ) \
+    LAYOUT_PANEL_FIELD( manual_min,       p.manual_min,            p.manual_min = s.manual_min ) \
+    LAYOUT_PANEL_FIELD( manual_max,       p.manual_max,            p.manual_max = s.manual_max ) \
+    LAYOUT_PANEL_FIELD( slice_axis,       p.slice_axis,            p.slice_axis = std::clamp( s.slice_axis, 0, 1 ) ) \
+    LAYOUT_PANEL_FIELD( slice_index,      p.slice_index,           p.slice_index = s.slice_index ) \
+    LAYOUT_PANEL_FIELD( show_abs_curve,   p.show_abs_curve,        p.show_abs_curve = s.show_abs_curve ) \
+    LAYOUT_PANEL_FIELD( show_re_curve,    p.show_re_curve,         p.show_re_curve = s.show_re_curve ) \
+    LAYOUT_PANEL_FIELD( show_im_curve,    p.show_im_curve,         p.show_im_curve = s.show_im_curve ) \
+    LAYOUT_PANEL_FIELD( show_arg_curve,   p.show_arg_curve,        p.show_arg_curve = s.show_arg_curve ) \
+    LAYOUT_PANEL_FIELD( zoom_scale,       p.zoom_scale,            p.zoom_scale = std::max( s.zoom_scale, 1.0f ) ) \
+    LAYOUT_PANEL_FIELD( pan_u,            p.pan_u,                 p.pan_u = s.pan_u ) \
+    LAYOUT_PANEL_FIELD( pan_v,            p.pan_v,                 p.pan_v = s.pan_v ) \
+    LAYOUT_PANEL_FIELD( square_aspect,    p.square_aspect,         p.square_aspect = s.square_aspect ) \
+    LAYOUT_PANEL_FIELD( fft_shift,        p.fft_shift,             p.fft_shift = s.fft_shift ) \
+    LAYOUT_PANEL_FIELD( frozen,           p.frozen,                p.frozen = s.frozen ) \
+    LAYOUT_PANEL_FIELD( linked_zoom,      p.linked_zoom,           p.linked_zoom = s.linked_zoom ) \
+    LAYOUT_PANEL_FIELD( show_colorbar,    p.show_colorbar,         p.show_colorbar = s.show_colorbar ) \
+    LAYOUT_PANEL_FIELD( show_axis_ticks,  p.show_axis_ticks,       p.show_axis_ticks = s.show_axis_ticks ) \
+    LAYOUT_PANEL_FIELD( download_every,   p.download_every,        p.download_every = std::max( 1, s.download_every ) ) \
+    LAYOUT_PANEL_FIELD( subsample_3d,     p.subsample_3d,          p.subsample_3d = std::max( 1, s.subsample_3d ) )
 
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
-    s.panel_id          = p.panel_id;
-    s.matrix_label      = matrix_label;
-    s.view_mode         = (int)p.view_mode;
-    s.display_mode      = (int)p.display_mode;
-    s.colormap_idx      = p.colormap_idx;
-    s.log_scale         = p.log_scale;
-    s.use_manual_range  = p.use_manual_range;
-    s.manual_min        = p.manual_min;
-    s.manual_max        = p.manual_max;
-    s.slice_axis        = p.slice_axis;
-    s.slice_index       = p.slice_index;
-    s.show_abs_curve    = p.show_abs_curve;
-    s.show_re_curve     = p.show_re_curve;
-    s.show_im_curve     = p.show_im_curve;
-    s.show_arg_curve    = p.show_arg_curve;
-    s.zoom_scale        = p.zoom_scale;
-    s.pan_u             = p.pan_u;
-    s.pan_v             = p.pan_v;
-    s.square_aspect     = p.square_aspect;
-    s.fft_shift         = p.fft_shift;
-    s.frozen            = p.frozen;
-    s.linked_zoom       = p.linked_zoom;
-    s.show_colorbar     = p.show_colorbar;
-    s.show_axis_ticks   = p.show_axis_ticks;
-    s.download_every    = p.download_every;
+    s.panel_id     = p.panel_id;
+    s.matrix_label = matrix_label;
+    LAYOUT_PANEL_FIELDS();
     return s;
 }
 
+#undef LAYOUT_PANEL_FIELD
+
 void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
-    p.view_mode         = (MatrixPanel::ViewMode)s.view_mode;
-    p.display_mode      = (DisplayMode)s.display_mode;
-    p.colormap_idx      = s.colormap_idx;
-    p.log_scale         = s.log_scale;
-    p.use_manual_range  = s.use_manual_range;
-    p.manual_min        = s.manual_min;
-    p.manual_max        = s.manual_max;
-    p.slice_axis        = s.slice_axis;
-    p.slice_index       = s.slice_index;
-    p.show_abs_curve    = s.show_abs_curve;
-    p.show_re_curve     = s.show_re_curve;
-    p.show_im_curve     = s.show_im_curve;
-    p.show_arg_curve    = s.show_arg_curve;
-    p.zoom_scale        = s.zoom_scale;
-    p.pan_u             = s.pan_u;
-    p.pan_v             = s.pan_v;
-    p.square_aspect     = s.square_aspect;
-    p.fft_shift         = s.fft_shift;
-    p.frozen            = s.frozen;
-    p.linked_zoom       = s.linked_zoom;
-    p.show_colorbar     = s.show_colorbar;
-    p.show_axis_ticks   = s.show_axis_ticks;
-    p.download_every    = std::max( 1, s.download_every );
+    // Same single field table as panelLayoutStateFrom — only the write-back
+    // statements matter here, so use a null from_panel expansion.
+#define LAYOUT_PANEL_FIELD( state_member, from_panel, to_panel ) to_panel;
+    LAYOUT_PANEL_FIELDS();
+#undef LAYOUT_PANEL_FIELD
+#undef LAYOUT_PANEL_FIELDS
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +186,8 @@ LayoutState captureLayout( const GuiContext& ctx ) {
 
     size_t ini_size = 0;
     const char* ini = ImGui::SaveIniSettingsToMemory( &ini_size );
-    layout.imgui_ini_snapshot.assign( ini, ini_size );
+    if ( ini != nullptr ) // SaveIniSettingsToMemory can return null with empty settings
+        layout.imgui_ini_snapshot.assign( ini, ini_size );
 
     for ( const auto& p : ctx.panels.panels ) {
         const std::string label = ctx.matrices.validIndex( p.selected )
@@ -237,9 +244,13 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
 
     std::string warn;
     if ( j.contains( "phoenix_version" ) ) {
-        const std::string saved = j["phoenix_version"].get<std::string>();
-        if ( versionFamily( saved ) != versionFamily( kPhoenixVersion ) )
-            warn = " (saved by " + saved + ", current " + kPhoenixVersion + ")";
+        try {
+            const std::string saved = j["phoenix_version"].get<std::string>();
+            if ( versionFamily( saved ) != versionFamily( kPhoenixVersion ) )
+                warn = " (saved by " + saved + ", current " + kPhoenixVersion + ")";
+        } catch ( const std::exception& e ) {
+            return std::string( "ERROR: layout JSON parse error: " ) + e.what();
+        }
     }
 
     // 1) Restore window geometry/docking from the raw imgui.ini snapshot.

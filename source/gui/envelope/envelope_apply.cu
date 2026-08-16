@@ -62,10 +62,14 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
         const auto [vmin, vmax] = computeValueRange(
             (size_t)N, [&]( size_t i ) { return displayVal( (int)i ); },
             { is_phase, p.use_manual_range, p.manual_min, p.manual_max, p.log_scale } );
+        // Guard degenerate ranges (e.g. manual_min == manual_max) so the
+        // normalization below never divides by zero.
+        const double range = vmax - vmin;
+        const double scale = ( range > 0.0 && std::isfinite( range ) ) ? 1.0 / range : 0.0;
         for ( int i = 0; i < N; i++ ) {
-            double t = ( displayVal( i ) - vmin ) / ( vmax - vmin );
-            t = std::max( 0.0, std::min( 1.0, t ) );
-            auto& col = cp.getColor( t );
+            const double t = ( displayVal( i ) - vmin ) * scale;
+            const double tc = std::max( 0.0, std::min( 1.0, t ) );
+            auto& col = cp.getColor( tc );
             p.preview.pix[i].color = sf::Color( col.r, col.g, col.b );
         }
     };
@@ -149,11 +153,16 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     // Startup allocates exactly groupSize() slots; if the GUI creates more distinct
     // temporal groups than available slots, collapse to a single AllGroups group to
     // prevent the GPU kernel from reading out-of-bounds and producing NaN/inf.
+    const size_t host_size = desc.host_target ? desc.host_target->size()
+                            : desc.real_target ? desc.real_target->getHostData().size()
+                            : desc.cmplx_target ? desc.cmplx_target->getHostData().size()
+                                               : 0;
+    if ( host_size < N_apply ) {
+        p.last_apply_status = "Error: target matrix host buffer smaller than the grid";
+        return;
+    }
     int num_slots = 1;
-    if ( desc.real_target && N_apply > 0 )
-        num_slots = std::max( 1, (int)( desc.real_target->getHostData().size() / N_apply ) );
-    else if ( desc.cmplx_target && N_apply > 0 )
-        num_slots = std::max( 1, (int)( desc.cmplx_target->getHostData().size() / N_apply ) );
+    if ( N_apply > 0 ) num_slots = std::max( 1, (int)( host_size / N_apply ) );
     const int ng_proposed = tmp.groupSize();
     // use_per_group: write each temporal group to its own matrix slot (mirrors solver init).
     // Falls back to false when there are more distinct temporal groups than allocated slots.
@@ -211,22 +220,11 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
 
         for ( const auto& comp : p.components ) {
             if ( comp.is_noise_layer || !comp.enabled ) continue;
-            desc.source_env->addSpacial(
-                comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
-                envTypeString( comp ),
-                kPolarizationNames[comp.polarization_idx],
-                kBehaviorNames[comp.behavior_idx],
-                std::to_string( comp.m ),
-                comp.k0_x, comp.k0_y,
-                static_cast<Envelope::AdsMode>( comp.ads_idx ),
-                (Type::real)comp.ads_value
-            );
             if ( use_per_group )
-                desc.source_env->addTemporal( comp.temporal.t0, comp.temporal.sigma, comp.temporal.freq,
-                                              kTemporalNames[comp.temporal.type_idx] );
-            else
                 // Collapse all components into a single group; addTemporal() deduplicates by key.
-                desc.source_env->addTemporal( fb_t0, fb_sigma, fb_freq, kTemporalNames[fb_type] );
+                appendComponentToEnvelope( *desc.source_env, comp, comp.temporal );
+            else
+                appendComponentToEnvelope( *desc.source_env, comp, TemporalComponentEdit{ fb_type, fb_t0, fb_sigma, fb_freq } );
         }
         // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
         // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.

@@ -6,6 +6,26 @@
 
 namespace PHOENIX::Gui {
 
+namespace {
+// Rebuild the full dockspace node tree: a 22% left column for the Control
+// window and a right node for panels. Returns the right node id. This is the
+// single place that creates the split, shared by the first-frame host setup
+// and by tiling (tileViews destroys and recreates the tree, so the caller
+// must refresh default_dock_id from the returned id).
+ImGuiID createDefaultDockspace() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGuiID dock_id   = ImGui::GetID( "PhoenixDock" );
+    ImGui::DockBuilderRemoveNode( dock_id );
+    ImGui::DockBuilderAddNode( dock_id, ImGuiDockNodeFlags_DockSpace );
+    ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
+    ImGuiID left_id, right_id;
+    ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
+    ImGui::DockBuilderDockWindow( "Control##ctrl", left_id );
+    ImGui::DockBuilderFinish( dock_id );
+    return right_id;
+}
+} // namespace
+
 void DockLayout::renderDockspaceHost( const char* first_panel_title ) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos( vp->WorkPos );
@@ -30,15 +50,8 @@ void DockLayout::renderDockspaceHost( const char* first_panel_title ) {
         layout_initialized_ = true;
         ImGuiDockNode* node = ImGui::DockBuilderGetNode( dock_id );
         if ( node == nullptr || node->IsLeafNode() ) {
-            ImGui::DockBuilderRemoveNode( dock_id );
-            ImGui::DockBuilderAddNode( dock_id, ImGuiDockNodeFlags_DockSpace );
-            ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
-            ImGuiID left_id, right_id;
-            ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
-            ImGui::DockBuilderDockWindow( "Control##ctrl",   left_id );
-            ImGui::DockBuilderDockWindow( first_panel_title, right_id );
-            ImGui::DockBuilderFinish( dock_id );
-            default_dock_id = right_id;
+            default_dock_id = createDefaultDockspace();
+            ImGui::DockBuilderDockWindow( first_panel_title, default_dock_id );
         }
     }
 
@@ -65,19 +78,12 @@ void DockLayout::tileViews( const std::vector<std::string>& open_titles ) {
     if ( open_titles.empty() ) return;
     std::vector<std::string> titles = open_titles;
 
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGuiID dock_id   = ImGui::GetID( "PhoenixDock" );
+    // The tree is destroyed and recreated here, so the previous
+    // default_dock_id node id is stale — refresh it from the new tree so
+    // panels added after tiling still auto-dock into the right node.
+    default_dock_id = createDefaultDockspace();
 
-    ImGui::DockBuilderRemoveNode( dock_id );
-    ImGui::DockBuilderAddNode( dock_id, ImGuiDockNodeFlags_DockSpace );
-    ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
-
-    ImGuiID left_id, right_id;
-    ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
-    ImGui::DockBuilderDockWindow( "Control##ctrl", left_id );
-
-    tileHelper( right_id, titles, 0, (int)titles.size(), true );
-    ImGui::DockBuilderFinish( dock_id );
+    tileHelper( default_dock_id, titles, 0, (int)titles.size(), true );
 }
 
 } // namespace PHOENIX::Gui

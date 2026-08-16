@@ -26,7 +26,7 @@ class PanelManager {
     // Restore a panel from persisted layout state. Resolves the stored matrix
     // label back to a registry index; returns false when the matrix is not
     // present in this simulation (caller should warn and skip).
-    bool addFromState( GuiContext& ctx, const PanelLayoutState& state );
+    [[nodiscard]] bool addFromState( GuiContext& ctx, const PanelLayoutState& state );
 
     // Close every panel (used when applying a loaded layout).
     void clear();
@@ -39,8 +39,7 @@ class PanelManager {
     void updateAll( GuiContext& ctx );
 
     // Titles of all open panels (for tiling and the Views list).
-    std::vector<std::string> openTitles() const;
-
+    [[nodiscard]] std::vector<std::string> openTitles() const;
    private:
     int next_panel_id_ = 1;
 

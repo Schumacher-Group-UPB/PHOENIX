@@ -2,6 +2,7 @@
 
 #ifdef SFML_RENDER
 
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include "imgui.h"
@@ -13,17 +14,8 @@ namespace PHOENIX::Gui {
 // Returns the first existing path from the candidate list, or an empty string.
 inline std::string findExistingFont( const char* const* candidates, size_t n ) {
     for ( size_t i = 0; i < n; i++ ) {
-        const char* c = candidates[i];
-        FILE*       f = nullptr;
-#ifdef _MSC_VER
-        if ( fopen_s( &f, c, "rb" ) == 0 ) {
-#else
-        f = fopen( c, "rb" );
-        if ( f ) {
-#endif
-            fclose( f );
-            return c;
-        }
+        if ( std::filesystem::exists( candidates[i] ) )
+            return candidates[i];
     }
     return {};
 }
@@ -43,7 +35,7 @@ inline void loadUiFont() {
         "/usr/share/fonts/TTF/DejaVuSans.ttf",             // Linux (older)
         "/System/Library/Fonts/Helvetica.ttc",             // macOS
     };
-    const std::string path = findExistingFont( candidates, sizeof( candidates ) / sizeof( candidates[0] ) );
+    const std::string path = findExistingFont( candidates, std::size( candidates ) );
 
     if ( path.empty() ) {
         std::cout << PHOENIX::CLIO::prettyPrint(
@@ -83,7 +75,7 @@ inline void loadUiFont() {
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/System/Library/Fonts/AppleSymbols.ttf", // macOS
     };
-    const std::string sym_path = findExistingFont( symbol_candidates, sizeof( symbol_candidates ) / sizeof( symbol_candidates[0] ) );
+    const std::string sym_path = findExistingFont( symbol_candidates, std::size( symbol_candidates ) );
 
     if ( !sym_path.empty() ) {
         ImFontConfig cfg;

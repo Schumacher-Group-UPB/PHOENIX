@@ -45,6 +45,7 @@ struct PanelLayoutState {
     bool   show_colorbar   = true;
     bool   show_axis_ticks = false;
     int    download_every  = 1;
+    int    subsample_3d    = 1; // 3D surface stride
 };
 
 // Snapshot of an entire workspace: the raw imgui.ini (window geometry and
@@ -66,7 +67,7 @@ void             applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& 
 LayoutState captureLayout( const GuiContext& ctx );
 
 // Serialize + write the current workspace to a .layout JSON file.
-bool saveLayout( const std::string& path, const GuiContext& ctx );
+[[nodiscard]] bool saveLayout( const std::string& path, const GuiContext& ctx );
 
 // Parse + validate a .layout JSON file and apply it in place: restores the
 // imgui.ini snapshot (must run before the next ImGui::NewFrame), rebuilds the

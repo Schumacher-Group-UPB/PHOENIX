@@ -4,15 +4,51 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_model.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+
+// Shared widget set for editing a NoiseState (used for both noise-layer
+// parameters and per-component noise overlays). The two call sites are
+// mutually exclusive per component (a component is either a noise layer or a
+// regular layer), so shared ImGui IDs are safe. `markDirty` fires on any edit.
+void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty ) {
+    static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
+    ImGui::SetNextItemWidth( 120.f );
+    if ( ImGui::Combo( "Type##nt", &ns.type_idx, noise_type_names, 3 ) ) markDirty();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::DragFloat( "Amp##na", &ns.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
+    attachTooltip( "Uniform: max absolute value; Gaussian/Correlated: std-dev." );
+    if ( ns.type_idx == 2 ) {
+        ImGui::SetNextItemWidth( 140.f );
+        if ( ImGui::DragFloat( "Corr.##nc", &ns.correlation_length, 0.01f, 0.f, 1000.f, "%.2f" ) ) markDirty();
+        attachTooltip( "Spatial correlation length (same units as L_x / L_y)." );
+    }
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( "Seed##ns", &ns.seed ) ) {
+        if ( ns.seed < 0 ) ns.seed = 0;
+        ns.last_used_seed = 0;
+        markDirty();
+    }
+    attachTooltip( "0 = new random seed each preview rebuild." );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Re-roll##nr" ) ) { ns.last_used_seed = 0; markDirty(); }
+    if ( ns.last_used_seed != 0 )
+        ImGui::TextDisabled( "seed: %u", ns.last_used_seed );
+}
+
+} // namespace
 
 void EnvelopeEditorManager::add( GuiContext& ctx ) {
     const int W  = (int)ctx.solver.system.p.N_c;
@@ -26,9 +62,11 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.preview.init( W, H );
 
-    // Select first available target and load its CLI-defined parameters
+    // Select first available target and load its CLI-defined parameters.
+    // loadMatrixSnapshot reads host data (deviceToHostSync) — park the solver.
     p.selected_target = ctx.envelopes.firstAvailable();
     if ( ctx.envelopes.validIndex( p.selected_target ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         populatePanelFromEnvelope( p, ctx.envelopes[p.selected_target] );
         loadMatrixSnapshot( p, ctx.envelopes[p.selected_target] );
     }
@@ -84,7 +122,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::TextUnformatted( "Target matrix:" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( -1.f );
-        const char* preview = ( registry.count() == 0 ) ? "---"
+        const char* preview = ( !registry.validIndex( p.selected_target ) ) ? "---"
             : registry[p.selected_target].label.c_str();
         if ( ImGui::BeginCombo( "##envtarget", preview ) ) {
             for ( int i = 0; i < registry.count(); i++ ) {
@@ -98,6 +136,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                 } else {
                     bool sel = ( p.selected_target == i );
                     if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
+                        ScopedSolverPause pause( ctx.solver_ctl );
                         p.selected_target = i;
                         populatePanelFromEnvelope( p, d );
                         loadMatrixSnapshot( p, d );
@@ -224,18 +263,12 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         if ( ImGui::Button( "Preview##rev_prev", ImVec2( -1, 0 ) ) && has_sel ) {
             // Load the revision's parameters into the editor and rebuild the preview without
             // applying it to the GPU matrix.  The user can still Restore or discard from there.
-            const auto& rev      = p.revisions[p.selected_revision];
-            p.components         = rev.components; // temporal is embedded per-component
-            p.selected_component = p.components.empty() ? -1 : 0;
-            p.preview_dirty      = true;
+            applyRevision( p, p.selected_revision );
         }
         if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
             ImGui::SetTooltip( "Load this revision into the editor and rebuild the preview without writing to the GPU" );
         if ( ImGui::Button( "Restore (Apply)##rev", ImVec2( -1, 0 ) ) && has_sel ) {
-            const auto& rev      = p.revisions[p.selected_revision];
-            p.components         = rev.components; // temporal is embedded per-component
-            p.selected_component = p.components.empty() ? -1 : 0;
-            p.preview_dirty      = true;
+            applyRevision( p, p.selected_revision );
             applyToMatrix( ctx, p, /*push_revision=*/true );
         }
         if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
@@ -244,6 +277,14 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     }
 
     ImGui::EndChild(); // left column
+}
+
+void EnvelopeEditorManager::applyRevision( EnvelopeEditorPanel& p, int idx ) {
+    if ( idx < 0 || idx >= (int)p.revisions.size() ) return;
+    const auto& rev      = p.revisions[idx];
+    p.components         = rev.components; // temporal is embedded per-component
+    p.selected_component = p.components.empty() ? -1 : 0;
+    p.preview_dirty      = true;
 }
 
 void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEditorPanel& p ) {
@@ -296,28 +337,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
     // ---- Noise layer parameters (hidden for regular layers) ----
     if ( c.is_noise_layer ) {
         ImGui::Spacing();
-        if ( ImGui::DragFloat( "Amplitude##noiseamp", &c.noise.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
-        attachTooltip( "Uniform: max absolute value; Gaussian/Correlated: std-dev." );
-
-        static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
-        ImGui::SetNextItemWidth( 120.f );
-        if ( ImGui::Combo( "Type##cntype", &c.noise.type_idx, noise_type_names, 3 ) ) markDirty();
-        if ( c.noise.type_idx == 2 ) {
-            ImGui::SetNextItemWidth( 140.f );
-            if ( ImGui::DragFloat( "Corr.##cncorr", &c.noise.correlation_length, 0.01f, 0.f, 1000.f, "%.2f" ) ) markDirty();
-            attachTooltip( "Spatial correlation length (same units as L_x / L_y)." );
-        }
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "Seed##cnseed", &c.noise.seed ) ) {
-            if ( c.noise.seed < 0 ) c.noise.seed = 0;
-            c.noise.last_used_seed = 0;
-            markDirty();
-        }
-        attachTooltip( "0 = new random seed each preview rebuild." );
-        ImGui::SameLine();
-        if ( ImGui::Button( "Re-roll##cnreroll" ) ) { c.noise.last_used_seed = 0; markDirty(); }
-        if ( c.noise.last_used_seed != 0 )
-            ImGui::TextDisabled( "seed: %u", c.noise.last_used_seed );
+        renderNoiseParams( c.noise, markDirty );
     }
 
     // ---- Common: Polarization, Behavior, Adaptive dt ----
@@ -353,26 +373,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         if ( ImGui::Checkbox( "Add noise##cnoise", &c.noise.enabled ) ) markDirty();
         attachTooltip( "Add noise on top of this envelope component." );
         if ( c.noise.enabled ) {
-            static const char* onoise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
-            ImGui::SetNextItemWidth( 120.f );
-            if ( ImGui::Combo( "Overlay type##ontype", &c.noise.type_idx, onoise_type_names, 3 ) ) markDirty();
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 100.f );
-            if ( ImGui::DragFloat( "Amp##onamp", &c.noise.amplitude, 1e-4f, 0.f, 1e9f, "%.3e" ) ) markDirty();
-            if ( c.noise.type_idx == 2 ) {
-                ImGui::SetNextItemWidth( 140.f );
-                if ( ImGui::DragFloat( "Corr.##oncorr", &c.noise.correlation_length, 0.01f, 0.f, 1000.f, "%.2f" ) ) markDirty();
-                attachTooltip( "Spatial correlation length (same units as L_x / L_y)." );
-            }
-            ImGui::SetNextItemWidth( 100.f );
-            if ( ImGui::InputInt( "Seed##onseed", &c.noise.seed ) ) {
-                if ( c.noise.seed < 0 ) c.noise.seed = 0;
-                c.noise.last_used_seed = 0;
-                markDirty();
-            }
-            attachTooltip( "0 = new random seed each preview rebuild." );
-            ImGui::SameLine();
-            if ( ImGui::Button( "Re-roll##onreroll" ) ) { c.noise.last_used_seed = 0; markDirty(); }
+            renderNoiseParams( c.noise, markDirty );
         }
     }
 

@@ -95,32 +95,36 @@ inline void drawAxisTicks( ImDrawList* dl,
     const int   n_ticks  = 5;
     const float uv_sz    = 1.0f / zoom_scale;
 
+    // Draw one axis of ticks: fractions 0..1 along the edge, mapped through
+    // zoom/pan. `flip` mirrors the row axis (row 0 = top = -L/2).
+    const auto drawAxis = [&]( bool horizontal, bool flip, float extent ) {
+        for ( int ti = 0; ti <= n_ticks; ++ti ) {
+            const float frac  = (float)ti / (float)n_ticks;
+            const float vis   = ( frac - ( horizontal ? pan_u : pan_v ) ) / uv_sz;
+            if ( vis < 0.f || vis > 1.f ) continue;
+            const float pos  = ( horizontal ? img_cursor.x : img_cursor.y )
+                             + vis * ( horizontal ? img_size.x : img_size.y );
+            const float phys = ( flip ? 1.0f - frac : frac ) * extent - extent * 0.5f;
+            if ( horizontal ) {
+                dl->AddLine( ImVec2( pos, img_p1.y - tick_len ),
+                             ImVec2( pos, img_p1.y ), tick_col, 1.f );
+                char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
+                dl->AddText( ImVec2( pos + 2.f, img_p1.y - ImGui::GetTextLineHeight() - 1.f ),
+                             tick_col, lbl );
+            } else {
+                dl->AddLine( ImVec2( img_cursor.x, pos ),
+                             ImVec2( img_cursor.x + tick_len, pos ), tick_col, 1.f );
+                char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
+                dl->AddText( ImVec2( img_cursor.x + tick_len + 2.f, pos - ImGui::GetTextLineHeight() * 0.5f ),
+                             tick_col, lbl );
+            }
+        }
+    };
+
     // X axis: ticks along the bottom edge
-    for ( int ti = 0; ti <= n_ticks; ++ti ) {
-        const float frac  = (float)ti / (float)n_ticks;
-        const float vis_u = ( frac - pan_u ) / uv_sz;
-        if ( vis_u < 0.f || vis_u > 1.f ) continue;
-        const float sx   = img_cursor.x + vis_u * img_size.x;
-        const float phys = frac * L_x - L_x * 0.5f;
-        dl->AddLine( ImVec2( sx, img_p1.y - tick_len ),
-                     ImVec2( sx, img_p1.y ), tick_col, 1.f );
-        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-        dl->AddText( ImVec2( sx + 2.f, img_p1.y - ImGui::GetTextLineHeight() - 1.f ),
-                     tick_col, lbl );
-    }
+    drawAxis( /*horizontal=*/true,  /*flip=*/false, L_x );
     // Y axis: ticks along the left edge
-    for ( int ti = 0; ti <= n_ticks; ++ti ) {
-        const float frac  = (float)ti / (float)n_ticks;
-        const float vis_v = ( frac - pan_v ) / uv_sz;
-        if ( vis_v < 0.f || vis_v > 1.f ) continue;
-        const float sy   = img_cursor.y + vis_v * img_size.y;
-        const float phys = ( 1.0f - frac ) * L_y - L_y * 0.5f; // flip: row 0 = top = -L_y/2
-        dl->AddLine( ImVec2( img_cursor.x, sy ),
-                     ImVec2( img_cursor.x + tick_len, sy ), tick_col, 1.f );
-        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
-        dl->AddText( ImVec2( img_cursor.x + tick_len + 2.f, sy - ImGui::GetTextLineHeight() * 0.5f ),
-                     tick_col, lbl );
-    }
+    drawAxis( /*horizontal=*/false, /*flip=*/true,  L_y );
 }
 
 } // namespace PHOENIX::Gui

@@ -35,7 +35,7 @@ namespace ImGui {
             }
         }
 
-        inline unsigned int color_alpha(unsigned int alpha, unsigned int c) {
+        inline constexpr unsigned int color_alpha(unsigned int alpha, unsigned int c) {
             return ((alpha & 0xFF) << 24) | (c & 0x00FFFFFF);
         }
 

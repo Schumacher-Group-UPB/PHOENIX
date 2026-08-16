@@ -16,8 +16,8 @@ void MenuBar::render( GuiContext& ctx ) {
 
     if ( ImGui::BeginMainMenuBar() ) {
         if ( ImGui::BeginMenu( "Windows" ) ) {
-            if ( ImGui::MenuItem( "Parameters...", nullptr, w.parameters.open ) )
-                w.parameters.open = !w.parameters.open;
+            // Bound-pointer toggle (checked state = window open).
+            ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
             ImGui::MenuItem( "Plots",          nullptr, &w.plots.open );
             ImGui::MenuItem( "Envelopes",      nullptr, &w.envelope_plots.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );

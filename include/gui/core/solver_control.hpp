@@ -38,15 +38,21 @@ class SolverControl {
     // pauseForUpdate: if the solver thread is running, request a pause and spin until
     // it confirms it is idle (solver_actually_paused). Returns true when it auto-paused so
     // the caller can pass the result straight into resumeAfterUpdate().
-    // No-op (returns false) when already paused or no solver thread is attached.
+    // When the GUI had already requested a pause (paused_==true) but the solver has not
+    // yet confirmed idleness, this still waits for the confirmation before returning so
+    // callers never mutate solver state while it is mid-iteration.
+    // Returns false when no solver thread is attached or idleness could not be confirmed.
     [[nodiscard]] bool pauseForUpdate() {
-        if ( !st_ || paused_ ) return false;
-        paused_ = true;
-        st_->paused.store( true );
+        if ( !st_ ) return false;
+        const bool was_paused = paused_;
+        if ( !was_paused ) {
+            paused_ = true;
+            st_->paused.store( true );
+        }
         constexpr int kMaxWaitMs = 500;
         for ( int i = 0; i < kMaxWaitMs && !st_->solver_actually_paused.load(); ++i )
             std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
-        return true;
+        return !was_paused && st_->solver_actually_paused.load();
     }
 
     // resumeAfterUpdate: iff auto_paused is true, clears paused_ and wakes the solver.

@@ -32,7 +32,7 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
     ImGui::Separator();
 
     ImGui::InputText( "File path##savepath", save_.filepath, sizeof( save_.filepath ) );
-    ImGui::Checkbox( "Also save matrices now", &save_.include_matrices );
+    ImGui::Checkbox( "Also save matrices now", &save_include_matrices_ );
     ImGui::TextDisabled( "(config can be reloaded with: --config <path>)" );
 
     ImGui::Separator();
@@ -47,7 +47,10 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
         } else {
             save_.status_msg = "ERROR: could not open file for writing";
         }
-        if ( save_.include_matrices ) {
+        if ( save_include_matrices_ ) {
+            // outputMatrices writes the shared device_data_full staging buffer —
+            // must run with the solver parked (see control_window.cu comment).
+            ScopedSolverPause pause( ctx.solver_ctl );
             auto& sys = ctx.solver.system;
             ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_config_save" );
             save_.status_msg += "  + matrices saved";
@@ -124,9 +127,11 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
         }
     }
 
+    // Pass string_view-style access to the CLI helpers. The callees only read
+    // argv; C++17 string::data() gives a non-const char* without const_cast.
     std::vector<char*> argv;
     for ( auto& s : token_strings )
-        argv.push_back( const_cast<char*>( s.c_str() ) );
+        argv.push_back( s.data() );
     int argc = static_cast<int>( argv.size() );
 
     auto& sys = ctx.solver.system;
@@ -135,7 +140,7 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
     bool has_structural = false;
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( d.runtime_updatable ) continue;
-        if ( CLIO::findInArgv( d.cli_key, argc, argv.data() ) != -1 ) {
+        if ( d.cli_key && CLIO::findInArgv( d.cli_key, argc, argv.data() ) != -1 ) {
             has_structural = true;
             break;
         }

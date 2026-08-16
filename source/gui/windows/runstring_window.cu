@@ -23,6 +23,10 @@ void RunstringWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    // Populate on first open so the Copy button never copies an empty cache.
+    if ( buf_.empty() )
+        refresh( ctx.solver );
+
     if ( ImGui::Button( "Refresh" ) )
         refresh( ctx.solver );
     ImGui::SameLine();
@@ -32,10 +36,6 @@ void RunstringWindow::render( GuiContext& ctx ) {
     ImGui::Separator();
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    if ( buf_.empty() ) {
-        // Populate on first open if not yet done
-        refresh( ctx.solver );
-    }
     ImGui::InputTextMultiline( "##rstext",
                                buf_.data(),
                                buf_.size(),

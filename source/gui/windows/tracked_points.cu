@@ -7,6 +7,7 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -60,13 +61,11 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
         tp.values_arg.push_back( v_arg );
 
         const int tp_max = std::max( 10, max_hist );
-        while ( (int)tp.times.size() > tp_max ) {
-            tp.times.pop_front();
-            tp.values_abs.pop_front();
-            tp.values_re.pop_front();
-            tp.values_im.pop_front();
-            tp.values_arg.pop_front();
-        }
+        trimFront( tp.times,       tp_max );
+        trimFront( tp.values_abs,  tp_max );
+        trimFront( tp.values_re,   tp_max );
+        trimFront( tp.values_im,   tp_max );
+        trimFront( tp.values_arg,  tp_max );
     }
 }
 

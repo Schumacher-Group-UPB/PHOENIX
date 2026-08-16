@@ -38,6 +38,10 @@ class EnvelopeEditorManager {
     void renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
     void renderComponentEditor( GuiContext& ctx, EnvelopeEditorPanel& p );
 
+    // Load revision `idx`'s components into the panel and rebuild the preview
+    // (shared by the "Preview" and "Restore (Apply)" revision buttons).
+    void applyRevision( EnvelopeEditorPanel& p, int idx );
+
     // envelope_preview.cu
     void renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
     void renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p );

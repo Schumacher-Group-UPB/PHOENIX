@@ -54,12 +54,16 @@ class SnapshotManager {
     // Storage mode for NEW snapshots (set from the Control window dropdown).
     SnapshotStorage storage_mode = SnapshotStorage::RAM;
 
-    bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
+    [[nodiscard]] bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
 
-    // Execute the requested snapshot actions against the solver matrices.
-    // reset_flags = SystemParameters::ResetFlag bitmask controlling whether
+    // Individual snapshot actions (each replaces one flag of the old
+    // four-bool handle()). All must be called with the solver parked.
+    // reset_flags = SystemParameters::ResetFlag bitmask controlling whether a
     // restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
-    void handle( Solver& solver, bool take, bool restore_snap, bool restore_initial, bool delete_snap, int reset_flags );
+    void take( Solver& solver );
+    void removeSelected( Solver& solver );
+    void restoreSelected( Solver& solver, int reset_flags );
+    void restoreInitial( Solver& solver, int reset_flags );
 
     // For a disk-backed snapshot: load its host vectors from disk into the
     // snapshot's RAM fields (used before restore). No-op for RAM snapshots.

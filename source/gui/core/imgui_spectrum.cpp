@@ -86,13 +86,12 @@ namespace ImGui {
             col[ImGuiCol_PlotLinesHovered] = ColorConvertU32ToFloat4(Colors->BLUE600);
             col[ImGuiCol_PlotHistogram] = ColorConvertU32ToFloat4(Colors->BLUE400);
             col[ImGuiCol_PlotHistogramHovered] = ColorConvertU32ToFloat4(Colors->BLUE600);
-            col[ImGuiCol_TextSelectedBg] = ColorConvertU32ToFloat4((Colors->BLUE400 & 0x00FFFFFF) | 0x33000000);
+            col[ImGuiCol_TextSelectedBg] = ColorConvertU32ToFloat4(Spectrum::color_alpha(0x33, Colors->BLUE400));
             col[ImGuiCol_DragDropTarget] = ImVec4(1.00f, 1.00f, 0.00f, 0.90f);
-            col[ImGuiCol_NavCursor] = ColorConvertU32ToFloat4((Colors->GRAY900 & 0x00FFFFFF) | 0x0A000000);
+            col[ImGuiCol_NavCursor] = ColorConvertU32ToFloat4(Spectrum::color_alpha(0x0A, Colors->GRAY900));
             col[ImGuiCol_NavWindowingHighlight] = ImVec4(1.00f, 1.00f, 1.00f, 0.70f);
             col[ImGuiCol_NavWindowingDimBg] = ImVec4(0.80f, 0.80f, 0.80f, 0.20f);
             col[ImGuiCol_ModalWindowDimBg] = ImVec4(0.20f, 0.20f, 0.20f, 0.35f);
-            col[ImGuiCol_CheckMark] = ColorConvertU32ToFloat4(Colors->GRAY50);
             col[ImGuiCol_Tab] = ColorConvertU32ToFloat4(Colors->GRAY300);
             col[ImGuiCol_TabSelected] = ColorConvertU32ToFloat4(Colors->BLUE500);
             col[ImGuiCol_TabHovered] = ColorConvertU32ToFloat4(Colors->BLUE700);

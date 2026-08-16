@@ -4,6 +4,8 @@
 
 #include <deque>
 
+#include "system/system_parameters.hpp"
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
@@ -28,8 +30,12 @@ class ControlWindow {
     static constexpr int kRateHistMax = 100;
 
     // Which parts "Reset to Initial" / "Restore Selected" revert. Mirrors
-    // SystemParameters::ResetFlag bit values (Matrices=1, Params=2, Envelopes=4).
-    int reset_flags_ = 7; // all three selected by default
+    // SystemParameters::ResetFlag bit values.
+    int reset_flags_ = PHOENIX::SystemParameters::ResetAll;
+
+    // Reusable buffer for the snapshot rename modal (avoids a function-local
+    // static shared across instances/frames).
+    char snap_rename_buf_[256] = {};
 
     void renderSimulationStats( GuiContext& ctx, double sim_t, double elapsed, size_t iter );
     void renderSimulationControls( GuiContext& ctx );

@@ -14,6 +14,7 @@ class Envelope;
 namespace PHOENIX::Gui {
 
 struct GuiContext;
+class SolverControl;
 
 // Temporal envelope amplitude history (|env|, Re, Im summed over groups),
 // one entry per active envelope type (pump / pulse / potential).
@@ -34,8 +35,9 @@ class EnvelopeHistorySet {
     // Create one history per envelope type active in this simulation.
     void build( SystemParameters& sys );
 
-    // Record the current temporal envelope amplitudes.
-    void sample( SystemParameters& sys );
+    // Record the current temporal envelope amplitudes. Reads the solver-thread
+    // written temporal_envelope under the display lock (see sample()).
+    void sample( SystemParameters& sys, SolverControl& ctl );
 };
 
 // "Envelope Temporal" window: per-envelope amplitude plots with now-cursor.

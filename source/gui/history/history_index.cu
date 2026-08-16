@@ -3,10 +3,13 @@
 #include "gui/history/history_index.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -15,6 +18,11 @@
 namespace PHOENIX::Gui {
 
 namespace {
+// Sane cap for a history frame's element count (product of the file-header
+// dimensions). Grids beyond ~8192² are not a supported use case, and the value
+// guards against a crafted/corrupt header forcing a multi-GB allocation.
+constexpr size_t kMaxFrameElements = 8192ull * 8192ull;
+
 // Parse the first line of a PHOENIX .txt matrix file:
 //   # SIZE <Nc> <Nr> LX <Lx> LY <Ly> DX <dx> DY <dy> TIME <t> [OSC ...] :: PHOENIX_ MATRIX
 bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
@@ -23,16 +31,30 @@ bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
     std::string word;
     while ( iss >> word ) tok.push_back( word );
     if ( tok.size() < 9 || tok[0] != "#" || tok[1] != "SIZE" ) return false;
-    out.Nc = std::atoi( tok[2].c_str() );
-    out.Nr = std::atoi( tok[3].c_str() );
+
+    // Strict integer parse (rejects garbage like "SIZE 12abc 4" that atoi would
+    // silently accept) plus an allocation cap.
+    const auto parseInt = []( const std::string& s, int& out ) {
+        int v = 0;
+        const auto res = std::from_chars( s.data(), s.data() + s.size(), v );
+        if ( res.ec != std::errc() || res.ptr != s.data() + s.size() ) return false;
+        if ( v <= 0 || (size_t)v > 8192 ) return false;
+        out = v;
+        return true;
+    };
+    if ( !parseInt( tok[2], out.Nc ) || !parseInt( tok[3], out.Nr ) ) return false;
+    if ( (size_t)out.Nc * (size_t)out.Nr > kMaxFrameElements ) return false;
+
     for ( size_t i = 4; i + 1 < tok.size(); ++i ) {
-        if      ( tok[i] == "LX" )   out.Lx = std::atof( tok[i + 1].c_str() );
-        else if ( tok[i] == "LY" )   out.Ly = std::atof( tok[i + 1].c_str() );
-        else if ( tok[i] == "DX" )   out.dx = std::atof( tok[i + 1].c_str() );
-        else if ( tok[i] == "DY" )   out.dy = std::atof( tok[i + 1].c_str() );
-        else if ( tok[i] == "TIME" ) out.t  = std::atof( tok[i + 1].c_str() );
+        const double v = std::strtod( tok[i + 1].c_str(), nullptr );
+        if ( !std::isfinite( v ) ) return false;
+        if      ( tok[i] == "LX" )   out.Lx = v;
+        else if ( tok[i] == "LY" )   out.Ly = v;
+        else if ( tok[i] == "DX" )   out.dx = v;
+        else if ( tok[i] == "DY" )   out.dy = v;
+        else if ( tok[i] == "TIME" ) out.t  = v;
     }
-    return out.Nc > 0 && out.Nr > 0;
+    return true;
 }
 } // namespace
 
@@ -103,7 +125,9 @@ const HistoryFrame* HistoryIndex::frameAt( const std::string& key, int index ) c
 }
 
 bool HistoryIndex::loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const {
-    out.resize( (size_t)f.Nc * f.Nr );
+    const size_t n = (size_t)f.Nc * (size_t)f.Nr;
+    if ( n == 0 || n > kMaxFrameElements ) return false; // header already caps, defensive
+    out.resize( n );
     return fh.loadMatrixFromFile( f.path, out.data() );
 }
 

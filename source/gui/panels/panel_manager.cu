@@ -11,12 +11,13 @@
 #include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
 void PanelManager::add( GuiContext& ctx, int initial_selected ) {
-    const int W = (int)ctx.solver.system.p.N_c;
-    const int H = (int)ctx.solver.system.p.N_r;
+    const int W = static_cast<int>( ctx.solver.system.p.N_c );
+    const int H = static_cast<int>( ctx.solver.system.p.N_r );
 
     const int id = next_panel_id_++;
     const std::string label = ctx.matrices.validIndex( initial_selected )
@@ -48,8 +49,8 @@ bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state 
     }
     if ( idx < 0 ) return false;
 
-    const int W = (int)ctx.solver.system.p.N_c;
-    const int H = (int)ctx.solver.system.p.N_r;
+    const int W = static_cast<int>( ctx.solver.system.p.N_c );
+    const int H = static_cast<int>( ctx.solver.system.p.N_r );
 
     MatrixPanel p;
     p.selected      = idx;
@@ -95,7 +96,8 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     if ( !desc.available ) return;
 
     // Download cadence: skip unless counter hits the threshold
-    if ( p.download_counter++ % p.download_every != 0 ) return;
+    const int cadence = std::max( 1, p.download_every );
+    if ( p.download_counter++ % cadence != 0 ) return;
 
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
@@ -171,21 +173,22 @@ void PanelManager::blit( MatrixPanel& p, const MatrixDescriptor& desc, ColorPale
         }
         p.hist_max.push_back( (float)hmax );
         p.hist_min.push_back( (float)hmin );
-        while ( (int)p.hist_max.size() > MatrixPanel::kMaxHist ) p.hist_max.pop_front();
-        while ( (int)p.hist_min.size() > MatrixPanel::kMaxHist ) p.hist_min.pop_front();
+        trimFront( p.hist_max, MatrixPanel::kMaxHist );
+        trimFront( p.hist_min, MatrixPanel::kMaxHist );
     }
 
     // Write colormap pixels - block-fill so each sampled value covers a stride×stride tile
+    const double range = vmax - vmin;
+    const double scale = ( range > 0.0 && std::isfinite( range ) ) ? 1.0 / range : 0.0; // guard degenerate manual range
     for ( int ri = 0; ri < rows_s; ri++ ) {
         const int row0 = ri * stride;
         const int row1 = std::min( row0 + stride, H );
         for ( int ci = 0; ci < cols_s; ci++ ) {
             const int col0 = ci * stride;
             const int col1 = std::min( col0 + stride, W );
-            double v = displayVal( sampleIdx( ri, ci ) );
-            double t = ( v - vmin ) / ( vmax - vmin );
-            t = std::max( 0.0, std::min( 1.0, t ) );
-            auto& col = cp.getColor( t );
+            const double t  = ( displayVal( sampleIdx( ri, ci ) ) - vmin ) * scale;
+            const double tc = std::max( 0.0, std::min( 1.0, t ) );
+            auto& col = cp.getColor( tc );
             const sf::Color sfcol( col.r, col.g, col.b );
             for ( int r = row0; r < row1; r++ )
                 for ( int c = col0; c < col1; c++ )

@@ -35,8 +35,8 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
         const float v      = std::clamp( p.pan_v + frac_r * uv_size, 0.f, 1.f );
         const int   ci     = std::max( 0, std::min( w - 1, (int)( u * w ) ) );
         const int   ri     = std::max( 0, std::min( h - 1, (int)( v * h ) ) );
-        const int   sc     = p.fft_shift ? ( ci + w / 2 ) % w : ci;
-        const int   sr     = p.fft_shift ? ( ri + h / 2 ) % h : ri;
+        const int   sc     = fftShiftCoord( ci, w, p.fft_shift );
+        const int   sr     = fftShiftCoord( ri, h, p.fft_shift );
         return std::pair<int, int>{ sc, sr };
     };
 
@@ -65,19 +65,11 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     const float full_w = avail.x;
     const float full_h = std::max( 10.f, avail.y );
-    float off_x = 0.f, off_y = 0.f;
-    ImVec2 img_size( full_w, full_h );
-    if ( p.square_aspect && p.image.width > 0 && p.image.height > 0 ) {
-        const float aspect = (float)p.image.width / (float)p.image.height;
-        const float fit_w  = full_h * aspect;
-        if ( fit_w <= full_w ) {
-            img_size = ImVec2( fit_w, full_h );
-            off_x    = ( full_w - fit_w ) * 0.5f;
-        } else {
-            img_size = ImVec2( full_w, full_w / aspect );
-            off_y    = ( full_h - img_size.y ) * 0.5f;
-        }
-    }
+    // Letterbox to square grid pixels via the shared layout helper.
+    const auto layout = computeLetterboxLayout( ImVec2( full_w, full_h ), p.image.width, p.image.height,
+                                                p.square_aspect );
+    ImVec2 img_size = layout.img_size;
+    const float off_x = layout.cursor_offset.x, off_y = layout.cursor_offset.y;
 
     if ( !p.image.tex ) return;
 
@@ -166,8 +158,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                img_cursor.y + ( ( v - p.pan_v ) / reg_uv ) * img_size.y );
             };
             const auto toDisplay = [&]( int raw_c, int raw_r ) {
-                return std::pair<int, int>{ p.fft_shift ? ( raw_c + w / 2 ) % w : raw_c,
-                                            p.fft_shift ? ( raw_r + h / 2 ) % h : raw_r };
+                return std::pair<int, int>{ fftShiftCoord( raw_c, w, p.fft_shift ),
+                                            fftShiftCoord( raw_r, h, p.fft_shift ) };
             };
             // end indices are exclusive — draw over [start, end-1]
             const auto [c0, r0] = toDisplay( (int)sys.history_matrix_start_x, (int)sys.history_matrix_start_y );
@@ -193,36 +185,38 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     // ---- Hover readout (coordinate mapping through zoom/pan) ----
     if ( is_hovered && ctx.matrices.validIndex( p.selected ) ) {
         const auto& desc       = ctx.matrices[p.selected];
-        const void* raw        = nullptr;
         const bool  is_complex = desc.isComplex();
 
-        if ( is_complex && desc.complex_mat )
-            raw = (const void*)desc.complex_mat->getHostData().data();
-        else if ( desc.real_mat )
-            raw = (const void*)desc.real_mat->getHostData().data();
+        const ImVec2 mpos   = ImGui::GetMousePos();
+        const float  frac_c = ( mpos.x - img_cursor.x ) / img_size.x;
+        const float  frac_r = ( mpos.y - img_cursor.y ) / img_size.y;
+        const float  cur_uv = 1.0f / p.zoom_scale;
+        const float  tex_u  = p.pan_u + frac_c * cur_uv;
+        const float  tex_v  = p.pan_v + frac_r * cur_uv;
+        const int    ci     = std::max( 0, std::min( p.image.width - 1, (int)( tex_u * p.image.width ) ) );
+        const int    ri     = std::max( 0, std::min( p.image.height - 1, (int)( tex_v * p.image.height ) ) );
 
-        if ( raw ) {
-            const ImVec2 mpos   = ImGui::GetMousePos();
-            const float  frac_c = ( mpos.x - img_cursor.x ) / img_size.x;
-            const float  frac_r = ( mpos.y - img_cursor.y ) / img_size.y;
-            const float  cur_uv = 1.0f / p.zoom_scale;
-            const float  tex_u  = p.pan_u + frac_c * cur_uv;
-            const float  tex_v  = p.pan_v + frac_r * cur_uv;
-            const int    ci     = std::max( 0, std::min( p.image.width - 1, (int)( tex_u * p.image.width ) ) );
-            const int    ri     = std::max( 0, std::min( p.image.height - 1, (int)( tex_v * p.image.height ) ) );
-
-            const double x_phys = ( ci + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;
-            const double y_phys = ( ri + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y;
-
-            const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
-            double val = 0.0;
-            if ( is_complex )
-                val = complexComponent( ( (const Type::complex*)raw )[idx_px], p.display_mode );
-            else
-                val = (double)( (const Type::real*)raw )[idx_px];
-
-            ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e\nRight click to track", x_phys, y_phys, val );
+        // Host data is written by the solver thread under display_mutex — read
+        // it under the same lock (see panel_manager.cu blit comment).
+        double val = 0.0;
+        if ( auto lock = ctx.solver_ctl.displayLock(); is_complex && desc.complex_mat ) {
+            const auto& hd = desc.complex_mat->getHostData();
+            if ( !hd.empty() ) {
+                const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
+                val = complexComponent( hd[idx_px], p.display_mode );
+            }
+        } else if ( desc.real_mat ) {
+            const auto& hd = desc.real_mat->getHostData();
+            if ( !hd.empty() ) {
+                const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
+                val = (double)hd[idx_px];
+            }
         }
+
+        const double x_phys = ( ci + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;
+        const double y_phys = ( ri + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y;
+
+        ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e\nRight click to track", x_phys, y_phys, val );
     }
 
     // ---- Right-click: add pixel to time-evolution tracker ----
@@ -236,8 +230,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const int    rci = std::max( 0, std::min( p.image.width - 1, (int)( rtex_u * p.image.width ) ) );
         const int    rri = std::max( 0, std::min( p.image.height - 1, (int)( rtex_v * p.image.height ) ) );
         // Undo fft_shift so stored coords are always in original-matrix space
-        const int    src_ri = p.fft_shift ? ( rri + p.image.height / 2 ) % p.image.height : rri;
-        const int    src_ci = p.fft_shift ? ( rci + p.image.width / 2 ) % p.image.width : rci;
+        const int    src_ri = fftShiftCoord( rri, p.image.height, p.fft_shift );
+        const int    src_ci = fftShiftCoord( rci, p.image.width, p.fft_shift );
 
         const double rx_phys = ( src_ci + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;
         const double ry_phys = ( src_ri + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y;
@@ -263,10 +257,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     // ---- Max-value history overlay (top-right corner, always visible) ----
     if ( !p.hist_max.empty() ) {
-        const int total_h  = (int)p.hist_max.size();
-        const int window_h = std::min( p.hist_window, total_h );
-        const int offset_h = total_h - window_h;
-        std::vector<float> maxv( p.hist_max.begin() + offset_h, p.hist_max.end() );
+        const std::vector<float> maxv = lastN( p.hist_max, (size_t)p.hist_window );
 
         const float mw     = 180.f;
         const float mh     = 46.f;
@@ -291,8 +282,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
             const auto& mtp = tracked[tp_idx];
             if ( !mtp.enabled || mtp.matrix_idx != p.selected ) continue;
-            const int   mdc = p.fft_shift ? ( mtp.col + p.image.width / 2 ) % p.image.width : mtp.col;
-            const int   mdr = p.fft_shift ? ( mtp.row + p.image.height / 2 ) % p.image.height : mtp.row;
+            const int   mdc = fftShiftCoord( mtp.col, p.image.width, p.fft_shift );
+            const int   mdr = fftShiftCoord( mtp.row, p.image.height, p.fft_shift );
             const float mu  = ( mdc + 0.5f ) / (float)p.image.width;
             const float mv  = ( mdr + 0.5f ) / (float)p.image.height;
             const float mx  = mini.p0.x + mu * mini.dim;
@@ -315,8 +306,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
             // Convert stored (original-matrix) coords to display UV,
             // applying fft_shift if the view has it enabled.
-            const int   dc = p.fft_shift ? ( tp.col + p.image.width / 2 ) % p.image.width : tp.col;
-            const int   dr = p.fft_shift ? ( tp.row + p.image.height / 2 ) % p.image.height : tp.row;
+            const int   dc = fftShiftCoord( tp.col, p.image.width, p.fft_shift );
+            const int   dr = fftShiftCoord( tp.row, p.image.height, p.fft_shift );
             const float u  = ( dc + 0.5f ) / (float)p.image.width;
             const float v  = ( dr + 0.5f ) / (float)p.image.height;
 

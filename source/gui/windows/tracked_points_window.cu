@@ -106,7 +106,9 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     };
     // Short legend name
     auto shortName = [&]( const TrackedPoint& tp ) -> std::string {
-        const std::string& mat = ctx.matrices[tp.matrix_idx].label;
+        const std::string& mat = ctx.matrices.validIndex( tp.matrix_idx )
+                                     ? ctx.matrices[tp.matrix_idx].label
+                                     : std::string( "?" );
         char buf[64];
         std::snprintf( buf, sizeof( buf ), "%s(%d,%d)", mat.c_str(), tp.col, tp.row );
         return buf;
@@ -490,12 +492,10 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
 
         // Right-click context menu
         if ( ImGui::BeginPopupContextItem( "##tp_ctx" ) ) {
-            static char rename_buf[256] = {};
-            static int  rename_idx = -1;
             if ( ImGui::MenuItem( "Rename..." ) ) {
-                rename_idx = i;
-                std::strncpy( rename_buf, tp.label.c_str(), sizeof( rename_buf ) - 1 );
-                rename_buf[sizeof( rename_buf ) - 1] = '\0';
+                rename_idx_ = i;
+                std::strncpy( rename_buf_, tp.label.c_str(), sizeof( rename_buf_ ) - 1 );
+                rename_buf_[sizeof( rename_buf_ ) - 1] = '\0';
                 ImGui::OpenPopup( "Rename Point##tp_ren" );
             }
             if ( ImGui::MenuItem( "Delete" ) )
@@ -503,11 +503,11 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             if ( ImGui::MenuItem( "Go to pixel" ) ) {
                 // Focus the first panel that shows the matrix this point is from
                 for ( auto& pan : ctx.panels.panels ) {
-                    if ( pan.selected == tp.matrix_idx ) {
+                    if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
                         // Pan so the tracked pixel is visible
                         const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
                         const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
-                        const float uv_sz = 1.0f / pan.zoom_scale;
+                        const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
                         pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
                         pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
                         break;
@@ -517,17 +517,17 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             ImGui::EndPopup();
 
             // Rename popup (opened above)
-            if ( rename_idx == i && ImGui::BeginPopupModal( "Rename Point##tp_ren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
+            if ( rename_idx_ == i && ImGui::BeginPopupModal( "Rename Point##tp_ren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
                 ImGui::SetNextItemWidth( 280.f );
-                ImGui::InputText( "##renin", rename_buf, sizeof( rename_buf ) );
+                ImGui::InputText( "##renin", rename_buf_, sizeof( rename_buf_ ) );
                 if ( ImGui::Button( "OK##ren_ok" ) ) {
-                    points[rename_idx].label = rename_buf;
-                    rename_idx = -1;
+                    points[rename_idx_].label = rename_buf_;
+                    rename_idx_ = -1;
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::SameLine();
                 if ( ImGui::Button( "Cancel##ren_can" ) ) {
-                    rename_idx = -1;
+                    rename_idx_ = -1;
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();

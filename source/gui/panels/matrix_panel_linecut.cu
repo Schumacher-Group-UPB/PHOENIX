@@ -8,7 +8,9 @@
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
+#include "gui/render/value_transform.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -66,35 +68,42 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     if ( !ctx.matrices.validIndex( p.selected ) ) return;
     const auto& desc     = ctx.matrices[p.selected];
     const bool  is_cmplx = desc.isComplex();
-    const Type::complex* cdata = is_cmplx ? desc.complex_mat->getHostData().data() : nullptr;
-    const Type::real*    rdata = ( !is_cmplx && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
-    if ( !cdata && !rdata ) return;
 
     const int slice_len = ( p.slice_axis == 0 ) ? N_r : N_c;
+    if ( slice_len <= 0 ) return;
     std::vector<float> abs_v( slice_len ), re_v( slice_len ), im_v( slice_len ), arg_v( slice_len );
 
-    for ( int i = 0; i < slice_len; i++ ) {
-        // axis==0: fixed column (X), vary row  → data[row * N_c + col]
-        // axis==1: fixed row   (Y), vary col  → data[row * N_c + col]
-        int si = i, scol = p.slice_index, srow = p.slice_index;
-        if ( p.fft_shift ) {
-            si   = ( i + slice_len / 2 ) % slice_len;
-            scol = ( p.slice_index + N_c / 2 ) % N_c;
-            srow = ( p.slice_index + N_r / 2 ) % N_r;
-        }
-        const int didx = ( p.slice_axis == 0 )
-            ? ( si * N_c + scol )
-            : ( srow * N_c + si );
-        if ( cdata ) {
-            abs_v[i] = (float)CUDA::sqrt( CUDA::abs2( cdata[didx] ) );
-            re_v[i]  = (float)CUDA::real( cdata[didx] );
-            im_v[i]  = (float)CUDA::imag( cdata[didx] );
-            arg_v[i] = (float)CUDA::arg( cdata[didx] );
-        } else {
-            abs_v[i] = (float)rdata[didx];
-            re_v[i]  = (float)rdata[didx];
-            im_v[i]  = 0.f;
-            arg_v[i] = 0.f;
+    {
+        // Host data is written by the solver thread under display_mutex — read
+        // it under the same lock (see panel_manager.cu blit comment).
+        auto lock = ctx.solver_ctl.displayLock();
+        const Type::complex* cdata = is_cmplx && desc.complex_mat ? desc.complex_mat->getHostData().data() : nullptr;
+        const Type::real*    rdata = ( !is_cmplx && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
+        if ( !cdata && !rdata ) return;
+
+        for ( int i = 0; i < slice_len; i++ ) {
+            // axis==0: fixed column (X), vary row  → data[row * N_c + col]
+            // axis==1: fixed row   (Y), vary col  → data[row * N_c + col]
+            int si = i, scol = p.slice_index, srow = p.slice_index;
+            if ( p.fft_shift ) {
+                si   = fftShiftCoord( i, slice_len, true );
+                scol = fftShiftCoord( p.slice_index, N_c, true );
+                srow = fftShiftCoord( p.slice_index, N_r, true );
+            }
+            const int didx = ( p.slice_axis == 0 )
+                ? ( si * N_c + scol )
+                : ( srow * N_c + si );
+            if ( cdata ) {
+                abs_v[i] = (float)CUDA::sqrt( CUDA::abs2( cdata[didx] ) );
+                re_v[i]  = (float)CUDA::real( cdata[didx] );
+                im_v[i]  = (float)CUDA::imag( cdata[didx] );
+                arg_v[i] = (float)CUDA::arg( cdata[didx] );
+            } else {
+                abs_v[i] = (float)rdata[didx];
+                re_v[i]  = (float)rdata[didx];
+                im_v[i]  = 0.f;
+                arg_v[i] = 0.f;
+            }
         }
     }
 

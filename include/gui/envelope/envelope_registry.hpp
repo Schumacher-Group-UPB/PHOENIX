@@ -39,7 +39,8 @@ class EnvelopeRegistry {
     EnvelopeDescriptor&       operator[]( int i ) { return items_[i]; }
     const EnvelopeDescriptor& operator[]( int i ) const { return items_[i]; }
 
-    // First available entry, or 0.
+    // First available entry, or -1 when none are available (guarded by
+    // validIndex at the call sites).
     int firstAvailable() const;
 
    private:

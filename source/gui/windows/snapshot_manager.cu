@@ -2,6 +2,8 @@
 
 #include "gui/windows/snapshot_manager.hpp"
 
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -72,126 +74,145 @@ void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
 
 } // namespace
 
-void SnapshotManager::handle( Solver& solver, bool take, bool restore_snap, bool restore_initial, bool delete_snap, int reset_flags ) {
+void SnapshotManager::take( Solver& solver ) {
     auto& sys = solver.system;
     auto& mat = solver.matrix;
 
-    if ( take ) {
-        Snapshot s;
-        s.time    = sys.p.t;
-        s.label   = "t = " + std::to_string( sys.p.t ) + " ps";
-        s.storage = storage_mode;
+    Snapshot s;
+    s.time    = sys.p.t;
+    s.label   = "t = " + std::to_string( sys.p.t ) + " ps";
+    // Two snapshots at the same simulation time would collide on label AND
+    // disk stem — disambiguate with an ordinal suffix.
+    int dup = 0;
+    std::string base = s.label;
+    const auto exists = [&]( const std::string& lbl ) {
+        for ( const auto& ex : snapshots )
+            if ( ex.label == lbl ) return true;
+        return false;
+    };
+    while ( exists( s.label ) ) s.label = base + " (" + std::to_string( ++dup ) + ")";
+    s.storage = storage_mode;
 
-        // Always capture host-side (device -> host once, stored as host_vector).
-        s.wf_plus = mat.wavefunction_plus.getHostVector();
-        s.rv_plus = sys.use_reservoir
-            ? mat.reservoir_plus.getHostVector()
+    // Always capture host-side (device -> host once, stored as host_vector).
+    s.wf_plus = mat.wavefunction_plus.getHostVector();
+    s.rv_plus = sys.use_reservoir
+        ? mat.reservoir_plus.getHostVector()
+        : Type::host_vector<Type::complex>{};
+    if ( sys.use_twin_mode ) {
+        s.wf_minus = mat.wavefunction_minus.getHostVector();
+        s.rv_minus = sys.use_reservoir
+            ? mat.reservoir_minus.getHostVector()
             : Type::host_vector<Type::complex>{};
-        if ( sys.use_twin_mode ) {
-            s.wf_minus = mat.wavefunction_minus.getHostVector();
-            s.rv_minus = sys.use_reservoir
-                ? mat.reservoir_minus.getHostVector()
-                : Type::host_vector<Type::complex>{};
-        }
+    }
 
-        // Full-state capture: envelope runstrings + kernel params so a restore
-        // can reconstruct the pulse/pump/potential layout and physics.
-        const auto captureEnv = [&]( const char* key, const PHOENIX::Envelope& env ) {
-            if ( env.size() > 0 ) s.envelopes[key] = env.toRunstring( key );
-        };
-        captureEnv( "pulse",            sys.pulse );
-        captureEnv( "pump",             sys.pump );
-        captureEnv( "potential",        sys.potential );
-        captureEnv( "mask",             sys.mask );
-        captureEnv( "fftMask",          sys.fft_mask );
-        captureEnv( "initialState",     sys.initial_state );
-        captureEnv( "initialReservoir", sys.initial_reservoir );
-        s.params = sys.kernel_parameters;
+    // Full-state capture: envelope runstrings + kernel params so a restore
+    // can reconstruct the pulse/pump/potential layout and physics.
+    const auto captureEnv = [&]( const char* key, const PHOENIX::Envelope& env ) {
+        if ( env.size() > 0 ) s.envelopes[key] = env.toRunstring( key );
+    };
+    captureEnv( "pulse",            sys.pulse );
+    captureEnv( "pump",             sys.pump );
+    captureEnv( "potential",        sys.potential );
+    captureEnv( "mask",             sys.mask );
+    captureEnv( "fftMask",          sys.fft_mask );
+    captureEnv( "initialState",     sys.initial_state );
+    captureEnv( "initialReservoir", sys.initial_reservoir );
+    s.params = sys.kernel_parameters;
 
-        // Disk (or Both): async-write to <outputPath>/snapshots/.
-        if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
-            std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
-            saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
-                               s.wf_plus, s.wf_minus, s.rv_plus, s.rv_minus,
-                               sys.p.N_c, sys.p.N_r, s.time,
-                               s.path_wf_plus, s.path_wf_minus, s.path_rv_plus, s.path_rv_minus );
-        }
-        // RAM (or Both): keep the host vectors. Pure Disk: drop them (loaded on restore).
-        if ( storage_mode == SnapshotStorage::Disk ) {
-            s.wf_plus.clear(); s.wf_minus.clear(); s.rv_plus.clear(); s.rv_minus.clear();
-        }
+    // Disk (or Both): async-write to <outputPath>/snapshots/.
+    if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
+        std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
+        saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
+                           s.wf_plus, s.wf_minus, s.rv_plus, s.rv_minus,
+                           sys.p.N_c, sys.p.N_r, s.time,
+                           s.path_wf_plus, s.path_wf_minus, s.path_rv_plus, s.path_rv_minus );
+    }
+    // RAM (or Both): keep the host vectors. Pure Disk: drop them (loaded on restore).
+    if ( storage_mode == SnapshotStorage::Disk ) {
+        s.wf_plus.clear(); s.wf_minus.clear(); s.rv_plus.clear(); s.rv_minus.clear();
+    }
 
-        snapshots.push_back( std::move( s ) );
+    snapshots.push_back( std::move( s ) );
+    selected = (int)snapshots.size() - 1;
+    std::cout << CLIO::prettyPrint( "Snapshot taken!", CLIO::Control::Info ) << std::endl;
+}
+
+void SnapshotManager::removeSelected( Solver& ) {
+    if ( !hasSelection() ) return;
+    removeSnapshotFiles( snapshots[selected] );
+    snapshots.erase( snapshots.begin() + selected );
+    if ( selected >= (int)snapshots.size() )
         selected = (int)snapshots.size() - 1;
-        std::cout << CLIO::prettyPrint( "Snapshot taken!", CLIO::Control::Info ) << std::endl;
+    std::cout << CLIO::prettyPrint( "Snapshot deleted.", CLIO::Control::Info ) << std::endl;
+}
+
+void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
+    if ( !hasSelection() ) return;
+    auto& sys = solver.system;
+    auto& mat = solver.matrix;
+    auto& s   = snapshots[selected];
+
+    // Disk-only snapshots: load files into the RAM fields before restoring.
+    loadToRam( solver, s );
+
+    // Rebuild envelopes (if flagged) so the pulse/pump/potential layout
+    // matches the snapshot — not just the wavefunction.
+    if ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) {
+        for ( const auto& [key, run] : s.envelopes )
+            sys.rebuildEnvelope( key, run );
+        // Re-evaluate all envelope matrices + reseed wavefunction/reservoir
+        // from the (now restored) envelopes. Reconstructs device memory, so
+        // the CUDA graph must be recaptured (parameters_are_dirty).
+        solver.initializeMatricesFromSystem();
     }
 
-    if ( delete_snap && hasSelection() ) {
-        removeSnapshotFiles( snapshots[selected] );
-        snapshots.erase( snapshots.begin() + selected );
-        if ( selected >= (int)snapshots.size() )
-            selected = (int)snapshots.size() - 1;
-        std::cout << CLIO::prettyPrint( "Snapshot deleted.", CLIO::Control::Info ) << std::endl;
-    }
+    // Restore parameters (if flagged) from the snapshot.
+    if ( reset_flags & PHOENIX::SystemParameters::ResetParams )
+        sys.resetSimulationState( PHOENIX::SystemParameters::ResetParams );
 
-    if ( restore_snap && selected >= 0 ) {
-        auto& s = snapshots[selected];
-        // Disk-only snapshots: load files into the RAM fields before restoring.
-        loadToRam( solver, s );
-
-        // Rebuild envelopes (if flagged) so the pulse/pump/potential layout
-        // matches the snapshot — not just the wavefunction.
-        if ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) {
-            for ( const auto& [key, run] : s.envelopes )
-                sys.rebuildEnvelope( key, run );
-            // Re-evaluate all envelope matrices + reseed wavefunction/reservoir
-            // from the (now restored) envelopes. Reconstructs device memory, so
-            // the CUDA graph must be recaptured (parameters_are_dirty).
-            solver.initializeMatricesFromSystem();
-        }
-
-        // Restore parameters (if flagged) from the snapshot.
-        if ( reset_flags & PHOENIX::SystemParameters::ResetParams )
-            sys.resetSimulationState( PHOENIX::SystemParameters::ResetParams );
-
-        // Always restore the wavefunction/reservoir host data to the device.
+    // Always restore the wavefunction/reservoir host data to the device.
+    // Guard against empty data (e.g. disk load failed / grid mismatch) so a
+    // broken snapshot can't wipe the live matrices.
+    if ( !s.wf_plus.empty() )
         mat.wavefunction_plus.setFromHost( s.wf_plus );
-        if ( sys.use_reservoir && !s.rv_plus.empty() )
-            mat.reservoir_plus.setFromHost( s.rv_plus );
-        if ( sys.use_twin_mode ) {
-            if ( !s.wf_minus.empty() )
-                mat.wavefunction_minus.setFromHost( s.wf_minus );
-            if ( sys.use_reservoir && !s.rv_minus.empty() )
-                mat.reservoir_minus.setFromHost( s.rv_minus );
-        }
-        sys.p.t = s.time;
-        std::cout << CLIO::prettyPrint( "Restored snapshot: " + s.label, CLIO::Control::Info ) << std::endl;
+    if ( sys.use_reservoir && !s.rv_plus.empty() )
+        mat.reservoir_plus.setFromHost( s.rv_plus );
+    if ( sys.use_twin_mode ) {
+        if ( !s.wf_minus.empty() )
+            mat.wavefunction_minus.setFromHost( s.wf_minus );
+        if ( sys.use_reservoir && !s.rv_minus.empty() )
+            mat.reservoir_minus.setFromHost( s.rv_minus );
     }
+    sys.p.t = s.time;
+    std::cout << CLIO::prettyPrint( "Restored snapshot: " + s.label, CLIO::Control::Info ) << std::endl;
+}
 
-    if ( restore_initial ) {
-        // Restore params + envelopes (as flagged) from the startup snapshot.
-        if ( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) )
-            sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
+void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
+    auto& sys = solver.system;
+    auto& mat = solver.matrix;
 
-        mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
-        // RK/adaptive buffers must be restored too, else the next swapBuffers()
-        // brings stale propagated data back as the active wavefunction.
-        mat.buffer_wavefunction_plus.setFromHost( mat.initial_state_plus );
+    // Restore params + envelopes (as flagged) from the startup snapshot.
+    if ( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) )
+        sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
+
+    mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
+    // RK/adaptive buffers must be restored too, else the next swapBuffers()
+    // brings stale propagated data back as the active wavefunction.
+    mat.buffer_wavefunction_plus.setFromHost( mat.initial_state_plus );
+    if ( sys.use_reservoir ) {
+        mat.reservoir_plus.setFromHost( mat.initial_reservoir_plus );
+        mat.buffer_reservoir_plus.setFromHost( mat.initial_reservoir_plus );
+    }
+    if ( sys.use_twin_mode ) {
+        mat.wavefunction_minus.setFromHost( mat.initial_state_minus );
+        mat.buffer_wavefunction_minus.setFromHost( mat.initial_state_minus );
         if ( sys.use_reservoir ) {
-            mat.reservoir_plus.setFromHost( mat.initial_reservoir_plus );
-            mat.buffer_reservoir_plus.setFromHost( mat.initial_reservoir_plus );
+            mat.reservoir_minus.setFromHost( mat.initial_reservoir_minus );
+            mat.buffer_reservoir_minus.setFromHost( mat.initial_reservoir_minus );
         }
-        if ( sys.use_twin_mode ) {
-            mat.wavefunction_minus.setFromHost( mat.initial_state_minus );
-            mat.buffer_wavefunction_minus.setFromHost( mat.initial_state_minus );
-            if ( sys.use_reservoir ) {
-                mat.reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-                mat.buffer_reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-            }
-        }
-        sys.p.t = 0.0;
-        std::cout << CLIO::prettyPrint( "Reset to Initial!", CLIO::Control::Info ) << std::endl;
     }
+    sys.p.t = 0.0;
+    std::cout << CLIO::prettyPrint( "Reset to Initial!", CLIO::Control::Info ) << std::endl;
 }
 
 void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
@@ -205,6 +226,22 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
 
     auto loadIfExists = [&]( const std::string& path, Type::host_vector<Type::complex>& out ) {
         if ( path.empty() || !std::filesystem::exists( path ) ) return;
+        // Guard: the file header may declare a different grid than the current
+        // run. loadMatrixFromFile writes up to 2*N_elements — never load into a
+        // buffer sized for a different grid. Verify the header first.
+        {
+            std::ifstream f( path );
+            std::string line;
+            if ( !f.is_open() || !std::getline( f, line ) ) return;
+            std::istringstream iss( line );
+            std::string word;
+            std::vector<std::string> tok;
+            while ( iss >> word ) tok.push_back( word );
+            if ( tok.size() < 4 || tok[0] != "#" || tok[1] != "SIZE" ) return;
+            const size_t Nc = (size_t)std::atoll( tok[2].c_str() );
+            const size_t Nr = (size_t)std::atoll( tok[3].c_str() );
+            if ( Nc == 0 || Nr == 0 || Nc * Nr != N ) return; // grid mismatch — don't corrupt current state
+        }
         out.resize( N );
         fh.loadMatrixFromFile( path, out.data() );
     };

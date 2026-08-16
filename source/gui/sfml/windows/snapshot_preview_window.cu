@@ -36,35 +36,36 @@ void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
     const size_t Nc = ctx.solver.system.p.N_c;
     const size_t Nr = ctx.solver.system.p.N_r;
     if ( Nc == 0 || Nr == 0 ) return;
+    // The snapshot may have been captured on a different grid — never index
+    // beyond the loaded data.
+    if ( s.wf_plus.size() < Nc * Nr ) return;
+
+    // Value at the preview texel (r, c) for the current mode.
+    const auto sampleValue = [&]( int r, int c ) -> double {
+        const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
+        const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
+        const auto&   z = s.wf_plus[sr * Nc + sc];
+        if      ( preview_mode_ == 1 ) return (double)CUDA::real( z );
+        else if ( preview_mode_ == 2 ) return (double)CUDA::imag( z );
+        else                           return (double)CUDA::abs2( z );
+    };
 
     // Determine value range from the (downsampled) data.
     double vmin = 1e30, vmax = -1e30;
     for ( int r = 0; r < H; r++ ) {
         for ( int c = 0; c < W; c++ ) {
-            const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
-            const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
-            const auto&   z = s.wf_plus[sr * Nc + sc];
-            double v = 0.0;
-            if      ( preview_mode_ == 1 ) v = (double)CUDA::real( z );
-            else if ( preview_mode_ == 2 ) v = (double)CUDA::imag( z );
-            else                           v = (double)CUDA::abs2( z );
+            const double v = sampleValue( r, c );
             vmin = std::min( vmin, v );
             vmax = std::max( vmax, v );
         }
     }
-    if ( vmax - vmin < 1e-30 ) { vmax = vmin + 1e-30; }
+    const double range = vmax - vmin;
+    const double scale = ( range > 1e-30 && std::isfinite( range ) ) ? 1.0 / range : 0.0;
 
     ColorPalette& cp = ctx.colormaps.resolve( colormap_idx_, /*is_phase=*/false );
     for ( int r = 0; r < H; r++ ) {
         for ( int c = 0; c < W; c++ ) {
-            const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
-            const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
-            const auto&   z = s.wf_plus[sr * Nc + sc];
-            double v = 0.0;
-            if      ( preview_mode_ == 1 ) v = (double)CUDA::real( z );
-            else if ( preview_mode_ == 2 ) v = (double)CUDA::imag( z );
-            else                           v = (double)CUDA::abs2( z );
-            const double t = ( v - vmin ) / ( vmax - vmin );
+            const double t = ( sampleValue( r, c ) - vmin ) * scale;
             auto& col = cp.getColor( t );
             preview_.pix[r * W + c] = sf::Vertex( sf::Vector2f( c + 0.5f, r + 0.5f ),
                                                   sf::Color( col.r, col.g, col.b ) );

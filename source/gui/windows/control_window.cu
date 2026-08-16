@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <variant>
 #include <vector>
 #include "imgui.h"
 #include "solver/solver.hpp"
@@ -47,8 +48,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx, double sim_t, double
 
     // Record dt every frame
     dt_history_.push_back( (float)sys.p.dt );
-    if ( (int)dt_history_.size() > kDtHistMax )
-        dt_history_.pop_front();
+    trimFront( dt_history_, kDtHistMax );
 
     // Two-column layout: labels left, dt mini-plot right
     if ( ImGui::BeginTable( "##sim_stats", 2, ImGuiTableFlags_None ) ) {
@@ -85,8 +85,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx, double sim_t, double
     if ( elapsed > 0.0 ) {
         // Update rolling-average history
         rate_history_.push_back( { sim_t, elapsed } );
-        if ( (int)rate_history_.size() > kRateHistMax )
-            rate_history_.pop_front();
+        trimFront( rate_history_, kRateHistMax );
 
         ImGui::Text( "ps/s : %.1f", sim_t / elapsed );
         ImGui::Text( "it/s : %.0f", (double)iter / elapsed );
@@ -194,16 +193,15 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
 
     // Snapshot rename popup
     if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
-        static char snap_rename_buf[256] = {};
         if ( ImGui::IsWindowAppearing() && has_selection ) {
-            std::strncpy( snap_rename_buf, snapshots.snapshots[snapshots.selected].label.c_str(),
-                          sizeof( snap_rename_buf ) - 1 );
-            snap_rename_buf[sizeof( snap_rename_buf ) - 1] = '\0';
+            std::strncpy( snap_rename_buf_, snapshots.snapshots[snapshots.selected].label.c_str(),
+                          sizeof( snap_rename_buf_ ) - 1 );
+            snap_rename_buf_[sizeof( snap_rename_buf_ ) - 1] = '\0';
         }
         ImGui::SetNextItemWidth( 280.f );
-        ImGui::InputText( "##snaprenin", snap_rename_buf, sizeof( snap_rename_buf ) );
+        ImGui::InputText( "##snaprenin", snap_rename_buf_, sizeof( snap_rename_buf_ ) );
         if ( ImGui::Button( "OK##snapren_ok" ) ) {
-            if ( has_selection ) snapshots.snapshots[snapshots.selected].label = snap_rename_buf;
+            if ( has_selection ) snapshots.snapshots[snapshots.selected].label = snap_rename_buf_;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -220,7 +218,10 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     const bool snap_action = take_snap || restore_snap || restore_initial || delete_snap;
     if ( snap_action ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        snapshots.handle( ctx.solver, take_snap, restore_snap, restore_initial, delete_snap, reset_flags_ );
+        if ( take_snap )         snapshots.take( ctx.solver );
+        if ( delete_snap )       snapshots.removeSelected( ctx.solver );
+        if ( restore_snap )      snapshots.restoreSelected( ctx.solver, reset_flags_ );
+        if ( restore_initial )   snapshots.restoreInitial( ctx.solver, reset_flags_ );
 
         // Restore/reset may have re-initialized matrices (device pointers
         // changed) or rebuilt envelopes/params — force a CUDA graph recapture.
@@ -229,7 +230,7 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
         }
     }
 
-    if ( take_snap )
+    if ( take_snap && !snapshots.snapshots.empty() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "snapshot",
             snapshots.snapshots.back().label,
@@ -259,16 +260,25 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    if ( ImGui::Button( "Save matrices now" ) )
+    // outputMatrices writes the shared device_data_full staging buffer that the
+    // solver thread also uses (see comment above) — must run with the solver parked.
+    if ( ImGui::Button( "Save matrices now" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+    }
 
     {
         const auto* d = ParameterRegistry::findParameter( "--outEvery" );
         if ( d && d->get && d->set ) {
-            double out_every_d = (double)std::get<Type::real>( d->get( sys ) );
+            double out_every_d = 0.0;
+            if ( auto* v = std::get_if<Type::real>( &d->get( sys ) ) )
+                out_every_d = (double)*v;
             std::optional<double> new_val;
             ImGui::SetNextItemWidth( -1.f );
-            if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" ) )
+            // Apply on Enter/de-focus only, so typing a multi-digit value
+            // doesn't pause the solver (and recapture CUDA graphs) per keystroke.
+            if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g",
+                                     ImGuiInputTextFlags_EnterReturnsTrue ) )
                 new_val = out_every_d;
             attachTooltip( "Output matrices every N ps (0 = disabled)" );
             if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
@@ -322,14 +332,14 @@ bool ControlWindow::renderResetFlagsPopup( const char* id ) {
     if ( ImGui::BeginPopup( id ) ) {
         ImGui::TextUnformatted( "Restore:" );
         ImGui::Separator();
-        bool m = ( reset_flags_ & 1 ) != 0;
-        bool p = ( reset_flags_ & 2 ) != 0;
-        bool e = ( reset_flags_ & 4 ) != 0;
-        if ( ImGui::Checkbox( "Matrices", &m ) ) { reset_flags_ = ( reset_flags_ & ~1 ) | ( m ? 1 : 0 ); changed = true; }
-        if ( ImGui::Checkbox( "Parameters", &p ) ) { reset_flags_ = ( reset_flags_ & ~2 ) | ( p ? 2 : 0 ); changed = true; }
-        if ( ImGui::Checkbox( "Envelopes", &e ) ) { reset_flags_ = ( reset_flags_ & ~4 ) | ( e ? 4 : 0 ); changed = true; }
+        bool m = ( reset_flags_ & SystemParameters::ResetMatrices )  != 0;
+        bool p = ( reset_flags_ & SystemParameters::ResetParams )    != 0;
+        bool e = ( reset_flags_ & SystemParameters::ResetEnvelopes ) != 0;
+        if ( ImGui::Checkbox( "Matrices", &m ) ) { reset_flags_ ^= SystemParameters::ResetMatrices;  changed = true; }
+        if ( ImGui::Checkbox( "Parameters", &p ) ) { reset_flags_ ^= SystemParameters::ResetParams;    changed = true; }
+        if ( ImGui::Checkbox( "Envelopes", &e ) ) { reset_flags_ ^= SystemParameters::ResetEnvelopes; changed = true; }
         ImGui::Separator();
-        if ( ImGui::Button( "All" ) ) { reset_flags_ = 7; changed = true; }
+        if ( ImGui::Button( "All" ) ) { reset_flags_ = SystemParameters::ResetAll; changed = true; }
         ImGui::SameLine();
         if ( ImGui::Button( "None" ) ) { reset_flags_ = 0; changed = true; }
         ImGui::EndPopup();

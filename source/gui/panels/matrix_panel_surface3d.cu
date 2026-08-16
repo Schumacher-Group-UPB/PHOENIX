@@ -7,6 +7,7 @@
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/render/value_transform.hpp"
 
@@ -20,12 +21,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     auto& sys = ctx.solver.system;
     const int W = p.image.width, H = p.image.height;
     if ( W == 0 || H == 0 ) return;
-
-    // Reuse the already-downloaded host pointer (the panel blit synced it this frame)
-    const bool is_complex = desc.isComplex();
-    const Type::complex* cdata = is_complex ? desc.complex_mat->getHostData().data() : nullptr;
-    const Type::real*    rdata = ( !is_complex && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
-    if ( !cdata && !rdata ) return;
 
     int stride  = std::max( 1, p.subsample_3d );
     int cols_3d = ( W + stride - 1 ) / stride;
@@ -47,14 +42,24 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
 
     const bool is_phase_mode = isPhase( p.display_mode );
 
-    // Compute display values using the same transforms as the 2D blit
-    for ( int ri = 0; ri < rows_3d; ri++ ) {
-        for ( int ci = 0; ci < cols_3d; ci++ ) {
-            const int src = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
-                                           W, H, p.fft_shift );
-            const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
-                                     : (double)rdata[src];
-            zs[ri * cols_3d + ci] = displayValue( raw, p.log_scale, is_phase_mode );
+    // Compute display values using the same transforms as the 2D blit. The host
+    // data is written by the solver thread under display_mutex — the blit
+    // releasing its lock does not make a later read safe, so take the lock here.
+    {
+        auto lock = ctx.solver_ctl.displayLock();
+        const bool is_complex = desc.isComplex();
+        const Type::complex* cdata = is_complex && desc.complex_mat ? desc.complex_mat->getHostData().data() : nullptr;
+        const Type::real*    rdata = ( !is_complex && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
+        if ( !cdata && !rdata ) return;
+
+        for ( int ri = 0; ri < rows_3d; ri++ ) {
+            for ( int ci = 0; ci < cols_3d; ci++ ) {
+                const int src = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
+                                               W, H, p.fft_shift );
+                const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
+                                         : (double)rdata[src];
+                zs[ri * cols_3d + ci] = displayValue( raw, p.log_scale, is_phase_mode );
+            }
         }
     }
 
@@ -66,7 +71,7 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     // Map the panel colormap index to a registered implot3d colormap.
     // colormap_idx < 0 means "auto": vik (index 0) for amplitude, viko (index 1) for phase.
     const int cmap_id = ctx.colormaps.implot3dColormap( p.colormap_idx, is_phase_mode || desc.is_phase );
-    ImPlot3DColormap cmap = ( cmap_id >= 0 ) ? (ImPlot3DColormap)cmap_id
+    ImPlot3DColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlot3DColormap>( cmap_id )
                                              : ImPlot3DColormap_Viridis; // fallback if not yet registered
 
     const ImVec2 plot_sz = ImGui::GetContentRegionAvail();

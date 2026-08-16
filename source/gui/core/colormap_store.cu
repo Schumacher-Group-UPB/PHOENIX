@@ -20,6 +20,12 @@
 
 namespace PHOENIX::Gui {
 
+// The "auto" colormap defaults: index 0 = vik (amplitude), 1 = viko (phase).
+// Single definition used by resolve() and the plot-library id mapping so a
+// reorder of build() can never silently break auto.
+constexpr int kAutoAmplitude = 0;
+constexpr int kAutoPhase     = 1;
+
 void ColormapStore::build() {
     auto add = [&]( const char* name, const auto& data ) {
         Entry e;
@@ -49,6 +55,7 @@ void ColormapStore::registerWithPlotLibs() {
         for ( const auto& e : entries_ ) {
             cols.clear();
             const int n = (int)e.palette.output_colors.size();
+            if ( n < 1 ) continue; // skip a malformed/empty palette
             for ( int k = 0; k < kSamples; k++ ) {
                 const int idx = std::clamp(
                     (int)std::round( (double)k / ( kSamples - 1 ) * ( n - 1 ) ),
@@ -73,20 +80,20 @@ void ColormapStore::registerWithPlotLibs() {
 
 ColorPalette& ColormapStore::resolve( int colormap_idx, bool is_phase ) {
     if ( colormap_idx < 0 || colormap_idx >= count() )
-        return entries_[is_phase ? 1 : 0].palette;
+        return entries_[is_phase ? kAutoPhase : kAutoAmplitude].palette;
     return entries_[colormap_idx].palette;
 }
 
 int ColormapStore::implotColormap( int colormap_idx ) const {
-    if ( implot_base_ < 0 ) return -1;
-    const int cm = ( colormap_idx < 0 ) ? 0 : std::clamp( colormap_idx, 0, count() - 1 );
+    if ( implot_base_ < 0 || count() == 0 ) return -1;
+    const int cm = ( colormap_idx < 0 ) ? kAutoAmplitude : std::clamp( colormap_idx, 0, count() - 1 );
     return implot_base_ + cm;
 }
 
 int ColormapStore::implot3dColormap( int colormap_idx, bool is_phase ) const {
-    if ( implot3d_base_ < 0 ) return -1;
+    if ( implot3d_base_ < 0 || count() == 0 ) return -1;
     int cm = colormap_idx;
-    if ( cm < 0 ) cm = is_phase ? 1 : 0; // viko=1 for phase, vik=0 for amplitude
+    if ( cm < 0 ) cm = is_phase ? kAutoPhase : kAutoAmplitude;
     cm = std::clamp( cm, 0, count() - 1 );
     return implot3d_base_ + cm;
 }

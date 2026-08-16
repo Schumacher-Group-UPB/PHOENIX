@@ -13,37 +13,23 @@ void EnvelopeRegistry::build( Solver& solver ) {
 
     const std::string tip = "Not allocated at startup. Re-run with -dense to enable.";
 
-    auto add = [&]( const std::string& label,
-                    Envelope* env,
-                    CUDAMatrix<Type::real>*    rt,
-                    CUDAMatrix<Type::complex>* ct,
-                    bool is_complex,
-                    Envelope::Polarization pol,
-                    bool avail ) {
+    // One descriptor builder: `hv` is non-null only for initial-state entries
+    // (write host buffer + re-seed the running wavefunction). avail=false marks
+    // a not-allocated row with an explanatory reason.
+    auto add = [&]( const std::string& label, Envelope* env,
+                    CUDAMatrix<Type::real>* rt, CUDAMatrix<Type::complex>* ct,
+                    Type::host_vector<Type::complex>* hv,
+                    bool is_complex, Envelope::Polarization pol, bool avail = true ) {
         EnvelopeDescriptor d;
         d.label          = label;
         d.source_env     = env;
         d.real_target    = rt;
         d.cmplx_target   = ct;
+        d.host_target    = hv;
         d.is_complex     = is_complex;
         d.polarization   = pol;
         d.available      = avail;
         d.unavail_reason = avail ? "" : tip;
-        items_.push_back( std::move( d ) );
-    };
-
-    // Helper for initial-state entries: write to host_vector AND sync to CUDAMatrix
-    auto add_init = [&]( const std::string& label,
-                         Type::host_vector<Type::complex>* hv,
-                         CUDAMatrix<Type::complex>* cm,
-                         Envelope::Polarization pol ) {
-        EnvelopeDescriptor d;
-        d.label        = label;
-        d.cmplx_target = cm;
-        d.host_target  = hv;
-        d.is_complex   = true;
-        d.polarization = pol;
-        d.available    = true;
         items_.push_back( std::move( d ) );
     };
 
@@ -63,42 +49,33 @@ void EnvelopeRegistry::build( Solver& solver ) {
 
         // ---- Pump / potential / pulse ----
         add( std::string( "pump" ) + P.suffix,      &sys.pump,
-             minus ? &mat.pump_minus : &mat.pump_plus,           nullptr, false, P.pol, sys.use_pumps );
+             minus ? &mat.pump_minus : &mat.pump_plus,           nullptr, nullptr, false, P.pol, sys.use_pumps );
         add( std::string( "potential" ) + P.suffix, &sys.potential,
-             minus ? &mat.potential_minus : &mat.potential_plus, nullptr, false, P.pol, sys.use_potentials );
+             minus ? &mat.potential_minus : &mat.potential_plus, nullptr, nullptr, false, P.pol, sys.use_potentials );
         add( std::string( "pulse" ) + P.suffix,     &sys.pulse,
-             nullptr, minus ? &mat.pulse_minus : &mat.pulse_plus, true,   P.pol, sys.use_pulses );
-    }
-
-    for ( int pi = 0; pi < ( twin ? 2 : 1 ); pi++ ) {
-        const auto& P     = pols[pi];
-        const bool  minus = ( pi == 1 );
+             nullptr, minus ? &mat.pulse_minus : &mat.pulse_plus, nullptr, true,   P.pol, sys.use_pulses );
 
         // ---- Live wavefunction (Psi) ----
         add( std::string( "Psi" ) + P.suffix, nullptr, nullptr,
-             minus ? &mat.wavefunction_minus : &mat.wavefunction_plus, true, P.pol, true );
-    }
+             minus ? &mat.wavefunction_minus : &mat.wavefunction_plus, nullptr, true, P.pol, true );
 
-    // ---- Reservoir (n) ----
-    if ( sys.use_reservoir ) {
-        for ( int pi = 0; pi < ( twin ? 2 : 1 ); pi++ ) {
-            const auto& P     = pols[pi];
-            const bool  minus = ( pi == 1 );
+        // ---- Reservoir (n) ----
+        if ( sys.use_reservoir )
             add( std::string( "n" ) + P.suffix, nullptr, nullptr,
-                 minus ? &mat.reservoir_minus : &mat.reservoir_plus, true, P.pol, true );
-        }
-    }
+                 minus ? &mat.reservoir_minus : &mat.reservoir_plus, nullptr, true, P.pol, true );
 
-    // ---- Initial state (writes host buffer AND re-seeds running wavefunction) ----
-    add_init( "init+", &mat.initial_state_plus, &mat.wavefunction_plus, Envelope::Polarization::Plus );
-    if ( twin )
-        add_init( "init-", &mat.initial_state_minus, &mat.wavefunction_minus, Envelope::Polarization::Minus );
+        // ---- Initial state (writes host buffer AND re-seeds running wavefunction) ----
+        add( std::string( "init" ) + P.suffix, nullptr, nullptr,
+             minus ? &mat.wavefunction_minus : &mat.wavefunction_plus,
+             minus ? &mat.initial_state_minus : &mat.initial_state_plus,
+             true, P.pol, true );
+    }
 }
 
 int EnvelopeRegistry::firstAvailable() const {
     for ( int i = 0; i < count(); i++ )
         if ( items_[i].available ) return i;
-    return 0;
+    return -1;
 }
 
 } // namespace PHOENIX::Gui

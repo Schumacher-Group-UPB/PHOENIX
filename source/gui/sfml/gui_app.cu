@@ -81,24 +81,31 @@ class GuiApp {
         // present — replaces the default single-panel split.
         {
             const std::string def = solver_.system.filehandler.outputPath + "default.layout";
-            if ( std::filesystem::exists( def ) ) {
-                const std::string msg = loadLayout( def, ctx_ );
-                if ( !msg.empty() )
-                    std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
-            }
+            if ( std::filesystem::exists( def ) )
+                applyLayout( def );
         }
         if ( panels_.panels.empty() )
             panels_.add( ctx_, 0 );
         envelopes_.build( solver_ );
 
         windows_.parameters.initDefaults( solver_.system );
+
+        // Start paused when no arguments were supplied (moved here from
+        // doFrame so the startup policy lives with the rest of init).
+        if ( solver_.system.started_without_args )
+            solver_ctl_.setPaused( true );
     }
 
     bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {
         solver_ctl_.attachThreadState( &st );
 
         bool alive = doFrame( simulation_time, elapsed_time, iterations );
-        if ( !alive ) return false;
+        if ( !alive ) {
+            // Window closed: stop the solver so main.cu's loop can exit.
+            st.paused.store( false );
+            st.pause_cv.notify_all();
+            return false;
+        }
 
         // Keep UI responsive while paused (solver is blocked on pause_cv)
         while ( solver_ctl_.paused() && window_.window.isOpen() ) {
@@ -106,8 +113,10 @@ class GuiApp {
             sf::sleep( sf::milliseconds( 16 ) );
         }
         // Unblock solver on resume (handles resume via the pause loop's doFrame() toggling pause)
-        st.paused.store( false );
-        st.pause_cv.notify_all();
+        if ( window_.window.isOpen() ) {
+            st.paused.store( false );
+            st.pause_cv.notify_all();
+        }
 
         return window_.window.isOpen();
     }
@@ -142,16 +151,15 @@ class GuiApp {
     // Must be initialized after all referenced members above.
     GuiContext ctx_;
 
-    bool first_frame_ = true; // used to apply startup-paused logic once
+    // Load a layout file, logging any warnings once (shared by init()'s
+    // auto-load and doFrame's pending-load).
+    void applyLayout( const std::string& path ) {
+        const std::string msg = loadLayout( path, ctx_ );
+        if ( !msg.empty() )
+            std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
+    }
 
     bool doFrame( double sim_t, double elapsed, size_t iter ) {
-        // --- Start paused when no arguments were supplied ---
-        if ( first_frame_ ) {
-            first_frame_ = false;
-            if ( solver_.system.started_without_args )
-                solver_ctl_.setPaused( true );
-        }
-
         // --- Event handling ---
         bool kb_snapshot = false, kb_tile = false, kb_new_panel = false, kb_env_editor = false;
         while ( const auto event = window_.window.pollEvent() ) {
@@ -176,10 +184,8 @@ class GuiApp {
         // --- Apply a pending layout load before NewFrame (imgui.ini is
         // consumed there; window geometry/docking must be in place first) ---
         if ( ctx_.pending_load_layout ) {
-            const std::string msg = loadLayout( *ctx_.pending_load_layout, ctx_ );
+            applyLayout( *ctx_.pending_load_layout );
             ctx_.pending_load_layout.reset();
-            if ( !msg.empty() )
-                std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
         }
 
         ImGui::SFML::Update( window_.window, window_.tick() );
@@ -189,7 +195,7 @@ class GuiApp {
             // Snapshot take does a device->host read while the solver runs — park
             // it so the read is consistent and doesn't race the CUDA graph.
             ScopedSolverPause pause( solver_ctl_ );
-            snapshots_.handle( solver_, true, false, false, false, PHOENIX::SystemParameters::ResetAll );
+            snapshots_.take( solver_ );
         }
         if ( kb_tile )       dock_.tileViews( panels_.openTitles() );
         if ( kb_new_panel )  panels_.add( ctx_, 0 );
@@ -198,7 +204,7 @@ class GuiApp {
         // --- Update texture data and tracked series (skip when paused) ---
         if ( !solver_ctl_.paused() ) {
             panels_.updateAll( ctx_ );
-            env_histories_.sample( solver_.system );
+            env_histories_.sample( solver_.system, solver_ctl_ );
             tracked_points_.sample( ctx_ );
             tracked_cuts_.sample( ctx_ );
         }
@@ -292,11 +298,6 @@ bool PhoenixGUI::is_paused() const {
 #else // !SFML_RENDER
 
 namespace PHOENIX {
-
-// Headless stubs: the GUI compiles to a no-op when SFML is disabled.
-namespace Gui {
-class GuiApp {};
-}
 
 PhoenixGUI::PhoenixGUI( Solver& solver )
     : solver_( solver ) {

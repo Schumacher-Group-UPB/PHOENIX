@@ -45,6 +45,12 @@ inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
     return r * W + c;
 }
 
+// Single-axis FFT-shift: shift one display index back to source layout.
+// (0,0) top-left is the DC corner in the unshifted layout.
+inline int fftShiftCoord( int i, int size, bool enabled ) {
+    return enabled ? ( i + size / 2 ) % size : i;
+}
+
 // Colormap range determination shared by all colorized views:
 // phase mode locks to [-pi, pi], a manual range is passed through the log
 // transform, and otherwise the data is scanned via the accessor.

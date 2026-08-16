@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 #include "imgui.h"
@@ -22,29 +23,31 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Group label for a kernel name (used by the grouping view).
-std::string groupOf( const std::string& name ) {
-    if ( name.rfind( "Sum for K", 0 ) == 0 || name == "Sum for Error" ) return "RK sums";
-    if ( name.size() >= 2 && name[0] == 'K' && std::isdigit( (unsigned char)name[1] ) ) return "RK stages";
-    if ( name.rfind( "FFT", 0 ) == 0 ) return "FFT";
-    if ( name.rfind( "Synchronization", 0 ) == 0 ) return "Sync";
-    if ( name.rfind( "random_number", 0 ) == 0 ) return "RNG";
-    return "Other";
+// Group label for a kernel name (used by the grouping view). One enum +
+// single lookup table so groupOf/groupRank can never disagree on names.
+enum class Group { RkStages, RkSums, Fft, Sync, Rng, Other };
+
+constexpr const char* kGroupNames[] = {
+    "RK stages", "RK sums", "FFT", "Sync", "RNG", "Other",
+};
+
+Group groupOf( const std::string& name ) {
+    if ( name.rfind( "Sum for K", 0 ) == 0 || name == "Sum for Error" ) return Group::RkSums;
+    if ( name.size() >= 2 && name[0] == 'K' && std::isdigit( (unsigned char)name[1] ) ) return Group::RkStages;
+    if ( name.rfind( "FFT", 0 ) == 0 ) return Group::Fft;
+    if ( name.rfind( "Synchronization", 0 ) == 0 ) return Group::Sync;
+    if ( name.rfind( "random_number", 0 ) == 0 ) return Group::Rng;
+    return Group::Other;
 }
 
+const char* groupName( Group g ) { return kGroupNames[(int)g]; }
+
 // Fixed group display order (RK first, other last).
-int groupRank( const std::string& g ) {
-    if ( g == "RK stages" ) return 0;
-    if ( g == "RK sums" )   return 1;
-    if ( g == "FFT" )       return 2;
-    if ( g == "Sync" )      return 3;
-    if ( g == "RNG" )       return 4;
-    return 5;
-}
+int groupRank( Group g ) { return (int)g; }
 
 struct Row {
     std::string name;
-    std::string group;
+    Group       group = Group::Other;
     double percent = 0.0;
     double mean_us = 0.0, min_us = 0.0, max_us = 0.0, std_us = 0.0, cv = 0.0;
     long long calls = 0;
@@ -59,7 +62,8 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     auto& sys = ctx.solver.system;
-    const auto& all_times = PHOENIX::TimeIt::getTimes();
+    // Thread-safe copy of the solver-thread-written instrumentation store.
+    const auto all_times = PHOENIX::TimeIt::snapshot();
 
     ImGui::SetNextWindowSize( ImVec2( 760, 620 ), ImGuiCond_FirstUseEver );
     if ( !ImGui::Begin( "Benchmarking##bench", &open ) ) {
@@ -69,8 +73,12 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
     // ---- Control bar ----
     bool& bench_on = sys.benchmark.enabled;
-    if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) )
+    if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) ) {
+        // The solver thread reads sys.benchmark.* every step — park it around
+        // the write; clear() is itself mutex-guarded.
+        ScopedSolverPause pause( ctx.solver_ctl );
         PHOENIX::TimeIt::clear(); // flush stale data on toggle
+    }
     ImGui::SameLine();
     {
         const bool cache_full = bench_on && !sys.benchmarkingActive() &&
@@ -101,14 +109,18 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     ImGui::Text( "Record window [ps]" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::InputDouble( "##bench_from", &w_from, 0.0, 0.0, "%.3g" ) )
+    if ( ImGui::InputDouble( "##bench_from", &w_from, 0.0, 0.0, "%.3g" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.from = (PHOENIX::Type::real)w_from;
+    }
     ImGui::SameLine();
     ImGui::TextUnformatted( "to" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::InputDouble( "##bench_to", &w_to, 0.0, 0.0, "%.3g" ) )
+    if ( ImGui::InputDouble( "##bench_to", &w_to, 0.0, 0.0, "%.3g" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.to = (PHOENIX::Type::real)w_to;
+    }
     ImGui::SameLine();
     ImGui::TextDisabled( "0 = t_end" );
     attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
@@ -120,8 +132,10 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     char filt_buf[128];
     std::strncpy( filt_buf, sys.benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
     filt_buf[sizeof( filt_buf ) - 1] = '\0';
-    if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) )
+    if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.filter = filt_buf;
+    }
     attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
 
     ImGui::SameLine();
@@ -130,6 +144,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
     ImGui::SetNextItemWidth( 90.f );
     if ( ImGui::InputDouble( "##bench_max_space", &max_mb, 0.0, 0.0, "%.0f" ) ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0; // 0 -> default 1 GB
     }
     attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
@@ -289,14 +304,14 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
                 if ( grouped_ ) {
                     std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
-                        int gr = groupRank( a.group ) - groupRank( b.group );
+                        const int gr = groupRank( a.group ) - groupRank( b.group );
                         if ( gr != 0 ) return gr < 0;
-                        int c = keyLess( a, b );
+                        const int c = keyLess( a, b );
                         return asc ? c < 0 : c > 0;
                     } );
                 } else {
                     std::stable_sort( rows.begin(), rows.end(), [&]( const Row& a, const Row& b ) {
-                        int c = keyLess( a, b );
+                        const int c = keyLess( a, b );
                         return asc ? c < 0 : c > 0;
                     } );
                 }
@@ -306,18 +321,24 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
         if ( selected_name_.empty() && !rows.empty() ) selected_name_ = rows[0].name;
 
-        std::string last_group;
+        // Precompute per-group sums once (avoids the O(n²) rescan per group row).
+        std::map<Group, double> group_sum;
+        std::map<Group, int>    group_count;
         for ( const auto& r : rows ) {
-            if ( grouped_ && r.group != last_group ) {
-                double gsum = 0.0;
-                int gcnt = 0;
-                for ( const auto& rr : rows )
-                    if ( rr.group == r.group ) { gsum += rr.mean_us; gcnt++; }
+            group_sum[r.group] += r.mean_us;
+            group_count[r.group]++;
+        }
+
+        Group last_group = Group::Other;
+        bool  first_group = true;
+        for ( const auto& r : rows ) {
+            if ( grouped_ && ( first_group || r.group != last_group ) ) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
                 ImGui::TextColored( ImVec4( 0.6f, 0.7f, 1.f, 1.f ), "%s   (%d kernels, %.1f us/step)",
-                                    r.group.c_str(), gcnt, gsum );
+                                    groupName( r.group ), group_count[r.group], group_sum[r.group] );
                 last_group = r.group;
+                first_group = false;
             }
 
             ImGui::TableNextRow();

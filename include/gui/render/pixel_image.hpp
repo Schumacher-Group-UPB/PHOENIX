@@ -26,10 +26,16 @@ struct PixelImage {
     PixelImage& operator=( PixelImage&& ) noexcept = default;
     ~PixelImage() = default;
 
-    bool valid() const { return tex != nullptr && width > 0 && height > 0; }
+    [[nodiscard]] bool valid() const { return tex != nullptr && width > 0 && height > 0; }
 
     // (Re)allocate the texture and the vertex grid, one point per pixel.
     void init( int w, int h ) {
+        if ( w <= 0 || h <= 0 ) {
+            tex = nullptr;
+            pix.clear();
+            width = height = 0;
+            return;
+        }
         width  = w;
         height = h;
         tex    = std::make_unique<sf::RenderTexture>();
@@ -50,6 +56,7 @@ struct PixelImage {
 
     // ImTextureID encoding matches imgui-SFML's internal memcpy technique.
     ImTextureID imguiTextureId() const {
+        if ( !valid() ) return 0;
         const unsigned int gl_handle = tex->getTexture().getNativeHandle();
         ImTextureID        tex_id    = 0;
         std::memcpy( &tex_id, &gl_handle, sizeof( unsigned int ) );

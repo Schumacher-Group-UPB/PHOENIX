@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <variant>
 #include "imgui.h"
 #include "imspinner.h"
 #include "compute/device.hpp"
@@ -53,7 +54,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     const auto* dt_sched_desc = ParameterRegistry::findParameter( "--dt-adaptive" );
     if ( !schedule_synced_ && dt_sched_desc && dt_sched_desc->get ) {
-        schedule_edit_ = decodeDtSchedule( std::get<std::string>( dt_sched_desc->get( sys ) ) );
+        if ( auto* s = std::get_if<std::string>( &dt_sched_desc->get( sys ) ) )
+            schedule_edit_ = decodeDtSchedule( *s );
         schedule_synced_ = true;
     }
 
@@ -135,7 +137,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         // inline warning while the state stays mismatched (covers config/timeline too).
         if ( std::strcmp( d.cli_key, "-adaptive" ) == 0 ) {
             const bool mismatch = sys.use_adaptive_timestep && !isAdaptiveSolver( sys.iterator );
-            if ( mismatch && newval && std::get<bool>( *newval ) )
+            if ( mismatch && newval && std::holds_alternative<bool>( *newval ) && std::get<bool>( *newval ) )
                 ctx.notifications.push( NotificationLevel::Warning, "Adaptive timestep",
                                         sys.iterator + " does not support variable timestep - a fixed dt will be used." );
             if ( mismatch )
@@ -256,7 +258,9 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
     ImGui::TextDisabled( "dt schedule: trigger time (ps) -> dt (ps)" );
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Load##sched" ) ) {
-        if ( d.get ) schedule_edit_ = decodeDtSchedule( std::get<std::string>( d.get( sys ) ) );
+        if ( d.get )
+            if ( auto* s = std::get_if<std::string>( &d.get( sys ) ) )
+                schedule_edit_ = decodeDtSchedule( *s );
     }
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Clear##sched" ) )
@@ -269,10 +273,12 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         double t = (double)schedule_edit_[i].first;
         double dt = (double)schedule_edit_[i].second;
         ImGui::SetNextItemWidth( 75.f );
-        const bool t_ch = ImGui::InputDouble( "t##sched", &t, 0.0, 0.0, "%.5g" );
+        const bool t_ch = ImGui::InputDouble( "t##sched", &t, 0.0, 0.0, "%.5g",
+                                              ImGuiInputTextFlags_EnterReturnsTrue );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 75.f );
-        const bool dt_ch = ImGui::InputDouble( "dt##sched", &dt, 0.0, 0.0, "%.5g" );
+        const bool dt_ch = ImGui::InputDouble( "dt##sched", &dt, 0.0, 0.0, "%.5g",
+                                               ImGuiInputTextFlags_EnterReturnsTrue );
         ImGui::SameLine();
         if ( ImGui::SmallButton( "\xc3\x97##sched" ) ) to_erase.push_back( i );
         if ( t_ch || dt_ch ) {

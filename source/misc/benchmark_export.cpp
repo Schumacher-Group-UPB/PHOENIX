@@ -122,7 +122,9 @@ Metadata collectMetadata( const SystemParameters& system ) {
 }
 
 std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
-    const auto& all = TimeIt::getTimes();
+    // Thread-safe copy: the solver thread appends to the TimeIt store while the
+    // GUI/export code aggregates — never iterate the live store directly.
+    const auto all = TimeIt::snapshot();
 
     std::vector<KernelStats> stats;
     for ( const auto& [key, vec] : all ) {
@@ -212,7 +214,8 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
 }
 
 bool exportSeriesCsv( const std::string& path, const std::string& filter ) {
-    const auto& all = TimeIt::getTimes();
+    // Thread-safe copy (see aggregateKernels).
+    const auto all = TimeIt::snapshot();
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
 

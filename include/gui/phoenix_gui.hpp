@@ -31,15 +31,19 @@ class PhoenixGUI {
     PhoenixGUI( PhoenixGUI&& ) = delete;
     PhoenixGUI& operator=( PhoenixGUI&& ) = delete;
 
-    void init();
-
     // Per-frame entry point driven by the main loop. Returns false when the
-    // window was closed and the application should shut down.
-    bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st );
+    // window was closed and the application should shut down. [[nodiscard]]:
+    // ignoring the result silently keeps the solver running with a closed GUI.
+    [[nodiscard]] bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st );
 
     bool is_paused() const;
 
    private:
+    // Creates the GuiApp (called from the constructor). Private so it cannot
+    // be invoked a second time — a public re-init would destroy the live
+    // ImGui/SFML contexts and rebuild them behind the solver's back.
+    void init();
+
     Solver&                      solver_;
     std::unique_ptr<Gui::GuiApp> impl_;
 };

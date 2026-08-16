@@ -20,23 +20,28 @@ std::string envTypeString( const SpatialComponentEdit& c ) {
     return s.empty() ? "gauss" : s;
 }
 
+void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
+                                const TemporalComponentEdit& temporal ) {
+    env.addSpacial(
+        comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
+        envTypeString( comp ),
+        kPolarizationNames[comp.polarization_idx],
+        kBehaviorNames[comp.behavior_idx],
+        std::to_string( comp.m ),
+        comp.k0_x, comp.k0_y,
+        static_cast<Envelope::AdsMode>( comp.ads_idx ),
+        (Type::real)comp.ads_value
+    );
+    // Each component carries its own temporal settings
+    env.addTemporal( temporal.t0, temporal.sigma, temporal.freq,
+                     kTemporalNames[temporal.type_idx] );
+}
+
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p ) {
     Envelope tmp;
     for ( const auto& comp : p.components ) {
         if ( comp.is_noise_layer || !comp.enabled ) continue; // noise layers and disabled handled separately
-        tmp.addSpacial(
-            comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
-            envTypeString( comp ),
-            kPolarizationNames[comp.polarization_idx],
-            kBehaviorNames[comp.behavior_idx],
-            std::to_string( comp.m ),
-            comp.k0_x, comp.k0_y,
-            static_cast<Envelope::AdsMode>( comp.ads_idx ),
-            (Type::real)comp.ads_value
-        );
-        // Each component carries its own temporal settings
-        tmp.addTemporal( comp.temporal.t0, comp.temporal.sigma, comp.temporal.freq,
-                         kTemporalNames[comp.temporal.type_idx] );
+        appendComponentToEnvelope( tmp, comp, comp.temporal );
     }
     // Manually initialise cache vector with null pointers so calculate() doesn't go out-of-bounds
     tmp.cache.resize( tmp.amp.size() );

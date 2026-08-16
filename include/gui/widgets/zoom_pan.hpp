@@ -19,7 +19,7 @@ inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan
     const float uv_size = 1.0f / zoom_scale;
 
     // Scroll-wheel zoom toward cursor
-    if ( is_hovered && in_image ) {
+    if ( is_hovered && in_image && img_size.x > 0.f && img_size.y > 0.f ) {
         const float wheel = ImGui::GetIO().MouseWheel;
         if ( wheel != 0.0f ) {
             const ImVec2 mouse  = ImGui::GetIO().MousePos;
@@ -37,7 +37,8 @@ inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan
 
     // Left-drag pan (skip on the initial click frame to avoid conflict with click handlers;
     // also suppressed when allow_pan=false, e.g. while a component drag is active)
-    if ( allow_pan && is_active && in_image && zoom_scale > 1.001f && !ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+    if ( allow_pan && is_active && in_image && zoom_scale > 1.001f && !ImGui::IsMouseClicked( ImGuiMouseButton_Left )
+         && img_size.x > 0.f && img_size.y > 0.f ) {
         const ImVec2 delta  = ImGui::GetIO().MouseDelta;
         const float  cur_uv = 1.0f / zoom_scale;
         pan_u = std::clamp( pan_u - ( delta.x / img_size.x ) * cur_uv, 0.0f, 1.0f - cur_uv );

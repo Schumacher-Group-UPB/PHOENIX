@@ -10,6 +10,7 @@
 #include "cuda/typedef.cuh"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -24,8 +25,13 @@ void EnvelopeHistorySet::build( SystemParameters& sys ) {
         histories.push_back( { "potential", {}, {} } );
 }
 
-void EnvelopeHistorySet::sample( SystemParameters& sys ) {
+void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     const float t = (float)sys.p.t;
+
+    // temporal_envelope is rewritten by the solver thread every iteration
+    // (updateTemporal). Resizing only happens under ScopedSolverPause (apply/
+    // startup), so guarding the read with the display mutex prevents torn reads.
+    auto lock = ctl.displayLock();
 
     auto record = [&]( EnvelopeHistory& h, const Envelope& env ) {
         if ( env.temporal_envelope.empty() ) return;
@@ -39,10 +45,10 @@ void EnvelopeHistorySet::sample( SystemParameters& sys ) {
         h.values.push_back( val_abs );
         h.values_re.push_back( val_re );
         h.values_im.push_back( val_im );
-        while ( (int)h.times.size()     > EnvelopeHistory::kMaxHist ) h.times.pop_front();
-        while ( (int)h.values.size()    > EnvelopeHistory::kMaxHist ) h.values.pop_front();
-        while ( (int)h.values_re.size() > EnvelopeHistory::kMaxHist ) h.values_re.pop_front();
-        while ( (int)h.values_im.size() > EnvelopeHistory::kMaxHist ) h.values_im.pop_front();
+        trimFront( h.times,     EnvelopeHistory::kMaxHist );
+        trimFront( h.values,    EnvelopeHistory::kMaxHist );
+        trimFront( h.values_re, EnvelopeHistory::kMaxHist );
+        trimFront( h.values_im, EnvelopeHistory::kMaxHist );
     };
 
     for ( auto& h : histories ) {

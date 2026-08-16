@@ -22,8 +22,14 @@ void clear();
 // cache-size cap). Roughly sizeof(double) per stored sample.
 size_t memoryBytes();
 
-std::map<std::string, std::vector<double>>& getTimes();
+// Snapshot of the per-kernel sample series. The instrumentation store is
+// written by the solver thread (addTime) and read by the GUI/export code, so
+// all reads on another thread must go through this thread-safe copy.
+std::map<std::string, std::vector<double>> snapshot();
 
+// Legacy accessors — only safe from the thread that calls addTime (single
+// instrumentation thread). Prefer snapshot() for cross-thread reads.
+std::map<std::string, std::vector<double>>& getTimes();
 std::map<std::string, double>& getTimesTotal();
 
 } // namespace PHOENIX::TimeIt

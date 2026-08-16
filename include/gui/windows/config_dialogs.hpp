@@ -22,26 +22,19 @@ class ConfigDialogs {
     void render( GuiContext& ctx );
 
    private:
-    struct SaveState {
+    // Shared modal state: file path + status line. Save additionally tracks
+    // whether matrices should be written alongside the config.
+    struct DialogState {
         bool open = false;
         char filepath[512];
-        bool include_matrices = false;
         std::string status_msg;
-        SaveState() {
+        DialogState() {
             std::fill( std::begin( filepath ), std::end( filepath ), '\0' );
             std::strncpy( filepath, "config.txt", sizeof( filepath ) - 1 );
         }
-    } save_;
+    } save_, load_;
 
-    struct LoadState {
-        bool open = false;
-        char filepath[512];
-        std::string status_msg;
-        LoadState() {
-            std::fill( std::begin( filepath ), std::end( filepath ), '\0' );
-            std::strncpy( filepath, "config.txt", sizeof( filepath ) - 1 );
-        }
-    } load_;
+    bool save_include_matrices_ = false;
 
     void renderSaveDialog( GuiContext& ctx );
     void renderLoadDialog( GuiContext& ctx );

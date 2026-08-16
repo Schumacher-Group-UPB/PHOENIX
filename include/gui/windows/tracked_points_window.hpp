@@ -49,6 +49,11 @@ class TrackedPointsWindow {
 
     PeakAnalysisUI peak_ui_;
 
+    // State for the point rename modal (members, not function-locals, so they
+    // are per-window and never go stale across delete/erase).
+    int    rename_idx_ = -1;
+    char   rename_buf_[256] = {};
+
     void renderControlsRow( GuiContext& ctx );
     void renderWindowFnPanel();
     void renderPointList( GuiContext& ctx );

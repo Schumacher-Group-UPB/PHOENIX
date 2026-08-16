@@ -34,15 +34,15 @@ class HistoryIndex {
     const std::vector<HistoryFrame>& frames() const { return frames_; }
 
     // Sorted unique matrix keys (e.g. "wavefunction_plus", "reservoir_plus").
-    std::vector<std::string> keys() const;
+    [[nodiscard]] std::vector<std::string> keys() const;
 
     int frameCount( const std::string& key ) const;
     // index into the key's frames (sorted by time). Returns nullptr on invalid index.
-    const HistoryFrame* frameAt( const std::string& key, int index ) const;
+    [[nodiscard]] const HistoryFrame* frameAt( const std::string& key, int index ) const;
 
     // Load a frame's full complex data (Nc*Nr complex values: the real block
     // followed by the imaginary block). Returns false on read failure.
-    bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
+    [[nodiscard]] bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
 
    private:
     std::vector<HistoryFrame> frames_;                    // sorted by (key, t)

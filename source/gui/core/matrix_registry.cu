@@ -26,29 +26,34 @@ void MatrixRegistry::build( Solver& solver ) {
         items_.push_back( std::move( d ) );
     };
 
-    // --- Plus components (always present) ---
-    add( "Psi+",            &mat.wavefunction_plus,  nullptr,              false );
-    add( "n+",              &mat.reservoir_plus,     nullptr,              false, sys.use_reservoir  );
-    add( "pump+",           nullptr,                 &mat.pump_plus,       false, sys.use_pumps      );
-    add( "potential+",      nullptr,                 &mat.potential_plus,  false, sys.use_potentials );
-    add( "pulse+",          &mat.pulse_plus,         nullptr,              false, sys.use_pulses     );
-    if ( sys.use_fft_mask ) {
-        add( "FFT+",      &mat.fft_display_plus,      nullptr,                    false );
-        add( "FFT mask+", nullptr,                     &mat.fft_mask_display_plus, false );
-    }
-
-    // --- Minus components (twin mode only) ---
-    if ( sys.use_twin_mode ) {
-        add( "Psi-",            &mat.wavefunction_minus, nullptr,              false );
-        add( "n-",              &mat.reservoir_minus,    nullptr,              false, sys.use_reservoir  );
-        add( "pump-",           nullptr,                 &mat.pump_minus,      false, sys.use_pumps      );
-        add( "potential-",      nullptr,                 &mat.potential_minus, false, sys.use_potentials );
-        add( "pulse-",          &mat.pulse_minus,        nullptr,              false, sys.use_pulses     );
+    // Per-polarization row set; `enabled` gates availability (reservoir/pump/
+    // potential/pulse/fft are only present in some simulations). Plus is always
+    // registered; minus only in twin mode.
+    const auto addRows = [&]( const char* pol,
+                              CUDAMatrix<Type::complex>& psi,
+                              CUDAMatrix<Type::complex>& reservoir,
+                              CUDAMatrix<Type::complex>& pulse,
+                              CUDAMatrix<Type::complex>& fft_display,
+                              CUDAMatrix<Type::real>&    pump,
+                              CUDAMatrix<Type::real>&    potential,
+                              CUDAMatrix<Type::real>&    fft_mask_display ) {
+        const std::string p( pol );
+        add( ( "Psi" + p ).c_str(),            &psi,       nullptr,   false );
+        add( ( "n" + p ).c_str(),              &reservoir, nullptr,   false, sys.use_reservoir  );
+        add( ( "pump" + p ).c_str(),           nullptr,    &pump,     false, sys.use_pumps      );
+        add( ( "potential" + p ).c_str(),      nullptr,    &potential, false, sys.use_potentials );
+        add( ( "pulse" + p ).c_str(),          &pulse,     nullptr,   false, sys.use_pulses     );
         if ( sys.use_fft_mask ) {
-            add( "FFT-",      &mat.fft_display_minus,      nullptr,                     false );
-            add( "FFT mask-", nullptr,                      &mat.fft_mask_display_minus, false );
+            add( ( "FFT" + p ).c_str(),      &fft_display,     nullptr,                     false );
+            add( ( "FFT mask" + p ).c_str(), nullptr,          &fft_mask_display,           false );
         }
-    }
+    };
+
+    addRows( "+", mat.wavefunction_plus, mat.reservoir_plus, mat.pulse_plus,
+             mat.fft_display_plus, mat.pump_plus, mat.potential_plus, mat.fft_mask_display_plus );
+    if ( sys.use_twin_mode )
+        addRows( "-", mat.wavefunction_minus, mat.reservoir_minus, mat.pulse_minus,
+                 mat.fft_display_minus, mat.pump_minus, mat.potential_minus, mat.fft_mask_display_minus );
 
     // --- Debug / diagnostic ---
     add( "Debug: RK error", nullptr, &mat.rk_error, false );

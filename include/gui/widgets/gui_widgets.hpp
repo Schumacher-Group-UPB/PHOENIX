@@ -21,13 +21,13 @@ void attachTooltip( const char* fmt, ... );
 
 // Row of radio buttons; idx receives the selected entry.
 // disabled_mask: bit i set → entry i rendered disabled.
-bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_mask = 0 );
+[[nodiscard]] bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_mask = 0 );
 
 // "Label" line followed by a full-width float input.
-bool labeledFloat( const char* label, const char* id, float& v, const char* format = "%.4f" );
+[[nodiscard]] bool labeledFloat( const char* label, const char* id, float& v, const char* format = "%.4f" );
 
 // "Label" line followed by a full-width int input.
-bool labeledInt( const char* label, const char* id, int& v );
+[[nodiscard]] bool labeledInt( const char* label, const char* id, int& v );
 
 // Editor for one registry parameter bound to a live SystemParameters. Renders the
 // widget matching the descriptor's ParamType (Real/Int/Bool/String, combo for
@@ -43,11 +43,11 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 
 // Small toggle button tinted with base_color while active.
 // label_on may be nullptr to reuse label_off in both states.
-bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
+[[nodiscard]] bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
 
 // ON/OFF switch widget (drawn switch, not a checkbox). Returns true on click;
 // `v` already reflects the new state when it returns true.
-bool toggleSwitch( const char* id, bool& v );
+[[nodiscard]] bool toggleSwitch( const char* id, bool& v );
 
 // Reusable modal message box. `id` doubles as the window title (e.g.
 // "Requires Restart##params" — ImGui strips the "##" suffix). The caller opens
@@ -64,10 +64,10 @@ enum class ConfirmResult { Open, Confirmed, Cancelled };
 ConfirmResult renderConfirmBox( const char* id, const char* message );
 
 // Full-width history-window slider labelled "Window: N" / "Window: All".
-bool histWindowSlider( const char* id, int& value, int min_value, int max_value );
+[[nodiscard]] bool histWindowSlider( const char* id, int& value, int min_value, int max_value );
 
 // "|.|^2 / |.| / Re / Im / arg" display-mode combo. Width must be set by caller.
-bool displayModeCombo( const char* id, int& mode_int );
+[[nodiscard]] bool displayModeCombo( const char* id, int& mode_int );
 
 // Strip the "##id" suffix from an ImGui window title.
 std::string stripImGuiId( const std::string& title );
