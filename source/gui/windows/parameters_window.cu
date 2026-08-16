@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include "imgui.h"
+#include "imspinner.h"
 #include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -153,6 +154,15 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 ctx.solver_ctl.markParametersDirty();
             }
             attachTooltip( "Reset the history-matrix region to the full grid" );
+        }
+
+        // Active-history spinner (next to the output toggle).
+        if ( std::strcmp( d.cli_key, "--historyMatrix" ) == 0 && sys.do_output_history_matrix ) {
+            ImGui::SameLine();
+            ImSpinner::SpinnerDots( "##history_spinner", nullptr, 8.f, 3.f,
+                                    ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
+            if ( ImGui::IsItemHovered() )
+                ImGui::SetTooltip( "History output active" );
         }
     }
 

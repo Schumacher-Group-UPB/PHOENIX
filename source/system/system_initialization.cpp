@@ -158,6 +158,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     do_output_history_matrix = false;
     output_history_matrix_every = 1;
     output_history_start_time = 0.0;
+    output_history_end_time = 0.0;
+    history_interval_ps = 0.0;
     if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM" }, argc, argv, 0, "--" ) ) != -1 ) {
         history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", ++index );
         history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
@@ -403,6 +405,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--dw " << p.stochastic_amplitude << "\n";
     if ( imag_time_amplitude != 0 )
         ss << "--imagTime " << imag_time_amplitude << "\n";
+
+    // History matrix window / interval (the region itself is emitted via --historyMatrix above)
+    if ( output_history_end_time > 0.0 )
+        ss << "--historyEndTime " << output_history_end_time << "\n";
+    if ( history_interval_ps > 0.0 )
+        ss << "--historyInterval " << history_interval_ps << "\n";
 
     // Boundary conditions
     ss << "--boundary "

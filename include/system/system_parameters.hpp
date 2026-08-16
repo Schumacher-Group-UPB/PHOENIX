@@ -102,6 +102,8 @@ class SystemParameters {
     bool do_output_history_matrix;
     Type::uint32 output_history_matrix_every; // Scales outEvery for the history matrices with this value
     Type::real output_history_start_time;     // Only output history matrices after this time
+    Type::real output_history_end_time;       // Stop outputting history matrices after this time (0 = until simulation end)
+    Type::real history_interval_ps;           // History interval in ps; 0 = fall back to output_history_matrix_every (steps)
     Type::real output_every;
 
     bool do_overwrite_dt;

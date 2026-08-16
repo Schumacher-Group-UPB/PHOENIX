@@ -45,6 +45,10 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 // label_on may be nullptr to reuse label_off in both states.
 bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
 
+// ON/OFF switch widget (drawn switch, not a checkbox). Returns true on click;
+// `v` already reflects the new state when it returns true.
+bool toggleSwitch( const char* id, bool& v );
+
 // Reusable modal message box. `id` doubles as the window title (e.g.
 // "Requires Restart##params" — ImGui strips the "##" suffix). The caller opens
 // it once via ImGui::OpenPopup(id). A fixed content width keeps TextWrapped

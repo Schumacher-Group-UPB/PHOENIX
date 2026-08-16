@@ -39,6 +39,7 @@ class HistoryViewerWindow {
     PixelImage    image_;
     int           colormap_idx_ = -1;
     DisplayMode   display_mode_ = DisplayMode::Abs2;
+    bool          log_scale_ = false; // log10 display transform (like the matrix panels)
     bool          playing_ = false;
     double        play_timer_ = 0;
     std::string   status_;

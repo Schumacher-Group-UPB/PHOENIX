@@ -104,6 +104,28 @@ bool toggleButton( const char* label_off, const char* label_on, bool& state, ImV
     return clicked;
 }
 
+bool toggleSwitch( const char* id, bool& v ) {
+    const ImVec2  p       = ImGui::GetCursorScreenPos();
+    ImDrawList*   draw    = ImGui::GetWindowDrawList();
+    const float   height  = ImGui::GetFrameHeight();
+    const float   width   = height * 1.55f;
+    const float   radius  = height * 0.50f;
+
+    const bool clicked = ImGui::InvisibleButton( id, ImVec2( width, height ) );
+    if ( clicked ) v = !v;
+
+    ImU32 col_bg;
+    if ( ImGui::IsItemHovered() )
+        col_bg = v ? IM_COL32( 145 + 20, 211, 68 + 20, 255 ) : IM_COL32( 218 - 20, 218 - 20, 218 - 20, 255 );
+    else
+        col_bg = v ? IM_COL32( 145, 211, 68, 255 ) : IM_COL32( 218, 218, 218, 255 );
+
+    draw->AddRectFilled( p, ImVec2( p.x + width, p.y + height ), col_bg, height * 0.5f );
+    draw->AddCircleFilled( ImVec2( v ? ( p.x + width - radius ) : ( p.x + radius ), p.y + radius ),
+                           radius - 1.5f, IM_COL32( 255, 255, 255, 255 ) );
+    return clicked;
+}
+
 bool histWindowSlider( const char* id, int& value, int min_value, int max_value ) {
     value = std::clamp( value, min_value, max_value );
     char wlabel[32];
@@ -214,8 +236,9 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
         }
         case ParamType::Bool: {
             bool v = std::get<bool>( d.get( sys ) );
-            if ( ImGui::Checkbox( id.c_str(), &v ) )
-                return ParamValue{ v };
+            const bool changed = d.use_toggle ? toggleSwitch( id.c_str(), v )
+                                              : ImGui::Checkbox( id.c_str(), &v );
+            if ( changed ) return ParamValue{ v };
             break;
         }
         case ParamType::String: {

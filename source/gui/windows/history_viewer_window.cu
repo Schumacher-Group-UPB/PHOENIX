@@ -27,10 +27,10 @@ void HistoryViewerWindow::rebuildPreview( GuiContext& ctx ) {
     ColorPalette& cp = ctx.colormaps.resolve( colormap_idx_, is_phase );
 
     const auto valAt = [&]( size_t i ) {
-        return displayValue( complexComponent( data_[i], display_mode_ ), /*log_scale=*/false, is_phase );
+        return displayValue( complexComponent( data_[i], display_mode_ ), log_scale_, is_phase );
     };
     const auto [vmin, vmax] = computeValueRange( data_.size(), valAt,
-                                                 RangeOptions{ is_phase, false, 0.0, 0.0, false } );
+                                                 RangeOptions{ is_phase, false, 0.0, 0.0, log_scale_ } );
 
     for ( int r = 0; r < H; r++ ) {
         const size_t sr = (size_t)r * loaded_.Nr / H;
@@ -115,6 +115,9 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 90.f );
         if ( ctx.colormaps.combo( "##hview_cmap", colormap_idx_ ) ) loaded_ = {};
+        ImGui::SameLine();
+        if ( ImGui::Checkbox( "Log##hview_log", &log_scale_ ) ) loaded_ = {};
+        attachTooltip( "Display values on a log10 scale (same as the matrix panels)" );
     }
 
     // ---- Timeline: slider + play ----

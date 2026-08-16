@@ -156,6 +156,9 @@ struct ParameterDescriptor {
     // False for GUI-only composite keys whose real CLI form is a multi-value
     // arg (e.g. history-matrix sub-fields are set via --historyMatrix).
     bool cli_arg = true;
+
+    // Render Bool params as an ON/OFF toggle switch instead of a checkbox.
+    bool use_toggle = false;
 };
 
 // Convenience accessor factories so the table below stays compact. The
@@ -399,30 +402,46 @@ inline const std::vector<ParameterDescriptor>& all() {
           "output fileoutput FO", nullptr },
 
         { "--historyMatrix", "Output history matrix",
-          "Write history matrices (region below) each history interval",
+          "Write history matrices (region below) each history interval [ps]",
           ParamCategory::Output, ParamType::Bool, true,
           getB( &S::do_output_history_matrix ), setB( &S::do_output_history_matrix ),
           false, false, true, false, false,
           std::nullopt, std::nullopt, Type::real( 0 ), nullptr,
-          nullptr, nullptr },
+          nullptr, nullptr, true, true }, // cli_arg, use_toggle
 
-        { "--historyStartTime", "History start time",
-          "Only write history matrices after this time [ps]",
+        { "--historyStartTime", "History start time [ps]",
+          "Only write history matrices after this simulation time",
           ParamCategory::Output, ParamType::Real, true,
           getS( &S::output_history_start_time ), setS( &S::output_history_start_time ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr, false },
 
-        { "--historyEvery", "History interval",
-          "Write history matrices every N output steps",
+        { "--historyEndTime", "History end time [ps]",
+          "Stop writing history matrices after this simulation time; 0 = until simulation end",
+          ParamCategory::Output, ParamType::Real, true,
+          getS( &S::output_history_end_time ), setS( &S::output_history_end_time ),
+          false, false, false, false, false,
+          Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--historyInterval", "History interval [ps]",
+          "Write history matrices every this many ps; 0 = every N output steps (see 'History interval [steps]')",
+          ParamCategory::Output, ParamType::Real, true,
+          getS( &S::history_interval_ps ), setS( &S::history_interval_ps ),
+          false, false, false, false, false,
+          Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--historyEvery", "History interval [steps]",
+          "Write history matrices every N output steps (used when 'History interval [ps]' is 0)",
           ParamCategory::Output, ParamType::Int, true,
           getU( &S::output_history_matrix_every ), setU( &S::output_history_matrix_every ),
           false, false, false, false, false,
           Type::real( 1 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr, false },
 
-        { "--historyStartX", "History region X",
+        { "--historyStartX", "History region X [px]",
           "History matrix region start column",
           ParamCategory::Output, ParamType::Int, true,
           getU( &S::history_matrix_start_x ), setU( &S::history_matrix_start_x ),
@@ -430,7 +449,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr, false },
 
-        { "--historyStartY", "History region Y",
+        { "--historyStartY", "History region Y [px]",
           "History matrix region start row",
           ParamCategory::Output, ParamType::Int, true,
           getU( &S::history_matrix_start_y ), setU( &S::history_matrix_start_y ),
@@ -438,7 +457,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr, false },
 
-        { "--historyEndX", "History region X end",
+        { "--historyEndX", "History region X end [px]",
           "History matrix region end column",
           ParamCategory::Output, ParamType::Int, true,
           getU( &S::history_matrix_end_x ), setU( &S::history_matrix_end_x ),
@@ -446,7 +465,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr, false },
 
-        { "--historyEndY", "History region Y end",
+        { "--historyEndY", "History region Y end [px]",
           "History matrix region end row",
           ParamCategory::Output, ParamType::Int, true,
           getU( &S::history_matrix_end_y ), setU( &S::history_matrix_end_y ),

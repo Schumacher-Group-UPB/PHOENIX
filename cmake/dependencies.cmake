@@ -105,4 +105,17 @@ if(SFML)
     )
     FetchContent_MakeAvailable(ImNodeFlow)
     include_directories("${imnodeflow_SOURCE_DIR}/include")
+
+    # Header-only loading spinners (used to indicate active history-matrix output).
+    # Pinned commit ffe57a9 — do not bump without re-verifying the API.
+    FetchContent_Declare(imspinner
+        GIT_REPOSITORY https://github.com/dalerank/imspinner.git
+        GIT_TAG        ffe57a9cf741a92bdb6042cd4f8eb152b9c95b1d
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_GetProperties(imspinner)
+    if(NOT imspinner_POPULATED)
+        FetchContent_Populate(imspinner)
+    endif()
+    include_directories("${imspinner_SOURCE_DIR}")
 endif()
