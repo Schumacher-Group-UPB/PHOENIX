@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -55,6 +57,55 @@ void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
     status_ = image_.tex->getTexture().copyToImage().saveToFile( path )
         ? ( "Saved: " + path )
         : ( "ERROR: could not write " + path );
+}
+
+void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
+    auto& sys = ctx.solver.system;
+    const HistoryFrame* f = index_.frameAt( key_, frame_idx_ );
+    if ( !f ) return;
+
+    const double target_t = f->t;
+    int removed = 0;
+    {
+        // Park the solver and drain the async write queue so no file is locked
+        // by an in-flight write while we delete (Windows would refuse the remove).
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.filehandler.waitForCompletion();
+        for ( const auto& fr : index_.frames() ) {
+            if ( fr.t != target_t ) continue;
+            std::error_code ec;
+            if ( std::filesystem::remove( fr.path, ec ) && !ec ) ++removed;
+        }
+    }
+    char buf[96];
+    std::snprintf( buf, sizeof( buf ), "Deleted %d file(s) at t=%.4f ps", removed, target_t );
+    status_ = buf;
+    frame_idx_ = std::max( 0, frame_idx_ - 1 );
+    loaded_    = {};
+    dirty_     = true;
+}
+
+void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
+    auto& sys = ctx.solver.system;
+    const std::string dir = sys.filehandler.historyOutputDir();
+    int removed = 0;
+    {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        sys.filehandler.waitForCompletion();
+        std::error_code ec;
+        for ( std::filesystem::directory_iterator it( dir, ec ), end; !ec && it != end; it.increment( ec ) ) {
+            const auto& p = it->path();
+            if ( it->is_regular_file( ec ) && p.extension() == ".txt" ) {
+                if ( std::filesystem::remove( p, ec ) && !ec ) ++removed;
+            }
+        }
+    }
+    status_ = "Deleted " + std::to_string( removed ) + " history file(s)";
+    key_.clear();
+    frame_idx_ = 0;
+    loaded_    = {};
+    confirm_delete_all_ = false;
+    dirty_     = true;
 }
 
 void HistoryViewerWindow::render( GuiContext& ctx ) {
@@ -105,9 +156,13 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Rescan##hview" ) ) dirty_ = true;
         attachTooltip( "Re-scan the output directory for new history files" );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
+        attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
 
         ImGui::SameLine();
         int dm = (int)display_mode_;
+        ImGui::SetNextItemWidth( 80.f ); // fixed width — the combo would otherwise fill the row
         if ( displayModeCombo( "##hview_dmode", dm ) ) {
             display_mode_ = (DisplayMode)dm;
             loaded_ = {}; // range/colors changed — rebuild
@@ -132,11 +187,28 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         ImGui::SetNextItemWidth( -1.f );
         if ( ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel ) )
             loaded_ = {};
-        ImGui::SameLine();
+
+        // Buttons on their own row (a SameLine after a full-width slider would
+        // push them past the window edge).
         if ( ImGui::SmallButton( playing_ ? "Stop##hplay" : "Play##hplay" ) )
             playing_ = !playing_;
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Export PNG##hview" ) ) exportPng( ctx );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "Delete##hview" ) ) deleteFrame( ctx );
+        attachTooltip( "Delete this snapshot (all matrices at this time) from disk" );
+    }
+
+    // ---- "Delete All" confirmation ----
+    if ( confirm_delete_all_ ) {
+        ImGui::OpenPopup( "Delete All History##hview" );
+        const ConfirmResult res = renderConfirmBox(
+            "Delete All History##hview",
+            "Delete ALL history matrix files in the timeoutput folder?\nThis cannot be undone." );
+        if ( res == ConfirmResult::Confirmed )
+            deleteAll( ctx ); // clears confirm_delete_all_
+        else if ( res == ConfirmResult::Cancelled )
+            confirm_delete_all_ = false;
     }
 
     // ---- Playback advance ----

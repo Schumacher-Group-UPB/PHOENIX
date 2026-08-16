@@ -191,20 +191,15 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
 
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
         ImGui::SameLine();
-        // A region that spans the whole grid (the default) is not yet a real
-        // selection — offer picking one instead of showing/hiding an empty region.
-        const bool full = sys.history_matrix_start_x == 0 && sys.history_matrix_start_y == 0 &&
-                          sys.history_matrix_end_x == sys.p.N_c && sys.history_matrix_end_y == sys.p.N_r;
-        const char* hr_label;
-        if ( full )
-            hr_label = p.history_region_active ? "Cancel Pick##hr" : "Pick History Region##hr";
-        else
-            hr_label = p.history_region_active ? "Hide History Region##hr" : "Show History Region##hr";
-        if ( ImGui::Button( hr_label ) )
-            p.history_region_active = !p.history_region_active;
-        attachTooltip( full
-                       ? "Draw a rectangle on the image to choose the history-matrix output region"
-                       : "Show/hide the history-matrix output region; drag on the image to draw a new one" );
+        // Two independent controls: pick a region by drawing a rectangle, and
+        // show/hide the current region overlay.
+        if ( ImGui::Button( p.history_region_pick ? "Cancel Pick##hr" : "Pick Region##hr" ) )
+            p.history_region_pick = !p.history_region_pick;
+        attachTooltip( "Drag a rectangle on the image to choose the history-matrix output region" );
+        ImGui::SameLine();
+        if ( ImGui::Button( p.show_history_region ? "Hide Region##hr" : "Show Region##hr" ) )
+            p.show_history_region = !p.show_history_region;
+        attachTooltip( "Show/hide the history-matrix output region overlay" );
     }
 
     // ---- Manual range inputs (Row 4, only when Fix range is active) ----

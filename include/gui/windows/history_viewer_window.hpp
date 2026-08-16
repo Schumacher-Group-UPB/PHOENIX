@@ -27,9 +27,15 @@ class HistoryViewerWindow {
     void rebuildPreview( GuiContext& ctx );
     void exportPng( GuiContext& ctx );
 
+    // Delete the selected frame's full time-slice (all keys at that time) from disk.
+    void deleteFrame( GuiContext& ctx );
+    // Delete every history .txt file in the output directory.
+    void deleteAll( GuiContext& ctx );
+
     HistoryIndex  index_;
     std::string   dir_;
     bool          dirty_ = true; // needs a directory rescan
+    bool          confirm_delete_all_ = false; // armed "Delete All" confirm dialog
 
     std::string   key_;
     int           frame_idx_ = 0;

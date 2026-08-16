@@ -156,13 +156,18 @@ void ParametersWindow::render( GuiContext& ctx ) {
             attachTooltip( "Reset the history-matrix region to the full grid" );
         }
 
-        // Active-history spinner (next to the output toggle).
-        if ( std::strcmp( d.cli_key, "--historyMatrix" ) == 0 && sys.do_output_history_matrix ) {
-            ImGui::SameLine();
-            ImSpinner::SpinnerDots( "##history_spinner", nullptr, 8.f, 3.f,
-                                    ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
-            if ( ImGui::IsItemHovered() )
-                ImGui::SetTooltip( "History output active" );
+        // Active-history spinner (next to the output toggle): only spins while
+        // the simulation time is inside the configured output window.
+        if ( std::strcmp( d.cli_key, "--historyMatrix" ) == 0 ) {
+            const bool in_window = sys.p.t >= sys.output_history_start_time &&
+                                   ( sys.output_history_end_time <= 0.0 || sys.p.t <= sys.output_history_end_time );
+            if ( sys.do_output_history_matrix && in_window ) {
+                ImGui::SameLine();
+                ImSpinner::SpinnerDots( "##history_spinner", nullptr, 8.f, 3.f,
+                                        ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
+                if ( ImGui::IsItemHovered() )
+                    ImGui::SetTooltip( "History output active" );
+            }
         }
     }
 

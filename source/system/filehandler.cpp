@@ -2,6 +2,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/simple_binary.hpp"
+#include <algorithm>
 #include "omp.h"
 
 // MARK: Constructor and Destructor
@@ -229,7 +230,13 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         std::cout << PHOENIX::CLIO::prettyPrint( "File '" + name + "' is not open! Cannot output matrix to file!", PHOENIX::CLIO::Control::Error ) << std::endl;
         return;
     }
-    
+
+    // The written submatrix is subsampled by `increment`, so its dimensions are
+    // the region size divided by the step (the header/shape must match the data).
+    increment = std::max<Type::uint32>( 1, increment );
+    const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
+    const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
+
     // Python npy format
     if ( outputFiletype == "npy" ) {
         std::vector<Type::complex> submatrix;
@@ -239,7 +246,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
                 submatrix.push_back( buffer[index] );
             }
         }
-        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, row_stop - row_start, col_stop - col_start, true );
+        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, sub_rows, sub_cols, true );
         out.flush();
         out.close();
     }
@@ -253,7 +260,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
                 submatrix.push_back( buffer[index] );
             }
         }
-        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, row_stop - row_start, col_stop - col_start, true );
+        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, sub_rows, sub_cols, true );
         out.flush();
         out.close();
     }
@@ -267,7 +274,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
                 submatrix.push_back( buffer[index] );
             } 
         }
-        PHOENIX::Output::save_matlab4_complex( out, "mat", submatrix, row_stop - row_start, col_stop - col_start );
+        PHOENIX::Output::save_matlab4_complex( out, "mat", submatrix, sub_rows, sub_cols );
         out.flush();
         out.close();
     }
@@ -275,7 +282,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
     // .txt format 
     if ( outputFiletype == "txt" ) {
         // Header
-        out << "# SIZE " << col_stop - col_start << " " << row_stop - row_start << " " << header << " :: PHOENIX_ MATRIX\n";
+        out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
         if ( fileout_precision != -1 )
             output_buffer << std::setprecision( fileout_precision );
@@ -302,7 +309,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
 
     if ( outputLog ) {
 #pragma omp critical
-        std::cout << PHOENIX::CLIO::prettyPrint( "Output " + std::to_string( ( row_stop - row_start ) * ( col_stop - col_start ) / increment ) + " elements to '" + toPath( name, outputFiletype ) + "'.", PHOENIX::CLIO::Control::Success ) << std::endl;
+        std::cout << PHOENIX::CLIO::prettyPrint( "Output " + std::to_string( sub_rows * sub_cols ) + " elements to '" + toPath( name, outputFiletype ) + "'.", PHOENIX::CLIO::Control::Success ) << std::endl;
     }
 }
 
@@ -324,6 +331,10 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         return;
     }
 
+    increment = std::max<Type::uint32>( 1, increment );
+    const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
+    const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
+
     // Python npy format
     if ( outputFiletype == "npy" ) {
         std::vector<Type::real> submatrix;
@@ -333,7 +344,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
                 submatrix.push_back( buffer[index] );
             }
         }
-        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, row_stop - row_start, col_stop - col_start );
+        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, sub_rows, sub_cols );
         out.flush();
         out.close();
     }
@@ -347,7 +358,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
                 submatrix.push_back( buffer[index] );
             }
         }
-        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, row_stop - row_start, col_stop - col_start );
+        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, sub_rows, sub_cols );
         out.flush();
         out.close();
     }
@@ -361,7 +372,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
                 submatrix.push_back( buffer[index] );
             }
         }
-        PHOENIX::Output::save_matlab4( out, "mat", submatrix, row_stop - row_start, col_stop - col_start );
+        PHOENIX::Output::save_matlab4( out, "mat", submatrix, sub_rows, sub_cols );
         out.flush();
         out.close();
     }
@@ -369,7 +380,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
     // .txt format
     if ( outputFiletype == "txt" ) {
         // Header
-        out << "# SIZE " << col_stop - col_start << " " << row_stop - row_start << " " << header << " :: PHOENIX_ MATRIX\n";
+        out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
         if ( fileout_precision != -1 )
             output_buffer << std::setprecision( fileout_precision );

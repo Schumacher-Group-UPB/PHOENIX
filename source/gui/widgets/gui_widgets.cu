@@ -270,6 +270,28 @@ bool renderMessageBox( const char* id, const char* message, const char* ok_label
     return dismissed;
 }
 
+ConfirmResult renderConfirmBox( const char* id, const char* message ) {
+    ImGui::SetNextWindowContentSize( ImVec2( 420, 0 ) );
+    if ( !ImGui::BeginPopupModal( id, nullptr, ImGuiWindowFlags_AlwaysAutoResize ) )
+        return ConfirmResult::Open;
+
+    ImGui::TextWrapped( "%s", message ? message : "" );
+    ImGui::Separator();
+    if ( ImGui::Button( "OK" ) ) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return ConfirmResult::Confirmed;
+    }
+    ImGui::SameLine();
+    if ( ImGui::Button( "Cancel" ) ) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return ConfirmResult::Cancelled;
+    }
+    ImGui::EndPopup();
+    return ConfirmResult::Open;
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

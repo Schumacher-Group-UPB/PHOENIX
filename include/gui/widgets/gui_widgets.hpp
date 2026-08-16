@@ -57,6 +57,12 @@ bool toggleSwitch( const char* id, bool& v );
 // underlying event.
 bool renderMessageBox( const char* id, const char* message, const char* ok_label = "OK" );
 
+// Reusable modal confirm box (OK/Cancel). Same protocol as renderMessageBox:
+// the caller opens it once via ImGui::OpenPopup(id). The caller should clear its
+// armed flag when the result is not Open.
+enum class ConfirmResult { Open, Confirmed, Cancelled };
+ConfirmResult renderConfirmBox( const char* id, const char* message );
+
 // Full-width history-window slider labelled "Window: N" / "Window: All".
 bool histWindowSlider( const char* id, int& value, int min_value, int max_value );
 

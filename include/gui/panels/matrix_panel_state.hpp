@@ -81,11 +81,12 @@ struct MatrixPanel {
     bool linked_zoom = false;
 
     // ---- History-matrix region selection (sets the global SystemParameters
-    // history_matrix_* region; shown on every 2D panel) ----
-    bool  history_region_active = false; // toolbar toggle: overlay shown + drag draws
-    bool  region_dragging       = false; // left button currently drawing a rectangle
-    ImVec2 region_anchor{ 0, 0 };        // drag start (screen space)
-    ImVec2 region_current{ 0, 0 };       // drag current (screen space)
+    // history_matrix_* region; drawn on every 2D panel) ----
+    bool  history_region_pick = false;    // toolbar: arms the drag-rectangle picker
+    bool  show_history_region = true;     // toolbar: overlay visibility
+    bool  region_dragging      = false;   // left button currently drawing a rectangle
+    ImVec2 region_anchor{ 0, 0 };         // drag start (screen space)
+    ImVec2 region_current{ 0, 0 };        // drag current (screen space)
 
     // ---- Optional overlays ----
     bool show_colorbar   = true;  // draw a thin colorbar on the right edge

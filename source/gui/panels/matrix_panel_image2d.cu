@@ -50,8 +50,13 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
     sys.history_matrix_end_x   = (Type::uint32)( x1 + 1 );
     sys.history_matrix_start_y = (Type::uint32)y0;
     sys.history_matrix_end_y   = (Type::uint32)( y1 + 1 );
-    sys.do_output_history_matrix = true; // drawing a region implies wanting history output
     ctx.solver_ctl.markParametersDirty();
+
+    // Done picking: exit the drag mode and make sure the new region is shown.
+    // History output is NOT started automatically — the user enables it via the
+    // Parameters window toggle.
+    p.history_region_pick = false;
+    p.show_history_region = true;
 }
 } // namespace
 
@@ -113,7 +118,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
                              is_hovered, is_active, in_image,
-                             /*allow_pan=*/!p.history_region_active ); // region drag replaces pan
+                             /*allow_pan=*/!p.history_region_pick ); // region drag replaces pan
 
     // ---- Propagate zoom/pan to other linked panels ----
     if ( p.linked_zoom &&
@@ -127,7 +132,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- History matrix region: drag a rectangle on the image ----
-    if ( p.history_region_active && in_image ) {
+    if ( p.history_region_pick && in_image ) {
         if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             p.region_anchor   = mouse;
             p.region_current  = mouse;
@@ -150,7 +155,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- History region overlay (global region; drawn on every 2D panel) ----
-    if ( sys.do_output_history_matrix || p.history_region_active ) {
+    if ( p.show_history_region || p.history_region_pick ) {
         const int w = p.image.width, h = p.image.height;
         if ( w > 0 && h > 0 ) {
             const float reg_uv = 1.0f / p.zoom_scale;
