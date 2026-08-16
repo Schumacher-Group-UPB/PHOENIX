@@ -14,6 +14,7 @@
 #include "compute/host/fft.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {

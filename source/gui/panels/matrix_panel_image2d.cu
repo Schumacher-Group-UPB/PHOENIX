@@ -11,6 +11,7 @@
 #include "gui/core/solver_control.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/zoom_pan.hpp"

@@ -71,7 +71,6 @@ Design rules:
 | `phoenix_gui.hpp` | `PhoenixGUI` public facade (pimpl), implemented in `source/gui/sfml/gui_app.cu` |
 | `core/gui_context.hpp` | `GuiContext`: references to all services/models/windows |
 | `core/render_window.hpp` | Slim SFML window wrapper (window, clock, fps) — SFML-specific |
-| `core/gui_theme.hpp` | Dark IDE theme (`applyPhoenixTheme`) |
 | `core/solver_control.hpp` | Pause/resume protocol, `ScopedSolverPause`, `displayLock()` |
 | `core/colormap_store.hpp` | Compiled-in palettes + ImPlot/ImPlot3D registration + combo |
 | `core/matrix_registry.hpp` | All displayable matrices (`MatrixDescriptor`) |

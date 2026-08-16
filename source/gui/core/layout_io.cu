@@ -122,59 +122,67 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
 }
 
 // ---------------------------------------------------------------------------
-// Live panel <-> persisted state. ONE field table drives both copy directions
-// (and the from_json normalizations), so the two directions can never drift.
+// Live panel <-> persisted state. Both directions are written out explicitly;
+// the per-field normalizations below mirror from_json so the state loaded from
+// a file is clamped identically whether it goes through JSON or a live panel.
 // ---------------------------------------------------------------------------
-
-// Emits the panel<->state statements for one field. `normalize` is applied
-// when writing back into the panel (matches from_json's per-field validation).
-#define LAYOUT_PANEL_FIELD( state_member, from_panel, to_panel ) \
-    s.state_member = from_panel;                                  \
-    to_panel;
-
-#define LAYOUT_PANEL_FIELDS()                                                                                    \
-    LAYOUT_PANEL_FIELD( view_mode,        (int)p.view_mode,        p.view_mode = static_cast<MatrixPanel::ViewMode>( std::clamp( s.view_mode, 0, kViewModeCount - 1 ) ) ) \
-    LAYOUT_PANEL_FIELD( display_mode,     (int)p.display_mode,     p.display_mode = static_cast<DisplayMode>( std::clamp( s.display_mode, 0, kDisplayModeCount - 1 ) ) ) \
-    LAYOUT_PANEL_FIELD( colormap_idx,     p.colormap_idx,          p.colormap_idx = s.colormap_idx ) \
-    LAYOUT_PANEL_FIELD( log_scale,        p.log_scale,             p.log_scale = s.log_scale ) \
-    LAYOUT_PANEL_FIELD( use_manual_range, p.use_manual_range,      p.use_manual_range = s.use_manual_range ) \
-    LAYOUT_PANEL_FIELD( manual_min,       p.manual_min,            p.manual_min = s.manual_min ) \
-    LAYOUT_PANEL_FIELD( manual_max,       p.manual_max,            p.manual_max = s.manual_max ) \
-    LAYOUT_PANEL_FIELD( slice_axis,       p.slice_axis,            p.slice_axis = std::clamp( s.slice_axis, 0, 1 ) ) \
-    LAYOUT_PANEL_FIELD( slice_index,      p.slice_index,           p.slice_index = s.slice_index ) \
-    LAYOUT_PANEL_FIELD( show_abs_curve,   p.show_abs_curve,        p.show_abs_curve = s.show_abs_curve ) \
-    LAYOUT_PANEL_FIELD( show_re_curve,    p.show_re_curve,         p.show_re_curve = s.show_re_curve ) \
-    LAYOUT_PANEL_FIELD( show_im_curve,    p.show_im_curve,         p.show_im_curve = s.show_im_curve ) \
-    LAYOUT_PANEL_FIELD( show_arg_curve,   p.show_arg_curve,        p.show_arg_curve = s.show_arg_curve ) \
-    LAYOUT_PANEL_FIELD( zoom_scale,       p.zoom_scale,            p.zoom_scale = std::max( s.zoom_scale, 1.0f ) ) \
-    LAYOUT_PANEL_FIELD( pan_u,            p.pan_u,                 p.pan_u = s.pan_u ) \
-    LAYOUT_PANEL_FIELD( pan_v,            p.pan_v,                 p.pan_v = s.pan_v ) \
-    LAYOUT_PANEL_FIELD( square_aspect,    p.square_aspect,         p.square_aspect = s.square_aspect ) \
-    LAYOUT_PANEL_FIELD( fft_shift,        p.fft_shift,             p.fft_shift = s.fft_shift ) \
-    LAYOUT_PANEL_FIELD( frozen,           p.frozen,                p.frozen = s.frozen ) \
-    LAYOUT_PANEL_FIELD( linked_zoom,      p.linked_zoom,           p.linked_zoom = s.linked_zoom ) \
-    LAYOUT_PANEL_FIELD( show_colorbar,    p.show_colorbar,         p.show_colorbar = s.show_colorbar ) \
-    LAYOUT_PANEL_FIELD( show_axis_ticks,  p.show_axis_ticks,       p.show_axis_ticks = s.show_axis_ticks ) \
-    LAYOUT_PANEL_FIELD( download_every,   p.download_every,        p.download_every = std::max( 1, s.download_every ) ) \
-    LAYOUT_PANEL_FIELD( subsample_3d,     p.subsample_3d,          p.subsample_3d = std::max( 1, s.subsample_3d ) )
 
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
-    s.panel_id     = p.panel_id;
-    s.matrix_label = matrix_label;
-    LAYOUT_PANEL_FIELDS();
+    s.panel_id          = p.panel_id;
+    s.matrix_label      = matrix_label;
+    s.view_mode         = (int)p.view_mode;
+    s.display_mode      = (int)p.display_mode;
+    s.colormap_idx      = p.colormap_idx;
+    s.log_scale         = p.log_scale;
+    s.use_manual_range  = p.use_manual_range;
+    s.manual_min        = p.manual_min;
+    s.manual_max        = p.manual_max;
+    s.slice_axis        = p.slice_axis;
+    s.slice_index       = p.slice_index;
+    s.show_abs_curve    = p.show_abs_curve;
+    s.show_re_curve     = p.show_re_curve;
+    s.show_im_curve     = p.show_im_curve;
+    s.show_arg_curve    = p.show_arg_curve;
+    s.zoom_scale        = p.zoom_scale;
+    s.pan_u             = p.pan_u;
+    s.pan_v             = p.pan_v;
+    s.square_aspect     = p.square_aspect;
+    s.fft_shift         = p.fft_shift;
+    s.frozen            = p.frozen;
+    s.linked_zoom       = p.linked_zoom;
+    s.show_colorbar     = p.show_colorbar;
+    s.show_axis_ticks   = p.show_axis_ticks;
+    s.download_every    = p.download_every;
+    s.subsample_3d      = p.subsample_3d;
     return s;
 }
 
-#undef LAYOUT_PANEL_FIELD
-
 void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
-    // Same single field table as panelLayoutStateFrom — only the write-back
-    // statements matter here, so use a null from_panel expansion.
-#define LAYOUT_PANEL_FIELD( state_member, from_panel, to_panel ) to_panel;
-    LAYOUT_PANEL_FIELDS();
-#undef LAYOUT_PANEL_FIELD
-#undef LAYOUT_PANEL_FIELDS
+    p.view_mode         = static_cast<MatrixPanel::ViewMode>( std::clamp( s.view_mode, 0, kViewModeCount - 1 ) );
+    p.display_mode      = static_cast<DisplayMode>( std::clamp( s.display_mode, 0, kDisplayModeCount - 1 ) );
+    p.colormap_idx      = s.colormap_idx;
+    p.log_scale         = s.log_scale;
+    p.use_manual_range  = s.use_manual_range;
+    p.manual_min        = s.manual_min;
+    p.manual_max        = s.manual_max;
+    p.slice_axis        = std::clamp( s.slice_axis, 0, 1 );
+    p.slice_index       = s.slice_index;
+    p.show_abs_curve    = s.show_abs_curve;
+    p.show_re_curve     = s.show_re_curve;
+    p.show_im_curve     = s.show_im_curve;
+    p.show_arg_curve    = s.show_arg_curve;
+    p.zoom_scale        = std::max( s.zoom_scale, 1.0f );
+    p.pan_u             = s.pan_u;
+    p.pan_v             = s.pan_v;
+    p.square_aspect     = s.square_aspect;
+    p.fft_shift         = s.fft_shift;
+    p.frozen            = s.frozen;
+    p.linked_zoom       = s.linked_zoom;
+    p.show_colorbar     = s.show_colorbar;
+    p.show_axis_ticks   = s.show_axis_ticks;
+    p.download_every    = std::max( 1, s.download_every );
+    p.subsample_3d      = std::max( 1, s.subsample_3d );
 }
 
 // ---------------------------------------------------------------------------

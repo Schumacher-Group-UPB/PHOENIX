@@ -54,7 +54,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     const auto* dt_sched_desc = ParameterRegistry::findParameter( "--dt-adaptive" );
     if ( !schedule_synced_ && dt_sched_desc && dt_sched_desc->get ) {
-        if ( auto* s = std::get_if<std::string>( &dt_sched_desc->get( sys ) ) )
+        const ParamValue cur = dt_sched_desc->get( sys );
+        if ( auto* s = std::get_if<std::string>( &cur ) )
             schedule_edit_ = decodeDtSchedule( *s );
         schedule_synced_ = true;
     }
@@ -258,9 +259,11 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
     ImGui::TextDisabled( "dt schedule: trigger time (ps) -> dt (ps)" );
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Load##sched" ) ) {
-        if ( d.get )
-            if ( auto* s = std::get_if<std::string>( &d.get( sys ) ) )
+        if ( d.get ) {
+            const ParamValue cur = d.get( sys );
+            if ( auto* s = std::get_if<std::string>( &cur ) )
                 schedule_edit_ = decodeDtSchedule( *s );
+        }
     }
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Clear##sched" ) )

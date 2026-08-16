@@ -271,7 +271,8 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
         const auto* d = ParameterRegistry::findParameter( "--outEvery" );
         if ( d && d->get && d->set ) {
             double out_every_d = 0.0;
-            if ( auto* v = std::get_if<Type::real>( &d->get( sys ) ) )
+            const ParamValue cur = d->get( sys );
+            if ( auto* v = std::get_if<Type::real>( &cur ) )
                 out_every_d = (double)*v;
             std::optional<double> new_val;
             ImGui::SetNextItemWidth( -1.f );
