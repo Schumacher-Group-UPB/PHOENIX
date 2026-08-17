@@ -3,6 +3,7 @@
 #include <vector>
 #include "cuda/typedef.cuh"
 #include "solver/solver.hpp"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
 #include "system/noise.hpp"
@@ -75,21 +76,21 @@ void Solver::initializeMatricesFromSystem() {
     // Copy the initial state to the device wavefunction, synchronize it to the device and synchronize the halos
     matrix.wavefunction_plus.setTo( matrix.initial_state_plus );
     matrix.wavefunction_plus.hostToDeviceSync();
-    SYNCHRONIZE_HALOS( 0, matrix.wavefunction_plus.getSubgridDevicePtrs() );
+    dispatcher().synchronizeHalos( 0, matrix.wavefunction_plus.getSubgridDevicePtrs() );
     if ( system.use_reservoir ) {
         matrix.reservoir_plus.setTo( matrix.initial_reservoir_plus );
         matrix.reservoir_plus.hostToDeviceSync();
-        SYNCHRONIZE_HALOS( 0, matrix.reservoir_plus.getSubgridDevicePtrs() );
+        dispatcher().synchronizeHalos( 0, matrix.reservoir_plus.getSubgridDevicePtrs() );
     }
 
     if ( system.use_twin_mode ) {
         matrix.wavefunction_minus.setTo( matrix.initial_state_minus );
         matrix.wavefunction_minus.hostToDeviceSync();
-        SYNCHRONIZE_HALOS( 0, matrix.wavefunction_minus.getSubgridDevicePtrs() );
+        dispatcher().synchronizeHalos( 0, matrix.wavefunction_minus.getSubgridDevicePtrs() );
         if ( system.use_reservoir ) {
             matrix.reservoir_minus.setTo( matrix.initial_reservoir_minus );
             matrix.reservoir_minus.hostToDeviceSync();
-            SYNCHRONIZE_HALOS( 0, matrix.reservoir_minus.getSubgridDevicePtrs() );
+            dispatcher().synchronizeHalos( 0, matrix.reservoir_minus.getSubgridDevicePtrs() );
         }
     }
 
@@ -100,11 +101,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
         system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
         matrix.pump_plus.hostToDeviceSync( pump );
-        SYNCHRONIZE_HALOS( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ) );
+        dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ) );
         if ( system.use_twin_mode ) {
             system.pump.calculate( system.filehandler, matrix.pump_minus.getHostPtr( pump ), pump, Envelope::Polarization::Minus, dim );
             matrix.pump_minus.hostToDeviceSync( pump );
-            SYNCHRONIZE_HALOS( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ) );
+            dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ) );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -116,11 +117,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
         system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
         matrix.potential_plus.hostToDeviceSync( potential );
-        SYNCHRONIZE_HALOS( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ) );
+        dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ) );
         if ( system.use_twin_mode ) {
             system.potential.calculate( system.filehandler, matrix.potential_minus.getHostPtr( potential ), potential, Envelope::Polarization::Minus, dim );
             matrix.potential_minus.hostToDeviceSync( potential );
-            SYNCHRONIZE_HALOS( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ) );
+            dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ) );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -132,11 +133,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
         system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
         matrix.pulse_plus.hostToDeviceSync( pulse );
-        SYNCHRONIZE_HALOS( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ) );
+        dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ) );
         if ( system.use_twin_mode ) {
             system.pulse.calculate( system.filehandler, matrix.pulse_minus.getHostPtr( pulse ), pulse, Envelope::Polarization::Minus, dim );
             matrix.pulse_minus.hostToDeviceSync( pulse );
-            SYNCHRONIZE_HALOS( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ) );
+            dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ) );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;

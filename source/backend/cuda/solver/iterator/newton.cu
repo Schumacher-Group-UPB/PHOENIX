@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/newton.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -22,13 +23,11 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
         "         | 1.0";
 }
 void Newton::step(bool variable_time_step) {
-    SOLVER_SEQUENCE( true /*Capture CUDA Graph*/,
+    dispatcher().solverSequence( true, [this] {
+        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-                     CALCULATE_K( 1, Type::real(0.0), wavefunction, reservoir );
-
-                     FINAL_SUM_K( 1, Type::real(1.0) );
-
-    )
+        dispatcher().finalSumK<1, Type::real( 1.0 )>();
+    } );
 
     return;
 }

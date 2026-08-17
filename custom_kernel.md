@@ -103,7 +103,7 @@ You can now pass this envelope as a command-line argument using:
 
 #### Step 3: Initialize the Envelope
 Navigate to the **Solver Initialization File**:  
-[`source/cuda_solver/solver/solver_initialization.cu`](source/cuda_solver/solver/solver_initialization.cu)
+[`source/backend/cuda/solver/solver_initialization.cu`](source/backend/cuda/solver/solver_initialization.cu)
 
 Find the designated location for envelope evaluation and add your code. This step ensures the envelope’s values are transferred to the appropriate matrix.
 
@@ -146,7 +146,7 @@ DEFINE_MATRIX(complex_number, custom_matrix_minus, 1, use_twin_mode) \
 
 #### Step 2: Link to Envelopes
 Once defined, matrices can be linked to envelopes in the solver initialization file:  
-[`source/cuda_solver/solver/solver_initialization.cu`](source/cuda_solver/solver/solver_initialization.cu)
+[`source/backend/cuda/solver/solver_initialization.cu`](source/backend/cuda/solver/solver_initialization.cu)
 
 Use the initialization code as shown in the envelope example.
 

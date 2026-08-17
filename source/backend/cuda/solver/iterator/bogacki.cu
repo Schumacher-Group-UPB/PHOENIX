@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/bogacki.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -30,38 +31,34 @@ void BogackiShampine::step( bool variable_time_step ) {
     bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
 
     do {
-        SOLVER_SEQUENCE(
-            cuda_graph /*Capture CUDA Graph*/,
+        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
+            dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-            CALCULATE_K( 1, Type::real( 0.0 ), wavefunction, reservoir );
+            dispatcher().intermediateSumK<1, Type::real( 1.0 / 2.0 )>();
 
-            INTERMEDIATE_SUM_K( 1, Type::real( 1.0 / 2.0 ) );
+            dispatcher().calculateK<2>( Type::real( 1.0 / 2.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 2, Type::real( 1.0 / 2.0 ), buffer_wavefunction, buffer_reservoir );
+            dispatcher().intermediateSumK<2, Type::real( 0.0 ), Type::real( 3.0 / 9.0 )>();
 
-            INTERMEDIATE_SUM_K( 2, Type::real( 0.0 ), Type::real( 3.0 / 9.0 ) );
+            dispatcher().calculateK<3>( Type::real( 3.0 / 4.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 3, Type::real( 3.0 / 4.0 ), buffer_wavefunction, buffer_reservoir );
+            if ( !variable_time_step ) {
 
-            if ( !variable_time_step ) { 
-                
-                FINAL_SUM_K( 3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 ) ); 
-            
+                dispatcher().finalSumK<3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 )>();
+
             } else {
-                
-                INTERMEDIATE_SUM_K( 3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 ) );
+
+                dispatcher().intermediateSumK<3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 )>();
 
                 // We need the 4th K for the error estimate
-                CALCULATE_K( 4, Type::real( 1.0 ), buffer_wavefunction, buffer_reservoir );
+                dispatcher().calculateK<4>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                ERROR_K( 4, Type::real( 2.0 / 9.0 - 7.0 / 24.0 ), Type::real( 1.0 / 3.0 - 1.0 / 4.0 ), Type::real( 4.0 / 9.0 - 1.0 / 3.0 ), Type::real( 0.0 - 1.0 / 8.0 ) );
+                dispatcher().errorK< Type::real( 2.0 / 9.0 - 7.0 / 24.0 ), Type::real( 1.0 / 3.0 - 1.0 / 4.0 ), Type::real( 4.0 / 9.0 - 1.0 / 3.0 ), Type::real( 0.0 - 1.0 / 8.0 )>();
 
                 // Redo this sum so we get the correct solution in buffer_...
-                INTERMEDIATE_SUM_K( 3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 ) );
-                
+                dispatcher().intermediateSumK<3, Type::real( 2.0 / 9.0 ), Type::real( 1.0 / 3.0 ), Type::real( 4.0 / 9.0 )>();
             }
-
-        );
+        } );
 
         if ( !variable_time_step )
             return;

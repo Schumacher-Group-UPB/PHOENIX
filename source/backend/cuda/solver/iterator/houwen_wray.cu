@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/houwen_wray.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -25,21 +26,19 @@ HouwenWray::HouwenWray( SystemParameters& system ) : Solver( system ) {
 }
 
 void HouwenWray::step(bool variable_time_step) {
-    SOLVER_SEQUENCE( true /*Capture CUDA Graph*/,
+    dispatcher().solverSequence( true, [this] {
+        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-                     CALCULATE_K( 1, Type::real(0.0), wavefunction, reservoir );
+        dispatcher().intermediateSumK<1, Type::real( 8.0 / 15.0 )>();
 
-                     INTERMEDIATE_SUM_K( 1, Type::real(8.0/15.0) );
+        dispatcher().calculateK<2>( Type::real( 8.0 / 15.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 2, Type::real(8.0/15.0), buffer_wavefunction, buffer_reservoir );
+        dispatcher().intermediateSumK<2, Type::real( 1.0 / 4.0 ), Type::real( 5.0 / 12.0 )>();
 
-                     INTERMEDIATE_SUM_K( 2, Type::real(1.0/4.0), Type::real(5.0/12.0) );
+        dispatcher().calculateK<3>( Type::real( 2.0 / 3.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 3, Type::real(2.0/3.0), buffer_wavefunction, buffer_reservoir );
-
-                     FINAL_SUM_K( 3, Type::real(1.0/4.0), Type::real(0.0), Type::real(3.0/4.0) );
-
-    );
+        dispatcher().finalSumK<3, Type::real( 1.0 / 4.0 ), Type::real( 0.0 ), Type::real( 3.0 / 4.0 )>();
+    } );
 }
 
 REGISTER_SOLVER( "HW", HouwenWray, false, "Houwen-Wray" );

@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/runge_kutta.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -31,21 +32,19 @@ RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
 }
 
 void RungeKutta3::step( bool variable_time_step ) {
-    SOLVER_SEQUENCE( true /*Capture CUDA Graph*/,
+    dispatcher().solverSequence( true, [this] {
+        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-                     CALCULATE_K( 1, Type::real( 0.0 ), wavefunction, reservoir );
+        dispatcher().intermediateSumK<1, Type::real( 0.5 )>();
 
-                     INTERMEDIATE_SUM_K( 1, Type::real( 0.5 ) );
+        dispatcher().calculateK<2>( Type::real( 1.0 / 2.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 2, Type::real( 1.0 / 2.0 ), buffer_wavefunction, buffer_reservoir );
+        dispatcher().intermediateSumK<2, Type::real( -1.0 ), Type::real( 2.0 )>();
 
-                     INTERMEDIATE_SUM_K( 2, Type::real( -1.0 ), Type::real( 2.0 ) );
+        dispatcher().calculateK<3>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 3, Type::real( 1.0 ), buffer_wavefunction, buffer_reservoir );
-
-                     FINAL_SUM_K( 3, Type::real( 1.0 / 6.0 ), Type::real( 2.0 / 3.0 ), Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 6.0 ) );
-
-    );
+        dispatcher().finalSumK<3, Type::real( 1.0 / 6.0 ), Type::real( 2.0 / 3.0 ), Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 6.0 )>();
+    } );
 }
 
 REGISTER_SOLVER( "RK3", RungeKutta3, false, "Runge-Kutta 3" );
@@ -72,25 +71,23 @@ RungeKutta4::RungeKutta4( SystemParameters& system ) : Solver( system ) {
 }
 
 void RungeKutta4::step( bool variable_time_step ) {
-    SOLVER_SEQUENCE( true /*Capture CUDA Graph*/,
+    dispatcher().solverSequence( true, [this] {
+        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-                     CALCULATE_K( 1, Type::real( 0.0 ), wavefunction, reservoir );
+        dispatcher().intermediateSumK<1, Type::real( 0.5 )>();
 
-                     INTERMEDIATE_SUM_K( 1, Type::real( 0.5 ) );
+        dispatcher().calculateK<2>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 2, Type::real( 0.5 ), buffer_wavefunction, buffer_reservoir );
+        dispatcher().intermediateSumK<2, Type::real( 0.5 )>();
 
-                     INTERMEDIATE_SUM_K( 2, Type::real( 0.5 ) );
+        dispatcher().calculateK<3>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 3, Type::real( 0.5 ), buffer_wavefunction, buffer_reservoir );
+        dispatcher().intermediateSumK<3, Type::real( 1.0 )>();
 
-                     INTERMEDIATE_SUM_K( 3, Type::real( 1.0 ) );
+        dispatcher().calculateK<4>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     CALCULATE_K( 4, Type::real( 1.0 ), buffer_wavefunction, buffer_reservoir );
-
-                     FINAL_SUM_K( 4, Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 6.0 ) );
-
-    );
+        dispatcher().finalSumK<4, Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 6.0 )>();
+    } );
 }
 
 REGISTER_SOLVER( "RK4", RungeKutta4, false, "Runge-Kutta 4" );

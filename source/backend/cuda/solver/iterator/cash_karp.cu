@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/cash_karp.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -33,43 +34,40 @@ void CashKarp::step( bool variable_time_step ) {
     bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
 
     do {
-        SOLVER_SEQUENCE(
-            cuda_graph /*Capture CUDA Graph*/,
+        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
+            dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-            CALCULATE_K( 1, Type::real( 0.0 ), wavefunction, reservoir );
+            dispatcher().intermediateSumK<1, Type::real( 1.0 / 5.0 )>();
 
-            INTERMEDIATE_SUM_K( 1, Type::real( 1.0 / 5.0 ) );
+            dispatcher().calculateK<2>( Type::real( 1.0 / 5.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 2, Type::real( 1.0 / 5.0 ), buffer_wavefunction, buffer_reservoir );
+            dispatcher().intermediateSumK<2, Type::real( 3.0 / 40.0 ), Type::real( 9.0 / 40.0 )>();
 
-            INTERMEDIATE_SUM_K( 2, Type::real( 3.0 / 40.0 ), Type::real( 9.0 / 40.0 ) );
+            dispatcher().calculateK<3>( Type::real( 3.0 / 10.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 3, Type::real( 3.0 / 10.0 ), buffer_wavefunction, buffer_reservoir );
+            dispatcher().intermediateSumK<3, Type::real( 3.0 / 1.0 ), Type::real( -9.0 / 10.0 ), Type::real( 6.0 / 5.0 )>();
 
-            INTERMEDIATE_SUM_K( 3, Type::real( 3.0 / 1.0 ), Type::real( -9.0 / 10.0 ), Type::real( 6.0 / 5.0 ) );
+            dispatcher().calculateK<4>( Type::real( 3.0 / 5.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 4, Type::real( 3.0 / 5.0 ), buffer_wavefunction, buffer_reservoir );
+            dispatcher().intermediateSumK<4, Type::real( -11.0 / 54.0 ), Type::real( 5.0 / 2.0 ), Type::real( -70.0 / 27.0 ), Type::real( 35.0 / 27.0 )>();
 
-            INTERMEDIATE_SUM_K( 4, Type::real( -11.0 / 54.0 ), Type::real( 5.0 / 2.0 ), Type::real( -70.0 / 27.0 ), Type::real( 35.0 / 27.0 ) );
+            dispatcher().calculateK<5>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 5, Type::real( 1.0 ), buffer_wavefunction, buffer_reservoir );
+            dispatcher().intermediateSumK<5, Type::real( 1631.0 / 55296.0 ), Type::real( 175.0 / 512.0 ), Type::real( 575.0 / 13824.0 ), Type::real( 44275.0 / 110592.0 ), Type::real( 253.0 / 4096.0 )>();
 
-            INTERMEDIATE_SUM_K( 5, Type::real( 1631.0 / 55296.0 ), Type::real( 175.0 / 512.0 ), Type::real( 575.0 / 13824.0 ), Type::real( 44275.0 / 110592.0 ), Type::real( 253.0 / 4096.0 ) );
+            dispatcher().calculateK<6>( Type::real( 7.0 / 8.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-            CALCULATE_K( 6, Type::real( 7.0 / 8.0 ), buffer_wavefunction, buffer_reservoir );
+            if ( !variable_time_step ) {
 
-            if ( !variable_time_step ) { 
+                dispatcher().finalSumK<6, Type::real( 37.0 / 378.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 ), Type::real( 125.0 / 594.0 ), Type::real( 0.0 ), Type::real( 512.0 / 1771.0 )>();
 
-                FINAL_SUM_K( 6, Type::real( 37.0 / 378.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 ), Type::real( 125.0 / 594.0 ), Type::real( 0.0 ), Type::real( 512.0 / 1771.0 ) ); 
-            
             } else {
 
-                INTERMEDIATE_SUM_K( 6, Type::real( 37.0 / 378.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 ), Type::real( 125.0 / 594.0 ), Type::real( 0.0 ), Type::real( 512.0 / 1771.0 ) );
-               
-                ERROR_K( 6, Type::real( 37.0 / 378.0 - 2825.0 / 27648.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 - 18575.0 / 48384.0 ), Type::real( 125.0 / 594.0 - 13525.0 / 55296.0 ), Type::real( 0.0 - 2187.0 / 6784.0 ), Type::real( 512.0 / 1771.0 - 1.0 / 4.0 ) );
-           
-            } 
-        );
+                dispatcher().intermediateSumK<6, Type::real( 37.0 / 378.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 ), Type::real( 125.0 / 594.0 ), Type::real( 0.0 ), Type::real( 512.0 / 1771.0 )>();
+
+                dispatcher().errorK< Type::real( 37.0 / 378.0 - 2825.0 / 27648.0 ), Type::real( 0.0 ), Type::real( 250.0 / 621.0 - 18575.0 / 48384.0 ), Type::real( 125.0 / 594.0 - 13525.0 / 55296.0 ), Type::real( 0.0 - 2187.0 / 6784.0 ), Type::real( 512.0 / 1771.0 - 1.0 / 4.0 )>();
+            }
+        } );
 
         if ( !variable_time_step )
             return;

@@ -4,6 +4,7 @@
 #include <map>
 #include <functional>
 #include <atomic>
+#include <memory>
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_matrix.cuh"
 #include "cuda/cuda_macro.cuh"
@@ -11,10 +12,13 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
+#include "backend/dispatcher.hpp"
 #include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
 
 namespace PHOENIX {
+
+class DispatcherCUDA; // Concrete dispatcher (see backend/cuda/dispatcher_cuda.hpp).
 
 /** 
  * @brief GPU Solver class providing the interface for the GPU solver.
@@ -58,8 +62,16 @@ class Solver : public PHOENIX::Bench::Sink {
 
     Type::device_vector<Type::real> time; // [0] is t, [1] is dt
 
-    // Set to true from the GUI (or any other code) when KernelParameters change at runtime.
-    // SOLVER_SEQUENCE will tear down and recapture the CUDA graph on the next call.
+    // Backend execution-plan dispatcher. Owns the CUDA-graph state and the RK
+    // step verbs; constructed by the Solver constructor (source/backend/cuda).
+    std::unique_ptr<Dispatcher> dispatcher_;
+
+    // Concrete dispatcher for the RK step verbs (templated, CUDA-only).
+    DispatcherCUDA& dispatcher();
+
+    // Set to true from the GUI (or any other code) when KernelParameters change
+    // at runtime. The dispatcher's solver_sequence tears down and re-records the
+    // execution plan on the next call.
     std::atomic<bool> parameters_are_dirty { false };
 
     // Re-initialize the noise RNG state with a new seed. Takes effect on the next
@@ -80,14 +92,6 @@ class Solver : public PHOENIX::Bench::Sink {
         SystemParameters::KernelParameters p;         // The kernel parameters. These are obtained by copying the kernel_parameters object of the system.
     };
 
-    // CUDA graph state - moved from static locals in the SOLVER_SEQUENCE macro so
-    // the GUI can trigger a recapture by setting parameters_are_dirty = true.
-    bool             cuda_graph_created_  = false;
-    cudaGraph_t      cuda_graph_          = nullptr;
-    cudaGraphExec_t  cuda_graph_instance_ = nullptr;
-    cudaStream_t     cuda_graph_stream_   = nullptr;
-    cudaGraphNode_t* cuda_graph_nodes_    = nullptr;
-    size_t           cuda_graph_num_nodes_= 0;
     struct BenchEvent {
         cudaEvent_t start = nullptr;
         cudaEvent_t stop  = nullptr;
@@ -142,9 +146,9 @@ class Solver : public PHOENIX::Bench::Sink {
     // Cache Maps
     std::map<std::string, std::vector<Type::real>> cache_map_scalar;
 
-    Solver( PHOENIX::SystemParameters& system ) : system( system ), filehandler( system.filehandler ) {}
+    Solver( PHOENIX::SystemParameters& system );
 
-    // Non-copyable: owns CUDA graph handles that would otherwise double-free.
+    // Non-copyable: owns GPU resources (dispatcher, matrices).
     Solver( const Solver& ) = delete;
     Solver& operator=( const Solver& ) = delete;
 
@@ -195,12 +199,7 @@ class Solver : public PHOENIX::Bench::Sink {
    public:
     // Virtual functions for the solvers
     virtual void step( bool variable_time_step ) = 0;
-    virtual ~Solver() {
-        if ( cuda_graph_instance_ ) cudaGraphExecDestroy( cuda_graph_instance_ );
-        if ( cuda_graph_ )          cudaGraphDestroy( cuda_graph_ );
-        if ( cuda_graph_stream_ )   cudaStreamDestroy( cuda_graph_stream_ );
-        delete[] cuda_graph_nodes_;
-    }
+    virtual ~Solver() = default; // The dispatcher (owned via unique_ptr) tears down the CUDA graph.
 
     bool iterate( bool force_fixed_time_step = false);
 

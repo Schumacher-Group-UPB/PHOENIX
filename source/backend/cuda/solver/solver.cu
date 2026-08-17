@@ -6,9 +6,17 @@
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
 #include "solver/solver.hpp"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/commandline_io.hpp"
 
 namespace PHOENIX {
+
+Solver::Solver( SystemParameters& system )
+    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ) {}
+
+DispatcherCUDA& Solver::dispatcher() {
+    return static_cast<DispatcherCUDA&>( *dispatcher_ );
+}
 
 // CUDA event lifetime management for the benchmark event pool. Declarations are
 // in solver.hpp; definitions live here because the CUDA API calls are not

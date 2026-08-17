@@ -5,6 +5,7 @@
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/cuda/dispatcher_cuda.hpp"
 #include "solver/iterator/rule38.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -26,26 +27,23 @@ Rule38::Rule38( SystemParameters& system ) : Solver( system ) {
 }
 
 void Rule38::step( bool variable_time_step ) {
+    dispatcher().solverSequence( true, [this] {
+        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
 
-    SOLVER_SEQUENCE( true /*Capture CUDA Graph*/,
+        dispatcher().intermediateSumK<1, Type::real( 1.0 / 3.0 )>();
 
-                     CALCULATE_K( 1, Type::real( 0.0 ), wavefunction, reservoir );
+        dispatcher().calculateK<2>( Type::real( 1.0 / 3.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     INTERMEDIATE_SUM_K( 1, Type::real( 1.0 / 3.0 ) );
+        dispatcher().intermediateSumK<2, Type::real( -1.0 / 3.0 ), Type::real( 1.0 )>();
 
-                     CALCULATE_K( 2, Type::real( 1.0 / 3.0 ), buffer_wavefunction, buffer_reservoir );
+        dispatcher().calculateK<3>( Type::real( 2.0 / 3.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     INTERMEDIATE_SUM_K( 2, Type::real( -1.0 / 3.0 ), Type::real( 1.0 ) );
+        dispatcher().intermediateSumK<3, Type::real( 1.0 ), Type::real( -1.0 ), Type::real( 1.0 )>();
 
-                     CALCULATE_K( 3, Type::real( 2.0 / 3.0 ), buffer_wavefunction, buffer_reservoir );
+        dispatcher().calculateK<4>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-                     INTERMEDIATE_SUM_K( 3, Type::real( 1.0 ), Type::real( -1.0 ), Type::real( 1.0 ) );
-
-                     CALCULATE_K( 4, Type::real(1.0), buffer_wavefunction, buffer_reservoir );
-
-                     FINAL_SUM_K( 4, Type::real( 1.0 / 8.0 ), Type::real( 3.0 / 8.0 ), Type::real( 3.0 / 8.0 ), Type::real( 1.0 / 8.0 ) );
-
-    );
+        dispatcher().finalSumK<4, Type::real( 1.0 / 8.0 ), Type::real( 3.0 / 8.0 ), Type::real( 3.0 / 8.0 ), Type::real( 1.0 / 8.0 )>();
+    } );
 }
 
 REGISTER_SOLVER( "Rule38", Rule38, false, "Third-order Runge-Kutta method (3/8 rule)" );
