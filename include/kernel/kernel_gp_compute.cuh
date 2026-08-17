@@ -256,14 +256,17 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_linear_fourier( int i, S
     }
 }
 
-template <bool tmp_use_tetm>
+template <bool tmp_use_tetm, bool tmp_use_reservoir>
 PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_nonlinear( int i, Solver::KernelArguments args, Solver::InputOutput io ) {
     GET_THREAD_INDEX( i, args.p.N2 );
 
     if constexpr ( not tmp_use_tetm ) {
         const Type::complex in_wf = io.in_wf_plus[i];
-        const Type::complex in_rv = io.in_rv_plus[i];
         const Type::real in_psi_norm = CUDA::abs2( in_wf );
+
+        Type::complex in_rv{};
+        if constexpr ( tmp_use_reservoir )
+            in_rv = io.in_rv_plus[i];
 
         // MARK: Wavefunction
         Type::complex result = { args.p.g_c * in_psi_norm, -args.p.h_bar_s * Type::real( 0.5 ) * args.p.gamma_c };
@@ -287,23 +290,30 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_nonlinear( int i, Solver
         io.out_wf_plus[i] = in_wf * CUDA::exp( args.p.one_over_h_bar_s * result * args.time[1] );
 
         // MARK: Reservoir
-        result = -args.p.gamma_r * in_rv;
-        result -= args.p.R * in_psi_norm * in_rv;
-        for ( int k = 0; k < args.pump_pointers.n; k++ ) {
-            PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
-            result += args.dev_ptrs.pump_plus[i + offset] * args.pump_pointers.amp[k];
+        if constexpr ( tmp_use_reservoir ) {
+            result = -args.p.gamma_r * in_rv;
+            result -= args.p.R * in_psi_norm * in_rv;
+            for ( int k = 0; k < args.pump_pointers.n; k++ ) {
+                PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
+                result += args.dev_ptrs.pump_plus[i + offset] * args.pump_pointers.amp[k];
+            }
+            // MARK: Stochastic-2
+            if ( args.p.stochastic_amplitude > 0.0 )
+                result += args.p.R * in_rv / args.p.dV;
+            io.out_rv_plus[i] = in_rv + result * args.time[1];
         }
-        // MARK: Stochastic-2
-        if ( args.p.stochastic_amplitude > 0.0 )
-            result += args.p.R * in_rv / args.p.dV;
-        io.out_rv_plus[i] = in_rv + result * args.time[1];
     } else {
         const Type::complex in_wf_plus = io.in_wf_plus[i];
-        const Type::complex in_rv_plus = io.in_rv_plus[i];
         const Type::complex in_wf_minus = io.in_wf_minus[i];
-        const Type::complex in_rv_minus = io.in_rv_minus[i];
         const Type::real in_psi_plus_norm = CUDA::abs2( in_wf_plus );
         const Type::real in_psi_minus_norm = CUDA::abs2( in_wf_minus );
+
+        Type::complex in_rv_plus{};
+        Type::complex in_rv_minus{};
+        if constexpr ( tmp_use_reservoir ) {
+            in_rv_plus  = io.in_rv_plus[i];
+            in_rv_minus = io.in_rv_minus[i];
+        }
 
         // MARK: Wavefunction Plus
         Type::complex result = { args.p.g_c * in_psi_plus_norm, -args.p.h_bar_s * Type::real( 0.5 ) * args.p.gamma_c };
@@ -328,17 +338,19 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_nonlinear( int i, Solver
 
         io.out_wf_plus[i] = in_wf_plus * CUDA::exp( args.p.minus_i_over_h_bar_s * ( result + cross ) * args.time[1] );
 
-        // MARK: Reservoir
-        result = -args.p.gamma_r * in_rv_plus;
-        result -= args.p.R * in_psi_plus_norm * in_rv_plus;
-        for ( int k = 0; k < args.pump_pointers.n; k++ ) {
-            PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
-            result += args.dev_ptrs.pump_plus[i + offset] * args.pump_pointers.amp[k];
+        // MARK: Reservoir Plus
+        if constexpr ( tmp_use_reservoir ) {
+            result = -args.p.gamma_r * in_rv_plus;
+            result -= args.p.R * in_psi_plus_norm * in_rv_plus;
+            for ( int k = 0; k < args.pump_pointers.n; k++ ) {
+                PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
+                result += args.dev_ptrs.pump_plus[i + offset] * args.pump_pointers.amp[k];
+            }
+            // MARK: Stochastic-2
+            if ( args.p.stochastic_amplitude > 0.0 )
+                result += args.p.R * in_rv_plus / args.p.dV;
+            io.out_rv_plus[i] = in_rv_plus + result * args.time[1];
         }
-        // MARK: Stochastic-2
-        if ( args.p.stochastic_amplitude > 0.0 )
-            result += args.p.R * in_rv_plus / args.p.dV;
-        io.out_rv_plus[i] = in_rv_plus + result * args.time[1];
 
         // MARK: Wavefunction Minus
         result = Type::complex( args.p.g_c * in_psi_minus_norm, -args.p.h_bar_s * Type::real( 0.5 ) * args.p.gamma_c );
@@ -363,24 +375,26 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_nonlinear( int i, Solver
 
         io.out_wf_minus[i] = in_wf_minus * CUDA::exp( args.p.minus_i_over_h_bar_s * ( result + cross ) * args.time[1] );
 
-        // MARK: Reservoir
-        result = -args.p.gamma_r * in_rv_minus;
-        result -= args.p.R * in_psi_minus_norm * in_rv_minus;
-        for ( int k = 0; k < args.pump_pointers.n; k++ ) {
-            PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
-            result += args.dev_ptrs.pump_minus[i + offset] * args.pump_pointers.amp[k];
+        // MARK: Reservoir Minus
+        if constexpr ( tmp_use_reservoir ) {
+            result = -args.p.gamma_r * in_rv_minus;
+            result -= args.p.R * in_psi_minus_norm * in_rv_minus;
+            for ( int k = 0; k < args.pump_pointers.n; k++ ) {
+                PHOENIX::Type::uint32 offset = args.p.subgrid_N2_with_halo * k;
+                result += args.dev_ptrs.pump_minus[i + offset] * args.pump_pointers.amp[k];
+            }
+            // MARK: Stochastic-2
+            if ( args.p.stochastic_amplitude > 0.0 )
+                result += args.p.R * in_rv_minus / args.p.dV;
+            io.out_rv_minus[i] = in_rv_minus + result * args.time[1];
         }
-        // MARK: Stochastic-2
-        if ( args.p.stochastic_amplitude > 0.0 )
-            result += args.p.R * in_rv_minus / args.p.dV;
-        io.out_rv_minus[i] = in_rv_minus + result * args.time[1];
     }
 }
 
 // This kernel is somewhat special, because the reservoir input holds the old reservoir (before the fullstep)
 // and the output reservoir hols the new reservoir. We need to use the old reservoir for calculations and then
 // write the new reservoir to the output.
-template <bool tmp_use_tetm>
+template <bool tmp_use_tetm, bool tmp_use_reservoir>
 PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_independent( int i, Solver::KernelArguments args, Solver::InputOutput io ) {
     GET_THREAD_INDEX( i, args.p.N2 );
 
@@ -395,13 +409,16 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_independent( int i, Solv
 
         // MARK: Stochastic
         if ( args.p.stochastic_amplitude > 0.0 ) {
-            const Type::complex in_rv = io.out_rv_plus[i]; // Input Reservoir is in output buffer.
+            Type::complex in_rv{};
+            if constexpr ( tmp_use_reservoir )
+                in_rv = io.out_rv_plus[i]; // Input Reservoir is in output buffer.
             const Type::complex dw = args.dev_ptrs.random_number[i] * CUDA::sqrt( ( args.p.R * in_rv + args.p.gamma_c ) / ( Type::real( 4.0 ) * args.p.dV ) );
             result += dw;
         }
         io.out_wf_plus[i] = io.in_wf_plus[i] + result;
         // Swap the reservoirs
-        io.out_rv_plus[i] = io.in_rv_plus[i];
+        if constexpr ( tmp_use_reservoir )
+            io.out_rv_plus[i] = io.in_rv_plus[i];
     } else {
         // MARK: Pulse
         for ( int k = 0; k < args.pulse_pointers.n; k++ ) {
@@ -410,7 +427,9 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_independent( int i, Solv
             result += args.p.minus_i_over_h_bar_s * args.time[1] * pulse * args.pulse_pointers.amp[k]; //CUDA::gaussian_complex_oscillator(t, args.pulse_pointers.t0[k], args.pulse_pointers.sigma[k], args.pulse_pointers.freq[k]);
         }
         if ( args.p.stochastic_amplitude > 0.0 ) {
-            const Type::complex in_rv = io.in_rv_plus[i];
+            Type::complex in_rv{};
+            if constexpr ( tmp_use_reservoir )
+                in_rv = io.in_rv_plus[i];
             const Type::complex dw = args.dev_ptrs.random_number[i] * CUDA::sqrt( ( args.p.R * in_rv + args.p.gamma_c ) / ( Type::real( 4.0 ) * args.p.dV ) );
             result += dw;
         }
@@ -426,7 +445,9 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar_independent( int i, Solv
             result += args.p.minus_i_over_h_bar_s * args.time[1] * pulse * args.pulse_pointers.amp[k]; //CUDA::gaussian_complex_oscillator(t, args.pulse_pointers.t0[k], args.pulse_pointers.sigma[k], args.pulse_pointers.freq[k]);
         }
         if ( args.p.stochastic_amplitude > 0.0 ) {
-            const Type::complex in_rv = io.in_rv_minus[i];
+            Type::complex in_rv{};
+            if constexpr ( tmp_use_reservoir )
+                in_rv = io.in_rv_minus[i];
             const Type::complex dw = args.dev_ptrs.random_number[i] * CUDA::sqrt( ( args.p.R * in_rv + args.p.gamma_c ) / ( Type::real( 4.0 ) * args.p.dV ) );
             result += dw;
         }

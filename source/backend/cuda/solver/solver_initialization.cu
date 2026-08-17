@@ -36,7 +36,11 @@ void Solver::initializeMatricesFromSystem() {
     std::cout << EscapeSequence::BOLD << "-------------------- Initializing Host and Device Matrices ------------------------" << EscapeSequence::RESET << std::endl;
 
     // First, construct all required host matrices
-    bool use_fft = system.fft_every < system.t_max or system.iterator == "ssfm";
+    // The FFT working buffers (fft_plus/fft_minus) are needed by the SSFM
+    // iterator on every step and by the FFT-filter path (applyFFTFilter) whenever
+    // it can trigger (fft_every <= t_max). use_fft gates their allocation.
+    const bool is_ssfm = system.iterator == "SSFM";
+    bool use_fft = system.fft_every <= system.t_max or is_ssfm;
     if ( system.use_dense ) use_fft = true; // Dense mode: always allocate FFT matrices
     // For now, both the plus and the minus components are the same. TODO: Change
     const Type::uint32 min_slots = system.use_dense ? 1u : 0u;

@@ -44,8 +44,14 @@ class PhoenixGUI {
     // ImGui/SFML contexts and rebuild them behind the solver's back.
     void init();
 
-    Solver&                      solver_;
+    Solver& solver_;
+
+// Without SFML (SFML_RENDER undefined) Gui::GuiApp is never defined, so a
+// pimpl unique_ptr to it cannot be destroyed. Drop the member entirely; the
+// headless PhoenixGUI is then just the solver reference + no-op update().
+#ifdef SFML_RENDER
     std::unique_ptr<Gui::GuiApp> impl_;
+#endif
 };
 
 } // namespace PHOENIX
