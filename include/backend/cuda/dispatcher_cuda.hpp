@@ -38,6 +38,9 @@ class DispatcherCUDA final : public Dispatcher {
     // get()/set() per the H6 persistence flags.
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
 
+    // Create the cuFFT backend of the device-FFT abstraction (D-32).
+    std::unique_ptr<Compute::Device::FFT> getFFT() override;
+
     // RK step verbs, called from the solverSequence content. Index carries the
     // stage number, Weights... the compile-time Butcher weights.
     template <Type::uint32 Index>

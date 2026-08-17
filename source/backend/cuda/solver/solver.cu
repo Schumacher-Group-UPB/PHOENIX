@@ -12,7 +12,7 @@
 namespace PHOENIX {
 
 Solver::Solver( SystemParameters& system )
-    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ) {}
+    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ), fft_( dispatcher_->getFFT() ) {}
 
 DispatcherCUDA& Solver::dispatcher() {
     return static_cast<DispatcherCUDA&>( *dispatcher_ );

@@ -1,5 +1,6 @@
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/cuda/buffer_cuda.hpp"
+#include "backend/cuda/fft_cuda.hpp"
 
 #include <iostream>
 #include <string>
@@ -79,6 +80,10 @@ void DispatcherCUDA::invalidate() {
 
 std::unique_ptr<Buffer> DispatcherCUDA::getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) {
     return std::make_unique<BufferCUDA>( bytes, flags, name, stream_ );
+}
+
+std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
+    return std::make_unique<FFTCUDA>();
 }
 
 void DispatcherCUDA::teardown() {

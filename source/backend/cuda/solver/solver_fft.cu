@@ -2,42 +2,8 @@
 #include "kernel/kernel_fft.cuh"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
-#include "misc/commandline_io.hpp"
-#include "compute/host/fft.hpp"
 
-    #include <cufft.h>
-    #include <curand_kernel.h>
-    #define cuda_fft_plan cufftHandle
-    #ifdef USE_32_BIT_PRECISION
-        #define FFTSOLVER cufftExecC2C
-        #define FFTPLAN CUFFT_C2C
-using fft_type = cufftComplex;
-    #else
-        #define FFTSOLVER cufftExecZ2Z
-        #define FFTPLAN CUFFT_Z2Z
-using fft_type = cufftDoubleComplex;
-    #endif
-
-/**
- * Static Helper Function to get the cuFFT Plan. The static variables ensure the
- * fft plan is only created once. We don't destroy the plan and hope the operating
- * system will forgive us. We could also implement a small wrapper class that
- * holds the plan and calls the destruct method when the class instance is destroyed.
- */
-static cufftHandle& getFFTPlan( PHOENIX::Type::uint32 N_c, PHOENIX::Type::uint32 N_r ) {
-    static cufftHandle plan = 0;
-    static bool isInitialized = false;
-
-    if ( not isInitialized ) {
-        if ( cufftPlan2d( &plan, N_c, N_r, FFTPLAN ) != CUFFT_SUCCESS ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Error Creating CUDA FFT Plan!", PHOENIX::CLIO::Control::FullError ) << std::endl;
-            return plan;
-        }
-        isInitialized = true;
-    }
-
-    return plan;
-}
+#define fft_template_type PHOENIX::Type::complex, PHOENIX::Type::real
 
 /*
  * This function calculates the Fast Fourier Transformation of Psi+ and Psi-
@@ -52,19 +18,17 @@ static cufftHandle& getFFTPlan( PHOENIX::Type::uint32 N_c, PHOENIX::Type::uint32
  * to a cached filter mask, which itself will be shifted.
  */
 
-#define fft_template_type PHOENIX::Type::complex, PHOENIX::Type::real
-
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
 
     matrix.wavefunction_plus.toFull( matrix.fft_plus );
     // Calculate the actual FFTs
-    calculateFFT( GET_RAW_PTR( matrix.fft_plus ), GET_RAW_PTR( matrix.fft_plus ), FFT::forward );
+    fft_->transform_2d( GET_RAW_PTR( matrix.fft_plus ), GET_RAW_PTR( matrix.fft_plus ), system.p.N_c, system.p.N_r, FFTDirection::forward );
 
     // Do the FFT and the shifting here already for visualization only
     if ( system.use_twin_mode ) {
         matrix.wavefunction_minus.toFull( matrix.fft_minus );
-        calculateFFT( GET_RAW_PTR( matrix.fft_minus ), GET_RAW_PTR( matrix.fft_minus ), FFT::forward );
+        fft_->transform_2d( GET_RAW_PTR( matrix.fft_minus ), GET_RAW_PTR( matrix.fft_minus ), system.p.N_c, system.p.N_r, FFTDirection::forward );
     }
 
     if ( not apply_mask )
@@ -80,17 +44,11 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     }
 
     // Transform back.
-    calculateFFT( GET_RAW_PTR( matrix.fft_plus ), matrix.wavefunction_plus.fullMatrixPointer(), FFT::inverse );
+    fft_->transform_2d( GET_RAW_PTR( matrix.fft_plus ), matrix.wavefunction_plus.fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
     matrix.wavefunction_plus.toSubgrids();
 
     if ( system.use_twin_mode ) {
-        calculateFFT( GET_RAW_PTR( matrix.fft_minus ), matrix.wavefunction_minus.fullMatrixPointer(), FFT::inverse );
+        fft_->transform_2d( GET_RAW_PTR( matrix.fft_minus ), matrix.wavefunction_minus.fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
         matrix.wavefunction_minus.toSubgrids();
     }
-}
-
-void PHOENIX::Solver::calculateFFT( Type::complex* device_ptr_in, Type::complex* device_ptr_out, FFT dir ) {
-    // Do FFT using CUDAs FFT functions
-    auto plan = getFFTPlan( system.p.N_c, system.p.N_r );
-    CHECK_CUDA_ERROR( FFTSOLVER( plan, reinterpret_cast<fft_type*>( device_ptr_in ), reinterpret_cast<fft_type*>( device_ptr_out ), dir == FFT::inverse ? CUFFT_INVERSE : CUFFT_FORWARD ), "FFT Exec" );
 }

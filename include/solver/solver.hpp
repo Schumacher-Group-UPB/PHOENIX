@@ -13,6 +13,7 @@
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
 #include "backend/dispatcher.hpp"
+#include "compute/device/fft.hpp"
 #include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
 
@@ -65,6 +66,12 @@ class Solver : public PHOENIX::Bench::Sink {
     // Backend execution-plan dispatcher. Owns the CUDA-graph state and the RK
     // step verbs; constructed by the Solver constructor (source/backend/cuda).
     std::unique_ptr<Dispatcher> dispatcher_;
+
+    // Backend device FFT (cuFFT today), created by the dispatcher (D-32). All
+    // device FFT work (SSFM, FFT filter) goes through this interface.
+    std::unique_ptr<Compute::Device::FFT> fft_;
+
+    using FFTDirection = Compute::Device::FFT::Direction;
 
     // Concrete dispatcher for the RK step verbs (templated, CUDA-only).
     DispatcherCUDA& dispatcher();
@@ -169,9 +176,6 @@ class Solver : public PHOENIX::Bench::Sink {
     void finalize();
 
     void applyFFTFilter( bool apply_mask = true );
-
-    enum class FFT { inverse, forward };
-    void calculateFFT( Type::complex* device_ptr_in, Type::complex* device_ptr_out, FFT dir );
 
     void cacheValues();
     void cacheMatrices();
