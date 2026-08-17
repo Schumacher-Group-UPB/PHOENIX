@@ -2,6 +2,7 @@
 
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
+#include "solver/iterator_info.hpp"
 
 // Include all the solvers here
 #include "solver/iterator/runge_kutta.cuh"
@@ -72,12 +73,15 @@ class SolverFactory {
     static inline std::unordered_map<std::string, SolverInfo> registry_;
 };
 
-// Registration macro
+// Registration macro. Registers the concrete creator with SolverFactory (device
+// side) AND the host-safe metadata registry (see iterator_info.hpp) so host-only
+// code (help/summary) can list iterators without pulling in device headers.
 #define REGISTER_SOLVER( KEY, CLASS, ADAPTIVE, DESCRIPTION )                                                                                                       \
     namespace {                                                                                                                                                    \
     struct CLASS##Registrator {                                                                                                                                    \
         CLASS##Registrator() {                                                                                                                                     \
             PHOENIX::SolverFactory::register_solver( KEY, DESCRIPTION, ADAPTIVE,[]( PHOENIX::SystemParameters & sys ) { return std::make_unique<CLASS>( sys ); } ); \
+            PHOENIX::IteratorInfoRegistry::register_iterator( KEY, DESCRIPTION, ADAPTIVE );                                                                       \
         }                                                                                                                                                          \
     };                                                                                                                                                             \
     static CLASS##Registrator reg_##CLASS;                                                                                                                         \

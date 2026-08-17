@@ -2,47 +2,39 @@
 
 #include "cuda/typedef.cuh"
 #include "cuda/dispatch.cuh"
-//#ifdef USE_CPU
-//    #include <immintrin.h>
-//#endif
 
 #include <chrono>
 #include "misc/timeit.hpp"
 #include "misc/bench_sink.hpp"
 
 // Macro to copy to contents of the buffers into shared memory. The threads can then use threadIdx.x to access the shared memory.
-#ifdef USE_CPU
-    #define BUFFER_TO_SHARED()
-#else
-    #define BUFFER_TO_SHARED()                                                                          \
-        extern __shared__ Type::complex input_wf[];                                                     \
-        /* Only thead 0 of the block copies the data to shared memory */                                \
-        Type::uint32 bd = blockDim.x;                                                                   \
-        Type::uint32 number_of_elements = 3 * bd + 6;                                                   \
-        /* Copy the elements from current index of threadIdx.x = 0 (which is i) - subgrid_row_offset */ \
-        /* Each Thread loads three elements*/                                                           \
-        Type::uint32 tid = threadIdx.x;                                                                 \
-        input_wf[tid] = io.in_wf_plus[i - args.p.subgrid_row_offset];                                   \
-        input_wf[tid + bd] = io.in_wf_plus[i];                                                          \
-        input_wf[tid + 2 * bd] = io.in_wf_plus[i + args.p.subgrid_row_offset];                          \
-        /* Threads zero also loads the left border */                                                   \
-        if ( threadIdx.x == 0 ) {                                                                       \
-            /* Left Border */                                                                           \
-            input_wf[0] = io.in_wf_plus[i - args.p.subgrid_row_offset - 1];                             \
-            input_wf[1] = io.in_wf_plus[i - 1];                                                         \
-            input_wf[2] = io.in_wf_plus[i + args.p.subgrid_row_offset - 1];                             \
-        }                                                                                               \
-        /* Threads zero also loads the right border */                                                  \
-        if ( threadIdx.x == bd - 1 ) { /* Right Border */                                               \
-            input_wf[number_of_elements - 3] = io.in_wf_plus[i - args.p.subgrid_row_offset + 1];        \
-            input_wf[number_of_elements - 2] = io.in_wf_plus[i + 1];                                    \
-            input_wf[number_of_elements - 1] = io.in_wf_plus[i + args.p.subgrid_row_offset + 1];        \
-        } /* Shared index equivalent to "i" */                                                          \
-        Type::uint32 si = threadIdx.x + bd;                                                             \
-        __syncthreads();
-#endif
+#define BUFFER_TO_SHARED()                                                                              \
+    extern __shared__ Type::complex input_wf[];                                                         \
+    /* Only thead 0 of the block copies the data to shared memory */                                    \
+    Type::uint32 bd = blockDim.x;                                                                       \
+    Type::uint32 number_of_elements = 3 * bd + 6;                                                       \
+    /* Copy the elements from current index of threadIdx.x = 0 (which is i) - subgrid_row_offset */     \
+    /* Each Thread loads three elements*/                                                               \
+    Type::uint32 tid = threadIdx.x;                                                                     \
+    input_wf[tid] = io.in_wf_plus[i - args.p.subgrid_row_offset];                                       \
+    input_wf[tid + bd] = io.in_wf_plus[i];                                                              \
+    input_wf[tid + 2 * bd] = io.in_wf_plus[i + args.p.subgrid_row_offset];                              \
+    /* Threads zero also loads the left border */                                                       \
+    if ( threadIdx.x == 0 ) {                                                                           \
+        /* Left Border */                                                                               \
+        input_wf[0] = io.in_wf_plus[i - args.p.subgrid_row_offset - 1];                                 \
+        input_wf[1] = io.in_wf_plus[i - 1];                                                             \
+        input_wf[2] = io.in_wf_plus[i + args.p.subgrid_row_offset - 1];                                 \
+    }                                                                                                   \
+    /* Threads zero also loads the right border */                                                      \
+    if ( threadIdx.x == bd - 1 ) { /* Right Border */                                                   \
+        input_wf[number_of_elements - 3] = io.in_wf_plus[i - args.p.subgrid_row_offset + 1];            \
+        input_wf[number_of_elements - 2] = io.in_wf_plus[i + 1];                                        \
+        input_wf[number_of_elements - 1] = io.in_wf_plus[i + args.p.subgrid_row_offset + 1];            \
+    } /* Shared index equivalent to "i" */                                                              \
+    Type::uint32 si = threadIdx.x + bd;                                                                 \
+    __syncthreads();
 
-#ifdef USE_CUDA
     // If the GPU is used, overwrite the current index with the gpu thread index.
     #define GENERATE_SUBGRID_INDEX( i, ch )                                           \
         i = blockIdx.x * blockDim.x + threadIdx.x;                                    \
@@ -66,18 +58,6 @@
             out = in;                        \
         }                                    \
         __syncthreads();
-#else
-    //#define GENERATE_SUBGRID_INDEX( i, ch )                                           \
-    //    Type::uint32 r = i / ( args.p.subgrid_N_c + 2 * ch );                         \
-    //    Type::uint32 c = i % ( args.p.subgrid_N_c + 2 * ch );                         \
-    //    i = ( args.p.subgrid_row_offset ) * ( r + args.p.halo_size - ch ) + args.p.halo_size - ch + c;
-    #define GENERATE_SUBGRID_INDEX( i, ch )
-    #define GENERATE_THREAD_INDEX( N ) int i = 0;
-    #define GET_THREAD_INDEX( i, N )
-
-    #define LOCAL_SHARE_STRUCT( T, in, out ) T &out = in;
-
-#endif
 
 // For some reason, GCC needs this to correctly unpack the variadic arguments into a templated function
 #define GCC_EXPAND_VA_ARGS( ... ) __VA_ARGS__
@@ -210,31 +190,16 @@
     #define SYNCHRONIZE_HALOS( _stream, subgrids ) \
         {}
 #else
-    #define SYNCHRONIZE_HALOS( _stream, subgrids )                                                                                                                                                                                                                                                                                                               \
+    #define SYNCHRONIZE_HALOS( _stream, subgrids )                                                                                                                                                                                                                                                                                                                                                        \
         {                                                                                                                                                                                                                                                                                                                                                        \
             Type::uint32 halo_map_size = matrix.halo_map.size() / 6;                                                                                                                                                                                                                                                                                             \
             auto [current_block, current_grid] = getLaunchParameters( halo_map_size * system.p.subgrids_columns * system.p.subgrids_rows );                                                                                                                                                                                                                      \
             CALL_FULL_KERNEL( Kernel::Halo::synchronize_halos, "Synchronization", current_grid, current_block, _stream, system.p.subgrids_columns, system.p.subgrids_rows, system.p.subgrid_N_c, system.p.subgrid_N_r, system.p.halo_size, halo_map_size, system.p.periodic_boundary_x, system.p.periodic_boundary_y, GET_RAW_PTR( matrix.halo_map ), subgrids ) \
         }
 #endif
-// Helper to retrieve the raw device pointer. When using nvcc and thrust, we need a raw pointer cast.
-#ifdef USE_CPU
-    #define GET_RAW_PTR( vec ) vec.data()
-#else
-    #define GET_RAW_PTR( vec ) thrust::raw_pointer_cast( vec.data() )
-#endif
+// Helper to retrieve the raw device pointer.
+#define GET_RAW_PTR( vec ) thrust::raw_pointer_cast( vec.data() )
 
-#ifdef USE_NUMA
-    #define PHOENIX_NUMA_INSERT                           \
-        int numa_domain = subgrid % PHOENIX_NUMA_DOMAINS; \
-        numa_run_on_node( numa_domain );                  \
-        numa_set_preferred( numa_domain );                \
-        numa_set_localalloc();
-#else
-    #define PHOENIX_NUMA_INSERT
-#endif
-
-#ifdef USE_CUDA
     // Execudes a CUDA Command, checks for the latest error and prints it
     // This is technically not a requirement, but usually good practice
     #define CHECK_CUDA_ERROR( func, msg )                             \
@@ -347,88 +312,6 @@
             }                                                                                                                                                                                                      \
         }
 
-#else
-    // On the CPU, the check for CUDA errors does nothing
-    #define CHECK_CUDA_ERROR( func, msg )
-    // On the CPU, the Kernel call does not execute a parallel GPU Kernel. Instead,
-    // it launches a group of threads using a #pragma omp instruction.
-
-    // CALL_SUBGRID_KERNEL will call the kernel row-wise, making sure that memory accesses are coalesced and the innermost loop is vectorizable
-    // CALL_FULL_KERNEL will also handle the indexing, making sure that the function is called with the correct, modified row-col index depending on the current halo.
-    #define CALL_SUBGRID_KERNEL( func, name, grid, block, stream, ... )                              \
-        {                                                                                            \
-            auto _bench_t0 = std::chrono::high_resolution_clock::now();                              \
-            const int halo_rem = system.p.halo_size - current_halo;                                  \
-            const int nc = system.p.subgrid_N_c;                                                     \
-            const int bx = block.x;                                                                  \
-            for ( int row = 0; row < bx; row++ ) {                                                   \
-                int index_start = ( row + halo_rem ) * system.p.subgrid_row_offset + halo_rem;       \
-                _Pragma( "omp simd" ) for ( int col = 0; col < nc + 2 * ( current_halo ); col++ ) {  \
-                    func( index_start + col, __VA_ARGS__ );                                          \
-                }                                                                                    \
-            }                                                                                        \
-            if ( PHOENIX::Bench::active() ) {                                                     \
-                auto _bench_t1 = std::chrono::high_resolution_clock::now();                          \
-                PHOENIX::TimeIt::addTime( name,                                                       \
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(                             \
-                        _bench_t1 - _bench_t0 ).count() / 1E9 );                                     \
-            }                                                                                        \
-        }
-    #define CALL_FULL_KERNEL( func, name, grid, block, stream, ... )                                              \
-        {                                                                                                         \
-            auto _bench_t0 = std::chrono::high_resolution_clock::now();                                            \
-            const Type::uint32 execution_range = block.x * grid.x;                                                \
-            _Pragma( "omp parallel for schedule(static)" ) for ( Type::uint32 i = 0; i < execution_range; ++i ) { \
-                func( i, __VA_ARGS__ );                                                                           \
-            }                                                                                                     \
-            if ( PHOENIX::Bench::active() ) {                                                                     \
-                auto _bench_t1 = std::chrono::high_resolution_clock::now();                                        \
-                PHOENIX::TimeIt::addTime( name,                                                                   \
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(                                         \
-                        _bench_t1 - _bench_t0 ).count() / 1E9 );                                                 \
-            }                                                                                                     \
-        }
-    // Merges the Kernel calls into a single function call. This is not required on the CPU.
-    #define SOLVER_SEQUENCE( with_graph, content )                                                                                                                     \
-        {                                                                                                                                                              \
-            PHOENIX::Type::stream_t stream;                                                                                                                            \
-            /* Kernel argument state lives on the solver instance (moved from statics). */                                                                             \
-            auto &first_time         = this->cuda_graph_created_;                                                                                                      \
-            auto &v_kernel_arguments = this->cpu_kernel_arguments_;                                                                                                    \
-            /* If parameters were dirtied, regenerate kernel arguments on next step. */                                                                                \
-            if ( this->parameters_are_dirty ) {                                                                                                                        \
-                v_kernel_arguments.clear();                                                                                                                            \
-                first_time = false;                                                                                                                                    \
-                this->parameters_are_dirty = false;                                                                                                                    \
-            }                                                                                                                                                          \
-            Type::uint32 current_halo = system.p.halo_size;                                                                                                            \
-            if ( not first_time ) {                                                                                                                                    \
-                for ( Type::uint32 subgrid = 0; subgrid < system.p.subgrids_columns * system.p.subgrids_rows; subgrid++ ) {                                            \
-                    v_kernel_arguments.push_back( generateKernelArguments( subgrid ) );                                                                                \
-                }                                                                                                                                                      \
-                first_time = true;                                                                                                                                     \
-            }                                                                                                                                                          \
-            if ( system.use_twin_mode ) {                                                                                                                              \
-                SYNCHRONIZE_HALOS( stream, matrix.wavefunction_plus.getSubgridDevicePtrs() )                                                                           \
-                SYNCHRONIZE_HALOS( stream, matrix.wavefunction_minus.getSubgridDevicePtrs() )                                                                          \
-                if ( system.use_reservoir ) {                                                                                                                          \
-                    SYNCHRONIZE_HALOS( stream, matrix.reservoir_plus.getSubgridDevicePtrs() )                                                                          \
-                    SYNCHRONIZE_HALOS( stream, matrix.reservoir_minus.getSubgridDevicePtrs() )                                                                         \
-                }                                                                                                                                                      \
-            } else {                                                                                                                                                   \
-                SYNCHRONIZE_HALOS( stream, matrix.wavefunction_plus.getSubgridDevicePtrs() )                                                                           \
-                if ( system.use_reservoir ) {                                                                                                                          \
-                    SYNCHRONIZE_HALOS( stream, matrix.reservoir_plus.getSubgridDevicePtrs() )                                                                          \
-                }                                                                                                                                                      \
-            }                                                                                                                                                          \
-            _Pragma( "omp parallel for schedule(static)" ) for ( Type::uint32 subgrid = 0; subgrid < system.p.subgrids_columns * system.p.subgrids_rows; subgrid++ ) { \
-                PHOENIX_NUMA_INSERT;                                                                                                                                   \
-                auto &kernel_arguments = v_kernel_arguments[subgrid];                                                                                                  \
-                content;                                                                                                                                               \
-            }                                                                                                                                                          \
-        }
-#endif
-
 // Swaps symbols a and b
 #define swap_symbol( a, b ) \
     {                       \
@@ -438,7 +321,6 @@
     }
 
 // CUDA Specific Alloc and Free
-#ifndef USE_CPU
     #define DEVICE_ALLOC( ptr, size, name ) \
         { CHECK_CUDA_ERROR( cudaMalloc( (void **)&ptr, size ), name ); }
     #define MEMCOPY_TO_DEVICE( dst, src, size, name ) \
@@ -451,17 +333,3 @@
         { CHECK_CUDA_ERROR( cudaMemcpyFromSymbol( dest, source, size ), name ); }
     #define DEVICE_FREE( ptr, name ) \
         { CHECK_CUDA_ERROR( cudaFree( ptr ), name ); }
-#else
-    #define DEVICE_ALLOC( ptr, size, name ) \
-        { ptr = (decltype( ptr ))malloc( size ); }
-    #define MEMCOPY_TO_DEVICE( dst, src, size, name ) \
-        { memcpy( dst, src, size ); }
-    #define MEMCOPY_FROM_DEVICE( dst, src, size, name ) \
-        { memcpy( dst, src, size ); }
-    #define SYMBOL_TO_DEVICE( dest, source, size, name ) \
-        { dest = *( source ); }
-    #define SYMBOL_TO_HOST( dest, source, size, name ) \
-        { dest = *( source ); }
-    #define DEVICE_FREE( ptr, name ) \
-        { free( ptr ); }
-#endif

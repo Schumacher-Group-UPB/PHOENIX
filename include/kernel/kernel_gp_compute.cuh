@@ -35,18 +35,6 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar( int i, Type::real w, Ty
     // MARK: Scalar
 
     if constexpr ( not tmp_use_tetm ) {
-        // Specialized Benchmark for CPU
-#if defined( BENCH ) && defined( USE_CPU )
-        const Type::complex in_wf = io.in_wf_plus[i];
-        const Type::complex in_wf_mi = io.in_wf_plus_i[i];
-        const Type::real in_psi_norm = CUDA::abs2( in_wf );
-        Type::complex wf_plus = m_eff_scaled * ( m2_over_dx2_p_dy2 * io.in_wf_plus_i[i] + ( io.in_wf_plus_i[i + subgrid_row_offset] + io.in_wf_plus_i[i - subgrid_row_offset] ) * one_over_dy2 + ( io.in_wf_plus_i[i + 1] + io.in_wf_plus_i[i - 1] ) * one_over_dx2 );
-        wf_plus = wf_plus * one_over_h_bar_s;
-        wf_plus += one_over_h_bar_s * g_c * in_psi_norm * in_wf_mi;
-        wf_plus -= Type::real( 0.5 ) * gamma_c * in_wf;
-
-#else
-
         const Type::complex in_wf = io.in_wf_plus[i];
         // Use this for -i*in_wf
 
@@ -65,7 +53,6 @@ PHOENIX_GLOBAL PHOENIX_COMPILER_SPECIFIC void gp_scalar( int i, Type::real w, Ty
         wf_plus += one_over_h_bar_s * g_c * in_psi_norm * in_wf_mi;
 
         wf_plus -= Type::real( 0.5 ) * gamma_c * in_wf;
-#endif
 
         if constexpr ( tmp_use_reservoir ) {
             const Type::complex in_rv = io.in_rv_plus[i];

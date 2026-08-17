@@ -11,7 +11,8 @@
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/timeit.hpp"
-#include "solver/solver_factory.hpp"
+#include "solver/iterator_info.hpp"
+#include <cuda_runtime.h>
 #include "omp.h"
 
 #ifndef PHOENIX_VERSION
@@ -562,11 +563,6 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << "This program is compiled with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "single precision" << EscapeSequence::RESET << " numbers.\n";
 #endif
 
-#ifdef USE_CPU
-    std::cout << "This program is compiled as a " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "CPU Version" << EscapeSequence::RESET << ".\n";
-    std::cout << "Maximum number of CPU cores utilized: " << omp_get_max_threads() << std::endl;
-#endif
-
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << EscapeSequence::RESET << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "Option", "Inputs", "Description\n", L1, L2, L3 ) << std::endl;
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << EscapeSequence::RESET << std::endl;
@@ -601,7 +597,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
     arguments.at( "iterator" ).print_usecase( iterator, verbose, markdown );
     std::cout << PHOENIX::CLIO::unifyLength( "", "", "Available:", L1, L2, L3 ) << std::endl;
-    auto available_iterators = SolverFactory::available_solvers();
+    auto available_iterators = PHOENIX::IteratorInfoRegistry::registry();
     for ( auto& [key, info] : available_iterators ) {
         std::cout << PHOENIX::CLIO::unifyLength( "", "", key + ": " + std::string( info.description ) + ( !info.is_adaptive ? ( " (" + EscapeSequence::YELLOW + "fixed" + EscapeSequence::RESET + ")" ) : ( " (" + EscapeSequence::ORANGE + "adaptive" + EscapeSequence::RESET + ")" ) ), L1, L2, L3 ) << std::endl;
     }
@@ -664,10 +660,6 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << "Additional Parameters:" << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "--fftEvery", "<int>", "Apply FFT Filter every x ps", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "--initRandom", "<double>", "Amplitude. Randomly initialize Psi", L1, L2, L3 ) << std::endl;
-
-#ifdef USE_CPU
-    std::cout << PHOENIX::CLIO::unifyLength( "--threads", "<int>", "Default is " + std::to_string( omp_max_threads ) + " Threads", L1, L2, L3 ) << std::endl;
-#endif
 
     // Complete parameter list, generated from the ParameterRegistry (the single
     // source of truth). Guarantees every CLI-able parameter — including
@@ -752,7 +744,7 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     // Additional Information
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::centerString( " Infos ", console_width, '-' ) << EscapeSequence::RESET << std::endl;
-    auto available_iterators = SolverFactory::available_solvers();
+    auto available_iterators = PHOENIX::IteratorInfoRegistry::registry();
     std::cout << "Calculations done using the '" << iterator << " - " << available_iterators.at( iterator ).description << "' solver" << std::endl;
     if ( use_adaptive_timestep ) {
         std::cout << " = Tolerance used: " << tolerance << std::endl;
@@ -777,10 +769,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << "This program is compiled using " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE << "double precision" << EscapeSequence::RESET << " numbers.\n";
 #endif
 
-#ifdef USE_CPU
-    std::cout << "Device Used: " << EscapeSequence::BOLD << EscapeSequence::YELLOW << "CPU" << EscapeSequence::RESET << std::endl;
-    std::cout << EscapeSequence::GRAY << "  CPU cores utilized: " << omp_max_threads << EscapeSequence::RESET << std::endl;
-#else
     int nDevices;
     cudaGetDeviceCount( &nDevices );
     int device;
@@ -821,7 +809,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     std::cout << "  Total Global Memory (GB): " << (float)( prop.totalGlobalMem ) / 1024.0 / 1024.0 / 1024.0 << std::endl;
     std::cout << "  Total L2 Memory (MB): " << (float)( prop.l2CacheSize ) / 1024.0 / 1024.0 << std::endl;
-#endif
 
     // Footer
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, '=' ) << EscapeSequence::RESET << std::endl;

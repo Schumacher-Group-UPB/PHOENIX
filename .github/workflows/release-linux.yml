@@ -34,7 +34,7 @@ jobs:
           -DBUILD_ARCH=gpu -DPRECISION=fp32 \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120" -DTUNE=other
+          "-DARCH=86;89;90;100;120"
         cmake --build build_gpu_fp32 -j$(nproc) --config Release
 
     - name: Build GPU fp64
@@ -43,26 +43,8 @@ jobs:
           -DBUILD_ARCH=gpu -DPRECISION=fp64 \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120" -DTUNE=other
+          "-DARCH=86;89;90;100;120"
         cmake --build build_gpu_fp64 -j$(nproc) --config Release
-
-    - name: Build CPU fp32
-      run: |
-        cmake -B build_cpu_fp32 -S . \
-          -DBUILD_ARCH=cpu -DPRECISION=fp32 \
-          -DSFML=ON -DSFML_STATIC=ON \
-          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          -DTUNE=other
-        cmake --build build_cpu_fp32 -j$(nproc) --config Release
-
-    - name: Build CPU fp64
-      run: |
-        cmake -B build_cpu_fp64 -S . \
-          -DBUILD_ARCH=cpu -DPRECISION=fp64 \
-          -DSFML=ON -DSFML_STATIC=ON \
-          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          -DTUNE=other
-        cmake --build build_cpu_fp64 -j$(nproc) --config Release
 
     - name: Upload to release
       uses: softprops/action-gh-release@v2
@@ -70,5 +52,3 @@ jobs:
         files: |
           bin/gpu/PHOENIX_gpu_fp32_sfml_s
           bin/gpu/PHOENIX_gpu_fp64_sfml_s
-          bin/cpu/PHOENIX_cpu_fp32_sfml_s
-          bin/cpu/PHOENIX_cpu_fp64_sfml_s

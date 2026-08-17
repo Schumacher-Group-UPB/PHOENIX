@@ -82,7 +82,6 @@ class Solver : public PHOENIX::Bench::Sink {
 
     // CUDA graph state - moved from static locals in the SOLVER_SEQUENCE macro so
     // the GUI can trigger a recapture by setting parameters_are_dirty = true.
-#ifndef USE_CPU
     bool             cuda_graph_created_  = false;
     cudaGraph_t      cuda_graph_          = nullptr;
     cudaGraphExec_t  cuda_graph_instance_ = nullptr;
@@ -124,19 +123,9 @@ class Solver : public PHOENIX::Bench::Sink {
     void benchFlush();
 
     // PHOENIX::Bench::Sink: the kernel-launch macros route through the installed
-    // sink. begin/end forward to benchStart/benchStop on the GPU; no-ops on CPU
-    // (the CPU launch macros time themselves inline).
+    // sink. begin/end forward to benchStart/benchStop.
     void begin( const std::string& name ) override;
     void end() override;
-#else
-    bool cuda_graph_created_ = false;
-    std::vector<KernelArguments> cpu_kernel_arguments_;
-
-    // PHOENIX::Bench::Sink (CPU): the CPU launch macros only need active();
-    // begin/end are no-ops.
-    void begin( const std::string& name ) override;
-    void end() override;
-#endif
 
     // Fixed Kernel Arguments. Every Compute Kernel will take one of these.
     KernelArguments generateKernelArguments( const Type::uint32 subgrid = 0 ) {
@@ -198,13 +187,8 @@ class Solver : public PHOENIX::Bench::Sink {
     // The block size is specified by the user in the system.block_size variable.
     // This solver function the calculates the appropriate grid size for the given execution range.
     std::pair<dim3, dim3> getLaunchParameters( const Type::uint32 N_c, const Type::uint32 N_r = 1 ) {
-#ifdef USE_CPU
-        dim3 block_size = { N_r, 1, 1 };
-        dim3 grid_size = { N_c, 1, 1 };
-#else
         dim3 block_size = { system.block_size, 1, 1 };
         dim3 grid_size = { ( N_c * N_r + block_size.x ) / block_size.x, 1, 1 };
-#endif
         return { block_size, grid_size };
     }
 
@@ -212,12 +196,10 @@ class Solver : public PHOENIX::Bench::Sink {
     // Virtual functions for the solvers
     virtual void step( bool variable_time_step ) = 0;
     virtual ~Solver() {
-#ifndef USE_CPU
         if ( cuda_graph_instance_ ) cudaGraphExecDestroy( cuda_graph_instance_ );
         if ( cuda_graph_ )          cudaGraphDestroy( cuda_graph_ );
         if ( cuda_graph_stream_ )   cudaStreamDestroy( cuda_graph_stream_ );
         delete[] cuda_graph_nodes_;
-#endif
     }
 
     bool iterate( bool force_fixed_time_step = false);

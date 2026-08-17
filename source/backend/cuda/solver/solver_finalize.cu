@@ -3,11 +3,9 @@
 #include "misc/commandline_io.hpp"
 
 void PHOENIX::Solver::finalize() {
-#ifndef USE_CPU
     // BenchEvent owns its CUDA events; clear() destroys each element (and thus
     // its events) via the destructor. No manual cudaEventDestroy here.
     bench_events_.clear();
-#endif
     // Wait for any asynchronous I/O to complete
     std::cout << PHOENIX::CLIO::prettyPrint( "Outputting asynchronously... ", PHOENIX::CLIO::Control::Info ) << std::endl;
     filehandler.waitForCompletion();

@@ -5,8 +5,6 @@
 #include "misc/commandline_io.hpp"
 #include "compute/host/fft.hpp"
 
-#ifdef USE_CUDA
-
     #include <cufft.h>
     #include <curand_kernel.h>
     #define cuda_fft_plan cufftHandle
@@ -20,9 +18,6 @@ using fft_type = cufftComplex;
 using fft_type = cufftDoubleComplex;
     #endif
 
-#endif
-
-#ifdef USE_CUDA
 /**
  * Static Helper Function to get the cuFFT Plan. The static variables ensure the
  * fft plan is only created once. We don't destroy the plan and hope the operating
@@ -43,8 +38,6 @@ static cufftHandle& getFFTPlan( PHOENIX::Type::uint32 N_c, PHOENIX::Type::uint32
 
     return plan;
 }
-
-#endif
 
 /*
  * This function calculates the Fast Fourier Transformation of Psi+ and Psi-
@@ -97,15 +90,7 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
 }
 
 void PHOENIX::Solver::calculateFFT( Type::complex* device_ptr_in, Type::complex* device_ptr_out, FFT dir ) {
-#ifdef USE_CUDA
     // Do FFT using CUDAs FFT functions
     auto plan = getFFTPlan( system.p.N_c, system.p.N_r );
     CHECK_CUDA_ERROR( FFTSOLVER( plan, reinterpret_cast<fft_type*>( device_ptr_in ), reinterpret_cast<fft_type*>( device_ptr_out ), dir == FFT::inverse ? CUFFT_INVERSE : CUFFT_FORWARD ), "FFT Exec" );
-#else
-    // Host FFT via the compute backend (FFTW-backed, plan-cached).
-    Compute::Host::FFT::transform_2d(
-        device_ptr_in, device_ptr_out,
-        static_cast<int>( system.p.N_c ), static_cast<int>( system.p.N_r ),
-        dir == FFT::inverse ? Compute::Host::FFT::Direction::inverse : Compute::Host::FFT::Direction::forward );
-#endif
 }

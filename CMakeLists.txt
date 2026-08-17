@@ -40,8 +40,4 @@ endif()
 
 include(cmake/summary.cmake)
 
-if(BUILD_ARCH STREQUAL "cpu")
-    include(cmake/target_cpu.cmake)
-elseif(BUILD_ARCH STREQUAL "gpu")
-    include(cmake/target_gpu.cmake)
-endif()
+include(cmake/target_gpu.cmake)

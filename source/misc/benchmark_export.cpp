@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 #include "system/system_parameters.hpp"
 #include "misc/timeit.hpp"
+#include <cuda_runtime.h>
 
 #ifndef PHOENIX_VERSION
     #define PHOENIX_VERSION "unknown"
@@ -107,9 +108,6 @@ Metadata collectMetadata( const SystemParameters& system ) {
     m.N_c              = (int)system.p.N_c;
     m.N_r              = (int)system.p.N_r;
 
-#ifdef USE_CPU
-    m.gpu_name = "CPU";
-#else
     int device = system.cuda_device;
     cudaGetDevice( &device );
     cudaDeviceProp prop;
@@ -117,7 +115,6 @@ Metadata collectMetadata( const SystemParameters& system ) {
         m.gpu_name = prop.name;
     else
         m.gpu_name = "Unknown CUDA device";
-#endif
     return m;
 }
 

@@ -14,13 +14,6 @@ macro(add_precision_definitions tgt)
     endif()
 endmacro()
 
-macro(add_numa tgt)
-    if(NUMA AND NOT NUMA STREQUAL "false")
-        target_compile_definitions(${tgt} PRIVATE USE_NUMA PULSE_NUMA_DOMAINS=${NUMA})
-        target_link_libraries(${tgt} PRIVATE numa)
-    endif()
-endmacro()
-
 macro(enable_sfml tgt)
     if(SFML)
         # Link SFML (fetched via FetchContent) and imgui-sfml

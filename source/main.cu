@@ -44,11 +44,7 @@
 
 static void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters& system,
                               PHOENIX::SolverThreadState& st, int cuda_device ) {
-#ifndef USE_CPU
     cudaSetDevice( cuda_device );
-#else
-    (void)cuda_device;
-#endif
 
     double complete_duration = 0.0;
     PHOENIX::Type::uint32 out_every_iterations = 1;
@@ -130,9 +126,7 @@ int main( int argc, char* argv[] ) {
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
 
     auto solver = PHOENIX::SolverFactory::create( system );
-#ifndef USE_CPU
     cudaSetDevice( system.cuda_device );
-#endif
     solver->initialize();
 
     // Load timeline for replay if --timeline was provided
@@ -150,11 +144,7 @@ int main( int argc, char* argv[] ) {
     auto gui_window = PHOENIX::PhoenixGUI(*solver.get());
 
     bool running = true;
-#ifndef USE_CPU
     int cuda_device = system.cuda_device;
-#else
-    int cuda_device = 0;
-#endif
 
     PHOENIX::SolverThreadState st;
     std::thread solver_thread( solverThreadFunc, std::ref( *solver ), std::ref( system ),

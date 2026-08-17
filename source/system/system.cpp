@@ -76,26 +76,7 @@ PHOENIX::SystemParameters::SystemParameters() {
 std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t total_cols ) {
     size_t row_divisor = 1;
     size_t col_divisor = 1;
-#ifdef USE_CPU
-    // Use predefined subgrid sizes if divisible, otherwise try division by 2, 4, 6, 8, 10, or use 1.
-    // 2 should never fail, as the number of points should always be even.
-    for ( size_t try_size : { 32, 64, 50, 25, 100 } ) {
-        if ( total_cols % try_size == 0 && col_divisor == 1 ) {
-            col_divisor = total_cols / try_size;
-        }
-        if ( total_rows % try_size == 0 && row_divisor == 1 ) {
-            row_divisor = total_rows / try_size;
-        }
-    }
-    for ( size_t try_size : { 10, 8, 6, 4, 2 } ) {
-        if ( total_cols % try_size == 0 && col_divisor == 1 ) {
-            col_divisor = total_cols / try_size;
-        }
-        if ( total_rows % try_size == 0 && row_divisor == 1 ) {
-            row_divisor = total_rows / try_size;
-        }
-    }
-#else
+
     // Determine Size of Iteration
     // Subdivide grid into subgrids of approximately 500x500 cells for optimal GPU performance.
     // To make sure we have a good balance between the number of subgrids and the number of cells in each subgrid, we use 750 as a divisor.
@@ -110,8 +91,6 @@ std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t tota
     while ( total_cols % col_divisor != 0 && col_divisor < 5 ) {
         col_divisor++;
     }
-    return { col_divisor, row_divisor };
-#endif
     return { col_divisor, row_divisor };
 }
 

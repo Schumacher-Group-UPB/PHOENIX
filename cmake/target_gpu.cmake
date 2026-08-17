@@ -6,7 +6,10 @@ endif()
 set(CMAKE_CUDA_COMPILER "${NVCC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
 enable_language(CUDA)
 
-add_executable(${EXE_NAME} ${CU_SOURCES} ${GPU_WRAPPERS})
+# Mixed-compiler target (subplan 02): CUDA_SOURCES (.cu) are compiled by nvcc,
+# HOST_SOURCES (.cpp) by the host compiler, and everything is linked into one
+# binary.
+add_executable(${EXE_NAME} ${CUDA_SOURCES} ${HOST_SOURCES})
 
 set_target_properties(${EXE_NAME} PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
@@ -24,6 +27,7 @@ endif()
 find_package(OpenMP) # Windows...
 target_link_libraries(${EXE_NAME} PRIVATE OpenMP::OpenMP_CXX)
 
+# CUDA compile options (nvcc-compiled sources).
 target_compile_options(${EXE_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:
         -O3
@@ -35,18 +39,27 @@ target_compile_options(${EXE_NAME} PRIVATE
         # CUDA >= 13 ships CCCL headers that require the standard-conforming MSVC preprocessor
         $<$<CXX_COMPILER_ID:MSVC>:-Xcompiler=/Zc:preprocessor>
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=-std=c++20>
-        -x cu
         -Wno-deprecated-gpu-targets
     >
 )
 
-if(MSVC)
-    target_compile_options(${EXE_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/std:c++20>)
-    target_compile_options(${EXE_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/openmp>)
-else()
-    target_compile_options(${EXE_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++20>)
-    target_compile_options(${EXE_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fopenmp>)
-endif()
+# Host (CXX) compile options.
+target_compile_options(${EXE_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:
+        $<$<CXX_COMPILER_ID:MSVC>:/std:c++20>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-std=c++20>
+    >
+)
+
+# OpenMP for both language groups (host .cpp files use omp.h too).
+target_compile_options(${EXE_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/openmp>
+    $<$<COMPILE_LANGUAGE:CXX>:$<$<CXX_COMPILER_ID:MSVC>:/openmp>>
+)
+target_compile_options(${EXE_NAME} PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fopenmp>
+    $<$<COMPILE_LANGUAGE:CXX>:$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fopenmp>>
+)
 
 find_package(CUDAToolkit REQUIRED)
 target_link_libraries(${EXE_NAME} PRIVATE CUDA::cudart CUDA::cufft CUDA::curand)
@@ -65,6 +78,17 @@ add_prettycmd_definitions (${EXE_NAME})
 target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})
 
+# Mixed-compiler ABI fix: nvcc defines __CUDA_ARCH_LIST__ and therefore puts
+# thrust into an arch-tagged inline namespace (thrust::THRUST_200700_520_NS),
+# while the host compiler (cl.exe) does not, producing a different mangled
+# name for the same thrust::complex type. Disabling thrust's ABI namespace
+# uniformly makes both compilers use plain `thrust::` so host (.cpp) and
+# device (.cu) translation units mangle Type::complex identically.
+target_compile_definitions(${EXE_NAME} PRIVATE
+    THRUST_DISABLE_ABI_NAMESPACE
+    THRUST_IGNORE_ABI_NAMESPACE_ERROR
+)
+
 if(MSVC)
     set_target_properties(${EXE_NAME} PROPERTIES
         CUDA_STANDARD 20
@@ -72,7 +96,6 @@ if(MSVC)
         CUDA_OPTIMIZATION_LEVEL "0"
     )
     target_compile_options(${EXE_NAME} PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:/Od>
         $<$<COMPILE_LANGUAGE:CUDA>:-O0>
     )
 endif()

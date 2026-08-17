@@ -1,19 +1,22 @@
 #pragma once
 
 /**
- * This file includes the USE_CPU and USE_CUDA preprocessor macros and should
- * ALWAYS be included as the first file in this project.
- * This file should also have no additional dependencies from within the project.
-*/
+ * This file defines the PHOENIX type system and preprocessor macros. It is
+ * included by both nvcc-compiled translation units (`.cu` and kernel headers,
+ * where `__CUDACC__` is defined) and host-compiler translation units (plain
+ * `.cpp` compiled by cl.exe/g++, where `__CUDACC__` is NOT defined).
+ *
+ * The host path must not pull in any CUDA headers (cuda_runtime.h, curand,
+ * device_launch_parameters.h, ...) so host-only code (system parsing, file I/O,
+ * envelopes, GUI, analysis) compiles with the host compiler. Host code gets the
+ * scalar types (Type::real/complex/host_vector) and the CUDA:: math helpers;
+ * device-only types and kernel macros are confined to the __CUDACC__ branch.
+ *
+ * When compiled by nvcc, this is effectively the single CUDA path — the former
+ * USE_CPU branch was removed with the CPU/OpenMP backend (subplan 02).
+ */
 
-#ifdef USE_CPU
-
-    // Complex Host Numbers
-    #include <complex>
-    #include <vector>
-    #include <random>
-    #include <omp.h>
-#else
+#ifdef __CUDACC__
     // Include the required CUDA headers
     #include <cuda_runtime_api.h> // cudaMalloc, cudaMemcpy, etc.
     #include <cuda.h>
@@ -34,17 +37,16 @@
     #include <thrust/extrema.h>
     #include <curand_kernel.h>
 
-    // Define Helper Macro so we dont always have to use "ifneq USE_CPU"
+    // Define Helper Macro so we dont always have to use "ifneq __CUDACC__"
     #define USE_CUDA
-#endif
-
-#ifdef USE_NUMA
-    // We pin them m****f****s ourselves!
-    #include <numa.h>
-    #include <sched.h>
-    #ifndef PHOENIX_NUMA_DOMAINS
-        #define PHOENIX_NUMA_DOMAINS 4
-    #endif
+#else
+    // Host-compiler path: host-safe Thrust headers only. thrust::complex and
+    // thrust::host_vector are header-only and compile under any host compiler,
+    // keeping Type::complex / Type::host_vector identical on host and device.
+    #include <thrust/complex.h>
+    #include <thrust/functional.h>
+    #include <thrust/host_vector.h>
+    #include <thrust/extrema.h>
 #endif
 
 #include <cmath>
@@ -58,53 +60,29 @@ using real = float;
 using real = double;
 #endif
 
-#ifdef USE_CPU
-// std::complex numbers are host only
-using complex = std::complex<real>;
-#else
-// Thurst complex numbers are host and device
+// Complex numbers (host and device)
 using complex = thrust::complex<real>;
-#endif
 
 using ulong = size_t;
 using uint32 = unsigned int;
 
-// Host and Device Matrix. This is a std::vector when using GCC and a thrust::vector when using nvcc
-#ifdef USE_CPU
-template <typename T>
-using host_vector = std::vector<T>;
-template <typename T>
-using device_vector = std::vector<T>;
-#else
+// Host and Device Matrix.
 template <typename T>
 using host_vector = thrust::host_vector<T>;
+
+#ifdef __CUDACC__
 template <typename T>
 using device_vector = thrust::device_vector<T>;
-#endif
 
 // Random Generator States and Streams
-#ifdef USE_CPU
-using cuda_random_state = std::mt19937;
-using stream_t = int;
-#else
 using cuda_random_state = curandState;
 using stream_t = cudaStream_t;
 #endif
+
 } // namespace PHOENIX::Type
 
-#ifdef USE_CPU
-// Define PHOENIX_INLINE as inline when using the CPU
-    #define PHOENIX_INLINE __attribute__( ( always_inline ) ) inline
-// For the CPU Version, we inline the Kernel Functions
-    #define PHOENIX_COMPILER_SPECIFIC __attribute__( ( always_inline ) ) inline
-    #define PHOENIX_HOST_DEVICE
-    #define PHOENIX_DEVICE
-    #define PHOENIX_HOST
-    #define PHOENIX_GLOBAL
-    #define PHOENIX_RESTRICT __restrict__
-    #define PHOENIX_ALIGNED( x ) __attribute__( ( aligned( sizeof( x ) ) ) )
-#else
-// Define PHOENIX_INLINE as nvcc's __inline__ when using the GPU
+#ifdef __CUDACC__
+// nvcc path
     #define PHOENIX_INLINE __inline__
 // For the GPU Version, the Kernel Functions are static to avoid name mangling
     #define PHOENIX_COMPILER_SPECIFIC static
@@ -114,19 +92,26 @@ using stream_t = cudaStream_t;
     #define PHOENIX_GLOBAL __global__
     #define PHOENIX_RESTRICT __restrict__
     #define PHOENIX_ALIGNED( x )
-#endif
-
-// If nvcc is not used, redefine dim3
-#ifdef USE_CPU
-class dim3 {
-   public:
-    PHOENIX::Type::uint32 x, y, z;
-};
+#else
+// Host-compiler path: these annotate device code and must expand to nothing
+// (or plain inline) so the host compiler accepts the shared headers.
+    #define PHOENIX_INLINE inline
+    #define PHOENIX_COMPILER_SPECIFIC inline
+    #define PHOENIX_HOST_DEVICE
+    #define PHOENIX_DEVICE
+    #define PHOENIX_HOST
+    #define PHOENIX_GLOBAL
+    #ifdef _MSC_VER
+        #define PHOENIX_RESTRICT __restrict
+    #else
+        #define PHOENIX_RESTRICT __restrict__
+    #endif
+    #define PHOENIX_ALIGNED( x )
 #endif
 
 /**
  * Basic Operators for cuComplex and cuDoubleComplex GPU types
-*/
+ */
 
 namespace PHOENIX::CUDA {
 
@@ -166,29 +151,12 @@ PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::complex mi_conjugate( const Type
 }
 
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real arg( const Type::complex z ) {
-#ifdef USE_CPU
-    return std::arg( z );
-#else
     return thrust::arg( z );
-#endif
 }
 
 // Some Functions require thrust::__ to be called instead of std::__
 // We define those functions here. Simply "using x" in our own namespace
 // will map the function to CUDA::x. Very interesting mechanic.
-#ifdef USE_CPU
-using std::abs;
-using std::atan2;
-using std::cos;
-using std::exp;
-using std::log;
-using std::max;
-using std::min;
-using std::pow;
-using std::sin;
-using std::sqrt;
-using std::tan;
-#else
 using std::atan2;
 using thrust::abs;
 using thrust::cos;
@@ -204,7 +172,6 @@ using thrust::tan;
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real sqrt( const Type::real x ) {
     return std::sqrt( x );
 }
-#endif
 
 } // namespace PHOENIX::CUDA
 
@@ -217,19 +184,3 @@ PHOENIX_HOST_DEVICE static PHOENIX_INLINE bool operator>( const PHOENIX::Type::c
     //return PHOENIX::CUDA::real(a)+PHOENIX::CUDA::imag(a) > PHOENIX::CUDA::real(b)+PHOENIX::CUDA::imag(b);
     return PHOENIX::CUDA::abs2( a ) > PHOENIX::CUDA::abs2( b );
 }
-
-#ifdef USE_CPU
-// std::complex<double>*float does not exist, so we overload these operators here
-static std::complex<double> operator*( const std::complex<double>& a, const float& b ) {
-    return std::complex<double>( a.real() * b, a.imag() * b );
-}
-static std::complex<double> operator*( const float& a, const std::complex<double>& b ) {
-    return std::complex<double>( a * b.real(), a * b.imag() );
-}
-static std::complex<double> operator/( const std::complex<double>& a, const float& b ) {
-    return std::complex<double>( a.real() / b, a.imag() / b );
-}
-static std::complex<double> operator/( const float& a, const std::complex<double>& b ) {
-    return std::complex<double>( a / b.real(), a / b.imag() );
-}
-#endif

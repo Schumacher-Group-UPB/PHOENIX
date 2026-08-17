@@ -10,7 +10,6 @@
 
 namespace PHOENIX {
 
-#ifndef USE_CPU
 // CUDA event lifetime management for the benchmark event pool. Declarations are
 // in solver.hpp; definitions live here because the CUDA API calls are not
 // host-safe in a plain host-compiled translation unit.
@@ -77,21 +76,14 @@ void Solver::benchFlush() {
     for ( auto& [n, d] : sums )
         TimeIt::addTime( n, d );
 }
-#endif
 
 // PHOENIX::Bench::Sink implementation.
 void Solver::begin( const std::string& name ) {
-#ifndef USE_CPU
     benchStart( name );
-#else
-    (void)name;
-#endif
 }
 
 void Solver::end() {
-#ifndef USE_CPU
     benchStop();
-#endif
 }
 
 /*
@@ -162,12 +154,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     // One cudaDeviceSynchronize + drain of all benchmark events per step
     // (covers RNG, solver kernels, normalization, and FFT). No-op when idle.
-    // CPU builds time kernels inline in the launch macros instead.
-#ifndef USE_CPU
     benchFlush();
-#else
-    PHOENIX::Bench::current() = nullptr;
-#endif
 
     return true;
 }

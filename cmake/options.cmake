@@ -1,16 +1,26 @@
 # -------------------------------------------------------------------
-# ------------ Mandatory choice:  BUILD_ARCH = cpu | gpu ------------
+# ---------------- Mandatory choice:  BUILD_ARCH = gpu ---------------
 # -------------------------------------------------------------------
-set(BUILD_ARCH "gpu" CACHE STRING "cpu  or  gpu")
-set_property(CACHE BUILD_ARCH PROPERTY STRINGS cpu gpu)
+# Only CUDA (GPU) builds remain. BUILD_ARCH=cpu was removed with the
+# CPU/OpenMP backend (subplan 02). BUILD_ARCH is kept as a cache option
+# only so existing -DBUILD_ARCH=gpu invocations keep working; passing
+# "cpu" is a configuration error.
+set(BUILD_ARCH "gpu" CACHE STRING "gpu")
+set_property(CACHE BUILD_ARCH PROPERTY STRINGS gpu)
 
 if(BUILD_ARCH STREQUAL "")
     message(FATAL_ERROR
         "\nConfig error: BUILD_ARCH is not set.\n"
-        "Configure with   cmake -DBUILD_ARCH=cpu  …   or   -DBUILD_ARCH=gpu\n")
+        "Configure with   cmake -DBUILD_ARCH=gpu  …\n")
 endif()
 
-if(MSVC AND BUILD_ARCH STREQUAL "gpu")
+if(NOT BUILD_ARCH STREQUAL "gpu")
+    message(FATAL_ERROR
+        "\nConfig error: BUILD_ARCH='${BUILD_ARCH}' is no longer supported.\n"
+        "The CPU/OpenMP backend was removed in subplan 02; only 'gpu' builds exist.\n")
+endif()
+
+if(MSVC)
     # Completely override the Release flags
     set(CMAKE_CXX_FLAGS_RELEASE "/Od /MD /W1 /EHsc" CACHE STRING "" FORCE)
     set(CMAKE_CUDA_FLAGS_RELEASE "-O0" CACHE STRING "" FORCE)
@@ -19,13 +29,8 @@ endif()
 # -------------------------------------------------------------------
 # ------------------------ User options -----------------------------
 # -------------------------------------------------------------------
-set(TUNE "native" CACHE STRING "CPU tuning: native | other")
-set_property(CACHE TUNE PROPERTY STRINGS native other)
-
 set(ARCH "none" CACHE STRING "CUDA arch: none | all | <smNumber>")
 set_property(CACHE ARCH PROPERTY STRINGS none all 50 52 60 61 70 72 75 80 86 89 90 100 120)
-
-set(NUMA "false" CACHE STRING "Enable NUMA and set domain count")
 
 set(PRECISION "fp32" CACHE STRING "Precision: fp32 | fp64")
 set_property(CACHE PRECISION PROPERTY STRINGS fp32 fp64)

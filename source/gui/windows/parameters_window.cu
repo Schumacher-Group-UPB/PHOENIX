@@ -66,11 +66,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !d.runtime_updatable ) continue;
-#ifdef USE_CPU
-        if ( d.gpu_only ) continue;
-#else
         if ( d.cpu_only ) continue;
-#endif
 
         if ( d.category != current_cat ) {
             if ( section_open ) ImGui::Separator();

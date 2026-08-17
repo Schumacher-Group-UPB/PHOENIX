@@ -1,12 +1,8 @@
 
 #include "cuda/typedef.cuh"
-#ifdef USE_CUDA
     #include <thrust/reduce.h>
     #include <thrust/transform_reduce.h>
     #include <thrust/execution_policy.h>
-#else
-    #include <numeric>
-#endif
 #include <iostream>
 #include "solver/solver.hpp"
 #include "kernel/kernel_compute.cuh"

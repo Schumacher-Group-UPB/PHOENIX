@@ -5,10 +5,7 @@
 #include <map>
 #include <memory>
 #include <fstream>
-#ifdef USE_CPU
-    #include <algorithm>
-    #include <ranges>
-#endif
+#include <algorithm>
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
 #include "kernel/kernel_halo.cuh"
@@ -258,17 +255,7 @@ class CUDAMatrix : CUDAMatrixBase {
             subgrid_pointers_device[nm] = Type::device_vector<T*>( total_num_subgrids );
         }
         // Allocate the individual subgrids in a omp loop, ensuring first-touch memory allocation
-#pragma omp parallel for schedule( static )
         for ( int i = 0; i < total_num_subgrids; i++ ) {
-#ifdef USE_NUMA
-            int numa_domain = i % PHOENIX_NUMA_DOMAINS;
-            numa_run_on_node( numa_domain );
-            numa_set_preferred( numa_domain );
-            int cpu = sched_getcpu();
-            int node = numa_node_of_cpu( cpu );
-    #pragma omp critical
-            std::cout << PHOENIX::CLIO::prettyPrint( "Allocating subgrid " + std::to_string( i ) + " on CPU " + std::to_string( cpu ) + " on NUMA node " + std::to_string( node ) + ".", PHOENIX::CLIO::Control::FullSuccess ) << std::endl;
-#endif
             device_data[i] = Type::device_vector<T>( subgrid_size_with_halo * num_matrices, (T)0.0 );
             for ( int nm = 0; nm < num_matrices; nm++ ) subgrid_pointers_device[nm][i] = GET_RAW_PTR( device_data[i] ) + nm * subgrid_size_with_halo;
         }
@@ -326,12 +313,7 @@ class CUDAMatrix : CUDAMatrixBase {
             std::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, device_data[0].begin() + fullgrid_host_ptr_matrix_offset );
         } else {
 // Otherwise, we have to copy the full matrix to the device data_full and then split the full matrix into subgrids
-#ifdef USE_CPU
-            // Copy the matrix to the device buffer
-            std::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, device_data_full[total_size_host].begin() );
-#else
             thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, device_data_full[total_size_host].begin() );
-#endif
             toSubgrids( matrix );
         }
         // The Device Matrix is now ahead of the Host matrix
@@ -359,12 +341,7 @@ class CUDAMatrix : CUDAMatrixBase {
             std::copy( device_data[0].begin(), device_data[0].end(), host_data.begin() + fullgrid_host_ptr_matrix_offset );
         } else {
             toFull( matrix );
-#ifdef USE_CPU
-            // Copy the matrix to the device buffer
-            std::copy( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), host_data.begin() + fullgrid_host_ptr_matrix_offset );
-#else
             thrust::copy( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), host_data.begin() + fullgrid_host_ptr_matrix_offset );
-#endif
             //host_data = device_data_full[total_size_host];
         }
         // The Host Matrix is now ahead of the device matrix
@@ -411,15 +388,9 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( not is_constructed )
             return *this;
 // Copy all device data to a device buffer.
-#ifdef USE_CPU
-        // On the CPU, we need exactly one thread per cell
-        dim3 block_size( rows, 1 );
-        dim3 grid_size( cols, 1 );
-#else
         // On the GPU, we need at least one thread per cell
         dim3 block_size( 256, 1 );
         dim3 grid_size( ( rows * cols + block_size.x ) / block_size.x, 1 );
-#endif
         auto fullgrid_dev_ptr = GET_RAW_PTR( out );
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
@@ -441,15 +412,9 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( not is_constructed )
             return *this;
 // Copy all device data of a device_vector to the subgrids.
-#ifdef USE_CPU
-        // On the CPU, we need exactly one thread per cell
-        dim3 block_size( rows, 1 );
-        dim3 grid_size( cols, 1 );
-#else
         // On the GPU, we need at least one thread per cell
         dim3 block_size( 256, 1 );
         dim3 grid_size( ( rows * cols + block_size.x ) / block_size.x, 1 );
-#endif
 
         auto fullgrid_dev_ptr = GET_RAW_PTR( in );
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
@@ -635,16 +600,9 @@ class CUDAMatrix : CUDAMatrixBase {
         size_t matrix_start = matrix * subgrid_size_with_halo;
         size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
 // Transform the data
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_num_subgrids; i++ ) {
-            std::ranges::transform( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, device_data[i].begin() + matrix_start, func );
-        }
-#else
         for ( int i = 0; i < total_num_subgrids; i++ ) {
             thrust::transform( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, device_data[i].begin() + matrix_start, func );
         }
-#endif
         // The device matrix is now ahead
         host_is_ahead = false;
         // Return this pointer
@@ -663,16 +621,9 @@ class CUDAMatrix : CUDAMatrixBase {
         size_t matrix_start = matrix * subgrid_size_with_halo;
         size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
 // Transform the data
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_num_subgrids; i++ ) {
-            result = std::transform_reduce( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, result, reduction, func );
-        }
-#else
         for ( int i = 0; i < total_num_subgrids; i++ ) {
             result = thrust::transform_reduce( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, func, result, reduction );
         }
-#endif
         // Return this pointer
         return result;
     }
@@ -688,17 +639,6 @@ class CUDAMatrix : CUDAMatrixBase {
         size_t matrix_start = matrix * subgrid_size_with_halo;
         size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
         // Transform the data
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_num_subgrids; i++ ) {
-            auto [min_i, max_i] = std::ranges::minmax_element( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, []( T a, T b ) { return a < b; } );
-    #pragma omp critical
-            {
-                min = min < *min_i ? min : *min_i;
-                max = max > *max_i ? max : *max_i;
-            }
-        }
-#else
         for ( int i = 0; i < total_num_subgrids; i++ ) {
             auto result = thrust::minmax_element( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, [] PHOENIX_DEVICE( T a, T b ) { return a < b; } );
             // Result contains pointers to DEVICE memory, so we cant just dereference them
@@ -708,7 +648,6 @@ class CUDAMatrix : CUDAMatrixBase {
             min = min < min_i ? min : min_i;
             max = max > max_i ? max : max_i;
         }
-#endif
         // Return the result
         return std::make_tuple( min, max );
     }
@@ -724,16 +663,9 @@ class CUDAMatrix : CUDAMatrixBase {
         size_t matrix_start = matrix * subgrid_size_with_halo;
         size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
 // Transform the data
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_num_subgrids; i++ ) {
-            result = std::reduce( device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, result, reduction );
-        }
-#else
         for ( int i = 0; i < total_num_subgrids; i++ ) {
             result = thrust::reduce( thrust::device, device_data[i].begin() + matrix_start, device_data[i].begin() + matrix_end, result, reduction );
         }
-#endif
         return result;
     }
 
@@ -743,11 +675,7 @@ class CUDAMatrix : CUDAMatrixBase {
      * @return: T - The sum of the matrix.
     */
     T sum( size_t matrix = 0 ) {
-#ifdef USE_CPU
-        return reduce( T( 0.0 ), std::plus<T>(), matrix );
-#else
         return reduce( T( 0.0 ), thrust::plus<T>(), matrix );
-#endif
     }
 
     // MARK: Transforms on Static Device Data
@@ -767,28 +695,14 @@ class CUDAMatrix : CUDAMatrixBase {
     CUDAMatrix<T>& staticCWiseAbs2( bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
         if ( first_time )
             toFull( matrix );
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_size_host; i++ ) {
-            device_data_full[total_size_host][i] = CUDA::abs2( device_data_full[total_size_host][i] );
-        }
-#else
         thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [] PHOENIX_DEVICE( T x ) { return CUDA::abs2( x ); } );
-#endif
         return *this;
     }
 
     CUDAMatrix<T>& staticNormalize( T& min, T& max, bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
         if ( first_time )
             toFull( matrix );
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_size_host; i++ ) {
-            device_data_full[total_size_host][i] = ( device_data_full[total_size_host][i] - min ) / ( max - min );
-        }
-#else
         thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [min, max] PHOENIX_DEVICE( T x ) { return ( x - min ) / ( max - min ); } );
-#endif
         return *this;
     }
 
@@ -800,14 +714,7 @@ class CUDAMatrix : CUDAMatrixBase {
     CUDAMatrix<T>& staticAngle( bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
         if ( first_time )
             toFull( matrix );
-#ifdef USE_CPU
-    #pragma omp parallel for schedule( static )
-        for ( int i = 0; i < total_size_host; i++ ) {
-            device_data_full[total_size_host][i] = CUDA::arg( device_data_full[total_size_host][i] );
-        }
-#else
         thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [] PHOENIX_DEVICE( T x ) { return CUDA::arg( x ); } );
-#endif
         return *this;
     }
 };

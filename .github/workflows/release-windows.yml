@@ -27,7 +27,7 @@ jobs:
           -DBUILD_ARCH=gpu -DPRECISION=fp32 \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120" -DTUNE=other
+          "-DARCH=86;89;90;100;120"
         cmake --build build_fp32 -j8 --config Release
 
     - name: Build GPU fp64
@@ -37,7 +37,7 @@ jobs:
           -DBUILD_ARCH=gpu -DPRECISION=fp64 \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120" -DTUNE=other
+          "-DARCH=86;89;90;100;120"
         cmake --build build_fp64 -j8 --config Release
 
     - name: Upload to release
