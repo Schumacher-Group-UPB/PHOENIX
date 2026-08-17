@@ -34,6 +34,10 @@ class DispatcherCUDA final : public Dispatcher {
     void solverSequence( bool with_graph, const SequenceContent& content ) override;
     void invalidate() override;
 
+    // Create a CUDA Buffer (I-5): device allocation + on-demand host side,
+    // get()/set() per the H6 persistence flags.
+    std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
+
     // RK step verbs, called from the solverSequence content. Index carries the
     // stage number, Weights... the compile-time Butcher weights.
     template <Type::uint32 Index>

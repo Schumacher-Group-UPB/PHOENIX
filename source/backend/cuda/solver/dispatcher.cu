@@ -1,4 +1,5 @@
 #include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/cuda/buffer_cuda.hpp"
 
 #include <iostream>
 #include <string>
@@ -74,6 +75,10 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
 
 void DispatcherCUDA::invalidate() {
     solver_.parameters_are_dirty.store( true );
+}
+
+std::unique_ptr<Buffer> DispatcherCUDA::getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) {
+    return std::make_unique<BufferCUDA>( bytes, flags, name, stream_ );
 }
 
 void DispatcherCUDA::teardown() {

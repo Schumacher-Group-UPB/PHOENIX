@@ -1,6 +1,7 @@
 #pragma once
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_matrix.cuh"
+#include "backend/dispatcher.hpp"
 
 namespace PHOENIX {
 
@@ -68,12 +69,20 @@ struct MatrixContainer {
     ~MatrixContainer() = default;
 
     // Construction Chain.
-    void constructAll( const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size ) {
+    // H6 persistence (D-36): every matrix is persistent_device (device-resident
+    // compute). The GUI display set additionally keeps a host mirror
+    // (persistent_host) while rendering is active (render_active); headless
+    // runs keep only the device side (host mirror transient, freed after sync).
+    // The K (stage) matrices are pure compute scratch: device-only.
+    void constructAll( Dispatcher& dispatcher, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active ) {
         // Cache triggers
         this->use_twin_mode = use_twin_mode;
         this->use_fft = use_fft;
         this->use_stochastic = use_stochastic;
         this->use_reservoir = use_reservoir;
+
+        const BufferPersistence display = render_active ? BufferPersistence::PersistentBoth : BufferPersistence::PersistentDevice;
+        const BufferPersistence compute = BufferPersistence::PersistentDevice;
 
         // MARK: Plus Components
         // ======================================================================================================== //
@@ -81,31 +90,31 @@ struct MatrixContainer {
         // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
-        wavefunction_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_plus" );
-        buffer_wavefunction_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_plus" );
+        wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_plus", 1, display );
+        buffer_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_plus", 1, display );
 
         initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         if ( use_reservoir ) {
-            reservoir_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_plus" );
-            buffer_reservoir_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_plus" );
+            reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_plus", 1, display );
+            buffer_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_plus", 1, display );
             initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         }
 
         // Pump, Pulse and Potential Matrices
-        pump_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_plus", n_pumps_plus );
-        pulse_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_plus", n_pulses_plus );
-        potential_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_plus", n_potentials_plus );
+        pump_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_plus", n_pumps_plus, display );
+        pulse_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_plus", n_pulses_plus, display );
+        potential_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_plus", n_potentials_plus, display );
 
-        k_wavefunction_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_plus_" + std::to_string( k_max ), k_max );
+        k_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_plus_" + std::to_string( k_max ), k_max, compute );
         if ( use_reservoir )
-            k_reservoir_plus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_plus_" + std::to_string( k_max ), k_max );
+            k_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_plus_" + std::to_string( k_max ), k_max, compute );
 
         // FFT Matrices
         if ( use_fft ) {
             fft_plus = PHOENIX::Type::device_vector<Type::complex>( N_c * N_r );
             fft_mask_plus = PHOENIX::Type::device_vector<Type::real>( N_c * N_r );
-            fft_display_plus.construct( N_r, N_c, 1, 1, 0, "fft_display_plus" );
-            fft_mask_display_plus.construct( N_r, N_c, 1, 1, 0, "fft_mask_display_plus" );
+            fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_display_plus", 1, display );
+            fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_mask_display_plus", 1, display );
         }
 
         // MARK: Independent Components
@@ -123,7 +132,7 @@ struct MatrixContainer {
         // RK Error Matrix. For now, use k_max > 4 as a construction condition.
         // TODO: we removed RK45, so we dont need this any more.
         //if ( k_max > 4 )
-            rk_error.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "rk_error" );
+            rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "rk_error", 1, display );
 
         // Construct the halo map. 6*total halo points because we have 6 coordinates for each point
         const Type::uint32 total_halo_points = ( N_c + 2 * halo_size ) * ( N_r + 2 * halo_size ) - N_c * N_r;
@@ -131,7 +140,7 @@ struct MatrixContainer {
 
         // User defined matrices
 #ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, name ) name.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, #name );
+    #define DEFINE_MATRIX( type, name ) name.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, #name, 1, compute );
         MATRIX_LIST
     #undef X
 #endif
@@ -145,31 +154,31 @@ struct MatrixContainer {
         // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
-        wavefunction_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_minus" );
-        buffer_wavefunction_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_minus" );
+        wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_minus", 1, display );
+        buffer_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_minus", 1, display );
         initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         if ( use_reservoir ) {
-            reservoir_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_minus" );
-            buffer_reservoir_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_minus" );
+            reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_minus", 1, display );
+            buffer_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_minus", 1, display );
             initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         }
 
         // Pump, Pulse and Potential Matrices
-        pump_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_minus", n_pumps_minus );
-        pulse_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_minus", n_pulses_minus );
-        potential_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_minus", n_potentials_minus );
+        pump_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_minus", n_pumps_minus, display );
+        pulse_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_minus", n_pulses_minus, display );
+        potential_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_minus", n_potentials_minus, display );
 
         // K Matrices
-        k_wavefunction_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_minus_" + std::to_string( k_max ), k_max );
+        k_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_minus_" + std::to_string( k_max ), k_max, compute );
         if ( use_reservoir )
-            k_reservoir_minus.construct( N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_minus_" + std::to_string( k_max ), k_max );
+            k_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_minus_" + std::to_string( k_max ), k_max, compute );
 
         // FFT Matrices
         if ( use_fft ) {
             fft_minus = PHOENIX::Type::device_vector<Type::complex>( N_c * N_r );
             fft_mask_minus = PHOENIX::Type::device_vector<Type::real>( N_c * N_r );
-            fft_display_minus.construct( N_r, N_c, 1, 1, 0, "fft_display_minus" );
-            fft_mask_display_minus.construct( N_r, N_c, 1, 1, 0, "fft_mask_display_minus" );
+            fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_display_minus", 1, display );
+            fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_mask_display_minus", 1, display );
         }
     }
 

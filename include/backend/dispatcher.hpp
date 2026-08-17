@@ -1,6 +1,10 @@
 #pragma once
 
 #include <functional>
+#include <memory>
+#include <string>
+
+#include "backend/buffer.hpp"
 
 namespace PHOENIX {
 
@@ -25,6 +29,11 @@ class Dispatcher {
 
     // Invalidate the recorded plan; the next solverSequence re-records.
     virtual void invalidate() = 0;
+
+    // Create a backend memory handle (I-5). `flags` follows the H6 protocol
+    // (at least one of persistent_host / persistent_device must be set).
+    // Matrices (A6) build their per-subgrid allocations on these Buffers.
+    virtual std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) = 0;
 };
 
 } // namespace PHOENIX
