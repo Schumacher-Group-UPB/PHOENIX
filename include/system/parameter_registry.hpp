@@ -12,6 +12,7 @@
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
+#include "backend/backend.hpp"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -423,6 +424,23 @@ inline const std::vector<ParameterDescriptor>& all() {
           getI( &S::cuda_device ), setI( &S::cuda_device ),
           true, false, false, true, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--backend", "Backend",
+          "Compute backend (compile-time activated, runtime-selected per D-34). Only 'cuda' is compiled in today; more backends land with the Vulkan phase.",
+          ParamCategory::Solver, ParamType::String, true,
+          getSt( &S::backend ),
+          []( S& s, const ParamValue& v ) {
+              const std::string e = std::get<std::string>( v );
+              if ( BackendRegistry::isAvailable( e ) ) {
+                  s.backend = e;
+              } else {
+                  std::cout << CLIO::prettyPrint( "Unknown/disabled backend '" + e + "' (available: " + BackendRegistry::availableNames() + "); falling back to '" + BackendRegistry::defaultBackend().name + "'.", CLIO::Control::Error ) << std::endl;
+                  s.backend = BackendRegistry::defaultBackend().name;
+              }
+          },
+          true, false, false, false, false,
+          std::nullopt, std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr },
 
         { "--imagTime", "Imag time amplitude",

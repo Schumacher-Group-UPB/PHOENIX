@@ -39,6 +39,9 @@ class ParametersWindow {
     // Iterator combo populated from the solver factory (restart-required).
     void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
+    // Backend combo populated from BackendRegistry::all() (restart-required).
+    void renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d );
+
     // RNG engine combo (philox/curand), applied live under ScopedSolverPause.
     void renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d );
 

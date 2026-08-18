@@ -12,6 +12,7 @@
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
 #include "solver/iterator_config.hpp" // TODO: weg
+#include "backend/backend.hpp"
 #include "omp.h"
 
 namespace {
@@ -60,6 +61,18 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // multi-value args (--N, --L, --rkvdt, --historyMatrix, ...) and flags with
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
+
+    // Capability-based precision refusal (D-5/D-39): a backend without fp64
+    // support cannot run an fp64 binary. CUDA supports both, so this only fires
+    // once a non-fp64 backend (e.g. Vulkan/MoltenVK) is compiled in.
+#ifndef USE_32_BIT_PRECISION
+    if ( const auto* backend_info = BackendRegistry::find( backend );
+         backend_info && !backend_info->supports_fp64 ) {
+        std::cout << PHOENIX::CLIO::prettyPrint( "Backend '" + backend + "' does not support double precision (fp64).", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        std::cout << PHOENIX::CLIO::prettyPrint( "Rebuild with -DPRECISION=fp32 (single precision) to use this backend.", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        exit( 1 );
+    }
+#endif
 
     // -ssfm is a convenience alias for --iterator SSFM; --iterator wins if both given.
     if ( PHOENIX::CLIO::findInArgv( "-ssfm", argc, argv ) != -1 &&
@@ -330,6 +343,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     std::cout << PHOENIX::CLIO::prettyPrint( "Using Potentials: " + std::to_string( use_potentials ), PHOENIX::CLIO::Control::Info ) << std::endl;
     std::cout << PHOENIX::CLIO::prettyPrint( "Using Stochastic: " + std::to_string( use_stochastic ), PHOENIX::CLIO::Control::Info ) << std::endl;
 
+    // Startup backend capability report (D-34): active backend, precision
+    // support, compute devices, and available RNG engines.
+    printCapabilities();
+
     ///////////////////////////////////////
     // Custom Envelope Read-Ins go here! //
     ///////////////////////////////////////
@@ -405,6 +422,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     }
     if ( iterator != "RK4" )
         ss << "--iterator " << iterator << "\n";
+    if ( backend != BackendRegistry::defaultBackend().name )
+        ss << "--backend " << backend << "\n";
 
     // Physics
     ss << "--gammaC " << p.gamma_c << "\n";

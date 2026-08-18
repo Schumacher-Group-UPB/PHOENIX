@@ -12,6 +12,8 @@
 #include "misc/escape_sequences.hpp"
 #include "misc/timeit.hpp"
 #include "solver/iterator_info.hpp"
+#include "backend/backend.hpp"
+#include "compute/device.hpp"
 #include <cuda_runtime.h>
 #include "omp.h"
 
@@ -680,6 +682,36 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     }
 
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << std::endl;
+}
+
+void PHOENIX::SystemParameters::printCapabilities() {
+    const size_t L1 = std::min<size_t>( 0.3 * console_width - 1, 50 );
+    const size_t L2 = std::min<size_t>( 0.3 * console_width - 1, 50 );
+    const size_t L3 = console_width - 15 - L2 - L1;
+
+    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+    std::cout << "Backend Capabilities:" << std::endl;
+    for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
+        const bool active = ( backend == b.name );
+        std::cout << PHOENIX::CLIO::unifyLength( b.name, PHOENIX::BackendRegistry::precisionString( b ),
+                                                 std::string( b.display_name ) + ( active ? " (active)" : "" ),
+                                                 L1, L2, L3 ) << std::endl;
+    }
+
+    const int n_devices = PHOENIX::Compute::Device::count();
+    if ( n_devices > 0 ) {
+        std::cout << "CUDA devices:" << std::endl;
+        for ( int i = 0; i < n_devices; i++ ) {
+            const auto info = PHOENIX::Compute::Device::info( i );
+            std::cout << "  " << i << " - " << info.name << " (" << info.description << ")"
+                      << ( i == cuda_device ? "  [selected]" : "" ) << std::endl;
+        }
+    } else {
+        std::cout << "CUDA devices: none available" << std::endl;
+    }
+
+    std::cout << "RNG engines: philox (default, cross-backend), curand (native CUDA)" << std::endl;
+    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
 }
 
 void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total ) {

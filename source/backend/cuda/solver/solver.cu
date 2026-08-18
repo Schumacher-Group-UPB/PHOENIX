@@ -7,6 +7,7 @@
 #include "cuda/cuda_matrix.cuh"
 #include "solver/solver.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
 
 namespace PHOENIX {
@@ -216,6 +217,68 @@ void Solver::setRngEngine( const std::string& engine ) {
     system.rng_engine = engine;
     rng_ = dispatcher_->getRNG(); // reads system.rng_engine
     rng_->reseed( system.random_seed );
+}
+
+void Solver::drainMatricesToHost() {
+    auto drain = []( auto& m ) { m.deviceToHostSync( 0, /*keep_host=*/true ); };
+    drain( matrix.wavefunction_plus );
+    drain( matrix.buffer_wavefunction_plus );
+    if ( system.use_reservoir ) {
+        drain( matrix.reservoir_plus );
+        drain( matrix.buffer_reservoir_plus );
+    }
+    if ( system.use_twin_mode ) {
+        drain( matrix.wavefunction_minus );
+        drain( matrix.buffer_wavefunction_minus );
+        if ( system.use_reservoir ) {
+            drain( matrix.reservoir_minus );
+            drain( matrix.buffer_reservoir_minus );
+        }
+    }
+    cudaDeviceSynchronize();
+}
+
+void Solver::restoreMatricesFromHost() {
+    auto restore = [&]( auto& m ) {
+        m.hostToDeviceSync( 0, /*keep_host=*/false );
+        dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs() );
+    };
+    restore( matrix.wavefunction_plus );
+    restore( matrix.buffer_wavefunction_plus );
+    if ( system.use_reservoir ) {
+        restore( matrix.reservoir_plus );
+        restore( matrix.buffer_reservoir_plus );
+    }
+    if ( system.use_twin_mode ) {
+        restore( matrix.wavefunction_minus );
+        restore( matrix.buffer_wavefunction_minus );
+        if ( system.use_reservoir ) {
+            restore( matrix.reservoir_minus );
+            restore( matrix.buffer_reservoir_minus );
+        }
+    }
+    cudaDeviceSynchronize();
+}
+
+bool Solver::migrateBackend( const std::string& target_backend ) {
+    const auto* target = BackendRegistry::find( target_backend );
+    if ( !target ) {
+        std::cout << CLIO::prettyPrint( "Backend '" + target_backend + "' is not available (available: " + BackendRegistry::availableNames() + ").", CLIO::Control::Error ) << std::endl;
+        return false;
+    }
+    if ( system.backend != target_backend ) {
+        std::cout << CLIO::prettyPrint( "Live migration to backend '" + target_backend + "' is not implemented yet (single-backend phase).", CLIO::Control::Error ) << std::endl;
+        return false;
+    }
+
+    // Same-backend round-trip: move all state through the host mirror (D-53),
+    // invalidate the recorded plan so the next solverSequence re-records.
+    // Subplan 21 replaces the invalidate step with allocation on the new backend.
+    std::cout << CLIO::prettyPrint( "Migrating backend '" + target_backend + "' (round-trip via host mirror)", CLIO::Control::Info ) << std::endl;
+    drainMatricesToHost();
+    dispatcher().invalidate();
+    restoreMatricesFromHost();
+    return true;
 }
 
 void Solver::swapBuffers() {

@@ -10,6 +10,7 @@
 #include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
+#include "backend/backend.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
@@ -90,6 +91,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
             renderParamLabel( d );
             ImGui::SameLine();
             renderCudaDeviceCombo( ctx, d );
+            continue;
+        }
+        if ( std::strcmp( d.cli_key, "--backend" ) == 0 ) {
+            renderParamLabel( d );
+            ImGui::SameLine();
+            renderBackendCombo( ctx, d );
             continue;
         }
         if ( std::strcmp( d.cli_key, "--rngEngine" ) == 0 ) {
@@ -232,6 +239,32 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
     if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel >= 0 && keys[sel] != sys.iterator )
             pending_restart_ = { d.display_name, keys[sel] };
+    }
+    if ( d.tooltip && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    // Compile-time-activated backends (H1). A single item today (cuda); any
+    // change requires a restart (matching --iterator/--gpu).
+    const auto& backends = BackendRegistry::all();
+    std::vector<std::string> labels;
+    for ( const auto& b : backends )
+        labels.push_back( std::string( b.name ) + " (" + BackendRegistry::precisionString( b ) + ")" );
+    std::vector<const char*> items;
+    for ( auto& s : labels ) items.push_back( s.c_str() );
+
+    int sel = 0;
+    for ( int i = 0; i < (int)backends.size(); ++i )
+        if ( backends[i].name == sys.backend ) { sel = i; break; }
+
+    ImGui::SetNextItemWidth( -1.f );
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
+    if ( ImGui::Combo( id.c_str(), &sel, items.data(), (int)items.size() ) ) {
+        if ( sel >= 0 && backends[sel].name != sys.backend )
+            pending_restart_ = { d.display_name, backends[sel].name };
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );

@@ -129,6 +129,18 @@ int main( int argc, char* argv[] ) {
     cudaSetDevice( system.cuda_device );
     solver->initialize();
 
+    // Test hook (subplan 08): exercise the backend-migration scaffold with a
+    // same-backend round-trip before the simulation starts. The host-mirror
+    // drain -> re-record -> restore transport must leave the state intact, so a
+    // run with this flag produces identical output to one without it.
+    if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 ) {
+        if ( !solver->migrateBackend( system.backend ) ) {
+            std::cerr << PHOENIX::CLIO::prettyPrint(
+                "Backend migration round-trip failed", PHOENIX::CLIO::Control::Error ) << std::endl;
+            return 1;
+        }
+    }
+
     // Load timeline for replay if --timeline was provided
     if ( !system.timeline_filepath.empty() ) {
         if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {

@@ -104,6 +104,23 @@ class Solver : public PHOENIX::Bench::Sink {
     // (takes effect at solver construction, i.e. next start).
     void setRngEngine( const std::string& engine );
 
+    // Live backend migration scaffold (D-34): pause → drain → host snapshot →
+    // (new backend) → re-record → resume. The host mirror is the migration
+    // transport (D-53). Only a single backend is compiled in today, so this
+    // performs the same-backend round-trip (drain → invalidate/re-record →
+    // restore) and reports false for any backend that is not available or not
+    // switchable. Subplan 21 replaces the re-record step with "allocate on the
+    // new backend" (state is already on the host). Must be called under
+    // ScopedSolverPause.
+    bool migrateBackend( const std::string& target_backend );
+
+    // Transport helpers used by migrateBackend. drainMatricesToHost() copies
+    // every state matrix device → host keeping the mirror (D-53 "sync all to
+    // host, then clear"); restoreMatricesFromHost() copies back host → device,
+    // frees the mirrors and re-synchronizes the halos.
+    void drainMatricesToHost();
+    void restoreMatricesFromHost();
+
     // The parameters are all pointers so that the cuda compute graph uses the updated values
     struct KernelArguments {
         TemporalEvelope::Pointers pulse_pointers;     // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.

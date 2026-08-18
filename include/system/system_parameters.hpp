@@ -87,6 +87,11 @@ class SystemParameters {
     // CUDA device index (selected via --gpu N)
     int cuda_device = 0;
 
+    // Compute backend selected at runtime via --backend (D-34). Must be one of
+    // BackendRegistry::all(); validated by the ParameterRegistry setter.
+    // "cuda" is the only backend compiled in today (Vulkan lands in a later phase).
+    std::string backend = "cuda";
+
     // Initialize the system randomly
     bool randomly_initialize_system;
 
@@ -232,6 +237,7 @@ class SystemParameters {
 
     void printHelp( bool verbose, bool markdown );
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
+    void printCapabilities();
     void printCMD( double complete_duration, double complete_iterations );
     void finishCMD();
 };

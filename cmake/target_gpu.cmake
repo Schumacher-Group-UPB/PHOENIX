@@ -111,6 +111,11 @@ set_target_properties(${EXE_NAME} PROPERTIES
 
 target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_VERSION="${PHOENIX_VERSION}" GIT_COMMIT="${GIT_COMMIT}")
 
+# Compile-time backend activation (H1): the backends linked into this binary.
+# PHOENIX_BACKEND_CUDA is always set (BUILD_ARCH=gpu only); the Vulkan backend
+# (subplan 21) adds PHOENIX_BACKEND_VULKAN when it is configured in.
+target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_BACKEND_CUDA)
+
 if(PHOENIX_DEV_BUILD)
     add_custom_command(TARGET ${EXE_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
