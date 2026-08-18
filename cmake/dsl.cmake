@@ -50,8 +50,25 @@ endif()
 # Reusable build-time emission helper (D-44 CUDA path: Slang -> CUDA C++).
 # All listed slang files are one translation unit; the emitted .cu is
 # self-contained (slang's CUDA prelude is inlined) and needs only nvcc.
+# Optional trailing keyword `defines <def1> <def2> ...` (after the source
+# files) passes -D<defN> to slangc — used by the subplan-12 spike to select
+# the baked / vector-loads / aot-style variants via preprocessor macros in a
+# single .slang body. The remaining arguments before `defines` are the sources.
 function(phoenix_emit_slang_cuda gen_cu)
     set(_slang_srcs ${ARGN})
+    set(_slangc_defs "")
+    list(FIND _slang_srcs "defines" _def_idx)
+    if(_def_idx GREATER -1)
+        # Everything after `defines` is a -D item; everything before is a source.
+        math(EXPR _def_start "${_def_idx} + 1")
+        list(LENGTH _slang_srcs _arg_len)
+        list(SUBLIST _slang_srcs 0 ${_def_idx} _src_items)
+        list(SUBLIST _slang_srcs ${_def_start} ${_arg_len} _def_items)
+        set(_slang_srcs ${_src_items})
+        foreach(_def IN LISTS _def_items)
+            list(APPEND _slangc_defs "-D${_def}")
+        endforeach()
+    endif()
     add_custom_command(
         OUTPUT  ${gen_cu}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"
@@ -59,6 +76,7 @@ function(phoenix_emit_slang_cuda gen_cu)
                 -target cuda
                 -line-directive-mode none
                 -I "${PROJECT_SOURCE_DIR}/include/dsl/prelude"
+                ${_slangc_defs}
                 -o "${gen_cu}"
                 ${_slang_srcs}
         DEPENDS slangc ${_slang_srcs}

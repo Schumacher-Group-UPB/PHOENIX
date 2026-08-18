@@ -45,3 +45,8 @@ include(cmake/target_gpu.cmake)
 # B234 JIT/DSL phase: the prelude test harness (PHOENIX_dsl_prelude_test),
 # built only when PHOENIX_DSL=ON. See cmake/target_dsl_prelude_test.cmake.
 include(cmake/target_dsl_prelude_test.cmake)
+
+# B234 JIT/DSL phase: the NVRTC pipeline spike (PHOENIX_dsl_nvrtc_spike,
+# subplan 12), built only when PHOENIX_DSL=ON. See
+# cmake/target_dsl_nvrtc_spike.cmake.
+include(cmake/target_dsl_nvrtc_spike.cmake)
