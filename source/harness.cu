@@ -150,11 +150,12 @@ int runSimulation( SystemParameters& system ) {
 
     // Auto-dump benchmark results at simulation end (decision D11). Covers both
     // headless --benchmark runs and GUI runs that reach t_max. Output goes to the
-    // benchmark's path override, or the --path output directory by default.
+    // benchmark's path override (absolute), or <--path>/benchmarks/ by default.
     // Skipped when the run was aborted early.
     if ( system.benchmark.enabled && system.p.t >= system.t_max ) {
-        const std::string out_dir = system.benchmark.path.empty() ? system.filehandler.outputPath
-                                                                  : system.benchmark.path;
+        const std::string out_dir = system.benchmark.path.empty()
+                                        ? system.filehandler.outputPath + "benchmarks/"
+                                        : system.benchmark.path;
         const auto run_id = PHOENIX::BenchmarkExport::exportRun( system, out_dir );
         if ( !run_id.empty() )
             std::cout << PHOENIX::CLIO::prettyPrint(

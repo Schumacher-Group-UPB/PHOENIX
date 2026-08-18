@@ -394,7 +394,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness spec file (first token) ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
             else
                 std::cout << PHOENIX::CLIO::prettyPrint( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
-                                                         "  reps=" + std::to_string( harness.reps ) + "  out='" + harness.out + "'" +
+                                                         "  reps=" + std::to_string( harness.reps ) + "  out=" + ( harness.out.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.out + "'" ) +
                                                          ( harness.detail ? "  detail" : "" ),
                                                          PHOENIX::CLIO::Control::Info ) << std::endl;
         }

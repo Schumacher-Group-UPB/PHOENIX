@@ -669,7 +669,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << PHOENIX::CLIO::unifyLength( "--benchmark", "[from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose] [max-space <bytes|suffix>]", "Record per-kernel timings for the current simulation and export benchmark_<run_id>.json/.csv/_series.csv at simulation end (D9-D12). Keywords stop at the next dash-prefixed flag.", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "from/to", "Record window in ps; to 0 = t_end", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "filter", "Export-only kernel-name glob ('*'/'?', case-insensitive)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "path", "Output dir override (default: the --path data folder)", L1, L2, L3 ) << std::endl;
+    std::cout << PHOENIX::CLIO::unifyLength( "", "path", "Absolute output-dir override (default: <--path>/benchmarks/)", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "warmup/iter", "Discard the first N samples per kernel / stop recording after N steps", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "verbose", "Print a text summary at simulation end", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "max-space", "In-memory sample-cache cap (e.g. 512mb, 1g; default 1 GB)", L1, L2, L3 ) << std::endl;
@@ -677,7 +677,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "--harness", "<spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]", "Informal config-matrix benchmark (subplan 10): runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "warmup/reps", "Steps discarded before timing / recorded steady-state steps per config (default 10/100)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "out", "Results dir (default baselines/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt (verbose report)", L1, L2, L3 ) << std::endl;
+    std::cout << PHOENIX::CLIO::unifyLength( "", "out", "Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt (verbose report)", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "detail", "Also write per-config benchmark_<run_id>.json/.csv/_series.csv", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "", "Spec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (injected automatically).", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "", "", "Example: --harness baselines/matrix.sample.txt warmup 10 reps 100 out baselines detail", L1, L2, L3 ) << std::endl;

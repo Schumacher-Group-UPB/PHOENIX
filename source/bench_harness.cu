@@ -70,8 +70,8 @@ double sumKernelMeans( const std::vector<BenchmarkExport::KernelStats>& kernels 
 // appends its results to `out`. Returns false on failure (reported, harness
 // continues with the next config).
 bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameters::HarnessConfig& cfg,
-                   size_t index, const std::string& run_id, const std::string& work_path,
-                   std::vector<ConfigResult>& out ) {
+                   const std::string& out_dir, size_t index, const std::string& run_id,
+                   const std::string& work_path, std::vector<ConfigResult>& out ) {
     try {
         // Full runstring + benchmarking enabled + scratch output. The step count
         // is capped by the drive loop (warmup + reps), so only the bare flag is
@@ -127,7 +127,7 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
 
         // Optional deep-dive export, reusing the existing export primitives.
         if ( cfg.detail ) {
-            const auto base = ( std::filesystem::path( cfg.out ) /
+            const auto base = ( std::filesystem::path( out_dir ) /
                                 ( "config_" + std::to_string( index ) + "_benchmark_" + run_id ) ).string();
             BenchmarkExport::exportToJson( base + ".json", r.meta, r.kernels );
             BenchmarkExport::exportToCsv( base + ".csv", r.kernels );
@@ -255,9 +255,13 @@ void writeReportFile( const std::string& out_dir, const std::string& run_id,
 
 } // namespace
 
-int run( const SystemParameters::HarnessConfig& cfg ) {
-    // Normalize the results dir to a trailing separator.
-    std::string out_dir = cfg.out;
+int run( const SystemParameters& system ) {
+    const auto& cfg = system.harness;
+
+    // Results dir: explicit `out` is an absolute path; empty defaults to the
+    // configured data folder's benchmarks/ subfolder.
+    std::string out_dir = cfg.out.empty() ? system.filehandler.outputPath + "benchmarks/"
+                                          : cfg.out;
     if ( !out_dir.empty() && out_dir.back() != '/' && out_dir.back() != '\\' ) out_dir += '/';
     const std::string work_path = out_dir + "work/";
 
@@ -295,7 +299,7 @@ int run( const SystemParameters::HarnessConfig& cfg ) {
     size_t index = 0;
     for ( const auto& toks : configs ) {
         std::cout << CLIO::prettyPrint( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) + "] " + join( toks ), CLIO::Control::Secondary ) << std::endl;
-        runOneConfig( toks, cfg, index, run_id, work_path, results );
+        runOneConfig( toks, cfg, out_dir, index, run_id, work_path, results );
         // The config's SystemParameters is destroyed inside runOneConfig; the
         // FileHandler worker is joined by then, so the scratch dir can go.
         cleanupWorkDir( work_path );

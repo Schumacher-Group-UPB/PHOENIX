@@ -18,8 +18,10 @@
 
 namespace PHOENIX::BenchHarness {
 
-// Runs every config in options.harness.spec, one solver run per line, and
-// appends the summary CSV to options.harness.out. Returns a process exit code.
-int run( const SystemParameters::HarnessConfig& config );
+// Runs every config in system.harness.spec, one solver run per line, and
+// appends the summary CSV to the resolved results dir (system.harness.out, or
+// <system.filehandler.outputPath>/benchmarks/ when empty). Returns a process
+// exit code.
+int run( const SystemParameters& system );
 
 } // namespace PHOENIX::BenchHarness

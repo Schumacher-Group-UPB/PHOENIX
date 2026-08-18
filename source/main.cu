@@ -37,7 +37,7 @@ int main( int argc, char* argv[] ) {
     // Informal benchmark harness (subplan 10): runs a config matrix headless and
     // exits. Takes precedence over the normal simulation/GUI path.
     if ( !system.harness.spec.empty() )
-        return PHOENIX::BenchHarness::run( system.harness );
+        return PHOENIX::BenchHarness::run( system );
 
     return PHOENIX::Harness::runSimulation( system );
 }

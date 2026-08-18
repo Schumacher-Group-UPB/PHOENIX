@@ -169,7 +169,9 @@ class SystemParameters {
         std::string spec;   // spec file: one full runstring per line, '#' comments
         int         warmup = 10;  // steps discarded before timing (steady-state ramp)
         int         reps   = 100; // recorded steps per config (median over these)
-        std::string out = "baselines/"; // results dir (summary CSV + optional detail)
+        // Results dir: empty = <--path>/benchmarks/; a given value is used as an
+        // absolute path (not resolved relative to the data folder).
+        std::string out;
         bool        detail = false;     // also write per-config benchmark_*.json/.csv/_series.csv
     } harness;
 
