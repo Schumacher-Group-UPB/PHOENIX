@@ -174,8 +174,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 }
 
 bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_steps ) {
-    auto msum = matrix.buffer_wavefunction_plus.transformReduce( Type::complex( 0.0 ), CUDAMatrix<Type::complex>::transform_abs2(), CUDAMatrix<Type::complex>::transform_sum() );
-    Type::real normalization_factor = CUDA::real( msum );
+    Type::real normalization_factor = matrix.buffer_wavefunction_plus.norm();
     Type::real integrated_error = matrix.rk_error.sum();
 
     Type::real final_error = std::abs( integrated_error / normalization_factor );

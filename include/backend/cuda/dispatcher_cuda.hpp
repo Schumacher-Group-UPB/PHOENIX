@@ -4,6 +4,7 @@
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
 #include "cuda/dispatch.cuh"
+#include "kernel/kernel_reduce.cuh"
 #include "solver/solver.hpp"
 #include "kernel/kernel_compute.cuh"
 #include "kernel/kernel_summation.cuh"
@@ -45,6 +46,13 @@ class DispatcherCUDA final : public Dispatcher {
     // selection follows system.rng_engine (philox default, curand opt-in).
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
+    // Reduction verbs (I-5 / D-33): two-pass block reduction over the buffer's
+    // device side (see kernel_reduce.cuh). Element type selected by
+    // `element_size` (Type::real vs Type::complex). Implemented in dispatcher.cu.
+    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
+    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
+    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
+
     // RK step verbs, called from the solverSequence content. Index carries the
     // stage number, Weights... the compile-time Butcher weights.
     template <Type::uint32 Index>
@@ -80,6 +88,19 @@ class DispatcherCUDA final : public Dispatcher {
     Solver::KernelArguments* current_args_    = nullptr;
 
     void teardown();
+
+    // Reusable device scratch for reduction partials (one Dispatcher per solver
+    // thread; reductions are host-serialized). Grown on demand, freed in
+    // teardown(). Sizing uses the widest partial type (MinMax == 2 reals).
+    void*  reduce_scratch_       = nullptr;
+    size_t reduce_scratch_bytes_ = 0;
+    void   ensureReduceScratch( size_t bytes );
+
+    // Two-kernel reduction plumbing shared by the reduction verbs.
+    template <typename T, typename Acc, typename Map>
+    Acc runReduceSum( const void* base, Type::uint32 count );
+    template <typename T>
+    std::pair<Type::real, Type::real> runReduceExtrema( const void* base, Type::uint32 count );
 
     CUDAMatrix<Type::complex>& select( KInput in, bool minus );
 

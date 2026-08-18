@@ -4,6 +4,7 @@
 #include "backend/cuda/rng_cuda.hpp"
 
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -92,17 +93,102 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     return std::make_unique<RngCUDA>( engine, solver_.system.block_size );
 }
 
+// ------------------------------------------------------------------------ //
+// ---- Reduction verbs (I-5 / D-33) ------------------------------------- //
+// ------------------------------------------------------------------------ //
+// Deterministic two-pass block reduction (kernel_reduce.cuh): pass 1 writes
+// one partial per block, pass 2 (single block) reduces the partials, then the
+// result is copied back. Launches on the default stream (0), exactly like the
+// Thrust reductions they replace — legacy-stream ordering keeps them ordered
+// with the recorded-plan stream without extra synchronization.
+
+namespace {
+
+// Number of pass-1 blocks for `count` elements at the fixed reduce block size.
+inline Type::uint32 reduceBlockCount( Type::uint32 count ) {
+    return ( count + Kernel::Reduce::kReduceBlockSize - 1 ) / Kernel::Reduce::kReduceBlockSize;
+}
+
+} // namespace
+
+void DispatcherCUDA::ensureReduceScratch( size_t bytes ) {
+    if ( reduce_scratch_bytes_ >= bytes ) return;
+    if ( reduce_scratch_ ) cudaFree( reduce_scratch_ );
+    cudaMalloc( &reduce_scratch_, bytes );
+    reduce_scratch_bytes_ = bytes;
+}
+
+template <typename T, typename Acc, typename Map>
+Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count ) {
+    const Type::uint32 num_blocks = reduceBlockCount( count );
+    const dim3 block( Kernel::Reduce::kReduceBlockSize, 1, 1 );
+    const dim3 grid( num_blocks, 1, 1 );
+    Acc* partials = static_cast<Acc*>( reduce_scratch_ );
+
+    launch( Kernel::Reduce::reduce_sum_blocks<T, Acc, Map>, "reduce", 0, grid, block, 0, static_cast<const T*>( base ), partials, count );
+    launch( Kernel::Reduce::reduce_sum_finish<Acc>, "reduce", 0, dim3( 1, 1, 1 ), block, 0, partials, partials, num_blocks );
+
+    Acc result{};
+    cudaMemcpy( &result, partials, sizeof( Acc ), cudaMemcpyDeviceToHost );
+    return result;
+}
+
+template <typename T>
+std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const void* base, Type::uint32 count ) {
+    const Type::uint32 num_blocks = reduceBlockCount( count );
+    const dim3 block( Kernel::Reduce::kReduceBlockSize, 1, 1 );
+    const dim3 grid( num_blocks, 1, 1 );
+    auto* partials = static_cast<Kernel::Reduce::MinMax*>( reduce_scratch_ );
+
+    launch( Kernel::Reduce::reduce_extrema_blocks<T>, "extrema", 0, grid, block, 0, static_cast<const T*>( base ), partials, count );
+    launch( Kernel::Reduce::reduce_extrema_finish, "extrema", 0, dim3( 1, 1, 1 ), block, 0, partials, partials, num_blocks );
+
+    Kernel::Reduce::MinMax result{};
+    cudaMemcpy( &result, partials, sizeof( Kernel::Reduce::MinMax ), cudaMemcpyDeviceToHost );
+    return { result.lo, result.hi };
+}
+
+Type::real DispatcherCUDA::reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+    if ( count == 0 ) return Type::real( 0 );
+    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    if ( element_size == sizeof( Type::complex ) )
+        return runReduceSum<Type::complex, Type::real, Kernel::Reduce::MapAbs2>( base, count );
+    return runReduceSum<Type::real, Type::real, Kernel::Reduce::MapAbs2>( base, count );
+}
+
+std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+    if ( count == 0 ) return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
+    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    if ( element_size == sizeof( Type::complex ) )
+        return runReduceExtrema<Type::complex>( base, count );
+    return runReduceExtrema<Type::real>( base, count );
+}
+
+Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+    if ( count == 0 ) return Type::complex( 0, 0 );
+    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    if ( element_size == sizeof( Type::complex ) )
+        return runReduceSum<Type::complex, Type::complex, Kernel::Reduce::MapIdentity>( base, count );
+    return Type::complex( runReduceSum<Type::real, Type::real, Kernel::Reduce::MapIdentity>( base, count ), Type::real( 0 ) );
+}
+
 void DispatcherCUDA::teardown() {
     if ( instance_ ) cudaGraphExecDestroy( instance_ );
     if ( graph_ )    cudaGraphDestroy( graph_ );
     if ( stream_ )   cudaStreamDestroy( stream_ );
+    if ( reduce_scratch_ ) cudaFree( reduce_scratch_ );
     delete[] nodes_;
-    instance_      = nullptr;
-    graph_         = nullptr;
-    stream_        = nullptr;
-    nodes_         = nullptr;
-    num_nodes_     = 0;
-    graph_created_ = false;
+    instance_           = nullptr;
+    graph_              = nullptr;
+    stream_             = nullptr;
+    reduce_scratch_     = nullptr;
+    reduce_scratch_bytes_ = 0;
+    nodes_              = nullptr;
+    num_nodes_          = 0;
+    graph_created_      = false;
 }
 
 CUDAMatrix<Type::complex>& DispatcherCUDA::select( KInput in, bool minus ) {

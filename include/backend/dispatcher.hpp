@@ -3,8 +3,10 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "backend/buffer.hpp"
+#include "cuda/typedef.cuh"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
 
@@ -45,6 +47,15 @@ class Dispatcher {
     // counter-based Philox (cross-backend reproducible); the concrete backend
     // may additionally expose a native engine (cuRAND) via its own factory.
     virtual std::unique_ptr<Compute::Device::RNG> getRNG() = 0;
+
+    // Reduction verbs (I-5 / D-33). Reduce `count` elements of `element_size`
+    // bytes, starting `offset` elements into the buffer's device side. Runs on
+    // the backend's default stream; deterministic (two-pass block reduction).
+    // Semantics: norm = sum of |element|^2 (real), extrema = min/max of
+    // |element|^2 (real pair), sum = plain element sum (complex).
+    virtual Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
+    virtual std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
+    virtual Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
 };
 
 } // namespace PHOENIX

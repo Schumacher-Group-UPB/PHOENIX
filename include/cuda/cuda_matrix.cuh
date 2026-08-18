@@ -6,6 +6,7 @@
 #include <memory>
 #include <fstream>
 #include <algorithm>
+#include <type_traits>
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
 #include "kernel/kernel_halo.cuh"
@@ -61,6 +62,11 @@ class CUDAMatrix : CUDAMatrixBase {
 
     // H6 persistence flags (D-36). At least one of host/device must persist.
     BufferPersistence persistence_ = BufferPersistence::PersistentBoth;
+
+    // The dispatcher this matrix was constructed with; provides the reduction
+    // verbs (subplan 07). Set in construct(); never null for constructed
+    // matrices (nullptr-guarded via is_constructed in the reduction methods).
+    Dispatcher* dispatcher_ = nullptr;
 
     // Device side: one Buffer per subgrid, each holding num_matrices chained
     // matrices of subgrid_size_with_halo elements. Created via the Dispatcher's
@@ -315,6 +321,7 @@ class CUDAMatrix : CUDAMatrixBase {
      */
     CUDAMatrix<T>& construct( Dispatcher& dispatcher, Type::uint32 rows, Type::uint32 cols, Type::uint32 subgrids_columns, Type::uint32 subgrids_rows, Type::uint32 halo_size, const std::string& name, const Type::uint32 num_matrices = 1, BufferPersistence persistence = BufferPersistence::PersistentBoth ) {
         this->name = name;
+        this->dispatcher_ = &dispatcher;
         this->rows = rows;
         this->cols = cols;
         this->subgrids_columns = subgrids_columns;
@@ -665,6 +672,7 @@ class CUDAMatrix : CUDAMatrixBase {
         swap( num_matrices, other.num_matrices );
         swap( name, other.name );
         swap( persistence_, other.persistence_ );
+        swap( dispatcher_, other.dispatcher_ );
         swap( device_buffers_, other.device_buffers_ );
         swap( device_base_, other.device_base_ );
         swap( subgrid_pointers_device, other.subgrid_pointers_device );
@@ -686,18 +694,6 @@ class CUDAMatrix : CUDAMatrixBase {
     // They are applied per-subgrid and may change the actual subgrid device
     // data in place. The host data is then marked as outdated.
     // Oh and these also transform all num_matrices matrices. :)
-
-    struct transform_abs2 {
-        PHOENIX_HOST_DEVICE T operator()( const T& x ) const {
-            const T res = CUDA::abs2( x );
-            return res;
-        }
-    };
-    struct transform_sum {
-        PHOENIX_HOST_DEVICE T operator()( const T& lhs, const T& rhs ) const {
-            return lhs + rhs;
-        }
-    };
 
     /**
      * Transforms the device data in the matrix using a lambda function.
@@ -721,78 +717,67 @@ class CUDAMatrix : CUDAMatrixBase {
     }
 
     /**
-     * Transforms and reduces the device data in the matrix using a lambda function.
-     * Transformations happen per subgrid. This function does not change the device data.
-     * @param func: Lambda function that takes a T and returns a T.
-     * @param reduction: Lambda function that takes two Ts and returns a T. 
-    */
-    template <typename Func, typename Reduction>
-    T transformReduce( T init, Func func, Reduction reduction, size_t matrix = 0 ) {
+     * Reduces the device data in the matrix to the sum of |element|^2 over all
+     * subgrids (subplan 07 reduction kernels via the Dispatcher, replacing the
+     * former Thrust transform_reduce). The reduction domain is unchanged
+     * (halo-inclusive per subgrid). Does not change the device data.
+     * @return: Type::real - The sum of |element|^2 of the matrix.
+     */
+    Type::real norm( size_t matrix = 0 ) {
+        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+            return Type::real( 0 );
         ensureDevice();
-        T result = init;
-        size_t matrix_start = matrix * subgrid_size_with_halo;
-        size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
-// Transform the data
-        for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            const auto base = thrust::device_pointer_cast( device_base_[i] );
-            result = thrust::transform_reduce( base + matrix_start, base + matrix_end, func, result, reduction );
-        }
-        // Return this pointer
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        Type::real result = Type::real( 0 );
+        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ )
+            result += dispatcher_->reduceNorm( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
         return result;
     }
 
     /**
-     * Calculates the minimum and maximum values of the device data in the matrix.
-     * Transformations happen per subgrid. This function does not change the device data.
-     * @return: std::pair<T, T> - The minimum and maximum values of the matrix.
-    */
+     * Calculates the minimum and maximum magnitudes (sqrt of min/max |element|^2)
+     * of the device data in the matrix (subplan 07 reduction kernels via the
+     * Dispatcher, replacing the former Thrust minmax_element on the abs2
+     * ordering). The observable values for consumers are unchanged. Does not
+     * change the device data.
+     * @return: std::tuple<T, T> - The minimum and maximum magnitudes.
+     */
     std::tuple<T, T> extrema( size_t matrix = 0 ) {
+        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+            return std::make_tuple( T( 0 ), T( 0 ) );
         ensureDevice();
-        T min = std::numeric_limits<T>::max();
-        T max = std::numeric_limits<T>::min();
-        size_t matrix_start = matrix * subgrid_size_with_halo;
-        size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
-        // Transform the data
-        for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            const auto base = thrust::device_pointer_cast( device_base_[i] );
-            auto result = thrust::minmax_element( base + matrix_start, base + matrix_end, [] PHOENIX_DEVICE( T a, T b ) { return a < b; } );
-            // Result contains pointers to DEVICE memory, so we cant just dereference them
-            T min_i, max_i;
-            thrust::copy( result.first, result.first + 1, &min_i );
-            thrust::copy( result.second, result.second + 1, &max_i );
-            min = min < min_i ? min : min_i;
-            max = max > max_i ? max : max_i;
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        Type::real lo = std::numeric_limits<Type::real>::max();
+        Type::real hi = std::numeric_limits<Type::real>::lowest();
+        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
+            const auto [sg_lo, sg_hi] = dispatcher_->reduceExtrema( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
+            lo = CUDA::min( lo, sg_lo );
+            hi = CUDA::max( hi, sg_hi );
         }
-        // Return the result
-        return std::make_tuple( min, max );
+        return std::make_tuple( T( CUDA::sqrt( lo ) ), T( CUDA::sqrt( hi ) ) );
     }
 
     /**
-     * Reduces the device data in the matrix using a lambda function.
-     * Transformations happen per subgrid. This function does not change the device data.
-     * @param reduction: Lambda function that takes two Ts and returns a T. 
-    */
-    template <typename Reduction>
-    T reduce( T init, Reduction reduction, size_t matrix = 0 ) {
+     * Calculates the sum of the device data in the matrix (subplan 07 reduction
+     * kernels via the Dispatcher, replacing the former Thrust reduce). The
+     * reduction domain is unchanged (halo-inclusive per subgrid). Does not
+     * change the device data.
+     * @return: T - The sum of the matrix.
+     */
+    T sum( size_t matrix = 0 ) {
+        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+            return T( 0 );
         ensureDevice();
-        T result = init;
-        size_t matrix_start = matrix * subgrid_size_with_halo;
-        size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
-// Transform the data
-        for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            const auto base = thrust::device_pointer_cast( device_base_[i] );
-            result = thrust::reduce( thrust::device, base + matrix_start, base + matrix_end, result, reduction );
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        T result = T( 0 );
+        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
+            const Type::complex part = dispatcher_->reduceSum( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
+            if constexpr ( std::is_same_v<T, Type::real> )
+                result += CUDA::real( part );
+            else
+                result += part;
         }
         return result;
-    }
-
-    /**
-     * Calculates the sum of the device data in the matrix.
-     * Transformations happen per subgrid. This function does not change the device data.
-     * @return: T - The sum of the matrix.
-    */
-    T sum( size_t matrix = 0 ) {
-        return reduce( T( 0.0 ), thrust::plus<T>(), matrix );
     }
 
     // MARK: Transforms on Static Device Data

@@ -33,7 +33,6 @@
     #include <thrust/copy.h>
     #include <thrust/device_ptr.h>
     #include <thrust/transform.h>
-    #include <thrust/transform_reduce.h>
     #include <thrust/extrema.h>
     #include <curand_kernel.h>
 
