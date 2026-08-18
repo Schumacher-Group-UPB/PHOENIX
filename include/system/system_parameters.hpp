@@ -139,6 +139,10 @@ class SystemParameters {
     bool use_dense = false; // When true, all matrices are allocated regardless of envelope presence
     bool started_without_args = false; // True when the program was launched with no CLI arguments
 
+    // Subplan 08 test hook: exercise the backend-migration scaffold (drain ->
+    // re-record -> restore round-trip) before the simulation starts.
+    bool test_backend_migration = false;
+
     // Benchmarking configuration (backend). CLI-parsed at startup, live-editable
     // from the benchmark window; both drive the same per-step active check.
     struct BenchmarkConfig {
@@ -157,6 +161,17 @@ class SystemParameters {
             return max_space > 0 ? max_space : ( size_t )1024 * 1024 * 1024;
         }
     } benchmark;
+
+    // Informal benchmark harness (subplan 10): runs a matrix of full runstrings
+    // (one per line in `spec`) back-to-back, times each steady-state, and emits a
+    // comparison report into `out` (default "baselines/"). No acceptance gates.
+    struct HarnessConfig {
+        std::string spec;   // spec file: one full runstring per line, '#' comments
+        int         warmup = 10;  // steps discarded before timing (steady-state ramp)
+        int         reps   = 100; // recorded steps per config (median over these)
+        std::string out = "baselines/"; // results dir (summary CSV + optional detail)
+        bool        detail = false;     // also write per-config benchmark_*.json/.csv/_series.csv
+    } harness;
 
     // Active for the current simulation step: enabled AND inside the record
     // window AND within the step limit AND below the cache-size cap.

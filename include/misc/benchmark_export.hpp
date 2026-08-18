@@ -13,11 +13,28 @@ class SystemParameters;
 // The logic lives here (not in the GUI) so headless --benchmark runs can reuse it.
 namespace PHOENIX::BenchmarkExport {
 
-// Aggregated per-kernel statistics (mean/min/max/std/total over all samples).
+// CSV field escaping: fields containing separators/quotes/newlines are
+// double-quoted (RFC-4180 style). Shared by the export writers and the harness
+// summary CSV.
+inline std::string csvEscape( const std::string& s ) {
+    if ( s.find( ',' ) == std::string::npos && s.find( '"' ) == std::string::npos &&
+         s.find( '\n' ) == std::string::npos )
+        return s;
+    std::string out = "\"";
+    for ( char c : s ) {
+        if ( c == '"' ) out += '"';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+// Aggregated per-kernel statistics (mean/median/min/max/std/total over all samples).
 struct KernelStats {
     std::string name;
     long long   calls     = 0;
     double      mean_us   = 0.0;
+    double      median_us = 0.0;
     double      min_us    = 0.0;
     double      max_us    = 0.0;
     double      std_us    = 0.0;

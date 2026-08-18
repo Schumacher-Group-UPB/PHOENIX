@@ -56,6 +56,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 )
         use_twin_mode = true;
 
+    if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 )
+        test_backend_migration = true;
+
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
     // drives CLI startup, the GUI, config load, and timeline replay (DRY). Only
     // multi-value args (--N, --L, --rkvdt, --historyMatrix, ...) and flags with
@@ -283,29 +286,53 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             while ( i < argc ) {
                 std::string tok = argv[i];
                 if ( !tok.empty() && tok[0] == '-' && tok != "-" ) break; // next flag
+                // Keyword+value: read the value through a local index (getNextInput
+                // advances it past the value), then continue from there so the next
+                // keyword is NOT skipped.
                 if ( tok == "from" && i + 1 < argc ) {
-                    benchmark.from = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.from", ++i );
+                    int v = i + 1;
+                    benchmark.from = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.from", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "to" && i + 1 < argc ) {
-                    benchmark.to = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.to", ++i );
+                    int v = i + 1;
+                    benchmark.to = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.to", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "filter" && i + 1 < argc ) {
-                    benchmark.filter = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.filter", ++i );
+                    int v = i + 1;
+                    benchmark.filter = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.filter", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "path" && i + 1 < argc ) {
-                    benchmark.path = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.path", ++i );
+                    int v = i + 1;
+                    benchmark.path = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.path", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "warmup" && i + 1 < argc ) {
-                    benchmark.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.warmup", ++i );
+                    int v = i + 1;
+                    benchmark.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.warmup", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "iter" && i + 1 < argc ) {
-                    benchmark.iter = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.iter", ++i );
+                    int v = i + 1;
+                    benchmark.iter = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.iter", v );
+                    i = v;
+                    continue;
                 } else if ( tok == "max-space" && i + 1 < argc ) {
-                    benchmark.max_space = parseSizeBytes( argv[++i] );
+                    benchmark.max_space = parseSizeBytes( argv[i + 1] );
                     if ( benchmark.max_space == 0 ) {
-                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + std::string( argv[i] ) + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + std::string( argv[i + 1] ) + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
                         benchmark.max_space = 0; // 0 == default
                     }
+                    i += 2;
+                    continue;
                 } else if ( tok == "verbose" ) {
                     benchmark.verbose = 1;
-                } else {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                    continue;
                 }
+                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
                 i++;
             }
             std::cout << PHOENIX::CLIO::prettyPrint( "Benchmarking enabled" + ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
@@ -317,6 +344,59 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                                      "  max-space=" + std::to_string( benchmark.maxSpaceBytes() / ( 1024ull * 1024 ) ) + "MB" +
                                                      ( benchmark.verbose ? "  verbose" : "" ),
                                                      PHOENIX::CLIO::Control::Info ) << std::endl;
+        }
+    }
+
+    // --harness <spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]
+    // Informal config-matrix benchmark (subplan 10). Keyword grammar matches the
+    // --benchmark block; keywords stop at the next dash-prefixed flag.
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-harness", "--harness" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            int i = flag_idx + 1;
+            bool have_spec = false;
+            while ( i < argc ) {
+                std::string tok = argv[i];
+                if ( !tok.empty() && tok[0] == '-' && tok != "-" ) break; // next flag
+                if ( !have_spec ) {
+                    harness.spec = tok;
+                    have_spec = true;
+                    i++;
+                    continue;
+                }
+                // Keyword+value: read through a local index (getNextInput advances
+                // it past the value), then continue from there — the trailing loop
+                // increment is bypassed so the next keyword is not skipped.
+                if ( tok == "warmup" && i + 1 < argc ) {
+                    int v = i + 1;
+                    harness.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "harness.warmup", v );
+                    i = v;
+                    continue;
+                } else if ( tok == "reps" && i + 1 < argc ) {
+                    int v = i + 1;
+                    harness.reps = (int)PHOENIX::CLIO::getNextInput( argv, argc, "harness.reps", v );
+                    i = v;
+                    continue;
+                } else if ( tok == "out" && i + 1 < argc ) {
+                    int v = i + 1;
+                    harness.out = PHOENIX::CLIO::getNextStringInput( argv, argc, "harness.out", v );
+                    i = v;
+                    continue;
+                } else if ( tok == "detail" ) {
+                    harness.detail = true;
+                    i++;
+                    continue;
+                }
+                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                i++;
+            }
+            if ( !have_spec )
+                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness spec file (first token) ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            else
+                std::cout << PHOENIX::CLIO::prettyPrint( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
+                                                         "  reps=" + std::to_string( harness.reps ) + "  out='" + harness.out + "'" +
+                                                         ( harness.detail ? "  detail" : "" ),
+                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
         }
     }
 

@@ -43,19 +43,6 @@ std::string iso8601Timestamp() {
     return buf;
 }
 
-// CSV fields containing separators/quotes/newlines are double-quoted.
-std::string csvEscape( const std::string& s ) {
-    if ( s.find( ',' ) == std::string::npos && s.find( '"' ) == std::string::npos &&
-         s.find( '\n' ) == std::string::npos )
-        return s;
-    std::string out = "\"";
-    for ( char c : s ) {
-        if ( c == '"' ) out += '"';
-        out += c;
-    }
-    out += '"';
-    return out;
-}
 
 char toLower( char c ) {
     return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c;
@@ -158,6 +145,16 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         }
         k.std_us = n > 1 ? std::sqrt( var / ( n - 1 ) ) : 0.0;
 
+        // Median over the same warmup-sliced window (nth_element, O(n)).
+        std::vector<double> med( vec.begin() + off, vec.begin() + off + n );
+        const auto mid = med.begin() + n / 2;
+        std::nth_element( med.begin(), mid, med.end() );
+        k.median_us = *mid * 1e6;
+        if ( n % 2 == 0 ) {
+            const auto prev = std::max_element( med.begin(), mid );
+            k.median_us = ( *prev + *mid ) / 2.0 * 1e6;
+        }
+
         stats.push_back( k );
     }
     return stats;
@@ -181,6 +178,7 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
             { "name",     k.name },
             { "calls",    k.calls },
             { "mean_us",  k.mean_us },
+            { "median_us", k.median_us },
             { "min_us",   k.min_us },
             { "max_us",   k.max_us },
             { "total_us", k.total_us }
@@ -202,10 +200,10 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
 
-    f << "kernel,calls,mean_us,min_us,max_us,total_us\n";
+    f << "kernel,calls,mean_us,median_us,min_us,max_us,total_us\n";
     f << std::fixed << std::setprecision( 3 );
     for ( const auto& k : kernels )
-        f << csvEscape( k.name ) << "," << k.calls << "," << k.mean_us << "," << k.min_us << ","
+        f << csvEscape( k.name ) << "," << k.calls << "," << k.mean_us << "," << k.median_us << "," << k.min_us << ","
           << k.max_us << "," << k.total_us << "\n";
     return f.good();
 }
@@ -264,6 +262,7 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
     ss << std::left << std::setw( 20 ) << "kernel"
        << std::setw( 8 ) << "calls"
        << std::setw( 12 ) << "mean_us"
+       << std::setw( 12 ) << "median_us"
        << std::setw( 12 ) << "min_us"
        << std::setw( 12 ) << "max_us"
        << std::setw( 14 ) << "total_us" << "\n";
@@ -272,6 +271,7 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
         ss << std::left << std::setw( 20 ) << k.name
            << std::setw( 8 ) << k.calls
            << std::setw( 12 ) << std::fixed << std::setprecision( 3 ) << k.mean_us
+           << std::setw( 12 ) << k.median_us
            << std::setw( 12 ) << k.min_us
            << std::setw( 12 ) << k.max_us
            << std::setw( 14 ) << k.total_us << "\n";
