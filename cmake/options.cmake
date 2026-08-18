@@ -41,6 +41,12 @@ set_property(CACHE PRETTYCMD PROPERTY STRINGS all colors symbols none)
 option(SFML "Enable SFML+ImGui renderer" OFF)
 option(SFML_STATIC "Use static linking for sfml" OFF)
 
+# JIT/DSL phase (B234, subplan 11+): build the Slang toolchain (slangc via
+# FetchContent) and the DSL prelude harness. OFF by default so ordinary solver
+# builds never pay the Slang build cost; the DSL kernels do not consume the
+# prelude until the JIT phase (subplan 15+).
+option(PHOENIX_DSL "Build the Slang DSL toolchain + prelude harness" OFF)
+
 if(SFML_STATIC AND NOT SFML)
     message(WARNING "SFML_STATIC=ON has no effect when SFML=OFF")
 endif()

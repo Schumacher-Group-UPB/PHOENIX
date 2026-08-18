@@ -34,7 +34,7 @@ source/gui/sfml/                  SFML-specific sources
 ## Architecture
 
 ```
-main.cu
+harness.cu
   └── PhoenixGUI                      include/gui/phoenix_gui.hpp (public facade, pimpl)
         └── GuiApp                    source/gui/sfml/gui_app.cu (application shell)
               ├── GuiContext          include/gui/core/gui_context.hpp (reference aggregate)
@@ -138,7 +138,7 @@ Design rules:
 
 ## Threading model
 
-The solver runs on its own `std::thread` (see `source/main.cu`); the GUI owns
+The solver runs on its own `std::thread` (see `source/harness.cu`); the GUI owns
 the main thread. They communicate exclusively through `SolverThreadState`
 (`include/misc/solver_thread.hpp`):
 

@@ -1,0 +1,243 @@
+// complex.slang — PHOENIX DSL complex prelude (B234 subplan 11, D-45).
+//
+// The single complex type used by all DSL/Slang kernels. Written as a generic
+// struct over Slang's IFloat interface so one source covers fp32 and fp64;
+// arithmetic (mul/div/conj/...) is generic, transcendentals (exp/sqrt/arg/abs)
+// are overloaded per precision because Slang's math builtins are only
+// resolvable on concrete scalar types.
+//
+// Operation semantics mirror thrust::complex (the current Type::complex):
+//   - mul/div use thrust's exact op ordering so results agree to the last ulp.
+//   - exp/sqrt are the standard formulas (thrust uses scaled FreeBSD variants;
+//     those differ only in overflow edge cases — outside the physics range).
+// No Slang/CUDA/SPIR-V runtime dependency: this header is valid Slang and
+// compiles to CUDA C++ and SPIR-V via slangc.
+
+struct complex<T> where T : IFloat
+{
+    T r;
+    T i;
+
+    __init()
+    {
+        r = T(0);
+        i = T(0);
+    }
+
+    __init(T r_, T i_)
+    {
+        r = r_;
+        i = i_;
+    }
+
+    __init(T s)
+    {
+        r = s;
+        i = T(0);
+    }
+}
+
+// ---- Component access (parity with CUDA::real/imag) ----
+
+T creal<T>(complex<T> z) where T : IFloat
+{
+    return z.r;
+}
+
+T cimag<T>(complex<T> z) where T : IFloat
+{
+    return z.i;
+}
+
+// ---- Arithmetic (generic; thrust-exact op order) ----
+
+complex<T> cadd<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return complex<T>(a.r + b.r, a.i + b.i);
+}
+
+complex<T> csub<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return complex<T>(a.r - b.r, a.i - b.i);
+}
+
+complex<T> cmul<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return complex<T>(a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r);
+}
+
+complex<T> cdiv<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    // thrust's scaled (Smith) division: avoids overflow/underflow of the
+    // unscaled (a.r*b.r + a.i*b.i) denominator. Same op order as thrust.
+    // (Slang's generic `abs` does not resolve on the IFloat constraint, so the
+    // magnitudes are taken with an explicit branch.)
+    T br = b.r < T(0) ? -b.r : b.r;
+    T bi = b.i < T(0) ? -b.i : b.i;
+    T s = br + bi;
+    T oos = T(1.0) / s;
+
+    T ars = a.r * oos;
+    T ais = a.i * oos;
+    T brs = b.r * oos;
+    T bis = b.i * oos;
+
+    s = (brs * brs) + (bis * bis);
+    oos = T(1.0) / s;
+
+    return complex<T>((ars * brs + ais * bis) * oos, (ais * brs - ars * bis) * oos);
+}
+
+complex<T> cneg<T>(complex<T> z) where T : IFloat
+{
+    return complex<T>(-z.r, -z.i);
+}
+
+complex<T> cconj<T>(complex<T> z) where T : IFloat
+{
+    return complex<T>(z.r, -z.i);
+}
+
+// -i*z = (z.i, -z.r); the workhorse of the GPE Hamiltonian (-i/hbar * H).
+complex<T> cmi_conjugate<T>(complex<T> z) where T : IFloat
+{
+    return complex<T>(z.i, -z.r);
+}
+
+// |z|^2 = r^2 + i^2 (parity with CUDA::abs2).
+T cabs2<T>(complex<T> z) where T : IFloat
+{
+    return z.r * z.r + z.i * z.i;
+}
+
+// ---- Scalars mixed with complex (kernels use real * complex heavily) ----
+
+complex<T> cmul_scalar<T>(complex<T> z, T s) where T : IFloat
+{
+    return complex<T>(z.r * s, z.i * s);
+}
+
+complex<T> cdiv_scalar<T>(complex<T> z, T s) where T : IFloat
+{
+    return complex<T>(z.r / s, z.i / s);
+}
+
+// ---- Transcendentals (per-precision; Slang needs concrete scalar builtins) ----
+
+// |z| (parity with CUDA::abs on complex; solver_cache min/max extraction).
+float cabs(complex<float> z)
+{
+    return sqrt(cabs2(z));
+}
+
+double cabs(complex<double> z)
+{
+    return sqrt(cabs2(z));
+}
+
+// arg(z) = atan2(i, r) (parity with CUDA::arg).
+float carg(complex<float> z)
+{
+    return atan2(z.i, z.r);
+}
+
+double carg(complex<double> z)
+{
+    return atan2(z.i, z.r);
+}
+
+// Principal branch sqrt over the full plane (matches std::complex/thrust for
+// normal inputs; zero guarded so the 0.5*i/t branch stays finite).
+complex<float> csqrt(complex<float> z)
+{
+    if (z.r == 0.0f && z.i == 0.0f)
+        return complex<float>(0.0f, 0.0f);
+    float m = cabs(z);
+    if (z.r >= 0.0f)
+    {
+        float t = sqrt(0.5f * (m + z.r));
+        return complex<float>(t, 0.5f * z.i / t);
+    }
+    else
+    {
+        float u = (z.i < 0.0f ? -1.0f : 1.0f) * sqrt(0.5f * (m - z.r));
+        return complex<float>(0.5f * z.i / u, u);
+    }
+}
+
+complex<double> csqrt(complex<double> z)
+{
+    if (z.r == 0.0 && z.i == 0.0)
+        return complex<double>(0.0, 0.0);
+    double m = cabs(z);
+    if (z.r >= 0.0)
+    {
+        double t = sqrt(0.5 * (m + z.r));
+        return complex<double>(t, 0.5 * z.i / t);
+    }
+    else
+    {
+        double u = (z.i < 0.0 ? -1.0 : 1.0) * sqrt(0.5 * (m - z.r));
+        return complex<double>(0.5 * z.i / u, u);
+    }
+}
+
+complex<float> cexp(complex<float> z)
+{
+    float e = exp(z.r);
+    return complex<float>(e * cos(z.i), e * sin(z.i));
+}
+
+complex<double> cexp(complex<double> z)
+{
+    double e = exp(z.r);
+    return complex<double>(e * cos(z.i), e * sin(z.i));
+}
+
+// ---- Operators (ergonomic layer over the named ops; generic per Slang's
+// generic-operator syntax `operator op<T>(...) where T : IFloat`) ----
+
+complex<T> operator+<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return cadd(a, b);
+}
+
+complex<T> operator-<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return csub(a, b);
+}
+
+complex<T> operator*<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return cmul(a, b);
+}
+
+complex<T> operator/<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return cdiv(a, b);
+}
+
+complex<T> operator-<T>(complex<T> z) where T : IFloat
+{
+    return cneg(z);
+}
+
+complex<T> operator*<T>(complex<T> z, T s) where T : IFloat
+{
+    return cmul_scalar(z, s);
+}
+
+complex<T> operator*<T>(T s, complex<T> z) where T : IFloat
+{
+    return cmul_scalar(z, s);
+}
+
+complex<T> operator/<T>(complex<T> z, T s) where T : IFloat
+{
+    return cdiv_scalar(z, s);
+}
+
+bool operator==<T>(complex<T> a, complex<T> b) where T : IFloat
+{
+    return a.r == b.r && a.i == b.i;
+}

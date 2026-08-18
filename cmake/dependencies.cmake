@@ -12,6 +12,10 @@ FetchContent_MakeAvailable(nlohmann_json)
 # System package preferred; official 3.3.11 tarball built otherwise (see cmake/fftw.cmake).
 include(cmake/fftw.cmake)
 
+# B234 JIT/DSL phase: Slang toolchain + emit wiring, gated behind -DPHOENIX_DSL
+# (default OFF). See cmake/dsl.cmake.
+include(cmake/dsl.cmake)
+
 if(SFML)
     # Optimize SFML Build by disabling peripheral components
     set(SFML_BUILD_EXAMPLES   OFF CACHE BOOL "" FORCE)

@@ -41,3 +41,7 @@ endif()
 include(cmake/summary.cmake)
 
 include(cmake/target_gpu.cmake)
+
+# B234 JIT/DSL phase: the prelude test harness (PHOENIX_dsl_prelude_test),
+# built only when PHOENIX_DSL=ON. See cmake/target_dsl_prelude_test.cmake.
+include(cmake/target_dsl_prelude_test.cmake)

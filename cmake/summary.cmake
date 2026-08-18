@@ -28,3 +28,8 @@ if(NOT PRECISION STREQUAL "fp64")
     add_custom_command(TARGET FinalMessage PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "     ℹ  To enable fp64, use: -DPRECISION=fp64")
 endif()
+
+if(NOT PHOENIX_DSL)
+    add_custom_command(TARGET FinalMessage PRE_BUILD
+        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the Slang DSL toolchain + prelude harness, use: -DPHOENIX_DSL=ON")
+endif()
