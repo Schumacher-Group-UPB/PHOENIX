@@ -133,7 +133,16 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     if ( system.evaluateStochastic() ) {
         auto args = generateKernelArguments();
         const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
-        rng_->generateNoise( args.dev_ptrs.random_number, system.p.subgrid_N2_with_halo, amp, amp );
+
+        Compute::Device::NoiseRequest req;
+        req.type              = Compute::Device::noiseTypeFromString( system.noise_type );
+        req.width             = system.p.subgrid_N_c + 2 * system.p.halo_size;
+        req.height            = system.p.subgrid_N_r + 2 * system.p.halo_size;
+        req.correlation_length = system.noise_correlation_length;
+        req.dx                = system.p.dx;
+        req.dy                = system.p.dy;
+
+        rng_->generateNoise( args.dev_ptrs.random_number, system.p.subgrid_N2_with_halo, amp, amp, req );
     }
 
     updateKernelTime();
@@ -202,6 +211,12 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
 void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
     system.random_seed = seed;
     rng_->reseed( seed ); // restarts the RNG stream on the next stochastic step
+}
+
+void Solver::setRngEngine( const std::string& engine ) {
+    system.rng_engine = engine;
+    rng_ = dispatcher_->getRNG(); // reads system.rng_engine
+    rng_->reseed( system.random_seed );
 }
 
 void Solver::swapBuffers() {

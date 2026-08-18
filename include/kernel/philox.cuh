@@ -82,4 +82,37 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE void gaussian_pair( Type::real u1, Type::real
     z1                 = r * std::sin( t );
 }
 
+// ------------------------------------------------------------------------ //
+// ---- Separable Gaussian correlation kernel (shared) -------------------- //
+// ------------------------------------------------------------------------ //
+
+// Radius (pixels) of the 1-D Gaussian kernel used by the correlated-noise
+// convolution: max(1, ceil(3*sigma)).
+PHOENIX_HOST_DEVICE PHOENIX_INLINE int gaussianKernelRadius( Type::real sigma ) {
+    return std::max( 1, (int)std::ceil( Type::real( 3.0 ) * sigma ) );
+}
+
+// Unnormalized 1-D Gaussian kernel weight at offset k (standard deviation
+// sigma in pixels). Identical formula in the host RNG, the device convolution
+// kernels, and the analytic gain so every correlated-noise path matches.
+PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real gaussianKernelWeight( Type::real sigma, int k ) {
+    return std::exp( Type::real( -0.5 ) * ( Type::real )k * ( Type::real )k / ( sigma * sigma ) );
+}
+
+// Analytic RMS gain of the normalized separable kernel: after convolving a
+// unit-variance white field, the field RMS is multiplied by this factor
+// (per channel). Used to rescale correlated noise back to the white-noise
+// amplitude without a per-realization reduction.
+PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real gaussianKernelGain( Type::real sigma ) {
+    const int       r     = gaussianKernelRadius( sigma );
+    Type::real      sum   = 0;
+    Type::real      sumsq = 0;
+    for ( int k = -r; k <= r; ++k ) {
+        const Type::real w = gaussianKernelWeight( sigma, k );
+        sum += w;
+        sumsq += w * w;
+    }
+    return std::sqrt( sumsq ) / sum; // sqrt(sum (w/sum)^2)
+}
+
 } // namespace PHOENIX::Rng

@@ -147,11 +147,26 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "rngEngine" }, argc, argv, 0, "--" ) ) != -1 ) {
-        rng_engine = PHOENIX::CLIO::getNextStringInput( argv, argc, "rng_engine", ++index );
-        if ( rng_engine != "philox" && rng_engine != "curand" ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Unknown RNG engine '" + rng_engine + "' (expected 'philox' or 'curand'); falling back to 'philox'.", PHOENIX::CLIO::Control::Error ) << std::endl;
-            rng_engine = "philox";
+    // --dw AMP [TYPE] [CORRLEN]: stochastic amplitude plus an optional noise
+    // distribution keyword (random | gauss | perlin) and, for perlin, an
+    // optional correlation length in physical units. Multi-value, so parsed
+    // here (the registry skips it; the GUI edits the same members directly).
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "dw" }, argc, argv, 0, "--" ) ) != -1 && index + 1 < argc ) {
+        try {
+            p.stochastic_amplitude = (Type::real)std::stod( argv[++index] );
+        } catch ( const std::exception& ) {}
+        if ( index + 1 < argc ) {
+            const std::string type = argv[index + 1];
+            if ( type == "random" || type == "gauss" || type == "perlin" ) {
+                noise_type = type;
+                ++index;
+                if ( type == "perlin" && index + 1 < argc ) {
+                    try {
+                        noise_correlation_length = (Type::real)std::stod( argv[index + 1] );
+                        ++index;
+                    } catch ( const std::exception& ) {}
+                }
+            }
         }
     }
 
@@ -409,8 +424,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     ss << "--hbarscaled " << p.h_bar_s << "\n";
 
     // Stochastic
-    if ( p.stochastic_amplitude > 0 )
-        ss << "--dw " << p.stochastic_amplitude << "\n";
+    if ( p.stochastic_amplitude > 0 ) {
+        ss << "--dw " << p.stochastic_amplitude;
+        if ( noise_type != "gauss" ) ss << " " << noise_type;
+        if ( noise_type == "perlin" ) ss << " " << noise_correlation_length;
+        ss << "\n";
+    }
     if ( imag_time_amplitude != 0 )
         ss << "--imagTime " << imag_time_amplitude << "\n";
 

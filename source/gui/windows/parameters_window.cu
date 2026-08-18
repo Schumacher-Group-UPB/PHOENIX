@@ -92,19 +92,37 @@ void ParametersWindow::render( GuiContext& ctx ) {
             renderCudaDeviceCombo( ctx, d );
             continue;
         }
+        if ( std::strcmp( d.cli_key, "--rngEngine" ) == 0 ) {
+            renderParamLabel( d );
+            ImGui::SameLine();
+            renderRngEngineCombo( ctx, d );
+            continue;
+        }
+        if ( std::strcmp( d.cli_key, "--noiseType" ) == 0 ) {
+            renderParamLabel( d );
+            ImGui::SameLine();
+            const bool noise_off = sys.p.stochastic_amplitude == 0.0;
+            if ( noise_off ) ImGui::BeginDisabled();
+            renderNoiseTypeCombo( ctx, d );
+            if ( noise_off ) ImGui::EndDisabled();
+            continue;
+        }
         if ( std::strcmp( d.cli_key, "--dt-adaptive" ) == 0 ) {
             renderDtScheduleEditor( ctx, d );
             continue;
         }
 
-        // The seed only matters while noise is active (or the initial state is random).
+        // The seed only matters while noise is active (or the initial state is random);
+        // the perlin correlation length only matters while perlin noise is selected.
         const bool seed_disabled = std::strcmp( d.cli_key, "--seed" ) == 0 &&
                                    sys.p.stochastic_amplitude == 0.0 &&
                                    !sys.randomly_initialize_system;
+        const bool corr_disabled = std::strcmp( d.cli_key, "--noiseCorrLength" ) == 0 &&
+                                   ( sys.p.stochastic_amplitude == 0.0 || sys.noise_type != "perlin" );
 
         renderParamLabel( d );
         ImGui::SameLine();
-        if ( seed_disabled ) ImGui::BeginDisabled();
+        if ( seed_disabled || corr_disabled ) ImGui::BeginDisabled();
 
         std::optional<ParamValue> newval;
         {
@@ -128,7 +146,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
             }
         }
 
-        if ( seed_disabled ) ImGui::EndDisabled();
+        if ( seed_disabled || corr_disabled ) ImGui::EndDisabled();
 
         // Adaptive timestep mismatch: toast on the toggle, plus a persistent
         // inline warning while the state stays mismatched (covers config/timeline too).
@@ -214,6 +232,55 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
     if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel >= 0 && keys[sel] != sys.iterator )
             pending_restart_ = { d.display_name, keys[sel] };
+    }
+    if ( d.tooltip && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    static const char* engines[] = { "philox", "curand" };
+    const int          n        = (int)( sizeof( engines ) / sizeof( engines[0] ) );
+    int                sel      = 0;
+    for ( int i = 0; i < n; ++i )
+        if ( sys.rng_engine == engines[i] ) { sel = i; break; }
+
+    ImGui::SetNextItemWidth( -1.f );
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
+    if ( ImGui::Combo( id.c_str(), &sel, engines, n ) ) {
+        const std::string chosen = engines[sel];
+        if ( chosen != sys.rng_engine ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            ctx.solver.setRngEngine( chosen );
+            ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
+                                          sys.iteration, sys.p.t );
+        }
+    }
+    if ( d.tooltip && ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.solver.system;
+
+    static const char* values[] = { "gauss", "random", "perlin" };
+    static const char* labels[] = { "Gauss", "Random", "Perlin" };
+    const int          n        = (int)( sizeof( values ) / sizeof( values[0] ) );
+    int                sel      = 0;
+    for ( int i = 0; i < n; ++i )
+        if ( sys.noise_type == values[i] ) { sel = i; break; }
+
+    ImGui::SetNextItemWidth( -1.f );
+    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
+    if ( ImGui::Combo( id.c_str(), &sel, labels, n ) ) {
+        const std::string chosen = values[sel];
+        if ( chosen != sys.noise_type ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            d.set( sys, ParamValue{ chosen } );
+            ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
+                                          sys.iteration, sys.p.t );
+        }
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );

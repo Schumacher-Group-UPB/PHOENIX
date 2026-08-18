@@ -39,6 +39,12 @@ class ParametersWindow {
     // Iterator combo populated from the solver factory (restart-required).
     void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
+    // RNG engine combo (philox/curand), applied live under ScopedSolverPause.
+    void renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d );
+
+    // Stochastic noise type combo (gauss/random/perlin), applied live.
+    void renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d );
+
     // CUDA device combo populated from Compute::Device (restart-required).
     void renderCudaDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
 

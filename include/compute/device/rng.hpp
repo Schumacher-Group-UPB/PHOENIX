@@ -20,6 +20,28 @@
 
 namespace PHOENIX::Compute::Device {
 
+// Distribution of the generated noise field.
+enum class NoiseType { Random, Gaussian, Correlated };
+
+// Maps the CLI/GUI keyword ("random" | "gauss" | "perlin") to the enum.
+inline NoiseType noiseTypeFromString( const std::string& s ) {
+    if ( s == "random" ) return NoiseType::Random;
+    if ( s == "perlin" ) return NoiseType::Correlated;
+    return NoiseType::Gaussian;
+}
+
+// Per-call noise generation parameters. Only `type` is needed for Random and
+// Gaussian; Correlated additionally uses the buffer geometry (width/height,
+// row-major) and the physical correlation length / spacing.
+struct NoiseRequest {
+    NoiseType type = NoiseType::Gaussian;
+    Type::uint32 width  = 0;             // buffer width  (columns), row-major
+    Type::uint32 height = 0;             // buffer height (rows)
+    Type::real correlation_length = 0;   // physical units, for Correlated
+    Type::real dx = 1;                   // physical spacing along width
+    Type::real dy = 1;                   // physical spacing along height
+};
+
 class RNG {
    public:
     virtual ~RNG() = default;
@@ -28,11 +50,12 @@ class RNG {
     // generateNoise call.
     virtual void reseed( Type::uint32 seed ) = 0;
 
-    // Fill `buffer` with `count` complex noise values
-    // (real ~ N(0,1)*real_amp, imag ~ N(0,1)*imag_amp) and advance the
-    // per-step stream counter. Non-blocking; runs on the default stream.
+    // Fill `buffer` with `count` complex noise values according to `req`
+    // (each channel ~ distribution × its amplitude) and advance the per-step
+    // stream counter. Non-blocking; runs on the default stream.
     virtual void generateNoise( Type::complex* buffer, Type::uint32 count,
-                                Type::real real_amp, Type::real imag_amp ) = 0;
+                                Type::real real_amp, Type::real imag_amp,
+                                const NoiseRequest& req ) = 0;
 };
 
 } // namespace PHOENIX::Compute::Device

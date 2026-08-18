@@ -321,10 +321,10 @@ inline const std::vector<ParameterDescriptor>& all() {
           "m_eff", &K::m_eff },
 
         { "--dw", "Stochastic amplitude",
-          "Amplitude of the stochastic noise term added at each timestep; 0 = no noise",
+          "Amplitude of the stochastic noise term added at each timestep; 0 = no noise. CLI also accepts a distribution keyword after the amplitude: --dw AMP [random|gauss|perlin] [corrLength].",
           ParamCategory::Physics, ParamType::Real, true,
           getK( &K::stochastic_amplitude ), setK( &K::stochastic_amplitude ),
-          false, false, false, false, false,
+          false, false, true, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           "dw", &K::stochastic_amplitude },
 
@@ -349,6 +349,48 @@ inline const std::vector<ParameterDescriptor>& all() {
           "Seed of the noise RNG. Changing it re-seeds the generator immediately; initial-state noise is NOT re-applied.",
           ParamCategory::Solver, ParamType::Int, true,
           getU( &S::random_seed ), setU( &S::random_seed ),
+          false, false, false, false, false,
+          Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--rngEngine", "RNG engine",
+          "Stochastic noise engine: 'philox' (counter-based, cross-backend reproducible, default) or 'curand' (native CUDA, legacy stream). Switching restarts the noise stream from the current seed; initial-state noise is NOT re-applied.",
+          ParamCategory::Solver, ParamType::String, true,
+          getSt( &S::rng_engine ),
+          []( S& s, const ParamValue& v ) {
+              const std::string e = std::get<std::string>( v );
+              if ( e != "philox" && e != "curand" ) {
+                  std::cout << CLIO::prettyPrint( "Unknown RNG engine '" + e + "' (expected 'philox' or 'curand'); falling back to 'philox'.", CLIO::Control::Error ) << std::endl;
+                  s.rng_engine = "philox";
+              } else {
+                  s.rng_engine = e;
+              }
+          },
+          false, false, false, true, false,
+          std::nullopt, std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--noiseType", "Noise type",
+          "Distribution of the stochastic noise: 'gauss' (Gaussian, default), 'random' (uniform), or 'perlin' (spatially correlated Gaussian).",
+          ParamCategory::Solver, ParamType::String, true,
+          getSt( &S::noise_type ),
+          []( S& s, const ParamValue& v ) {
+              const std::string e = std::get<std::string>( v );
+              if ( e == "random" || e == "gauss" || e == "perlin" ) {
+                  s.noise_type = e;
+              } else {
+                  std::cout << CLIO::prettyPrint( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'.", CLIO::Control::Error ) << std::endl;
+                  s.noise_type = "gauss";
+              }
+          },
+          false, false, false, false, false,
+          std::nullopt, std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
+        { "--noiseCorrLength", "Correlation length",
+          "Correlation length of the perlin noise in physical units (only used when noise type = perlin).",
+          ParamCategory::Solver, ParamType::Real, true,
+          getS( &S::noise_correlation_length ), setS( &S::noise_correlation_length ),
           false, false, false, false, false,
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr },

@@ -97,6 +97,13 @@ class Solver : public PHOENIX::Bench::Sink {
     // (solver_initialization) is NOT re-applied.
     void reseedRandomNumberGenerator( Type::uint32 seed );
 
+    // Switch the stochastic-noise RNG engine live (philox | curand). Re-creates
+    // rng_ from the dispatcher (which reads system.rng_engine) and restarts the
+    // noise stream from the current seed. Must be called under ScopedSolverPause.
+    // CLI/config/timeline set system.rng_engine via the ParameterRegistry instead
+    // (takes effect at solver construction, i.e. next start).
+    void setRngEngine( const std::string& engine );
+
     // The parameters are all pointers so that the cuda compute graph uses the updated values
     struct KernelArguments {
         TemporalEvelope::Pointers pulse_pointers;     // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.

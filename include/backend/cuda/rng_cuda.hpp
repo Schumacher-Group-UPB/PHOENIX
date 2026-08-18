@@ -27,7 +27,8 @@ class RngCUDA final : public Compute::Device::RNG {
 
     void reseed( Type::uint32 seed ) override;
     void generateNoise( Type::complex* buffer, Type::uint32 count,
-                        Type::real real_amp, Type::real imag_amp ) override;
+                        Type::real real_amp, Type::real imag_amp,
+                        const Compute::Device::NoiseRequest& req ) override;
 
     Engine      engine() const { return engine_; }
     Type::uint32 seed() const { return seed_; }
@@ -44,8 +45,18 @@ class RngCUDA final : public Compute::Device::RNG {
     thrust::device_vector<curandState> curand_state_;
     bool curand_need_init_ = true;
 
-    void generatePhilox( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp );
-    void generateCurand( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp );
+    // Correlated-noise pipeline: scratch for the horizontal convolution pass.
+    thrust::device_vector<Type::complex> scratch_;
+
+    void generatePhilox( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
+    void generateCurand( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
+
+    // Correlated noise: white field -> separable Gaussian convolution ->
+    // rescale to the white-noise amplitude. `white` fills `dst` with unit
+    // normals (engine-specific).
+    template <typename WhiteFn>
+    void generateCorrelated( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp,
+                             const Compute::Device::NoiseRequest& req, WhiteFn&& white );
 };
 
 } // namespace PHOENIX

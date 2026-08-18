@@ -102,6 +102,14 @@ class SystemParameters {
     // native-CUDA legacy-stream engine (see subplan 06).
     std::string rng_engine = "philox";
 
+    // Stochastic noise distribution: "gauss" (default) | "random" (uniform) |
+    // "perlin" (spatially correlated Gaussian). Consumed by the RNG backend.
+    std::string noise_type = "gauss";
+
+    // Correlation length of the perlin noise in physical units (only used when
+    // noise_type == "perlin").
+    Type::real noise_correlation_length = 1.0;
+
     // History Output
     Type::uint32 history_matrix_start_x, history_matrix_start_y, history_matrix_end_x, history_matrix_end_y, history_matrix_output_increment;
     bool do_output_history_matrix;
