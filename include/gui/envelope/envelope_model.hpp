@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include "system/envelope.hpp"
-#include "system/noise.hpp"
+#include "compute/host/rng.hpp"
 #include "gui/envelope/envelope_edit_state.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 
@@ -47,18 +47,21 @@ void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc 
 void resolveNoiseSeed( NoiseState& ns );
 
 // Apply one component's noise overlay to a W×H buffer (complex or real).
-// Shared by the CPU preview and the matrix apply path.
+// Shared by the CPU preview and the matrix apply path. Noise comes from the
+// shared Philox host RNG (Compute::Host::RNG) — the same generator as the
+// solver's device noise (subplan 06).
 template <typename T>
 inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t H,
                                  Type::real dx, Type::real dy ) {
     if ( !ns.enabled ) return;
+    Compute::Host::RNG rng;
     const uint32_t   s   = ns.last_used_seed;
     const Type::real amp = (Type::real)ns.amplitude;
     switch ( ns.type_idx ) {
-        case 1:  Noise::addGaussianNoise( buf, W * H, amp, s ); break;
-        case 2:  Noise::addCorrelatedNoise( buf, W, H, amp, s,
+        case 1:  rng.fillGaussian( buf, W * H, amp, s ); break;
+        case 2:  rng.fillCorrelated( buf, W, H, amp, s,
                      (Type::real)ns.correlation_length, dx, dy ); break;
-        default: Noise::addUniformNoise( buf, W * H, amp, s ); break;
+        default: rng.fillUniform( buf, W * H, amp, s ); break;
     }
 }
 

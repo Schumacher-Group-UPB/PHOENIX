@@ -12,7 +12,9 @@
 namespace PHOENIX {
 
 Solver::Solver( SystemParameters& system )
-    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ), fft_( dispatcher_->getFFT() ) {}
+    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
+    rng_->reseed( system.random_seed );
+}
 
 DispatcherCUDA& Solver::dispatcher() {
     return static_cast<DispatcherCUDA&>( *dispatcher_ );
@@ -130,13 +132,8 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // TODO: move this back into subgrids, because for large number of subgrids this will look very correlated!
     if ( system.evaluateStochastic() ) {
         auto args = generateKernelArguments();
-        auto [block_size, grid_size] = getLaunchParameters( 1, system.p.subgrid_N2_with_halo );
-        if ( !rng_initialized_ ) {
-            rng_initialized_ = true;
-            CALL_FULL_KERNEL( Kernel::initialize_random_number_generator, "random_number_init", grid_size, block_size, 0, system.random_seed, args.dev_ptrs.random_state, system.p.subgrid_N2_with_halo );
-            std::cout << CLIO::prettyPrint( "Initialized Random Number Generator", CLIO::Control::Info ) << std::endl;
-        }
-        CALL_FULL_KERNEL( Kernel::generate_random_numbers, "random_number_gen", grid_size, block_size, 0, args.dev_ptrs.random_state, args.dev_ptrs.random_number, system.p.subgrid_N2_with_halo, system.p.stochastic_amplitude * std::sqrt( system.p.dt ), system.p.stochastic_amplitude * std::sqrt( system.p.dt ) );
+        const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
+        rng_->generateNoise( args.dev_ptrs.random_number, system.p.subgrid_N2_with_halo, amp, amp );
     }
 
     updateKernelTime();
@@ -204,8 +201,7 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
 
 void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
     system.random_seed = seed;
-    rng_initialized_ = false; // force re-init of the device RNG state on the next stochastic step
-    parameters_are_dirty.store( true );
+    rng_->reseed( seed ); // restarts the RNG stream on the next stochastic step
 }
 
 void Solver::swapBuffers() {

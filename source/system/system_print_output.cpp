@@ -660,6 +660,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << "Additional Parameters:" << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "--fftEvery", "<int>", "Apply FFT Filter every x ps", L1, L2, L3 ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "--initRandom", "<double>", "Amplitude. Randomly initialize Psi", L1, L2, L3 ) << std::endl;
+    std::cout << PHOENIX::CLIO::unifyLength( "--rngEngine", "<philox|curand>", "Stochastic noise engine (default: philox)", L1, L2, L3 ) << std::endl;
 
     // Complete parameter list, generated from the ParameterRegistry (the single
     // source of truth). Guarantees every CLI-able parameter — including
@@ -761,6 +762,7 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << "Total allocated space for Device Matrices: " << CUDAMatrixBase::global_total_device_mb_max << " MB." << std::endl;
     std::cout << "Total allocated space for Host Matrices: " << CUDAMatrixBase::global_total_host_mb_max << " MB." << std::endl;
     std::cout << "Random Seed: " << random_seed << std::endl;
+    std::cout << "RNG Engine: " << rng_engine << std::endl;
 
     // Precision and Device Info
 #ifdef USE_32_BIT_PRECISION

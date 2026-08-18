@@ -6,6 +6,7 @@
 
 #include "backend/buffer.hpp"
 #include "compute/device/fft.hpp"
+#include "compute/device/rng.hpp"
 
 namespace PHOENIX {
 
@@ -39,6 +40,11 @@ class Dispatcher {
     // Create a backend device-FFT handle (D-32). The concrete backend owns the
     // plan cache; cuFFT today, VkFFT with the Vulkan backend (subplan 21).
     virtual std::unique_ptr<Compute::Device::FFT> getFFT() = 0;
+
+    // Create a backend device-RNG handle (D-15). The default engine is
+    // counter-based Philox (cross-backend reproducible); the concrete backend
+    // may additionally expose a native engine (cuRAND) via its own factory.
+    virtual std::unique_ptr<Compute::Device::RNG> getRNG() = 0;
 };
 
 } // namespace PHOENIX

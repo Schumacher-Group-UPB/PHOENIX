@@ -75,6 +75,8 @@ template <typename T>
 using device_vector = thrust::device_vector<T>;
 
 // Random Generator States and Streams
+// curandState powers the optional cuRAND RNG engine (RngCUDA, subplan 06);
+// the default Philox engine is stateless and needs no state type.
 using cuda_random_state = curandState;
 using stream_t = cudaStream_t;
 #endif

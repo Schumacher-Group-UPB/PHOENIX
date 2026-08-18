@@ -1,11 +1,13 @@
-#include "system/noise.hpp"
+#include "compute/host/rng.hpp"
+#include "kernel/philox.cuh"
+
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
-#include <random>
 #include <vector>
 
-namespace PHOENIX::Noise {
+namespace PHOENIX::Compute::Host {
 
 // ============================================================
 // Internal helpers
@@ -74,73 +76,97 @@ static Type::real computeRMS( const std::vector<Type::real>& v ) {
     return rms > 0 ? rms : Type::real( 1 );
 }
 
-// ============================================================
-// addUniformNoise
-// ============================================================
+// White complex noise from the Philox core (per-element counter, seed key).
+static void whiteComplex( Type::complex* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
+    for ( size_t i = 0; i < N; ++i ) {
+        const PHOENIX::Rng::PhiloxKey     key{ seed, 0 };
+        const PHOENIX::Rng::PhiloxCounter ctr{ (Type::uint32)i, 0, 0, 0 };
+        const auto out = PHOENIX::Rng::philox4x32_10( ctr, key );
 
-void addUniformNoise( Type::complex* buf, size_t N,
-                      Type::real amplitude, uint32_t seed ) {
-    std::mt19937 gen{ seed };
-    std::uniform_real_distribution<Type::real> dist{ -amplitude, amplitude };
-    for ( size_t i = 0; i < N; ++i )
-        buf[i] += Type::complex{ dist( gen ), dist( gen ) };
+        Type::real a, b;
+        if ( gaussian ) {
+            Type::real z0, z1;
+            PHOENIX::Rng::gaussian_pair( PHOENIX::Rng::uniform_unit( out.c0 ), PHOENIX::Rng::uniform_unit( out.c1 ), z0, z1 );
+            a = z0 * amp;
+            b = z1 * amp;
+        } else {
+            a = PHOENIX::Rng::uniform_signed( out.c0 ) * amp;
+            b = PHOENIX::Rng::uniform_signed( out.c1 ) * amp;
+        }
+        buf[i] += Type::complex( a, b );
+    }
 }
 
-void addUniformNoise( Type::real* buf, size_t N,
-                      Type::real amplitude, uint32_t seed ) {
-    std::mt19937 gen{ seed };
-    std::uniform_real_distribution<Type::real> dist{ -amplitude, amplitude };
-    for ( size_t i = 0; i < N; ++i )
-        buf[i] += dist( gen );
+static void whiteReal( Type::real* buf, size_t N, Type::real amp, Type::uint32 seed, bool gaussian ) {
+    for ( size_t i = 0; i < N; ++i ) {
+        const PHOENIX::Rng::PhiloxKey     key{ seed, 0 };
+        const PHOENIX::Rng::PhiloxCounter ctr{ (Type::uint32)i, 0, 0, 0 };
+        const auto out = PHOENIX::Rng::philox4x32_10( ctr, key );
+
+        Type::real a;
+        if ( gaussian ) {
+            Type::real z0, z1;
+            PHOENIX::Rng::gaussian_pair( PHOENIX::Rng::uniform_unit( out.c0 ), PHOENIX::Rng::uniform_unit( out.c1 ), z0, z1 );
+            a = z0 * amp;
+        } else {
+            a = PHOENIX::Rng::uniform_signed( out.c0 ) * amp;
+        }
+        buf[i] += a;
+    }
 }
 
 // ============================================================
-// addGaussianNoise
+// fillUniform
 // ============================================================
 
-void addGaussianNoise( Type::complex* buf, size_t N,
-                       Type::real amplitude, uint32_t seed ) {
-    std::mt19937 gen{ seed };
-    std::normal_distribution<Type::real> dist{ 0, amplitude };
-    for ( size_t i = 0; i < N; ++i )
-        buf[i] += Type::complex{ dist( gen ), dist( gen ) };
+void RNG::fillUniform( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
+    whiteComplex( buf, N, amplitude, seed, false );
 }
 
-void addGaussianNoise( Type::real* buf, size_t N,
-                       Type::real amplitude, uint32_t seed ) {
-    std::mt19937 gen{ seed };
-    std::normal_distribution<Type::real> dist{ 0, amplitude };
-    for ( size_t i = 0; i < N; ++i )
-        buf[i] += dist( gen );
+void RNG::fillUniform( Type::real* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
+    whiteReal( buf, N, amplitude, seed, false );
 }
 
 // ============================================================
-// addCorrelatedNoise (complex)
+// fillGaussian
 // ============================================================
 
-void addCorrelatedNoise( Type::complex* buf, size_t N_c, size_t N_r,
-                         Type::real amplitude, uint32_t seed,
-                         Type::real correlation_length,
-                         Type::real dx, Type::real dy ) {
+void RNG::fillGaussian( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
+    whiteComplex( buf, N, amplitude, seed, true );
+}
+
+void RNG::fillGaussian( Type::real* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
+    whiteReal( buf, N, amplitude, seed, true );
+}
+
+// ============================================================
+// fillCorrelated
+// ============================================================
+
+void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
+                          Type::real amplitude, Type::uint32 seed,
+                          Type::real correlation_length, Type::real dx, Type::real dy ) {
     const size_t N = N_c * N_r;
 
     // Sigma in pixel units; fall back to plain Gaussian noise if < 0.5 px
     const Type::real sx = correlation_length / dx;
     const Type::real sy = correlation_length / dy;
     if ( sx < 0.5 && sy < 0.5 ) {
-        addGaussianNoise( buf, N, amplitude, seed );
+        fillGaussian( buf, N, amplitude, seed );
         return;
     }
     const Type::real clamped_sx = std::max( sx, Type::real( 0.5 ) );
     const Type::real clamped_sy = std::max( sy, Type::real( 0.5 ) );
 
-    std::mt19937 gen{ seed };
-    std::normal_distribution<Type::real> dist{ 0, 1 };
-
     // Generate white noise for real and imaginary channels
+    std::vector<Type::complex> white( N );
+    whiteComplex( white.data(), N, Type::real( 1 ), seed, true );
+
     std::vector<Type::real> white_re( N ), white_im( N );
-    for ( auto& v : white_re ) v = dist( gen );
-    for ( auto& v : white_im ) v = dist( gen );
+    for ( size_t i = 0; i < N; ++i ) {
+        white_re[i] = CUDA::real( white[i] );
+        white_im[i] = CUDA::imag( white[i] );
+    }
 
     // Convolve each channel
     std::vector<Type::real> corr_re, corr_im;
@@ -154,30 +180,22 @@ void addCorrelatedNoise( Type::complex* buf, size_t N_c, size_t N_r,
         buf[i] += Type::complex{ corr_re[i] * scale_re, corr_im[i] * scale_im };
 }
 
-// ============================================================
-// addCorrelatedNoise (real)
-// ============================================================
-
-void addCorrelatedNoise( Type::real* buf, size_t N_c, size_t N_r,
-                         Type::real amplitude, uint32_t seed,
-                         Type::real correlation_length,
-                         Type::real dx, Type::real dy ) {
+void RNG::fillCorrelated( Type::real* buf, size_t N_c, size_t N_r,
+                          Type::real amplitude, Type::uint32 seed,
+                          Type::real correlation_length, Type::real dx, Type::real dy ) {
     const size_t N = N_c * N_r;
 
     const Type::real sx = correlation_length / dx;
     const Type::real sy = correlation_length / dy;
     if ( sx < 0.5 && sy < 0.5 ) {
-        addGaussianNoise( buf, N, amplitude, seed );
+        fillGaussian( buf, N, amplitude, seed );
         return;
     }
     const Type::real clamped_sx = std::max( sx, Type::real( 0.5 ) );
     const Type::real clamped_sy = std::max( sy, Type::real( 0.5 ) );
 
-    std::mt19937 gen{ seed };
-    std::normal_distribution<Type::real> dist{ 0, 1 };
-
     std::vector<Type::real> white( N );
-    for ( auto& v : white ) v = dist( gen );
+    whiteReal( white.data(), N, Type::real( 1 ), seed, true );
 
     std::vector<Type::real> corr;
     gaussianConvolve2D( white, corr, N_c, N_r, clamped_sx, clamped_sy );
@@ -187,4 +205,4 @@ void addCorrelatedNoise( Type::real* buf, size_t N_c, size_t N_r,
         buf[i] += corr[i] * scale;
 }
 
-} // namespace PHOENIX::Noise
+} // namespace PHOENIX::Compute::Host

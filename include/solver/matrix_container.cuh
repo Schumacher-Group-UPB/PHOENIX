@@ -38,8 +38,8 @@ struct MatrixContainer {
 
     // Random Number generator and buffer. We only need a single random number matrix of size subgrid_x*subgrid_y
     // These can also be simple device vectors, as subgridding is not required here
+    // (the RNG engine state lives on the backend RNG object, not here).
     PHOENIX::Type::device_vector<Type::complex> random_number;
-    PHOENIX::Type::device_vector<Type::cuda_random_state> random_state;
 
     // RK45 Style Error Matrix.
     PHOENIX::CUDAMatrix<Type::real> rk_error;
@@ -126,7 +126,6 @@ struct MatrixContainer {
         if ( use_stochastic ) {
             const Type::uint32 subgrid_N = ( N_c / subgrids_columns + 2 * halo_size ) * ( N_r / subgrids_rows + 2 * halo_size );
             random_number = PHOENIX::Type::device_vector<Type::complex>( subgrid_N );
-            random_state = PHOENIX::Type::device_vector<Type::cuda_random_state>( subgrid_N );
         }
 
         // RK Error Matrix. For now, use k_max > 4 as a construction condition.
@@ -216,7 +215,6 @@ struct MatrixContainer {
 
         // Random Number generator and buffer
         Type::complex* random_number = nullptr;
-        Type::cuda_random_state* random_state = nullptr;
 
         // RK Error
         Type::real* rk_error = nullptr;
@@ -265,7 +263,6 @@ struct MatrixContainer {
         // MARK: Independent Components
         if ( use_stochastic ) {
             ptrs.random_number = GET_RAW_PTR( random_number );
-            ptrs.random_state = GET_RAW_PTR( random_state );
         }
 
         ptrs.rk_error = rk_error.getDevicePtr( subgrid );

@@ -97,6 +97,11 @@ class SystemParameters {
     // Seed for random number generator
     Type::uint32 random_seed;
 
+    // RNG engine for the stochastic noise (philox | curand). The CUDA backend
+    // exposes both; philox is the cross-backend default (D-15), curand is the
+    // native-CUDA legacy-stream engine (see subplan 06).
+    std::string rng_engine = "philox";
+
     // History Output
     Type::uint32 history_matrix_start_x, history_matrix_start_y, history_matrix_end_x, history_matrix_end_y, history_matrix_output_increment;
     bool do_output_history_matrix;

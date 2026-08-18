@@ -6,7 +6,7 @@
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
-#include "system/noise.hpp"
+#include "compute/host/rng.hpp"
 
 namespace PHOENIX {
 
@@ -73,9 +73,9 @@ void Solver::initializeMatricesFromSystem() {
 
     // Then, check whether we should initialize the system randomly. Add that random value to the initial state.
     if ( system.randomly_initialize_system ) {
-        Noise::addUniformNoise( matrix.initial_state_plus.data(), matrix.initial_state_plus.size(), system.random_system_amplitude, system.random_seed );
+        host_rng_.fillUniform( matrix.initial_state_plus.data(), matrix.initial_state_plus.size(), system.random_system_amplitude, system.random_seed );
         if ( system.use_twin_mode )
-            Noise::addUniformNoise( matrix.initial_state_minus.data(), matrix.initial_state_minus.size(), system.random_system_amplitude, system.random_seed + 1 );
+            host_rng_.fillUniform( matrix.initial_state_minus.data(), matrix.initial_state_minus.size(), system.random_system_amplitude, system.random_seed + 1 );
     }
     // Copy the initial state to the device wavefunction, synchronize it to the device and synchronize the halos
     matrix.wavefunction_plus.setTo( matrix.initial_state_plus );

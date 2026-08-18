@@ -1,6 +1,7 @@
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/cuda/buffer_cuda.hpp"
 #include "backend/cuda/fft_cuda.hpp"
+#include "backend/cuda/rng_cuda.hpp"
 
 #include <iostream>
 #include <string>
@@ -84,6 +85,11 @@ std::unique_ptr<Buffer> DispatcherCUDA::getBuffer( size_t bytes, BufferPersisten
 
 std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
     return std::make_unique<FFTCUDA>();
+}
+
+std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
+    const auto engine = solver_.system.rng_engine == "curand" ? RngCUDA::Engine::Curand : RngCUDA::Engine::Philox;
+    return std::make_unique<RngCUDA>( engine, solver_.system.block_size );
 }
 
 void DispatcherCUDA::teardown() {

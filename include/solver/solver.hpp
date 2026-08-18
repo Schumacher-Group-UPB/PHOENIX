@@ -14,6 +14,8 @@
 #include "solver/matrix_container.cuh"
 #include "backend/dispatcher.hpp"
 #include "compute/device/fft.hpp"
+#include "compute/device/rng.hpp"
+#include "compute/host/rng.hpp"
 #include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
 
@@ -71,6 +73,15 @@ class Solver : public PHOENIX::Bench::Sink {
     // device FFT work (SSFM, FFT filter) goes through this interface.
     std::unique_ptr<Compute::Device::FFT> fft_;
 
+    // Backend device RNG for the stochastic noise (D-15), created by the
+    // dispatcher. Stateless Philox by default; the CUDA backend also exposes a
+    // native cuRAND engine via --rngEngine.
+    std::unique_ptr<Compute::Device::RNG> rng_;
+
+    // Host-side RNG (Philox) for the random initial-state noise. Same generator
+    // as the GUI's envelope noise (Compute::Host::RNG), replacing PHOENIX::Noise.
+    Compute::Host::RNG host_rng_;
+
     using FFTDirection = Compute::Device::FFT::Direction;
 
     // Concrete dispatcher for the RK step verbs (templated, CUDA-only).
@@ -85,9 +96,6 @@ class Solver : public PHOENIX::Bench::Sink {
     // iterate() step; must be called under ScopedSolverPause. Initial-state noise
     // (solver_initialization) is NOT re-applied.
     void reseedRandomNumberGenerator( Type::uint32 seed );
-
-    // True once the noise RNG state has been initialized on-device (see solver.cu).
-    bool rng_initialized_ = false;
 
     // The parameters are all pointers so that the cuda compute graph uses the updated values
     struct KernelArguments {

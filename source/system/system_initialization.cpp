@@ -147,6 +147,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "rngEngine" }, argc, argv, 0, "--" ) ) != -1 ) {
+        rng_engine = PHOENIX::CLIO::getNextStringInput( argv, argc, "rng_engine", ++index );
+        if ( rng_engine != "philox" && rng_engine != "curand" ) {
+            std::cout << PHOENIX::CLIO::prettyPrint( "Unknown RNG engine '" + rng_engine + "' (expected 'philox' or 'curand'); falling back to 'philox'.", PHOENIX::CLIO::Control::Error ) << std::endl;
+            rng_engine = "philox";
+        }
+    }
+
     if ( ( index = PHOENIX::CLIO::findInArgv( { "fileout-precision", "fileoutPrecision" }, argc, argv, 0, "--" ) ) != -1 )
         filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
 
