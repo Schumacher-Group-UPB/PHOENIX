@@ -126,6 +126,60 @@ void prelude_op_div_scalar_f64(StructuredBuffer<complex<double>> a, StructuredBu
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
+void prelude_op_add_real_f32(StructuredBuffer<complex<float>> a, StructuredBuffer<float> s,
+    RWStructuredBuffer<complex<float>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<float> ca = a[tid.x];
+    out[tid.x] = cadd_real(ca, s[tid.x]);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void prelude_op_add_real_f64(StructuredBuffer<complex<double>> a, StructuredBuffer<double> s,
+    RWStructuredBuffer<complex<double>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<double> ca = a[tid.x];
+    out[tid.x] = cadd_real(ca, s[tid.x]);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void prelude_op_add_real_l_f32(StructuredBuffer<complex<float>> a, StructuredBuffer<float> s,
+    RWStructuredBuffer<complex<float>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<float> ca = a[tid.x];
+    out[tid.x] = cadd_real_l(s[tid.x], ca);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void prelude_op_add_real_l_f64(StructuredBuffer<complex<double>> a, StructuredBuffer<double> s,
+    RWStructuredBuffer<complex<double>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<double> ca = a[tid.x];
+    out[tid.x] = cadd_real_l(s[tid.x], ca);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void prelude_op_sub_real_f32(StructuredBuffer<complex<float>> a, StructuredBuffer<float> s,
+    RWStructuredBuffer<complex<float>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<float> ca = a[tid.x];
+    out[tid.x] = csub_real(ca, s[tid.x]);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void prelude_op_sub_real_f64(StructuredBuffer<complex<double>> a, StructuredBuffer<double> s,
+    RWStructuredBuffer<complex<double>> out, uint3 tid : SV_DispatchThreadID)
+{
+    complex<double> ca = a[tid.x];
+    out[tid.x] = csub_real(ca, s[tid.x]);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
 void prelude_op_neg_f32(StructuredBuffer<complex<float>> a,
     RWStructuredBuffer<complex<float>> out, uint3 tid : SV_DispatchThreadID)
 {

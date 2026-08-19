@@ -50,3 +50,9 @@ include(cmake/target_dsl_prelude_test.cmake)
 # subplan 12), built only when PHOENIX_DSL=ON. See
 # cmake/target_dsl_nvrtc_spike.cmake.
 include(cmake/target_dsl_nvrtc_spike.cmake)
+
+# B234 JIT/DSL phase: the DSL parser + skeleton library (subplan 13) and its
+# round-trip test (PHOENIX_dsl_parser_test), built only when PHOENIX_DSL=ON.
+# See cmake/dsl_parser.cmake and cmake/target_dsl_parser_test.cmake.
+include(cmake/dsl_parser.cmake)
+include(cmake/target_dsl_parser_test.cmake)

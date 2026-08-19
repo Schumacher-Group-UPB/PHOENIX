@@ -1,0 +1,205 @@
+// B234 subplan 13: metadata-block parser (include/dsl/parser.hpp).
+// Single responsibility: `-- Input --` / `-- Output --` / `-- Kernel --`
+// sections -> DslSource metadata model, body verbatim.
+
+#include "dsl/parser.hpp"
+
+#include <cctype>
+#include <map>
+#include <stdexcept>
+
+namespace PHOENIX::DSL {
+
+namespace {
+
+// A source line plus its raw extent in the original text (for slicing the
+// verbatim body). raw_len excludes the trailing '\n'.
+struct Line {
+    std::string text;
+    std::size_t offset = 0;
+    std::size_t raw_len = 0;
+};
+
+std::string trim( std::string s ) {
+    auto not_space = []( unsigned char c ) { return !std::isspace( c ); };
+    s.erase( s.begin(), std::find_if( s.begin(), s.end(), not_space ) );
+    s.erase( std::find_if( s.rbegin(), s.rend(), not_space ).base(), s.end() );
+    return s;
+}
+
+std::vector<Line> splitLines( const std::string& text ) {
+    std::vector<Line> out;
+    std::size_t start = 0;
+    while ( start <= text.size() ) {
+        const std::size_t nl = text.find( '\n', start );
+        Line l;
+        l.offset = start;
+        if ( nl == std::string::npos ) {
+            l.text    = text.substr( start );
+            l.raw_len = l.text.size();
+            start     = text.size() + 1;
+        } else {
+            l.text    = text.substr( start, nl - start );
+            l.raw_len = l.text.size();
+            start     = nl + 1;
+        }
+        if ( !l.text.empty() && l.text.back() == '\r' ) l.text.pop_back();
+        out.push_back( std::move( l ) );
+    }
+    return out;
+}
+
+bool isCommentOrBlank( const std::string& line ) {
+    const std::string t = trim( line );
+    return t.empty() || t[0] == '#' || t.rfind( "//", 0 ) == 0;
+}
+
+bool isIdentifier( const std::string& s ) {
+    if ( s.empty() ) return false;
+    if ( !( std::isalpha( static_cast<unsigned char>( s[0] ) ) || s[0] == '_' ) ) return false;
+    for ( char c : s )
+        if ( !( std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' ) ) return false;
+    return true;
+}
+
+// Names the skeleton/emitter own; user declarations may not shadow them.
+bool isReserved( const std::string& s ) {
+    return s == "arguments" || s == "i" || s == "row_stride" || s == "stage_stride" ||
+           s == "tid" || s == "complex" || s == "Arguments";
+}
+
+bool isSectionMarker( const std::string& line, std::string& section_out ) {
+    const std::string t = trim( line );
+    if ( t.size() < 4 || t.rfind( "--", 0 ) != 0 || t.substr( t.size() - 2 ) != "--" ) return false;
+    section_out = trim( t.substr( 2, t.size() - 4 ) );
+    for ( char& c : section_out ) c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+    return true;
+}
+
+enum class Section { None, Input, Output };
+
+// Parse one declaration line: `name : type | type ... [& matrix]`.
+// `in_output_section` gates scalar declarations (scalars are inputs only).
+void parseDeclaration( const std::string& line, int line_no, const std::string& source_name,
+                       bool in_output_section, std::string& name_out,
+                       std::vector<VectorType>& types_out, bool& matrix_out ) {
+    const std::string t = trim( line );
+    const std::size_t colon = t.find( ':' );
+    if ( colon == std::string::npos )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": expected 'name : type [...]'" );
+    const std::string name = trim( t.substr( 0, colon ) );
+    std::string rhs = trim( t.substr( colon + 1 ) );
+
+    if ( !isIdentifier( name ) )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": invalid name '" + name + "'" );
+    if ( isReserved( name ) )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '" + name + "' is a reserved name" );
+
+    bool is_matrix = false;
+    const std::string matrix_suffix = "& matrix";
+    if ( rhs.size() >= matrix_suffix.size() && rhs.substr( rhs.size() - matrix_suffix.size() ) == matrix_suffix ) {
+        is_matrix = true;
+        rhs = trim( rhs.substr( 0, rhs.size() - matrix_suffix.size() ) );
+    }
+    if ( rhs.find( '&' ) != std::string::npos )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '& matrix' must be the trailing qualifier" );
+    if ( rhs.empty() )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": no datatype given for '" + name + "'" );
+
+    std::vector<VectorType> types;
+    std::size_t pos = 0;
+    while ( pos < rhs.size() ) {
+        const std::size_t bar = rhs.find( '|', pos );
+        const std::string tok = trim( bar == std::string::npos ? rhs.substr( pos ) : rhs.substr( pos, bar - pos ) );
+        if ( tok.empty() )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": empty type in '" + rhs + "'" );
+        VectorType vt{};
+        if ( !vectorTypeFromString( tok, vt ) )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": unknown datatype '" + tok + "' (expected int32|int64|float16|float32|float64|complex32|complex64)" );
+        types.push_back( vt );
+        if ( bar == std::string::npos ) break;
+        pos = bar + 1;
+    }
+
+    for ( std::size_t k = 1; k < types.size(); ++k )
+        if ( !sameFamily( types[0], types[k] ) )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '" + name + "' mixes datatype families" );
+    for ( std::size_t k = 1; k < types.size(); ++k )
+        if ( vectorRank( types[k - 1] ) < vectorRank( types[k] ) )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '" + name + "' must declare precisions highest first (e.g. 'float64 | float32')" );
+
+    if ( !is_matrix && in_output_section )
+        throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": scalar params are input-only (use '& matrix' in -- Output --)" );
+
+    name_out  = name;
+    types_out = std::move( types );
+    matrix_out = is_matrix;
+}
+
+} // namespace
+
+DslSource parseDslSource( const std::string& text, const std::string& name ) {
+    DslSource out;
+    const std::string src = name.empty() ? "<dsl>" : name;
+    Section section = Section::None;
+
+    // Reject duplicate names and scalar/matrix kind collisions. A matrix may
+    // appear in both Input and Output (inout); anything else must be unique.
+    enum class Kind { Scalar, MatrixIn, MatrixOut };
+    std::map<std::string, Kind> seen;
+
+    const std::vector<Line> lines = splitLines( text );
+    for ( std::size_t li = 0; li < lines.size(); ++li ) {
+        const Line& line = lines[li];
+        const int line_no = static_cast<int>( li + 1 );
+        if ( isCommentOrBlank( line.text ) ) continue;
+
+        std::string sec;
+        if ( isSectionMarker( line.text, sec ) ) {
+            if ( sec == "kernel" ) {
+                const std::size_t body_start = line.offset + line.raw_len + 1;
+                out.body = body_start < text.size() ? text.substr( body_start ) : std::string();
+                return out;
+            }
+            if ( sec == "input" ) section = Section::Input;
+            else if ( sec == "output" ) section = Section::Output;
+            else throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": unknown section '-- " + sec + " --' (expected Input, Output or Kernel)" );
+            continue;
+        }
+
+        if ( section == Section::None )
+            throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": declaration outside of a section" );
+
+        std::string decl_name;
+        std::vector<VectorType> types;
+        bool is_matrix = false;
+        parseDeclaration( line.text, line_no, src, section == Section::Output, decl_name, types, is_matrix );
+
+        const auto report_dup = [&]() {
+            throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": '" + decl_name + "' declared more than once" );
+        };
+
+        if ( !is_matrix ) {
+            if ( seen.count( decl_name ) ) report_dup();
+            seen[decl_name] = Kind::Scalar;
+            out.scalars.push_back( { decl_name, std::move( types ) } );
+        } else if ( section == Section::Input ) {
+            if ( seen.count( decl_name ) ) report_dup();
+            seen[decl_name] = Kind::MatrixIn;
+            out.inputs.push_back( { decl_name, std::move( types ) } );
+        } else { // matrix in Output
+            const auto it = seen.find( decl_name );
+            if ( it != seen.end() ) {
+                if ( it->second == Kind::MatrixOut ) report_dup();
+                it->second = Kind::MatrixOut; // inout matrix
+            } else {
+                seen[decl_name] = Kind::MatrixOut;
+            }
+            out.outputs.push_back( { decl_name, std::move( types ) } );
+        }
+    }
+
+    throw std::runtime_error( src + ": missing '-- Kernel --' section" );
+}
+
+} // namespace PHOENIX::DSL

@@ -50,6 +50,12 @@ extern "C" __global__ void prelude_op_mul_scalar_f32(SlangBuffer a, SlangBuffer 
 extern "C" __global__ void prelude_op_mul_scalar_f64(SlangBuffer a, SlangBuffer s, SlangBuffer out);
 extern "C" __global__ void prelude_op_div_scalar_f32(SlangBuffer a, SlangBuffer s, SlangBuffer out);
 extern "C" __global__ void prelude_op_div_scalar_f64(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_add_real_f32(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_add_real_f64(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_add_real_l_f32(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_add_real_l_f64(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_sub_real_f32(SlangBuffer a, SlangBuffer s, SlangBuffer out);
+extern "C" __global__ void prelude_op_sub_real_f64(SlangBuffer a, SlangBuffer s, SlangBuffer out);
 extern "C" __global__ void prelude_op_neg_f32(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_neg_f64(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_conj_f32(SlangBuffer a, SlangBuffer out);
@@ -100,6 +106,21 @@ template <typename R>
 __global__ void ref_div_scalar(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     out[i] = a[i] / s[i];
+}
+template <typename R>
+__global__ void ref_add_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    out[i] = a[i] + s[i]; // thrust complex += real adds to the real part
+}
+template <typename R>
+__global__ void ref_add_real_l(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    out[i] = s[i] + a[i];
+}
+template <typename R>
+__global__ void ref_sub_real(const thrust::complex<R>* a, const R* s, thrust::complex<R>* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    out[i] = a[i] - s[i];
 }
 template <typename R>
 __global__ void ref_neg(const thrust::complex<R>* a, thrust::complex<R>* out) {
@@ -192,6 +213,9 @@ static const Op kOps[] = {
     { "div",  KBinaryCC, false, (const void*)&prelude_op_div_f32, (const void*)&ref_div<float> },
     { "mul_scalar", KScalarCC, false, (const void*)&prelude_op_mul_scalar_f32, (const void*)&ref_mul_scalar<float> },
     { "div_scalar", KScalarCC, false, (const void*)&prelude_op_div_scalar_f32, (const void*)&ref_div_scalar<float> },
+    { "add_real", KScalarCC, false, (const void*)&prelude_op_add_real_f32, (const void*)&ref_add_real<float> },
+    { "add_real_l", KScalarCC, false, (const void*)&prelude_op_add_real_l_f32, (const void*)&ref_add_real_l<float> },
+    { "sub_real", KScalarCC, false, (const void*)&prelude_op_sub_real_f32, (const void*)&ref_sub_real<float> },
     { "neg",  KUnaryCC, false, (const void*)&prelude_op_neg_f32, (const void*)&ref_neg<float> },
     { "conj", KUnaryCC, false, (const void*)&prelude_op_conj_f32, (const void*)&ref_conj<float> },
     { "mi_conjugate", KUnaryCC, false, (const void*)&prelude_op_mi_conjugate_f32, (const void*)&ref_mi_conjugate<float> },
@@ -207,6 +231,9 @@ static const Op kOps[] = {
     { "div",  KBinaryCC, true, (const void*)&prelude_op_div_f64, (const void*)&ref_div<double> },
     { "mul_scalar", KScalarCC, true, (const void*)&prelude_op_mul_scalar_f64, (const void*)&ref_mul_scalar<double> },
     { "div_scalar", KScalarCC, true, (const void*)&prelude_op_div_scalar_f64, (const void*)&ref_div_scalar<double> },
+    { "add_real", KScalarCC, true, (const void*)&prelude_op_add_real_f64, (const void*)&ref_add_real<double> },
+    { "add_real_l", KScalarCC, true, (const void*)&prelude_op_add_real_l_f64, (const void*)&ref_add_real_l<double> },
+    { "sub_real", KScalarCC, true, (const void*)&prelude_op_sub_real_f64, (const void*)&ref_sub_real<double> },
     { "neg",  KUnaryCC, true, (const void*)&prelude_op_neg_f64, (const void*)&ref_neg<double> },
     { "conj", KUnaryCC, true, (const void*)&prelude_op_conj_f64, (const void*)&ref_conj<double> },
     { "mi_conjugate", KUnaryCC, true, (const void*)&prelude_op_mi_conjugate_f64, (const void*)&ref_mi_conjugate<double> },

@@ -1,0 +1,92 @@
+# --- B234 JIT/DSL phase (subplan 13): parser + skeleton round-trip test ---
+#
+# PHOENIX_dsl_parser_test — a host-only harness (no nvcc in it) that exercises
+# the hand-written DSL parser end to end:
+#   1. unit checks: metadata parse, precision resolution (incl. demotion-floor
+#      refusal), textually safe substitution, bake-literal validation, binding
+#      indices, emitted-source structure (hard PASS/FAIL, exit code);
+#   2. device round-trips (informal agreement per D-51): one gp_scalar variant
+#      (baked + unbaked scalars) and one summation kernel,
+#      DSL -> parser -> emitted Slang -> slangc -> CUDA C++ -> NVRTC ->
+#      cuLaunchKernel, outputs compared against references.
+#
+# The gp_scalar reference is the validated subplan-12 spike body
+# (tests/dsl/spike/gp_scalar.slang), emitted at build time with the
+# vector-loads defines and NVRTC-compiled at runtime; the summation reference
+# is computed on the host. Built only when PHOENIX_DSL=ON (cmake/dsl.cmake);
+# links the phoenix_dsl_parser library (cmake/dsl_parser.cmake).
+
+if(PHOENIX_DSL)
+
+set(_dsl_gen_dir    "${CMAKE_BINARY_DIR}/dsl")
+set(_prelude_slang  "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
+set(_spike_slang    "${PROJECT_SOURCE_DIR}/tests/dsl/spike/gp_scalar.slang")
+
+# --- reference emission: the spike gp_scalar body, vector-loads variant ---
+# Geometry from kernel params, physics from a params buffer (D-28 vector-load
+# path). Same defines as the subplan-12 spike target; NVRTC'd at runtime.
+set(_ref_defs
+    SPIKE_N_C=geom_N_c
+    SPIKE_N_R=geom_N_r
+    SPIKE_HALO=geom_halo
+    SPIKE_CH=geom_ch
+    SPIKE_ROW_OFFSET=geom_row_offset
+    SPIKE_M_EFF_SCALED=params[0]
+    SPIKE_M2_OVER_DX2_P_DY2=params[1]
+    SPIKE_ONE_OVER_DY2=params[2]
+    SPIKE_ONE_OVER_DX2=params[3]
+    SPIKE_ONE_OVER_H_BAR_S=params[4]
+    SPIKE_G_C=params[5]
+    SPIKE_GAMMA_C=params[6]
+)
+phoenix_emit_slang_cuda(
+    "${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu"
+    ${_spike_slang} ${_prelude_slang}
+    defines ${_ref_defs})
+add_custom_target(PHOENIX_dsl_parser_ref_emit
+    DEPENDS "${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu")
+
+# --- the harness executable (host-only) ---
+find_package(CUDAToolkit REQUIRED)
+
+add_executable(PHOENIX_dsl_parser_test
+    "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
+)
+
+target_include_directories(PHOENIX_dsl_parser_test PRIVATE
+    "${PROJECT_SOURCE_DIR}/include"
+)
+
+target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
+    PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
+    PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
+    PHOENIX_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/dsl/parser"
+    PHOENIX_TEST_DIR="${CMAKE_BINARY_DIR}/dsl_parser_test"
+    PHOENIX_SPIKE_REF_CU="${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu"
+    PHOENIX_CUDA_INCLUDE="${CUDAToolkit_INCLUDE_DIRS}"
+)
+
+set_target_properties(PHOENIX_dsl_parser_test PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED YES
+)
+
+target_link_libraries(PHOENIX_dsl_parser_test PRIVATE
+    phoenix_dsl_parser
+    CUDA::cudart
+    CUDA::cuda_driver
+    CUDA::nvrtc
+)
+
+add_dependencies(PHOENIX_dsl_parser_test PHOENIX_dsl_parser_ref_emit)
+
+set(_dsl_runtime_dir "${RUNTIME_DIR}/dsl")
+set_target_properties(PHOENIX_dsl_parser_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY                "${_dsl_runtime_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE        "${_dsl_runtime_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG          "${_dsl_runtime_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${_dsl_runtime_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_dsl_runtime_dir}"
+)
+
+endif() # PHOENIX_DSL

@@ -1,0 +1,177 @@
+#pragma once
+
+// B234 subplan 13 (D-17/D-24/D-25/D-28/D-46): the PHOENIX DSL kernel source
+// format — data model only. The format is the contract between the hand-written
+// parser (source/dsl/) and the JIT compile pipeline (subplan 17). Documented in
+// interface_spec.md section 10.
+//
+// A DSL kernel source is a small metadata block followed by a verbatim Slang
+// body (D-21: the parser does NOT interpret math):
+//
+//   # PHOENIX DSL kernel — scalar GPE RHS
+//   -- Input --
+//   in_wf : complex64 | complex32 & matrix   // matrix buffer, prefer fp64 accept fp32
+//   g_c : float64 | float32                  // scalar param -> arguments vector
+//   gamma_c : float32
+//   -- Output --
+//   out_wf : complex64 | complex32 & matrix
+//   -- Kernel --
+//   <verbatim Slang body>
+//
+// Semantics:
+//  - Datatype catalog (D-13): int32, int64, float16, float32, float64,
+//    complex32, complex64. `& matrix` binds a logical name to a device buffer
+//    (any catalog type); a bare name binds to a scalar parameter stored in the
+//    per-kernel `Arguments` struct (D-28): name -> `arguments.<type>[index]`.
+//  - Precision ranges (owner direction, subplan 13): `T1 | T2 | ...` lists the
+//    accepted types highest-first. The emitter picks the highest declared type
+//    the run's precision ceiling permits; if even the lowest declared type
+//    exceeds the ceiling the kernel is refused (a variable is never demoted
+//    below what its declaration allows). Declarations must be family-homogeneous
+//    (all real / all complex / all int).
+//  - Baking (D-46/D-19): baked scalars are substituted as `#define name T(lit)`
+//    with the concrete-type cast; geometry (N_c/N_r/halo/ch/row_offset) is
+//    always baked via PHOENIX_GEOM_* defines. Unbaked scalars become
+//    `arguments.<type>[index]` vector loads (vector-loads only, D-28).
+//  - The body is injected verbatim after the skeleton's addressing prologue and
+//    may reference the reserved names `i` (padded-subgrid index) and
+//    `row_stride` / `stage_stride` (padded width / padded area). `arguments` is
+//    reserved.
+//
+// Reserved identifiers in the body: `i`, `row_stride`, `stage_stride`,
+// `arguments`, `tid`.
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace PHOENIX::DSL {
+
+// ---------------------------------------------------------------------------
+// Datatype catalog (D-13)
+// ---------------------------------------------------------------------------
+
+enum class VectorType : std::uint8_t {
+    Int32,
+    Int64,
+    Float16,
+    Float32,
+    Float64,
+    Complex32,
+    Complex64,
+};
+
+// Canonical member order of the per-kernel Arguments struct (subplan 13
+// decision: only the vectors a kernel actually uses are emitted, in this fixed
+// order so output is deterministic).
+inline constexpr VectorType kCanonicalVectorOrder[] = {
+    VectorType::Int32, VectorType::Int64, VectorType::Float16,
+    VectorType::Float32, VectorType::Float64,
+    VectorType::Complex32, VectorType::Complex64,
+};
+inline constexpr std::size_t kVectorTypeCount = 7;
+
+// Metadata spelling ("int32", "complex64", ...).
+const char* vectorTypeName( VectorType t );
+
+// Slang element type for a StructuredBuffer of this vector ("int", "half",
+// "complex<float>", ...).
+std::string slangElementType( VectorType t );
+
+// Arguments struct member name ("float32", ...) -> `arguments.<member>[i]`.
+const char* vectorMemberName( VectorType t );
+
+// Parse a metadata type token ("float64", "complex32") into a VectorType.
+bool vectorTypeFromString( const std::string& s, VectorType& out );
+
+// Precision rank within a family (Int32<Int64, Float16<Float32<Float64,
+// Complex32<Complex64). Used by the "highest allowed <= ceiling" rule.
+int vectorRank( VectorType t );
+
+bool sameFamily( VectorType a, VectorType b );
+
+// Runtime precision ceiling (D-13: fp32/fp64 runtime-flexible for DSL paths).
+enum class PrecisionCeiling { FP16, FP32, FP64 };
+const char* precisionCeilingName( PrecisionCeiling c );
+
+// ---------------------------------------------------------------------------
+// Parsed metadata model (D-24)
+// ---------------------------------------------------------------------------
+
+struct DeclaredScalar {
+    std::string name;
+    std::vector<VectorType> types; // declared list, highest first
+};
+
+struct DeclaredMatrix {
+    std::string name;
+    std::vector<VectorType> types; // declared list, highest first
+};
+
+struct DslSource {
+    std::vector<DeclaredScalar> scalars;
+    std::vector<DeclaredMatrix> inputs;
+    std::vector<DeclaredMatrix> outputs;
+    std::string body;
+
+    bool empty() const {
+        return scalars.empty() && inputs.empty() && outputs.empty() && body.empty();
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Emit configuration
+// ---------------------------------------------------------------------------
+
+// Subgrid geometry (baked into the skeleton per D-19/I2). Values follow the
+// solver's KernelParameters naming (solver_initialization.cu): row_offset =
+// N_c + 2*halo, N2_with_halo = row_offset * (N_r + 2*halo).
+struct GridGeometry {
+    int N_c = 0;
+    int N_r = 0;
+    int halo = 0;
+    int ch = 0; // current halo (0 for the first K stage)
+    int row_offset = 0;
+};
+
+struct EmitConfig {
+    std::string kernel_name;
+    PrecisionCeiling ceiling = PrecisionCeiling::FP64;
+    GridGeometry geometry;
+    std::map<std::string, std::string> bake_set; // scalar name -> literal text (D-46)
+    int block_size = 256;
+};
+
+// ---------------------------------------------------------------------------
+// Result model (what the JIT pipeline and subplan 14 consume)
+// ---------------------------------------------------------------------------
+
+struct Binding {
+    std::string name;
+    std::vector<VectorType> declared; // as written
+    VectorType selected = VectorType::Float32;
+    bool is_matrix = false;
+    bool readwrite = false;           // matrix emitted as RWStructuredBuffer
+    int index = -1;                   // arguments vector index (-1 when baked/matrix)
+    std::string baked_value;          // non-empty when baked (literal text, already cast)
+};
+
+struct ParamSpec {
+    std::string name;       // kernel parameter name
+    std::string slang_type; // full Slang type ("StructuredBuffer<complex<float>>", "Arguments")
+    bool is_arguments = false;
+    bool readwrite = false;
+};
+
+struct DslKernel {
+    std::string entry_name;
+    std::string source;                  // full emitted Slang source (pre-compile)
+    std::vector<ParamSpec> params;       // ordered kernel params (matrices + Arguments struct)
+    std::vector<VectorType> used_vectors;// Arguments struct members, canonical order
+    std::vector<Binding> bindings;       // every declared name with its resolution
+    std::map<std::string, std::string> defines; // emitted #defines (geometry + baked scalars)
+    PrecisionCeiling precision = PrecisionCeiling::FP64; // ceiling this kernel was emitted under
+};
+
+} // namespace PHOENIX::DSL

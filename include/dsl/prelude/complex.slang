@@ -122,6 +122,24 @@ complex<T> cdiv_scalar<T>(complex<T> z, T s) where T : IFloat
     return complex<T>(z.r / s, z.i / s);
 }
 
+// ---- Real/complex mixing (subplan 13 summation dw term; thrust parity:
+// `complex += real` adds to the real part only) ----
+
+complex<T> cadd_real<T>(complex<T> z, T s) where T : IFloat
+{
+    return complex<T>(z.r + s, z.i);
+}
+
+complex<T> cadd_real_l<T>(T s, complex<T> z) where T : IFloat
+{
+    return complex<T>(z.r + s, z.i);
+}
+
+complex<T> csub_real<T>(complex<T> z, T s) where T : IFloat
+{
+    return complex<T>(z.r - s, z.i);
+}
+
 // ---- Transcendentals (per-precision; Slang needs concrete scalar builtins) ----
 
 // |z| (parity with CUDA::abs on complex; solver_cache min/max extraction).
@@ -235,6 +253,21 @@ complex<T> operator*<T>(T s, complex<T> z) where T : IFloat
 complex<T> operator/<T>(complex<T> z, T s) where T : IFloat
 {
     return cdiv_scalar(z, s);
+}
+
+complex<T> operator+<T>(complex<T> a, T s) where T : IFloat
+{
+    return cadd_real(a, s);
+}
+
+complex<T> operator+<T>(T s, complex<T> a) where T : IFloat
+{
+    return cadd_real_l(s, a);
+}
+
+complex<T> operator-<T>(complex<T> a, T s) where T : IFloat
+{
+    return csub_real(a, s);
 }
 
 bool operator==<T>(complex<T> a, complex<T> b) where T : IFloat

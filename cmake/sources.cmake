@@ -11,6 +11,10 @@ file(GLOB_RECURSE HOST_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/
 # modules and the SFML-specific source/gui/sfml/ backend.
 list(FILTER CUDA_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
 list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
+# B234 JIT/DSL phase (subplan 13): source/dsl/ is owned by the phoenix_dsl_parser
+# static library (built only with -DPHOENIX_DSL=ON, see cmake/dsl_parser.cmake);
+# it is never part of the main solver binary.
+list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/dsl/.*")
 file(GLOB_RECURSE GUI_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/*.cu")
 list(APPEND CUDA_SOURCES ${GUI_CU})
 
