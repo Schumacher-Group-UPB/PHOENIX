@@ -72,18 +72,49 @@ inline constexpr VectorType kCanonicalVectorOrder[] = {
 };
 inline constexpr std::size_t kVectorTypeCount = 7;
 
-// Metadata spelling ("int32", "complex64", ...).
-const char* vectorTypeName( VectorType t );
+// Metadata spelling ("int32", "complex64", ...). Header-only inline so the
+// always-built main binary (DeviceArguments buffer names, subplan 14) shares
+// the catalog without depending on the DSL library (PHOENIX_DSL=OFF builds).
+inline const char* vectorTypeName( VectorType t ) {
+    switch ( t ) {
+        case VectorType::Int32: return "int32";
+        case VectorType::Int64: return "int64";
+        case VectorType::Float16: return "float16";
+        case VectorType::Float32: return "float32";
+        case VectorType::Float64: return "float64";
+        case VectorType::Complex32: return "complex32";
+        case VectorType::Complex64: return "complex64";
+    }
+    return "?";
+}
 
 // Slang element type for a StructuredBuffer of this vector ("int", "half",
 // "complex<float>", ...).
 std::string slangElementType( VectorType t );
 
 // Arguments struct member name ("float32", ...) -> `arguments.<member>[i]`.
-const char* vectorMemberName( VectorType t );
+inline const char* vectorMemberName( VectorType t ) {
+    return vectorTypeName( t ); // members are named after the catalog type
+}
 
 // Parse a metadata type token ("float64", "complex32") into a VectorType.
 bool vectorTypeFromString( const std::string& s, VectorType& out );
+
+// Element size in bytes of a VectorType value. Header-only inline constexpr so
+// the always-built main binary (DeviceArguments, subplan 14) can use it even
+// when the DSL library itself is not compiled in (PHOENIX_DSL=OFF).
+inline constexpr std::size_t vectorTypeSize( VectorType t ) {
+    switch ( t ) {
+        case VectorType::Int32: return 4;
+        case VectorType::Int64: return 8;
+        case VectorType::Float16: return 2;
+        case VectorType::Float32: return 4;
+        case VectorType::Float64: return 8;
+        case VectorType::Complex32: return 8;
+        case VectorType::Complex64: return 16;
+    }
+    return 0;
+}
 
 // Precision rank within a family (Int32<Int64, Float16<Float32<Float64,
 // Complex32<Complex64). Used by the "highest allowed <= ceiling" rule.

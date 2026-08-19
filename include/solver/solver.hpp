@@ -121,7 +121,10 @@ class Solver : public PHOENIX::Bench::Sink {
     void drainMatricesToHost();
     void restoreMatricesFromHost();
 
-    // The parameters are all pointers so that the cuda compute graph uses the updated values
+    // The parameters are all pointers so that the cuda compute graph uses the updated values.
+    // TRANSITIONAL (subplan 15 removes this AOT path): after the solver kernels
+    // are re-implemented in the DSL, params come from DeviceArguments
+    // (per-type vector loads, D-28) instead of the KernelParameters copy `p`.
     struct KernelArguments {
         TemporalEvelope::Pointers pulse_pointers;     // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.
         TemporalEvelope::Pointers pump_pointers;      // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.

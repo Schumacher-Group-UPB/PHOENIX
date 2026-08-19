@@ -7,18 +7,8 @@
 
 namespace PHOENIX::DSL {
 
-const char* vectorTypeName( VectorType t ) {
-    switch ( t ) {
-        case VectorType::Int32: return "int32";
-        case VectorType::Int64: return "int64";
-        case VectorType::Float16: return "float16";
-        case VectorType::Float32: return "float32";
-        case VectorType::Float64: return "float64";
-        case VectorType::Complex32: return "complex32";
-        case VectorType::Complex64: return "complex64";
-    }
-    return "?";
-}
+// vectorTypeName / vectorMemberName are header-only inline (kernel_format.hpp);
+// the always-built main binary (DeviceArguments) needs them with PHOENIX_DSL=OFF.
 
 std::string slangElementType( VectorType t ) {
     switch ( t ) {
@@ -31,10 +21,6 @@ std::string slangElementType( VectorType t ) {
         case VectorType::Complex64: return "complex<double>";
     }
     return "?";
-}
-
-const char* vectorMemberName( VectorType t ) {
-    return vectorTypeName( t ); // members are named after the catalog type
 }
 
 bool vectorTypeFromString( const std::string& s, VectorType& out ) {

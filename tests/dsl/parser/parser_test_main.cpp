@@ -1,9 +1,12 @@
-// parser_test_main.cpp — B234 subplan 13: DSL parser + skeleton round-trip test.
+// parser_test_main.cpp — B234 subplan 13/14: DSL parser + skeleton round-trip
+// test (subplan 14 adds the DeviceArguments param model + KernelArgList).
 //
 // Exercises the hand-written DSL parser end to end:
 //   1. Unit checks (hard PASS/FAIL, exit code): metadata parse, precision
 //      resolution (incl. demotion-floor refusal), textually safe substitution,
-//      bake-literal validation, binding indices, emitted-source structure.
+//      bake-literal validation, binding indices, emitted-source structure,
+//      DeviceArguments param model (create/update/read, name -> index,
+//      fp32+fp64 coexistence, sync-to-buffer).
 //   2. Device round-trips (agreement printed per D-51, no physics gate):
 //        gp_scalar   DSL -> parser -> emitted Slang -> slangc -> CUDA C++ ->
 //                    NVRTC -> cuLaunchKernel, compared bit-exact vs the
@@ -12,6 +15,9 @@
 //                    compared vs a host reference (fp32 + fp64 + complex_dt)
 //        datatype    int64 + float16 scalar params through the Arguments ABI
 //                    (compile + launch check)
+//        arguments   DeviceArguments-backed params (fp32 + fp64 + int32) read
+//                    by a DSL kernel via index accesses; live setParameter +
+//                    sync visible without a re-record (D-28 vector-loads)
 //
 // Compile definitions: PHOENIX_SLANGC, PHOENIX_PRELUDE_DIR, PHOENIX_FIXTURES_DIR,
 // PHOENIX_TEST_DIR, PHOENIX_SPIKE_REF_CU (see cmake/target_dsl_parser_test.cmake).
@@ -34,10 +40,12 @@
 #include <vector>
 
 #include "dsl/emitter.hpp"
+#include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "dsl/nvrtc/nvrtc.hpp"
+#include "backend/device_arguments.hpp"
 
 namespace NVRTC = PHOENIX::DSL::NVRTC;
 namespace fs = std::filesystem;
@@ -166,94 +174,53 @@ static NVRTC::CudaModule compileCu( const Device& dev, const std::string& source
     return NVRTC::CudaModule( prog.ptx() );
 }
 
-// Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count).
-struct SlangBuffer {
-    const void* data = nullptr;
-    size_t count = 0;
-};
+// Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count) —
+// the reusable DSL::SlangBuffer (include/dsl/kernel_args.hpp, subplan 14).
+using SlangBuffer = PHOENIX::DSL::SlangBuffer;
 
 // complex<float> / complex<double> PODs (layout-identical to the emitted
 // complex<T> structs).
 struct C2 { float re = 0.0f, im = 0.0f; };
 struct D2 { double re = 0.0, im = 0.0; };
 
-static size_t elemSize( PHOENIX::DSL::VectorType t ) {
-    using namespace PHOENIX::DSL;
-    switch ( t ) {
-        case VectorType::Int32: return 4;
-        case VectorType::Int64: return 8;
-        case VectorType::Float16: return 2;
-        case VectorType::Float32: return 4;
-        case VectorType::Float64: return 8;
-        case VectorType::Complex32: return 8;
-        case VectorType::Complex64: return 16;
-    }
-    return 0;
-}
-
-// Build the void** launch array for an emitted kernel (the subplan-14
-// "generateKernelArguments" contract): matrix params map to SlangBuffers, the
-// Arguments struct maps to one SlangBuffer per used vector (canonical order).
-// Move-only: owns the device buffers for the arguments vectors and its ptrs
-// array points into its own (stable) storage.
-struct LaunchPlan {
-    std::vector<SlangBuffer> matrix_slots;
-    std::vector<SlangBuffer> args_members;
-    std::vector<void*> ptrs;
-    std::vector<void*> args_dev; // device buffers for the arguments vectors
-
-    LaunchPlan() = default;
-    LaunchPlan( const LaunchPlan& ) = delete;
-    LaunchPlan& operator=( const LaunchPlan& ) = delete;
-    LaunchPlan( LaunchPlan&& other ) noexcept { *this = std::move( other ); }
-    LaunchPlan& operator=( LaunchPlan&& other ) noexcept {
-        if ( this != &other ) {
-            for ( void* p : args_dev ) cudaFree( p );
-            args_dev      = std::move( other.args_dev );
-            matrix_slots  = std::move( other.matrix_slots );
-            args_members  = std::move( other.args_members );
-            ptrs          = std::move( other.ptrs );
-            other.args_dev.clear(); // moved-from must not free the buffers again
-        }
-        return *this;
-    }
-    ~LaunchPlan() {
-        for ( void* p : args_dev ) cudaFree( p );
-    }
-
-    static LaunchPlan make( const PHOENIX::DSL::DslKernel& k,
-                            const std::map<std::string, void*>& matrix_ptrs, size_t matrix_count,
-                            const std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>>& args_data ) {
-        LaunchPlan p;
-        for ( PHOENIX::DSL::VectorType t : k.used_vectors ) {
-            const auto it = args_data.find( t );
-            const std::vector<std::uint8_t>& bytes = it != args_data.end() ? it->second : std::vector<std::uint8_t>{};
-            void* dev = nullptr;
-            const size_t size = std::max<size_t>( bytes.size(), 1 );
-            cudaCheck( cudaMalloc( &dev, size ), "cudaMalloc (args vector)" );
-            if ( !bytes.empty() ) cudaCheck( cudaMemcpy( dev, bytes.data(), bytes.size(), cudaMemcpyHostToDevice ), "cudaMemcpy (args vector)" );
-            p.args_dev.push_back( dev );
-            p.args_members.push_back( { dev, bytes.size() / elemSize( t ) } );
-        }
-        // Collect all matrix slots first so their addresses stay stable, then
-        // fill the ptrs array (it points into matrix_slots / args_members).
-        for ( const PHOENIX::DSL::ParamSpec& param : k.params ) {
-            if ( param.is_arguments ) continue;
-            auto it = matrix_ptrs.find( param.name );
-            if ( it == matrix_ptrs.end() ) {
-                std::fprintf( stderr, "ERROR: no device buffer supplied for matrix '%s'\n", param.name.c_str() );
-                std::exit( 1 );
-            }
-            p.matrix_slots.push_back( { it->second, matrix_count } );
-        }
-        size_t mi = 0;
-        for ( const PHOENIX::DSL::ParamSpec& param : k.params ) {
-            if ( param.is_arguments ) p.ptrs.push_back( p.args_members.data() );
-            else { p.ptrs.push_back( &p.matrix_slots[mi] ); ++mi; }
-        }
-        return p;
+// Build the void** launch array for an emitted kernel via the library
+// KernelArgList (subplan 14 step 4; this used to be the local LaunchPlan).
+// Matrix params map to SlangBuffers (resolved by name), the Arguments struct
+// to one SlangBuffer per used vector in canonical order. OwnedArgVectors owns
+// the cudaMalloc'd per-vector device buffers — KernelArgList itself is a view
+// and owns no device memory.
+struct OwnedArgVectors {
+    std::vector<void*> dev;
+    ~OwnedArgVectors() {
+        for ( void* p : dev )
+            if ( p ) cudaFree( p );
     }
 };
+
+static PHOENIX::DSL::KernelArgList makeLaunchPlan(
+    const PHOENIX::DSL::DslKernel& k, const std::map<std::string, void*>& matrix_ptrs, size_t matrix_count,
+    const std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>>& args_data, OwnedArgVectors& owned ) {
+    const auto matrix_resolver = [&]( const std::string& name, SlangBuffer& out ) -> bool {
+        auto it = matrix_ptrs.find( name );
+        if ( it == matrix_ptrs.end() ) return false;
+        out = { it->second, matrix_count };
+        return true;
+    };
+    const auto vector_resolver = [&]( PHOENIX::DSL::VectorType t, SlangBuffer& out ) -> bool {
+        auto it = args_data.find( t );
+        if ( it == args_data.end() ) return false;
+        const std::vector<std::uint8_t>& bytes = it->second;
+        void* dev = nullptr;
+        const size_t size = std::max<size_t>( bytes.size(), 1 );
+        cudaCheck( cudaMalloc( &dev, size ), "cudaMalloc (args vector)" );
+        if ( !bytes.empty() )
+            cudaCheck( cudaMemcpy( dev, bytes.data(), bytes.size(), cudaMemcpyHostToDevice ), "cudaMemcpy (args vector)" );
+        owned.dev.push_back( dev );
+        out = { dev, bytes.size() / PHOENIX::DSL::vectorTypeSize( t ) };
+        return true;
+    };
+    return PHOENIX::DSL::KernelArgList::make( k, matrix_resolver, vector_resolver );
+}
 
 static void launch( const NVRTC::CudaModule& mod, const char* entry, int grid, void** args, CUstream stream = nullptr ) {
     mod.launch( mod.kernel( entry ), dim3( grid ), dim3( 256 ), args, stream );
@@ -464,6 +431,95 @@ static void unitSummation() {
 }
 
 // ---------------------------------------------------------------------------
+// DeviceArguments (subplan 14) unit checks — host-only, in-memory Buffer.
+// ---------------------------------------------------------------------------
+
+// In-memory Buffer for the host-side DeviceArguments semantics checks. Mirrors
+// BufferCUDA's H6 behavior (persistent flags) but needs no CUDA runtime.
+class FakeBuffer : public PHOENIX::Buffer {
+   public:
+    FakeBuffer( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name )
+        : bytes_( bytes ), flags_( flags ), name_( name ), dev_( bytes, 0 ), host_( bytes, 0 ) {}
+
+    void* devicePtr() override { return dev_.data(); }
+    void* hostPtr() override { return host_.data(); }
+    void get() override { host_ = dev_; }
+    void set() override { dev_ = host_; }
+    bool persistentHost() const override { return flags_ == PHOENIX::BufferPersistence::PersistentHost || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
+    bool persistentDevice() const override { return flags_ == PHOENIX::BufferPersistence::PersistentDevice || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
+    size_t sizeBytes() const override { return bytes_; }
+    void freeDevice() override { dev_.assign( bytes_, 0 ); }
+    void freeHost() override { host_.assign( bytes_, 0 ); }
+
+   private:
+    size_t bytes_;
+    PHOENIX::BufferPersistence flags_;
+    std::string name_;
+    std::vector<std::uint8_t> dev_, host_;
+};
+
+static void unitDeviceArguments() {
+    std::printf( "-- unit: DeviceArguments param model --\n" );
+    using namespace PHOENIX::DSL;
+
+    auto fakeFactory = []( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name ) {
+        return std::make_unique<FakeBuffer>( bytes, flags, name );
+    };
+    PHOENIX::DeviceArguments params( fakeFactory );
+
+    // createParameter: per-type indices, names, duplicate rejection.
+    CHECK( params.createParameter( "g_c", VectorType::Float32, 3e-6 ) == 0, "float32 param index 0" );
+    CHECK( params.createParameter( "gamma", VectorType::Float64, 0.15 ) == 0, "float64 param index 0" );
+    CHECK( params.createParameter( "iters", VectorType::Int32, 5 ) == 0, "int32 param index 0" );
+    CHECK( params.createParameter( "omega", VectorType::Float32, 1.5 ) == 1, "second float32 param index 1" );
+    CHECK( params.createParameter( "alpha", VectorType::Complex64, 1.5 ) == 0, "complex64 param index 0" );
+    CHECK_THROWS( params.createParameter( "g_c", VectorType::Float32 ), "duplicate param refused" );
+
+    // has / lookup (name -> type + index).
+    CHECK( params.has( "g_c" ) && !params.has( "nope" ), "has()" );
+    VectorType t;
+    PHOENIX::DeviceArguments::Index idx = 999;
+    CHECK( params.lookup( "g_c", t, idx ) && t == VectorType::Float32 && idx == 0, "lookup g_c" );
+    CHECK( params.lookup( "omega", t, idx ) && t == VectorType::Float32 && idx == 1, "lookup omega" );
+    CHECK( params.lookup( "gamma", t, idx ) && t == VectorType::Float64 && idx == 0, "lookup gamma" );
+    CHECK( !params.lookup( "nope", t, idx ), "lookup unknown" );
+
+    // get/set round-trips (host mirror authoritative).
+    CHECK( params.getParameter( "g_c" ) == 3e-6, "initial g_c" );
+    params.setParameter( "g_c", 4e-6 );
+    CHECK( params.getParameter( "g_c" ) == 4e-6, "set/get g_c" );
+    params.setParameter( "alpha", 1.0, -2.5 );
+    CHECK( params.getParameter( "alpha" ) == 1.0, "complex re stored" );
+    CHECK_THROWS( params.setParameter( "g_c", 1.0, 2.0 ), "re/im setter refused for non-complex" );
+    CHECK_THROWS( params.getParameter( "nope" ), "getParameter unknown refused" );
+    CHECK_THROWS( params.setParameter( "nope", 1.0 ), "setParameter unknown refused" );
+
+    // Precision flexibility: fp32 + fp64 + int slots coexist (D-13).
+    CHECK( params.count( VectorType::Float32 ) == 2, "float32 vector has 2 slots" );
+    CHECK( params.count( VectorType::Float64 ) == 1, "float64 vector has 1 slot" );
+    CHECK( params.count( VectorType::Int32 ) == 1, "int32 vector has 1 slot" );
+    CHECK( params.count( VectorType::Complex64 ) == 1, "complex64 vector has 1 slot" );
+    CHECK( params.count( VectorType::Float16 ) == 0, "float16 not stored" );
+    CHECK( params.devicePtr( VectorType::Float16 ) == nullptr, "no float16 device buffer" );
+
+    // syncToDevice packs the typed bytes into the (fake) device side.
+    params.syncToDevice();
+    const float* f32 = static_cast<const float*>( params.devicePtr( VectorType::Float32 ) );
+    CHECK( f32 && f32[0] == 4e-6f && f32[1] == 1.5f, "float32 bytes synced (packed as float)" );
+    const double* f64 = static_cast<const double*>( params.devicePtr( VectorType::Float64 ) );
+    CHECK( f64 && f64[0] == 0.15, "float64 bytes synced" );
+    const std::int32_t* i32 = static_cast<const std::int32_t*>( params.devicePtr( VectorType::Int32 ) );
+    CHECK( i32 && i32[0] == 5, "int32 bytes synced" );
+    const double* c64 = static_cast<const double*>( params.devicePtr( VectorType::Complex64 ) );
+    CHECK( c64 && c64[0] == 1.0 && c64[1] == -2.5, "complex64 re/im synced" );
+
+    // A second sync pushes only the updated values.
+    params.setParameter( "omega", 9.0 );
+    params.syncToDevice();
+    CHECK( static_cast<const float*>( params.devicePtr( VectorType::Float32 ) )[1] == 9.0f, "re-sync picks up the update" );
+}
+
+// ---------------------------------------------------------------------------
 // Device round-trips
 // ---------------------------------------------------------------------------
 
@@ -542,11 +598,12 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
         args[PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
     }
 
-    auto plan_unbaked = LaunchPlan::make( k_unbaked, { { "in_wf", in_dev }, { "out_wf", out_unbaked } }, padded, args );
-    launch( ck_unbaked.module, ck_unbaked.entry.c_str(), grid, plan_unbaked.ptrs.data() );
+    OwnedArgVectors owned_unbaked, owned_baked;
+    auto plan_unbaked = makeLaunchPlan( k_unbaked, { { "in_wf", in_dev }, { "out_wf", out_unbaked } }, padded, args, owned_unbaked );
+    launch( ck_unbaked.module, ck_unbaked.entry.c_str(), grid, plan_unbaked.pointers() );
 
-    auto plan_baked = LaunchPlan::make( k_baked, { { "in_wf", in_dev }, { "out_wf", out_baked } }, padded, {} );
-    launch( ck_baked.module, ck_baked.entry.c_str(), grid, plan_baked.ptrs.data() );
+    auto plan_baked = makeLaunchPlan( k_baked, { { "in_wf", in_dev }, { "out_wf", out_baked } }, padded, {}, owned_baked );
+    launch( ck_baked.module, ck_baked.entry.c_str(), grid, plan_baked.pointers() );
 
     // Reference (subplan-12 spike, vector_loads): 3 buffers + 5 geom ints + 7 phys floats.
     int geom[5] = { n, n, halo, 0, n + 2 * halo };
@@ -666,8 +723,9 @@ static void roundTripSummation( const Device& dev, int n ) {
             else { const float dtf = float( dt ); std::memcpy( bytes.data(), &dtf, 4 ); }
             args[is64 ? PHOENIX::DSL::VectorType::Float64 : PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
         }
-        auto plan = LaunchPlan::make( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dev } }, padded, args );
-        launch( ck.module, ck.entry.c_str(), grid, plan.ptrs.data() );
+        OwnedArgVectors owned;
+        auto plan = makeLaunchPlan( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dev } }, padded, args, owned );
+        launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
         cudaCheck( cudaDeviceSynchronize(), "sync summation" );
 
         std::vector<std::uint8_t> hout( padded * elem );
@@ -744,8 +802,9 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
         std::memcpy( bh.data(), &half_15, sizeof( half_15 ) );
         args[PHOENIX::DSL::VectorType::Float16] = std::move( bh );
     }
-    auto plan = LaunchPlan::make( k, { { "out", out_dev } }, padded, args );
-    launch( ck.module, ck.entry.c_str(), grid, plan.ptrs.data() );
+    OwnedArgVectors owned;
+    auto plan = makeLaunchPlan( k, { { "out", out_dev } }, padded, args, owned );
+    launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
     cudaCheck( cudaDeviceSynchronize(), "sync smoke" );
 
     std::vector<float> hout( padded );
@@ -758,6 +817,187 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
         }
     CHECK( ok, "int64+float16 arguments produce expected output" );
 
+    cudaFree( out_dev );
+}
+
+// ---------------------------------------------------------------------------
+// DeviceArguments device round-trip (subplan 14): real CUDA buffers behind the
+// Buffer factory, DSL kernel reading params via index accesses (vector-loads).
+// ---------------------------------------------------------------------------
+
+// Minimal cudaMalloc-backed Buffer for the DeviceArguments device round-trip
+// (the test cannot link the main binary's BufferCUDA).
+class CudaTestBuffer : public PHOENIX::Buffer {
+   public:
+    CudaTestBuffer( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name )
+        : bytes_( bytes ), flags_( flags ), name_( name ) {}
+
+    ~CudaTestBuffer() override {
+        freeDevice();
+        freeHost();
+    }
+
+    void* devicePtr() override {
+        if ( !dev_ && bytes_ ) cudaCheck( cudaMalloc( &dev_, bytes_ ), "cudaMalloc (DeviceArguments buffer)" );
+        return dev_;
+    }
+    void* hostPtr() override {
+        if ( !host_ && bytes_ ) host_ = std::malloc( bytes_ );
+        return host_;
+    }
+    void get() override {
+        if ( !bytes_ || !dev_ || !host_ ) return;
+        cudaCheck( cudaMemcpy( host_, dev_, bytes_, cudaMemcpyDeviceToHost ), "cudaMemcpy D2H (DeviceArguments buffer)" );
+    }
+    void set() override {
+        if ( !bytes_ || !host_ ) return;
+        cudaCheck( cudaMemcpy( devicePtr(), host_, bytes_, cudaMemcpyHostToDevice ), "cudaMemcpy H2D (DeviceArguments buffer)" );
+    }
+    bool persistentHost() const override { return flags_ == PHOENIX::BufferPersistence::PersistentHost || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
+    bool persistentDevice() const override { return flags_ == PHOENIX::BufferPersistence::PersistentDevice || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
+    size_t sizeBytes() const override { return bytes_; }
+    void freeDevice() override {
+        if ( dev_ ) {
+            cudaFree( dev_ );
+            dev_ = nullptr;
+        }
+    }
+    void freeHost() override {
+        std::free( host_ );
+        host_ = nullptr;
+    }
+
+   private:
+    size_t bytes_;
+    PHOENIX::BufferPersistence flags_;
+    std::string name_;
+    void* dev_ = nullptr;
+    void* host_ = nullptr;
+};
+
+// True when `out` equals `in` with `re_shift` added to the real part and the
+// imag unchanged, over the interior cells (kernels do not write the halo).
+static bool matchesShifted( const std::vector<C2>& out, const std::vector<C2>& in,
+                            int n, int row_offset, float re_shift ) {
+    for ( int r = 1; r <= n; ++r )
+        for ( int c = 1; c <= n; ++c ) {
+            const size_t i = size_t( row_offset ) * r + c;
+            if ( out[i].re != in[i].re + re_shift || out[i].im != in[i].im ) return false;
+        }
+    return true;
+}
+
+static void roundTripDeviceArguments( const Device& dev ) {
+    std::printf( "-- device: DeviceArguments -> DSL kernel round-trip --\n" );
+    const int n = 64;
+    const int halo = 1;
+    const int row_offset = n + 2 * halo;
+    const size_t padded = size_t( row_offset ) * row_offset;
+    const int grid = ( n * n + 255 ) / 256;
+
+    const std::string dsl = readFile( std::string( PHOENIX_FIXTURES_DIR ) + "/arguments.dsl" );
+    CHECK( !dsl.empty(), "arguments.dsl readable" );
+
+    const auto cudaFactory = []( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name ) {
+        return std::make_unique<CudaTestBuffer>( bytes, flags, name );
+    };
+
+    // fp32 run: a, b on the float32 vector (indices 0, 1); scale on int32.
+    PHOENIX::DeviceArguments params_fp32( cudaFactory );
+    params_fp32.createParameter( "a", PHOENIX::DSL::VectorType::Float32, 1.0 );
+    params_fp32.createParameter( "b", PHOENIX::DSL::VectorType::Float32, 2.0 );
+    params_fp32.createParameter( "scale", PHOENIX::DSL::VectorType::Int32, 3 );
+    params_fp32.syncToDevice();
+
+    // fp64 run: same names, but `a` lives on the float64 vector (D-13 runtime
+    // datatype flexibility) — b/scale on float32/int32 as before.
+    PHOENIX::DeviceArguments params_fp64( cudaFactory );
+    params_fp64.createParameter( "a", PHOENIX::DSL::VectorType::Float64, 1.5 );
+    params_fp64.createParameter( "b", PHOENIX::DSL::VectorType::Float32, 2.0 );
+    params_fp64.createParameter( "scale", PHOENIX::DSL::VectorType::Int32, 3 );
+    params_fp64.syncToDevice();
+
+    // Metadata: the parser maps a/b to the float vector at 0/1 (fp32 ceiling)
+    // and scale to the int vector at 0 — name -> index through the full stack.
+    PHOENIX::DSL::EmitConfig cfg;
+    cfg.kernel_name = "arguments";
+    cfg.geometry = { n, n, halo, 0, row_offset };
+    cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    const PHOENIX::DSL::DslKernel k_fp32 = PHOENIX::DSL::emitKernel( dsl, "arguments", cfg );
+    int a_idx = -1, b_idx = -1, scale_idx = -1;
+    for ( const PHOENIX::DSL::Binding& b : k_fp32.bindings ) {
+        if ( b.name == "a" ) a_idx = b.index;
+        else if ( b.name == "b" ) b_idx = b.index;
+        else if ( b.name == "scale" ) scale_idx = b.index;
+    }
+    CHECK( a_idx == 0 && b_idx == 1, "a/b on the float32 vector at 0/1" );
+    CHECK( scale_idx == 0, "scale on the int32 vector at 0" );
+    CHECK( k_fp32.used_vectors.size() == 2, "float32 + int32 vectors used" );
+    CompiledKernel ck_fp32 = compileKernel( dev, k_fp32, "arguments_fp32" );
+
+    PHOENIX::DSL::EmitConfig cfg64 = cfg;
+    cfg64.ceiling = PHOENIX::DSL::PrecisionCeiling::FP64;
+    const PHOENIX::DSL::DslKernel k_fp64 = PHOENIX::DSL::emitKernel( dsl, "arguments", cfg64 );
+    CompiledKernel ck_fp64 = compileKernel( dev, k_fp64, "arguments_fp64" );
+
+    void* in_dev = nullptr;
+    void* out_dev = nullptr;
+    cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
+    cudaCheck( cudaMalloc( &out_dev, padded * sizeof( C2 ) ), "malloc out" );
+    std::vector<C2> host_in( padded ), host_out( padded );
+    std::srand( 2026 );
+    for ( C2& c : host_in ) {
+        c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+        c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+    }
+    cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
+
+    const auto matrix_resolver = [&]( const std::string& name, SlangBuffer& out ) -> bool {
+        if ( name != "in_wf" && name != "out_wf" ) return false;
+        out = { name == "in_wf" ? in_dev : out_dev, padded };
+        return true;
+    };
+    const auto vector_resolver = []( PHOENIX::DeviceArguments& params ) {
+        return [&params]( PHOENIX::DSL::VectorType t, SlangBuffer& out ) -> bool {
+            if ( params.count( t ) == 0 ) return false;
+            out = { params.devicePtr( t ), params.count( t ) };
+            return true;
+        };
+    };
+
+    // fp32 kernel: out = in + (a + b + scale) = in + 6.0.
+    auto plan_fp32 = PHOENIX::DSL::KernelArgList::make( k_fp32, matrix_resolver, vector_resolver( params_fp32 ) );
+    launch( ck_fp32.module, ck_fp32.entry.c_str(), grid, plan_fp32.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync fp32" );
+    cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp32" );
+    CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.0f ), "fp32 kernel output matches host reference (a+b+scale)" );
+
+    // fp64 kernel: same names but a on float64 -> out = in + 6.5.
+    auto plan_fp64 = PHOENIX::DSL::KernelArgList::make( k_fp64, matrix_resolver, vector_resolver( params_fp64 ) );
+    launch( ck_fp64.module, ck_fp64.entry.c_str(), grid, plan_fp64.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync fp64" );
+    cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp64" );
+    CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.5f ), "fp64 kernel output matches host reference (float64 param, D-13)" );
+
+    // Live update: push new values, re-launch the SAME recorded-arg plan — the
+    // kernel reads through pointer indirection, so no re-record is needed
+    // (D-28 vector-loads). out = in + (1.0 + 2.5 + 10) = in + 13.5.
+    params_fp32.setParameter( "b", 2.5 );
+    params_fp32.setParameter( "scale", 10 );
+    params_fp32.syncToDevice();
+    CHECK( params_fp32.getParameter( "b" ) == 2.5 && params_fp32.getParameter( "scale" ) == 10.0, "host mirror updated" );
+    float host_f32[2];
+    cudaCheck( cudaMemcpy( host_f32, params_fp32.devicePtr( PHOENIX::DSL::VectorType::Float32 ), 2 * sizeof( float ), cudaMemcpyDeviceToHost ), "pull updated float32" );
+    std::int32_t host_i32 = 0;
+    cudaCheck( cudaMemcpy( &host_i32, params_fp32.devicePtr( PHOENIX::DSL::VectorType::Int32 ), sizeof( std::int32_t ), cudaMemcpyDeviceToHost ), "pull updated int32" );
+    CHECK( host_f32[0] == 1.0f && host_f32[1] == 2.5f, "updated float32 bytes on device" );
+    CHECK( host_i32 == 10, "updated int32 bytes on device" );
+    launch( ck_fp32.module, ck_fp32.entry.c_str(), grid, plan_fp32.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync fp32 update" );
+    cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp32 update" );
+    CHECK( matchesShifted( host_out, host_in, n, row_offset, 13.5f ), "updated params visible without re-record (live vector-loads)" );
+
+    cudaFree( in_dev );
     cudaFree( out_dev );
 }
 
@@ -777,6 +1017,7 @@ int main( int argc, char** argv ) {
     unitBakeLiterals();
     unitSubstitution();
     unitSummation();
+    unitDeviceArguments();
 
     try {
         Device dev;
@@ -803,6 +1044,7 @@ int main( int argc, char** argv ) {
 
         roundTripSummation( dev, 256 );
         roundTripDatatypeSmoke( dev );
+        roundTripDeviceArguments( dev );
     } catch ( const std::exception& e ) {
         ++g_failures;
         std::printf( "FAIL: exception: %s\n", e.what() );

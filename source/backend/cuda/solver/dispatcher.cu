@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,37 @@ std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
 std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     const auto engine = solver_.system.rng_engine == "curand" ? RngCUDA::Engine::Curand : RngCUDA::Engine::Philox;
     return std::make_unique<RngCUDA>( engine, solver_.system.block_size );
+}
+
+// ------------------------------------------------------------------------ //
+// ---- Named-parameter verbs (D-28/H3, subplan 14) ----------------------- //
+// ------------------------------------------------------------------------ //
+// Backend-neutral (DeviceArguments is Buffer-based); the param Buffers are
+// created through the backend's getBuffer (PersistentDevice, H6). Created
+// lazily on first use (e.g. Solver::updateKernelTime) — never inside a
+// recorded CUDA-graph capture (cudaMalloc is illegal there).
+
+DeviceArguments& Dispatcher::parameters() {
+    if ( !params_ )
+        params_ = std::make_unique<DeviceArguments>(
+            [this]( size_t bytes, BufferPersistence flags, const std::string& name ) {
+                return getBuffer( bytes, flags, name );
+            } );
+    return *params_;
+}
+
+DeviceArguments::Index Dispatcher::createParameter( const std::string& name, DSL::VectorType type, double value ) {
+    return parameters().createParameter( name, type, value );
+}
+
+void Dispatcher::setParameter( const std::string& name, double value ) {
+    parameters().setParameter( name, value );
+}
+
+double Dispatcher::getParameter( const std::string& name ) const {
+    if ( !params_ )
+        throw std::out_of_range( "Dispatcher::getParameter: no parameters created yet ('" + name + "')" );
+    return params_->getParameter( name );
 }
 
 // ------------------------------------------------------------------------ //

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "backend/buffer.hpp"
+#include "backend/device_arguments.hpp"
 #include "cuda/typedef.cuh"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
@@ -48,6 +49,18 @@ class Dispatcher {
     // may additionally expose a native engine (cuRAND) via its own factory.
     virtual std::unique_ptr<Compute::Device::RNG> getRNG() = 0;
 
+    // Named-parameter model (D-28/H3, subplan 14): per-type device vectors +
+    // name map (DeviceArguments), backend-neutral. Params are read by kernels
+    // as vector loads (`arguments.<type>[index]`); value updates go host ->
+    // device via setParameter + parameters().syncToDevice() — pointer
+    // indirection, so no plan re-record is required (interface_spec section 3).
+    // The param Buffers come from getBuffer (PersistentDevice). Implemented
+    // non-virtual on the base (DeviceArguments is backend-neutral).
+    DeviceArguments& parameters();
+    DeviceArguments::Index createParameter( const std::string& name, DSL::VectorType type, double value = 0.0 );
+    void setParameter( const std::string& name, double value );
+    double getParameter( const std::string& name ) const;
+
     // Reduction verbs (I-5 / D-33). Reduce `count` elements of `element_size`
     // bytes, starting `offset` elements into the buffer's device side. Runs on
     // the backend's default stream; deterministic (two-pass block reduction).
@@ -56,6 +69,11 @@ class Dispatcher {
     virtual Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
     virtual std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
     virtual Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
+
+   protected:
+    // Lazily created by parameters(); Buffers via getBuffer. Subclasses never
+    // touch it directly.
+    std::unique_ptr<DeviceArguments> params_;
 };
 
 } // namespace PHOENIX
