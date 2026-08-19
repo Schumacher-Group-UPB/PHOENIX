@@ -119,7 +119,11 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
     return best;
 }
 
-bool isValidBakedLiteral( const std::string& s ) {
+namespace {
+
+// One numeric literal (the strict grammar that used to be isValidBakedLiteral):
+// sign, integer/decimal/hex-float, optional suffix, nothing else.
+bool isNumberLiteral( const std::string& s ) {
     if ( s.empty() ) return false;
     std::size_t p = 0;
     if ( s[p] == '+' || s[p] == '-' ) ++p;
@@ -175,6 +179,27 @@ bool isValidBakedLiteral( const std::string& s ) {
         return false;
     }
     return seen_digit;
+}
+
+std::string trim( std::string s ) {
+    const std::size_t a = s.find_first_not_of( " \t" );
+    if ( a == std::string::npos ) return {};
+    const std::size_t b = s.find_last_not_of( " \t" );
+    return s.substr( a, b - a + 1 );
+}
+
+} // namespace
+
+bool isValidBakedLiteral( const std::string& s ) {
+    if ( s.empty() ) return false;
+    // A single numeric literal, or a complex pair "re , im" (subplan 15: complex
+    // scalars bake as `complex<T>(re, im)`).
+    const std::size_t comma = s.find( ',' );
+    if ( comma == std::string::npos ) return isNumberLiteral( s );
+    if ( s.find( ',', comma + 1 ) != std::string::npos ) return false;
+    const std::string lhs = trim( s.substr( 0, comma ) );
+    const std::string rhs = trim( s.substr( comma + 1 ) );
+    return isNumberLiteral( lhs ) && isNumberLiteral( rhs );
 }
 
 ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) {

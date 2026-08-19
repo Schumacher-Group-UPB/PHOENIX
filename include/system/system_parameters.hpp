@@ -107,6 +107,13 @@ class SystemParameters {
     // native-CUDA legacy-stream engine (see subplan 06).
     std::string rng_engine = "philox";
 
+    // Bake kernel parameters as immediates at codegen (D-19 / I-2, `-bake`):
+    // when true the JIT kernels are compiled with the physics constants (all
+    // scalars except t/dt/t_max, which stay runtime per D-35) baked into the
+    // source, so a parameter change recompiles + re-records the graph. When
+    // false (default) they are vector-loaded and edits need no recompile.
+    bool bake_parameters = false;
+
     // Stochastic noise distribution: "gauss" (default) | "random" (uniform) |
     // "perlin" (spatially correlated Gaussian). Consumed by the RNG backend.
     std::string noise_type = "gauss";
@@ -161,6 +168,29 @@ class SystemParameters {
             return max_space > 0 ? max_space : ( size_t )1024 * 1024 * 1024;
         }
     } benchmark;
+
+    // --debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]
+    //
+    // Developer inspection of the JIT pipeline. `kernels` dumps every DSL kernel
+    // exactly as it is handed to the JIT compiler — the emitted Slang source,
+    // with geometry, feature flags and baked scalars already substituted — so the
+    // thing you read is the thing that gets compiled. `cuda` additionally dumps
+    // slangc's CUDA translation of it. The optional glob filters by kernel family
+    // or entry name ("sum*", "gp_scalar*").
+    //
+    // Dumping happens once per distinct kernel (at compile time, on cache miss),
+    // not per launch, so it costs nothing after the first step.
+    struct DebugConfig {
+        bool        dump_kernels = false;  // --debug kernels
+        bool        dump_cuda    = false;  // also write slangc's CUDA output
+        bool        to_stdout    = false;  // also print the source to the console
+        std::string filter;                // glob on family/entry name ("" = all)
+        std::string path;                  // output dir override ("" = <--path>/debug/kernels/)
+
+        bool any() const {
+            return dump_kernels;
+        }
+    } debug;
 
     // Informal benchmark harness (subplan 10): runs a matrix of full runstrings
     // (one per line in `spec`) back-to-back, times each steady-state, and emits a

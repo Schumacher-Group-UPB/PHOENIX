@@ -27,8 +27,13 @@ std::vector<VectorType> realTypesOf( const std::vector<VectorType>& types ) {
     return out;
 }
 
-// Butcher weight as a double-precision literal (lf suffix) so the bake cast
+// Butcher weight as a double-precision literal so the bake cast
 // `float(...)`/`double(...)` rounds correctly for every selected precision.
+//
+// The `lf` suffix is SLANG literal syntax for a double, not C. In Slang an
+// unsuffixed floating literal is `float` (single precision), so writing
+// `1.0/6.0` here would round to fp32 before the bake cast and quietly lose the
+// fp64 tableau. This file otherwise reads like C++ codegen, hence the note.
 std::string weightLiteral( double w ) {
     std::ostringstream os;
     os << std::setprecision( 17 ) << w;
@@ -40,10 +45,27 @@ std::string weightLiteral( double w ) {
     return s;
 }
 
-std::string sumTerms( std::size_t n ) {
-    std::string out = "w0 * k[i + 0 * stage_stride]";
-    for ( std::size_t k = 1; k < n; ++k )
-        out += " + w" + std::to_string( k ) + " * k[i + " + std::to_string( k ) + " * stage_stride]";
+// Emit the weighted K-sum: right-associative accumulation over the NON-ZERO
+// weights, `w0*K0 + (w2*K2 + (w3*K3 + ...))`, with the last weight's term
+// innermost. Weight n is positional -- it always multiplies stage n, so callers
+// select a later stage by padding with leading zeros (see the contract on
+// DispatcherCUDA::intermediateSumK); skipping the zeros here makes that free.
+//
+// This matches the retired AOT's `sum_single_k` (kernel_summation.cuh), which is
+// what `runge_sum_to_input_kw` used -- but note the AOT only reached that path for
+// MORE than 7 weights. For 1-7 weights it used the hard-coded `k1`..`k7` variants,
+// which are left-associative and retain `0*K` terms. So this form is mathematically
+// equivalent to the AOT and cheaper, but it is not bit-for-bit the AOT's rounding on
+// the tableaus that actually ship.
+std::string sumTerms( const std::vector<double>& weights ) {
+    std::vector<std::string> terms;
+    for ( std::size_t n = 0; n < weights.size(); ++n )
+        if ( weights[n] != 0.0 )
+            terms.push_back( "w" + std::to_string( n ) + " * k[i + " + std::to_string( n ) + " * stage_stride]" );
+    if ( terms.empty() ) return "k[i] - k[i]"; // exact zero (no weight -> res = 0)
+    std::string out = terms.back();
+    for ( std::size_t t = terms.size() - 1; t-- > 0; )
+        out = terms[t] + " + (" + out + ")";
     return out;
 }
 
@@ -63,7 +85,7 @@ std::string buildBody( const SummationOptions& o ) {
     const std::size_t n = o.weights.size();
     std::string b;
     b += "    var res = ";
-    b += sumTerms( n );
+    b += sumTerms( o.weights );
     b += ";\n";
 
     switch ( o.mode ) {
@@ -90,10 +112,11 @@ std::string buildBody( const SummationOptions& o ) {
             }
             break;
         case SummationMode::Error:
+            // cabs2 is the prelude's complex |z|^2 (abs2 is not defined there).
             if ( o.reset )
-                b += "    rk_error[i] = abs2(dt * res);\n";
+                b += "    rk_error[i] = cabs2(dt * res);\n";
             else
-                b += "    rk_error[i] = rk_error[i] + abs2(dt * res);\n";
+                b += "    rk_error[i] = rk_error[i] + cabs2(dt * res);\n";
             break;
     }
     return b;

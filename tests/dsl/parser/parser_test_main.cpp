@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "dsl/emitter.hpp"
+#include "dsl/jit_compiler.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/substitution.hpp"
@@ -99,33 +100,6 @@ static std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-static void writeFile( const std::string& path, const std::string& text ) {
-    std::ofstream f( path, std::ios::binary );
-    f << text;
-}
-
-static bool fileExists( const std::string& path ) {
-    std::ifstream f( path, std::ios::binary );
-    return f.good();
-}
-
-// Run slangc on a .slang file, writing CUDA C++ to `cu_out`. Returns the CUDA
-// source (empty on failure). PHOENIX_SLANGC / PHOENIX_PRELUDE_DIR carry their
-// own quotes (CMake `="..."` definitions), so they are used verbatim; only the
-// local output paths are quoted here.
-static std::string runSlangc( const std::string& slang_path, const std::string& cu_out ) {
-    const std::string cmd = std::string( PHOENIX_SLANGC )
-                            + " -target cuda -line-directive-mode none -I " + PHOENIX_PRELUDE_DIR
-                            + " -o \"" + cu_out + "\" \"" + slang_path + "\"";
-    std::printf( "  slangc: %s\n", cmd.c_str() );
-    const int rc = std::system( cmd.c_str() );
-    if ( rc != 0 || !fileExists( cu_out ) ) {
-        std::printf( "  ERROR: slangc failed (rc=%d)\n", rc );
-        return {};
-    }
-    return readFile( cu_out );
-}
-
 // ---------------------------------------------------------------------------
 // CUDA plumbing (runtime API for memory, driver API for the NVRTC pipeline)
 // ---------------------------------------------------------------------------
@@ -157,21 +131,19 @@ struct Device {
     }
 };
 
-// NVRTC-compile a CUDA C++ source string and resolve an entry point. When the
-// kernel uses the half datatype (Float16 in the Arguments vectors), Slang's
-// CUDA prelude needs SLANG_CUDA_ENABLE_HALF and the CUDA include path to see
-// cuda_fp16.h/__half. (Subplan 17 folds this into the central compile
-// pipeline.)
-static NVRTC::CudaModule compileCu( const Device& dev, const std::string& source,
-                                    const std::string& name, bool needs_half ) {
-    std::vector<std::string> opts = { dev.archFlag(), "-std=c++17" };
-    if ( needs_half ) {
-        opts.push_back( "-DSLANG_CUDA_ENABLE_HALF" );
-        opts.push_back( "--include-path" );
-        opts.push_back( unquote( PHOENIX_CUDA_INCLUDE ) );
-    }
-    NVRTC::NvrtcProgram prog( source, name, opts );
-    return NVRTC::CudaModule( prog.ptx() );
+// Toolchain for the shared JitCompiler (subplan 15): slangc path + prelude dir
+// come from the compile definitions (which carry their own CMake quotes), the
+// arch flag from the runtime device, the scratch dir from PHOENIX_TEST_DIR.
+static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
+    PHOENIX::DSL::JitToolchain t;
+    t.slangc = unquote( PHOENIX_SLANGC );
+    t.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    t.work_dir = unquote( PHOENIX_TEST_DIR );
+    t.arch_flag = dev.archFlag();
+    t.cuda_include = unquote( PHOENIX_CUDA_INCLUDE );
+    t.quiet = false;
+    fs::create_directories( t.work_dir );
+    return t;
 }
 
 // Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count) —
@@ -320,6 +292,9 @@ static void unitBakeLiterals() {
     CHECK( isValidBakedLiteral( "42" ), "integer literal" );
     CHECK( isValidBakedLiteral( "1.0h" ), "half suffix" );
     CHECK( isValidBakedLiteral( "0x1.8p1" ), "hex float" );
+    CHECK( isValidBakedLiteral( "0, 0.5" ), "complex pair" );
+    CHECK( isValidBakedLiteral( "-1.0,0.25" ), "complex pair signed, no spaces" );
+    CHECK( isValidBakedLiteral( "1.0f, -0.5" ), "complex pair mixed suffix" );
     CHECK( !isValidBakedLiteral( "1.0\n#include \"x\"" ), "newline breakout" );
     CHECK( !isValidBakedLiteral( "1/*\n*/" ), "comment breakout" );
     CHECK( !isValidBakedLiteral( "1//c" ), "line-comment breakout" );
@@ -388,6 +363,44 @@ static void unitSubstitution() {
            "member access untouched, standalone replaced" );
 }
 
+static void unitFlagDefines() {
+    std::printf( "-- unit: feature-flag defines (subplan 15) --\n" );
+    using namespace PHOENIX::DSL;
+
+    // The body selects variants with #if PHOENIX_USE_*; the flags are baked via
+    // EmitConfig.flag_defines (I2) so the emitted source carries the baked
+    // booleans ahead of the body. The parser must leave the #if lines untouched.
+    const std::string src_text = "-- Input --\n"
+                                 "in_wf : complex32 & matrix\n"
+                                 "w : float64 | float32\n"
+                                 "-- Output --\n"
+                                 "out_wf : complex32 & matrix\n"
+                                 "-- Kernel --\n"
+                                 "#if PHOENIX_USE_TETM\n"
+                                 "    out_wf[i] = in_wf[i] + w;\n"
+                                 "#else\n"
+                                 "    out_wf[i] = in_wf[i] - w;\n"
+                                 "#endif\n";
+    EmitConfig cfg;
+    cfg.kernel_name = "tflags";
+    cfg.ceiling = PrecisionCeiling::FP32;
+    cfg.geometry = { 8, 8, 1, 0, 10 };
+    cfg.flag_defines["PHOENIX_USE_TETM"] = "1";
+    const DslKernel k = emitKernel( src_text, "tflags", cfg );
+
+    CHECK( k.source.find( "#define PHOENIX_USE_TETM 1" ) != std::string::npos, "flag define baked" );
+    CHECK( k.source.find( "#if PHOENIX_USE_TETM" ) != std::string::npos, "#if block passed through" );
+    CHECK( k.source.find( "#else" ) != std::string::npos, "#else passed through" );
+    CHECK( k.defines.at( "PHOENIX_USE_TETM" ) == "1", "flag recorded in the bake set" );
+    // The body's scalars are still rewritten (w -> arguments.float32[0]).
+    CHECK( k.source.find( "in_wf[i] + arguments.float32[0];" ) != std::string::npos, "unbaked scalar rewritten" );
+
+    // Invalid flag literals are refused like baked scalars.
+    EmitConfig cfg_bad = cfg;
+    cfg_bad.flag_defines["PHOENIX_USE_TETM"] = "1 /*break*/";
+    CHECK_THROWS( emitKernel( src_text, "tflags_bad", cfg_bad ), "invalid flag literal refused" );
+}
+
 static void unitSummation() {
     std::printf( "-- unit: summation emitter --\n" );
     using namespace PHOENIX::DSL;
@@ -423,7 +436,7 @@ static void unitSummation() {
     SummationOptions oe = opts;
     oe.mode = SummationMode::Error;
     const DslKernel ke = emitKernel( emitSummationSource( oe ).source, cfg );
-    CHECK( ke.source.find( "rk_error[i] = abs2(arguments.float32[0] * res);" ) != std::string::npos, "error reset" );
+    CHECK( ke.source.find( "rk_error[i] = cabs2(arguments.float32[0] * res);" ) != std::string::npos, "error reset" );
     CHECK( ke.source.find( "RWStructuredBuffer<float> rk_error" ) != std::string::npos, "error buffer is real RW" );
     CHECK( ke.source.find( "RWStructuredBuffer<complex<float>> rk_error" ) == std::string::npos, "error buffer not complex" );
 
@@ -521,9 +534,7 @@ static void unitDeviceArguments() {
 
 // ---------------------------------------------------------------------------
 // Device round-trips
-// ---------------------------------------------------------------------------
-
-// Emit -> slangc -> NVRTC a DSL source into a module + entry.
+// ---------------------------------------------------------------------------// Emit -> slangc -> NVRTC a DSL source into a module + entry.
 struct CompiledKernel {
     std::string cu_source;
     NVRTC::CudaModule module;
@@ -531,27 +542,22 @@ struct CompiledKernel {
     PHOENIX::DSL::DslKernel meta;
 };
 
+// The compile pipeline (slangc -> CUDA C++ -> NVRTC -> CudaModule) is the
+// shared PHOENIX::DSL::JitCompiler (subplan 15); this is the only thin
+// test-side wrapper. `already_cuda` skips the slangc round-trip (build-time
+// emitted CUDA references are compiled by NVRTC directly).
 static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslKernel& k,
                                      const std::string& tag, bool already_cuda = false ) {
-    std::string cu_source;
+    PHOENIX::DSL::JitCompiler compiler;
+    const PHOENIX::DSL::JitToolchain tool = makeToolchain( dev );
     if ( already_cuda ) {
-        // `source` is already Slang->CUDA C++ output (build-time emission);
-        // NVRTC-compile it directly (no slangc round-trip).
-        cu_source = k.source;
-    } else {
-        const std::string dir = PHOENIX_TEST_DIR;
-        fs::create_directories( dir );
-        const std::string slang_path = dir + "/" + tag + ".slang";
-        const std::string cu_path = dir + "/" + tag + ".cu";
-        writeFile( slang_path, k.source );
-        cu_source = runSlangc( slang_path, cu_path );
-        if ( cu_source.empty() )
-            throw std::runtime_error( "slangc failed for " + tag );
+        const bool needs_half = std::find( k.used_vectors.begin(), k.used_vectors.end(),
+                                           PHOENIX::DSL::VectorType::Float16 ) != k.used_vectors.end();
+        NVRTC::CudaModule module = compiler.compileCu( k.source, tag, needs_half, tool ).module;
+        return CompiledKernel{ k.source, std::move( module ), k.entry_name, k };
     }
-    const bool needs_half = std::find( k.used_vectors.begin(), k.used_vectors.end(),
-                                       PHOENIX::DSL::VectorType::Float16 ) != k.used_vectors.end();
-    NVRTC::CudaModule module = compileCu( dev, cu_source, tag, needs_half );
-    return CompiledKernel{ std::move( cu_source ), std::move( module ), k.entry_name, k };
+    PHOENIX::DSL::JitCompiler::Result res = compiler.compile( k, tool );
+    return CompiledKernel{ std::move( res.ptx ), std::move( res.module ), k.entry_name, k };
 }
 
 static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel& k_unbaked,
@@ -637,6 +643,335 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     cudaFree( params_dev );
 }
 
+// Tolerance for "same math, independently written CUDA" comparisons. Exact bit
+// equality is not achievable across two separately authored formulations even when
+// both go through NVRTC: the compiler is free to contract `a*b + c` into an FMA in
+// one and not the other, which is worth up to ~1 ULP per rounding. fp32 eps is
+// 1.19e-7; 4 ULP leaves headroom for a couple of contraction differences while still
+// catching any real algebraic divergence, which shows up orders of magnitude larger.
+static constexpr double kAotUlpTol = 4.0 * 1.1920929e-7;
+
+// Hand-written CUDA reference implementing the RETIRED AOT scalar branch
+// (kernel_gp_compute.cuh gp_scalar, scalar non-reservoir path) bit-for-bit,
+// including GENERATE_SUBGRID_INDEX for an arbitrary current halo `ch`. Used to
+// check the DSL skeleton/body at every K-stage halo (ch = halo-Index), which
+// the spike (ch=0 only) never covered.
+static const char* kRefScalarCu = R"CUF(struct C2f { float re; float im; };
+extern "C" __global__ void ref_scalar( int /*i*/, int N_c, int N_r, int halo, int ch, int row_offset,
+    const C2f* __restrict__ in, C2f* __restrict__ out,
+    float m_eff_scaled, float m2_over_dx2_p_dy2, float one_over_dy2, float one_over_dx2,
+    float one_over_h_bar_s, float g_c, float gamma_c ) {
+    int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    if ( i0 >= ( N_c + 2 * ch ) * ( N_r + 2 * ch ) ) return;
+    int r = i0 / ( N_c + 2 * ch );
+    int c = i0 % ( N_c + 2 * ch );
+    int i = row_offset * ( r + halo - ch ) + ( halo - ch ) + c;
+
+    const C2f wf = in[i];
+    const C2f wf_mi = { wf.im, -wf.re };
+    const float norm = wf.re * wf.re + wf.im * wf.im;
+
+    // hamiltonian = ((m2*wf + vert*one_over_dy2) + horiz*one_over_dx2) * m_eff_scaled
+    C2f h;
+    h.re = m2_over_dx2_p_dy2 * wf.re;
+    h.im = m2_over_dx2_p_dy2 * wf.im;
+    h.re += ( in[i + row_offset].re + in[i - row_offset].re ) * one_over_dy2;
+    h.im += ( in[i + row_offset].im + in[i - row_offset].im ) * one_over_dy2;
+    h.re += ( in[i + 1].re + in[i - 1].re ) * one_over_dx2;
+    h.im += ( in[i + 1].im + in[i - 1].im ) * one_over_dx2;
+    h.re *= m_eff_scaled;
+    h.im *= m_eff_scaled;
+
+    C2f wf_plus = { h.im, -h.re }; // mi_conjugate
+    wf_plus.re *= one_over_h_bar_s;
+    wf_plus.im *= one_over_h_bar_s;
+    const float nl = one_over_h_bar_s * g_c * norm;
+    wf_plus.re += wf_mi.re * nl;
+    wf_plus.im += wf_mi.im * nl;
+    const float damp = 0.5f * gamma_c;
+    wf_plus.re -= wf.re * damp;
+    wf_plus.im -= wf.im * damp;
+    out[i] = wf_plus;
+}
+)CUF";
+
+// DSL gp_scalar (fixture, scalar branch) vs the AOT-exact reference at every
+// current-halo stage (ch = halo - Index, i.e. 3,2,1,0 for RK4). Both are
+// NVRTC-compiled so this isolates the DSL body + skeleton addressing from any
+// compiler-codegen difference. Random O(1) data so the math is exercised.
+static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
+    std::printf( "-- device: gp_scalar vs AOT-exact reference per stage --\n" );
+    const int row_offset = n + 2 * halo;
+    const size_t padded = size_t( row_offset ) * row_offset;
+
+    const std::string src_text = readFile( PHOENIX_FIXTURES_DIR "/gp_scalar.dsl" );
+    const float kParams[7] = { 1.0f, -0.5f, 1.0f, 1.0f, 1.0f, 3e-06f, 0.15f };
+    std::srand( 777 );
+    std::vector<C2> host_in( padded );
+    for ( C2& c : host_in ) {
+        c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+        c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+    }
+
+    for ( int ch = halo; ch >= 0; --ch ) {
+        PHOENIX::DSL::EmitConfig cfg;
+        cfg.kernel_name = "gp_scalar_ch" + std::to_string( ch );
+        cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+        cfg.geometry = { n, n, halo, ch, row_offset };
+        const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src_text, cfg.kernel_name, cfg );
+        CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
+
+        PHOENIX::DSL::DslKernel ref_meta;
+        ref_meta.entry_name = "ref_scalar";
+        ref_meta.source = kRefScalarCu;
+        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_scalar_ch" + std::to_string( ch ), /*already_cuda=*/true );
+
+        void* in_dev = nullptr;
+        void* out_dsl = nullptr;
+        void* out_ref = nullptr;
+        cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
+        cudaCheck( cudaMalloc( &out_dsl, padded * sizeof( C2 ) ), "malloc out dsl" );
+        cudaCheck( cudaMalloc( &out_ref, padded * sizeof( C2 ) ), "malloc out ref" );
+        // Poison with distinct patterns: a cell neither kernel writes must not be able
+        // to compare equal by accident (fresh cudaMalloc often hands back zeroed or
+        // recycled memory, which silently turns an unwritten cell into a pass).
+        cudaCheck( cudaMemset( out_dsl, 0x5A, padded * sizeof( C2 ) ), "poison out dsl" );
+        cudaCheck( cudaMemset( out_ref, 0x3C, padded * sizeof( C2 ) ), "poison out ref" );
+        cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
+
+        std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
+        std::vector<std::uint8_t> bytes( sizeof( float ) * 7 );
+        std::memcpy( bytes.data(), kParams, sizeof( float ) * 7 );
+        args[PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
+
+        OwnedArgVectors owned;
+        auto plan = makeLaunchPlan( k, { { "in_wf", in_dev }, { "out_wf", out_dsl } }, padded, args, owned );
+        const int grid = ( ( n + 2 * ch ) * ( n + 2 * ch ) + 255 ) / 256;
+        launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
+
+        std::vector<void*> ref_ptrs;
+        int i_dummy = 0;
+        int geom[5] = { n, n, halo, ch, row_offset };
+        float phys[7];
+        std::memcpy( phys, kParams, sizeof( phys ) );
+        SlangBuffer sbin{ in_dev, padded }, sbout{ out_ref, padded };
+        ref_ptrs = { &i_dummy, &geom[0], &geom[1], &geom[2], &geom[3], &geom[4], &sbin, &sbout,
+                     &phys[0], &phys[1], &phys[2], &phys[3], &phys[4], &phys[5], &phys[6] };
+        launch( ref.module, "ref_scalar", grid, ref_ptrs.data() );
+
+        cudaCheck( cudaDeviceSynchronize(), "sync per-ch" );
+        std::vector<C2> hd( padded ), hr( padded );
+        cudaCheck( cudaMemcpy( hd.data(), out_dsl, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull dsl" );
+        cudaCheck( cudaMemcpy( hr.data(), out_ref, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull ref" );
+
+        // Compare the true interior (rows/cols halo..halo+n-1). Both kernels write it at
+        // every ch; anything outside is written only for larger ch, so a fixed offset of
+        // 1 (as opposed to `halo`) would compare poisoned memory at ch < halo.
+        double max_rel = 0.0;
+        for ( int r = 0; r < n; ++r )
+            for ( int c = 0; c < n; ++c ) {
+                const size_t idx = size_t( row_offset ) * ( r + halo ) + halo + c;
+                const double den = std::max( { std::abs( (double)hr[idx].re ), std::abs( (double)hr[idx].im ), 1e-30 } );
+                const double rel = std::max( std::abs( (double)hd[idx].re - (double)hr[idx].re ) / den,
+                                             std::abs( (double)hd[idx].im - (double)hr[idx].im ) / den );
+                max_rel = std::max( max_rel, rel );
+            }
+        std::printf( "  ch=%d : maxRel %.3e\n", ch, max_rel );
+        CHECK( max_rel <= kAotUlpTol, ( "gp_scalar matches AOT reference within tolerance at ch=" + std::to_string( ch ) ).c_str() );
+
+        cudaFree( in_dev );
+        cudaFree( out_dsl );
+        cudaFree( out_ref );
+    }
+}
+
+// Hand-written CUDA reference mirroring the retired AOT `runge_sum_to_input_kw`
+// (right-associative `w0*K0 + (w1*K1 + (w2*K2 + w3*K3))`, `out = in + dt*res`).
+static const char* kRefSumCu = R"CUF(
+struct C2f { float re; float im; };
+extern "C" __global__ void ref_sum( int /*i*/, int N_c, int N_r, int halo, int ch, int row_offset,
+    const C2f* __restrict__ in, const C2f* __restrict__ k, C2f* __restrict__ out,
+    float dt, float w0, float w1, float w2, float w3 ) {
+    int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    if ( i0 >= ( N_c + 2 * ch ) * ( N_r + 2 * ch ) ) return;
+    int r = i0 / ( N_c + 2 * ch );
+    int c = i0 % ( N_c + 2 * ch );
+    int i = row_offset * ( r + halo - ch ) + ( halo - ch ) + c;
+    int stride = row_offset * ( N_r + 2 * halo );
+    C2f res = { w3 * k[i + 3 * stride].re, w3 * k[i + 3 * stride].im };
+    res = { w2 * k[i + 2 * stride].re + res.re, w2 * k[i + 2 * stride].im + res.im };
+    res = { w1 * k[i + 1 * stride].re + res.re, w1 * k[i + 1 * stride].im + res.im };
+    res = { w0 * k[i + 0 * stride].re + res.re, w0 * k[i + 0 * stride].im + res.im };
+    out[i] = { in[i].re + dt * res.re, in[i].im + dt * res.im };
+}
+)CUF";
+
+// DSL SumToInput (RK4 tableau) vs the AOT-exact reference, per stage. Both
+// NVRTC-compiled; isolates the summation emitter + skeleton from codegen.
+static void roundTripSummationAot( const Device& dev, int n, int halo ) {
+    std::printf( "-- device: summation vs AOT-exact reference per stage --\n" );
+    const int row_offset = n + 2 * halo;
+    const size_t padded = size_t( row_offset ) * row_offset;
+    const double weights[4] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+    const float dt = 0.001f;
+    const float kWeights[4] = { float( 1.0 / 6.0 ), float( 1.0 / 3.0 ), float( 1.0 / 3.0 ), float( 1.0 / 6.0 ) };
+
+    for ( int ch = halo; ch >= 0; --ch ) {
+        PHOENIX::DSL::SummationOptions opts;
+        opts.weights.assign( weights, weights + 4 );
+        opts.mode = PHOENIX::DSL::SummationMode::SumToInput;
+        const PHOENIX::DSL::SummationSpec spec = PHOENIX::DSL::emitSummationSource( opts );
+
+        PHOENIX::DSL::EmitConfig cfg;
+        cfg.kernel_name = "sum_ch" + std::to_string( ch );
+        cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+        cfg.geometry = { n, n, halo, ch, row_offset };
+        cfg.bake_set = spec.baked_weights;
+        const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( spec.source, cfg );
+        CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
+
+        PHOENIX::DSL::DslKernel ref_meta;
+        ref_meta.entry_name = "ref_sum";
+        ref_meta.source = kRefSumCu;
+        CompiledKernel ref = compileKernel( dev, ref_meta, "ref_sum_ch" + std::to_string( ch ), /*already_cuda=*/true );
+
+        std::srand( 4242 + ch );
+        std::vector<C2> hk( 4 * padded ), hin( padded );
+        for ( C2& c : hk ) { c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f; c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f; }
+        for ( C2& c : hin ) { c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f; c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f; }
+
+        void* k_dev = nullptr; void* in_dev = nullptr; void* out_dsl = nullptr; void* out_ref = nullptr;
+        cudaCheck( cudaMalloc( &k_dev, 4 * padded * sizeof( C2 ) ), "malloc k" );
+        cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
+        cudaCheck( cudaMalloc( &out_dsl, padded * sizeof( C2 ) ), "malloc out dsl" );
+        cudaCheck( cudaMalloc( &out_ref, padded * sizeof( C2 ) ), "malloc out ref" );
+        cudaCheck( cudaMemset( out_dsl, 0x5A, padded * sizeof( C2 ) ), "poison out dsl" );
+        cudaCheck( cudaMemset( out_ref, 0x3C, padded * sizeof( C2 ) ), "poison out ref" );
+        cudaCheck( cudaMemcpy( k_dev, hk.data(), 4 * padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy k" );
+        cudaCheck( cudaMemcpy( in_dev, hin.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
+
+        std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
+        std::vector<std::uint8_t> bytes( sizeof( float ) );
+        std::memcpy( bytes.data(), &dt, sizeof( float ) );
+        args[PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
+
+        OwnedArgVectors owned;
+        auto plan = makeLaunchPlan( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dsl } }, padded, args, owned );
+        const int grid = ( ( n + 2 * ch ) * ( n + 2 * ch ) + 255 ) / 256;
+        launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
+
+        std::vector<void*> ref_ptrs;
+        int i_dummy = 0;
+        int geom[5] = { n, n, halo, ch, row_offset };
+        float dtf = dt, wf[4];
+        std::memcpy( wf, kWeights, sizeof( wf ) );
+        SlangBuffer sbin{ in_dev, padded }, sbk{ k_dev, 4 * padded }, sbout{ out_ref, padded };
+        ref_ptrs = { &i_dummy, &geom[0], &geom[1], &geom[2], &geom[3], &geom[4], &sbin, &sbk, &sbout,
+                     &dtf, &wf[0], &wf[1], &wf[2], &wf[3] };
+        launch( ref.module, "ref_sum", grid, ref_ptrs.data() );
+
+        cudaCheck( cudaDeviceSynchronize(), "sync sum per-ch" );
+        std::vector<C2> hd( padded ), hr( padded );
+        cudaCheck( cudaMemcpy( hd.data(), out_dsl, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull dsl" );
+        cudaCheck( cudaMemcpy( hr.data(), out_ref, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull ref" );
+
+        double max_rel = 0.0;
+        for ( int r = 0; r < n; ++r )
+            for ( int c = 0; c < n; ++c ) {
+                const size_t idx = size_t( row_offset ) * ( r + halo ) + halo + c;
+                const double den = std::max( { std::abs( (double)hr[idx].re ), std::abs( (double)hr[idx].im ), 1e-30 } );
+                const double rel = std::max( std::abs( (double)hd[idx].re - (double)hr[idx].re ) / den,
+                                             std::abs( (double)hd[idx].im - (double)hr[idx].im ) / den );
+                max_rel = std::max( max_rel, rel );
+            }
+        std::printf( "  sum ch=%d : maxRel %.3e\n", ch, max_rel );
+        CHECK( max_rel <= kAotUlpTol, ( "summation matches AOT reference within tolerance at ch=" + std::to_string( ch ) ).c_str() );
+
+        cudaFree( k_dev ); cudaFree( in_dev ); cudaFree( out_dsl ); cudaFree( out_ref );
+    }
+}
+
+// Regression guard for the subplan-15 divergence: the summation emitter maps weight n
+// to K stage n POSITIONALLY, so a caller that wants a later stage pads with leading
+// zeros. RK4's `intermediateSumK<2, 0.5>` used to mean `0.5*K2` under the retired AOT's
+// `runge_sum_to_input_k1` (which offset by Index-1); the DSL emitter has no such rule
+// and silently summed K1 instead, degrading RK4 to a first-order scheme that blew up.
+// Here: weights {0, 0.5} must produce `in + dt*0.5*K1`, reading stage 1 and NOT stage 0.
+static void roundTripSummationStageOffset( const Device& dev, int n ) {
+    std::printf( "-- device: summation stage selection via leading zeros --\n" );
+    const int halo = 1;
+    const int row_offset = n + 2 * halo;
+    const size_t padded = size_t( row_offset ) * row_offset;
+    const double weights[2] = { 0.0, 0.5 };
+    const float dt = 0.001f;
+
+    PHOENIX::DSL::SummationOptions opts;
+    opts.weights.assign( weights, weights + 2 );
+    opts.mode = PHOENIX::DSL::SummationMode::SumToInput;
+    const PHOENIX::DSL::SummationSpec spec = PHOENIX::DSL::emitSummationSource( opts );
+
+    // The zero weight must not survive into the emitted body at all -- that is what
+    // makes the leading-zero convention free rather than an extra global load.
+    CHECK( spec.source.body.find( "0 * stage_stride" ) == std::string::npos,
+           "zero weight is skipped: stage 0 is not loaded" );
+    CHECK( spec.source.body.find( "1 * stage_stride" ) != std::string::npos,
+           "non-zero weight 1 loads stage 1" );
+
+    PHOENIX::DSL::EmitConfig cfg;
+    cfg.kernel_name = "sum_stage_offset";
+    cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    cfg.geometry = { n, n, halo, 0, row_offset };
+    cfg.bake_set = spec.baked_weights;
+    const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( spec.source, cfg );
+    CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
+
+    // K0 is poisoned with a value that would wreck the result if it were read.
+    std::srand( 9001 );
+    std::vector<C2> hk( 2 * padded ), hin( padded );
+    for ( size_t j = 0; j < padded; ++j ) hk[j] = C2{ 1e6f, -1e6f };
+    for ( size_t j = padded; j < hk.size(); ++j ) {
+        hk[j].re = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+        hk[j].im = float( std::rand() % 20001 ) / 20000.0f - 1.0f;
+    }
+    for ( C2& c : hin ) { c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f; c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f; }
+
+    void* k_dev = nullptr; void* in_dev = nullptr; void* out_dev = nullptr;
+    cudaCheck( cudaMalloc( &k_dev, 2 * padded * sizeof( C2 ) ), "malloc k" );
+    cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
+    cudaCheck( cudaMalloc( &out_dev, padded * sizeof( C2 ) ), "malloc out" );
+    cudaCheck( cudaMemset( out_dev, 0x5A, padded * sizeof( C2 ) ), "poison out" );
+    cudaCheck( cudaMemcpy( k_dev, hk.data(), 2 * padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy k" );
+    cudaCheck( cudaMemcpy( in_dev, hin.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
+
+    std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
+    std::vector<std::uint8_t> bytes( sizeof( float ) );
+    std::memcpy( bytes.data(), &dt, sizeof( float ) );
+    args[PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
+
+    OwnedArgVectors owned;
+    auto plan = makeLaunchPlan( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dev } }, padded, args, owned );
+    launch( ck.module, ck.entry.c_str(), ( n * n + 255 ) / 256, plan.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync stage offset" );
+
+    std::vector<C2> hd( padded );
+    cudaCheck( cudaMemcpy( hd.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull out" );
+
+    double max_rel = 0.0;
+    for ( int r = 0; r < n; ++r )
+        for ( int c = 0; c < n; ++c ) {
+            const size_t idx = size_t( row_offset ) * ( r + halo ) + halo + c;
+            const double want_re = (double)hin[idx].re + (double)dt * 0.5 * (double)hk[padded + idx].re;
+            const double want_im = (double)hin[idx].im + (double)dt * 0.5 * (double)hk[padded + idx].im;
+            const double den = std::max( { std::abs( want_re ), std::abs( want_im ), 1e-30 } );
+            max_rel = std::max( max_rel, std::max( std::abs( (double)hd[idx].re - want_re ) / den,
+                                                   std::abs( (double)hd[idx].im - want_im ) / den ) );
+        }
+    std::printf( "  stage-offset maxRel %.3e\n", max_rel );
+    CHECK( max_rel <= kAotUlpTol, "weights {0, 0.5} sum K stage 1, not stage 0" );
+
+    cudaFree( k_dev ); cudaFree( in_dev ); cudaFree( out_dev );
+}
+
 static void roundTripSummation( const Device& dev, int n ) {
     std::printf( "-- device: summation round-trip (RK4 tableau, N=%d) --\n", n );
     const int halo = 1;
@@ -651,17 +986,20 @@ static void roundTripSummation( const Device& dev, int n ) {
         PHOENIX::DSL::PrecisionCeiling ceiling;
         bool complex_dt;
         double tol;
+        PHOENIX::DSL::SummationMode mode;
     };
     const Case cases[] = {
-        { "sum_fp32", PHOENIX::DSL::PrecisionCeiling::FP32, false, 1e-5 },
-        { "sum_fp64", PHOENIX::DSL::PrecisionCeiling::FP64, false, 1e-13 },
-        { "sum_cdt", PHOENIX::DSL::PrecisionCeiling::FP32, true, 1e-5 },
+        { "sum_fp32", PHOENIX::DSL::PrecisionCeiling::FP32, false, 1e-5, PHOENIX::DSL::SummationMode::SumToInput },
+        { "sum_fp64", PHOENIX::DSL::PrecisionCeiling::FP64, false, 1e-13, PHOENIX::DSL::SummationMode::SumToInput },
+        { "sum_cdt", PHOENIX::DSL::PrecisionCeiling::FP32, true, 1e-5, PHOENIX::DSL::SummationMode::SumToInput },
+        { "err_fp32", PHOENIX::DSL::PrecisionCeiling::FP32, false, 1e-4, PHOENIX::DSL::SummationMode::Error },
     };
 
     for ( const auto& tc : cases ) {
+        const bool is_error = tc.mode == PHOENIX::DSL::SummationMode::Error;
         PHOENIX::DSL::SummationOptions opts;
         opts.weights.assign( weights, weights + 4 );
-        opts.mode = PHOENIX::DSL::SummationMode::SumToInput;
+        opts.mode = tc.mode;
         opts.complex_dt = tc.complex_dt;
         opts.buffer_types = { PHOENIX::DSL::VectorType::Complex32, PHOENIX::DSL::VectorType::Complex64 };
         const PHOENIX::DSL::SummationSpec spec = PHOENIX::DSL::emitSummationSource( opts );
@@ -676,6 +1014,7 @@ static void roundTripSummation( const Device& dev, int n ) {
 
         const bool is64 = tc.ceiling == PHOENIX::DSL::PrecisionCeiling::FP64;
         const size_t elem = is64 ? sizeof( D2 ) : sizeof( C2 );
+        const size_t real_elem = is64 ? sizeof( double ) : sizeof( float );
         const double dt = 0.001;
 
         // Deterministic host data (interleaved re/im pairs; mirrors C2/D2 layout).
@@ -710,10 +1049,19 @@ static void roundTripSummation( const Device& dev, int n ) {
         void* in_dev = nullptr;
         void* out_dev = nullptr;
         cudaCheck( cudaMalloc( &k_dev, 4 * padded * elem ), "malloc k" );
-        cudaCheck( cudaMalloc( &in_dev, padded * elem ), "malloc in" );
-        cudaCheck( cudaMalloc( &out_dev, padded * elem ), "malloc out" );
         cudaCheck( cudaMemcpy( k_dev, hk_bytes.data(), hk_bytes.size(), cudaMemcpyHostToDevice ), "copy k" );
-        cudaCheck( cudaMemcpy( in_dev, hin_bytes.data(), hin_bytes.size(), cudaMemcpyHostToDevice ), "copy in" );
+        std::map<std::string, void*> matrix_ptrs = { { "k", k_dev } };
+        if ( is_error ) {
+            // Error mode writes a real rk_error buffer: |dt*sum|^2.
+            cudaCheck( cudaMalloc( &out_dev, padded * real_elem ), "malloc err" );
+            matrix_ptrs.emplace( "rk_error", out_dev );
+        } else {
+            cudaCheck( cudaMalloc( &in_dev, padded * elem ), "malloc in" );
+            cudaCheck( cudaMalloc( &out_dev, padded * elem ), "malloc out" );
+            cudaCheck( cudaMemcpy( in_dev, hin_bytes.data(), hin_bytes.size(), cudaMemcpyHostToDevice ), "copy in" );
+            matrix_ptrs.emplace( "in", in_dev );
+            matrix_ptrs.emplace( "out", out_dev );
+        }
 
         // Arguments: dt in the float32/float64 vector.
         std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
@@ -724,11 +1072,11 @@ static void roundTripSummation( const Device& dev, int n ) {
             args[is64 ? PHOENIX::DSL::VectorType::Float64 : PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
         }
         OwnedArgVectors owned;
-        auto plan = makeLaunchPlan( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dev } }, padded, args, owned );
+        auto plan = makeLaunchPlan( k, matrix_ptrs, padded, args, owned );
         launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
         cudaCheck( cudaDeviceSynchronize(), "sync summation" );
 
-        std::vector<std::uint8_t> hout( padded * elem );
+        std::vector<std::uint8_t> hout( is_error ? padded * real_elem : padded * elem );
         cudaCheck( cudaMemcpy( hout.data(), out_dev, hout.size(), cudaMemcpyDeviceToHost ), "pull out" );
 
         // Host reference (double math), compared per interior cell.
@@ -741,25 +1089,37 @@ static void roundTripSummation( const Device& dev, int n ) {
                     res_re += weights[s] * hk_re[size_t( s ) * padded + idx];
                     res_im += weights[s] * hk_im[size_t( s ) * padded + idx];
                 }
-                double ore = hin_re[idx], oim = hin_im[idx];
-                if ( tc.complex_dt ) {
-                    ore += dt * res_im; // -i * (dt * res)
-                    oim -= dt * res_re;
+                double ref = 0.0;
+                if ( is_error ) {
+                    ref = dt * dt * ( res_re * res_re + res_im * res_im ); // |dt * sum|^2
                 } else {
-                    ore += dt * res_re;
-                    oim += dt * res_im;
+                    double ore = hin_re[idx], oim = hin_im[idx];
+                    if ( tc.complex_dt ) {
+                        ore += dt * res_im; // -i * (dt * res)
+                        oim -= dt * res_re;
+                    } else {
+                        ore += dt * res_re;
+                        oim += dt * res_im;
+                    }
+                    double dre = 0.0, dim = 0.0;
+                    const std::uint8_t* p = hout.data() + idx * elem;
+                    if ( is64 ) {
+                        D2 d; std::memcpy( &d, p, sizeof( D2 ) );
+                        dre = d.re; dim = d.im;
+                    } else {
+                        C2 c2; std::memcpy( &c2, p, sizeof( C2 ) );
+                        dre = c2.re; dim = c2.im;
+                    }
+                    const double den = std::max( { std::abs( ore ), std::abs( oim ), 1e-30 } );
+                    max_rel = std::max( { max_rel, std::abs( dre - ore ) / den, std::abs( dim - oim ) / den } );
+                    continue;
                 }
-                double dre = 0.0, dim = 0.0;
-                const std::uint8_t* p = hout.data() + idx * elem;
-                if ( is64 ) {
-                    D2 d; std::memcpy( &d, p, sizeof( D2 ) );
-                    dre = d.re; dim = d.im;
-                } else {
-                    C2 c2; std::memcpy( &c2, p, sizeof( C2 ) );
-                    dre = c2.re; dim = c2.im;
-                }
-                const double den = std::max( { std::abs( ore ), std::abs( oim ), 1e-30 } );
-                max_rel = std::max( { max_rel, std::abs( dre - ore ) / den, std::abs( dim - oim ) / den } );
+                double got = 0.0;
+                const std::uint8_t* p = hout.data() + idx * real_elem;
+                if ( is64 ) std::memcpy( &got, p, sizeof( double ) );
+                else { float f; std::memcpy( &f, p, sizeof( float ) ); got = f; }
+                const double den = std::max( std::abs( ref ), 1e-30 );
+                max_rel = std::max( max_rel, std::abs( got - ref ) / den );
             }
 
         std::printf( "  %-10s vs host reference: maxRel %.3e (tol %.1e)\n", tc.tag, max_rel, tc.tol );
@@ -1016,6 +1376,7 @@ int main( int argc, char** argv ) {
     unitPrecision();
     unitBakeLiterals();
     unitSubstitution();
+    unitFlagDefines();
     unitSummation();
     unitDeviceArguments();
 
@@ -1041,6 +1402,9 @@ int main( int argc, char** argv ) {
         const PHOENIX::DSL::DslKernel k_baked = PHOENIX::DSL::emitKernel( dsl, "gp_scalar", cfg_baked );
 
         roundTripGpScalar( dev, k_unbaked, k_baked, 256 );
+        roundTripGpScalarCh( dev, 96, 4 );
+        roundTripSummationAot( dev, 96, 4 );
+        roundTripSummationStageOffset( dev, 96 );
 
         roundTripSummation( dev, 256 );
         roundTripDatatypeSmoke( dev );

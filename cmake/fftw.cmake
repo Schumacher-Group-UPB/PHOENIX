@@ -44,7 +44,15 @@ set(_fftw_prefix "${CMAKE_BINARY_DIR}/fftw")
 set(_fftw_tarball "${_fftw_prefix}/fftw-${PHOENIX_FFTW_VERSION}.tar.gz")
 set(_fftw_src "${_fftw_prefix}/src/fftw-${PHOENIX_FFTW_VERSION}")
 
-if(NOT EXISTS "${_fftw_tarball}")
+# A zero-byte tarball is a failed download; re-fetch instead of skipping.
+set(_fftw_tarball_size 0)
+if(EXISTS "${_fftw_tarball}")
+    file(SIZE "${_fftw_tarball}" _fftw_tarball_size)
+endif()
+if(NOT EXISTS "${_fftw_tarball}" OR _fftw_tarball_size EQUAL 0)
+    if(EXISTS "${_fftw_tarball}")
+        file(REMOVE "${_fftw_tarball}")
+    endif()
     file(DOWNLOAD
         "${PHOENIX_FFTW_URL}"
         "${_fftw_tarball}"

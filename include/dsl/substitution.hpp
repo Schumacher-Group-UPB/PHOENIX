@@ -25,6 +25,8 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
 // True when `s` is a safe numeric literal for textual injection (D-46): a
 // signed/unsigned integer or decimal/hex-float literal, optionally with a C/C++
 // suffix, and nothing else (no newlines, comments, quotes, `#`, parens, ...).
+// A complex pair "re , im" (two numeric literals separated by one comma) is also
+// accepted so complex scalars bake as `complex<T>(re, im)` (subplan 15).
 bool isValidBakedLiteral( const std::string& s );
 
 struct ResolvedBindings {

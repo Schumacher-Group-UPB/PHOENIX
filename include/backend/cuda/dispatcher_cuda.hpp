@@ -1,16 +1,15 @@
 #pragma once
 
 #include "backend/dispatcher.hpp"
+#include "backend/cuda/jit_runtime.hpp"
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
-#include "cuda/dispatch.cuh"
 #include "kernel/kernel_reduce.cuh"
 #include "solver/solver.hpp"
-#include "kernel/kernel_compute.cuh"
-#include "kernel/kernel_summation.cuh"
 #include "kernel/kernel_halo.cuh"
 #include "misc/bench_sink.hpp"
 
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -54,7 +53,9 @@ class DispatcherCUDA final : public Dispatcher {
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
 
     // RK step verbs, called from the solverSequence content. Index carries the
-    // stage number, Weights... the compile-time Butcher weights.
+    // stage number, Weights... the compile-time Butcher weights. Since subplan
+    // 15 the verb bodies launch the DSL-generated kernels through jit_ (D-22);
+    // the AOT path and its `--kernels` flag are gone.
     template <Type::uint32 Index>
     void calculateK( Type::real w, KInput wf_input, KInput rv_input );
 
@@ -67,6 +68,13 @@ class DispatcherCUDA final : public Dispatcher {
     template <Type::real... Weights>
     void errorK();
 
+    // The JIT kernel runtime (subplan 15): compiles/caches the DSL kernels and
+    // owns the launch argument lists. Exposed so the SSFM iterator can launch
+    // the full-grid DSL kernels directly.
+    JitRuntime& jit() {
+        return *jit_;
+    }
+
     // Standalone halo synchronization on an explicit stream (also used during
     // initialization, outside any recorded plan).
     template <typename T>
@@ -74,6 +82,11 @@ class DispatcherCUDA final : public Dispatcher {
 
    private:
     Solver& solver_;
+
+    // JIT kernel runtime (subplan 15): compiles + caches the DSL-generated
+    // physics/summation kernels and owns the per-(kernel, subgrid) launch
+    // argument lists. Constructed by the DispatcherCUDA constructor.
+    std::unique_ptr<JitRuntime> jit_;
 
     // CUDA-graph state (moved from Solver, I-4).
     bool             graph_created_ = false;
@@ -85,7 +98,6 @@ class DispatcherCUDA final : public Dispatcher {
 
     // Per-subgrid context, valid only while the sequence content runs.
     Type::uint32             current_subgrid_ = 0;
-    Solver::KernelArguments* current_args_    = nullptr;
 
     void teardown();
 
@@ -109,116 +121,214 @@ class DispatcherCUDA final : public Dispatcher {
     // built as prefix + label_index (prefix only when label_index is 0).
     template <typename Kernel, typename... Args>
     void launch( Kernel kernel, const char* prefix, Type::uint32 label_index, dim3 grid, dim3 block, Type::stream_t stream, Args&&... args );
-
-    // Launches one summation kernel for a single matrix pair.
-    template <bool use_imag, bool use_stoch, bool use_res, Type::uint32 Index, Type::real... Weights>
-    void sumToInput( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* in, Type::complex* out, Type::complex* k_vec );
-
-    template <bool use_imag, bool use_stoch, bool use_res, Type::uint32 Index, Type::real... Weights>
-    void addToInput( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* in_out, Type::complex* k_vec );
-
-    template <bool use_imag, bool reset, Type::real... Weights>
-    void sumToError( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* k_vec );
 };
 
 // ------------------------------------------------------------------------ //
 // ---- Templated step verbs (defined here; weights are template args) ---- //
 // ------------------------------------------------------------------------ //
 
+// Current halo for stage `Index`: the K stages consume one halo ring each, so
+// stage Index computes on `halo_size - Index` rings and the final sum lands on
+// the bare interior.
+//
+// Computed signed and checked, because `p.halo_size` is Type::uint32: an
+// iterator whose halo_size_ is smaller than the stage index it dispatches used
+// to wrap to 2^32-1 and hand a nonsense launch geometry to the kernel with no
+// diagnostic at all. Ralston4 (halo 3, calculateK<4>) and Heun2 (halo 2,
+// finalSumK<3>) both did exactly that.
+inline Type::uint32 currentHaloFor( Type::uint32 halo_size, Type::uint32 index, const char* verb ) {
+    const long long ch = (long long)halo_size - (long long)index;
+    if ( ch < 0 )
+        throw std::runtime_error( std::string( "DispatcherCUDA::" ) + verb + ": stage index " + std::to_string( index ) +
+                                  " exceeds the solver's halo_size " + std::to_string( halo_size ) +
+                                  " — the iterator's k_max_/halo_size_ must cover every stage it dispatches." );
+    return Type::uint32( ch );
+}
+
 template <Type::uint32 Index>
 void DispatcherCUDA::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = system.p.halo_size - Index;
+    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "calculateK" );
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    Solver::InputOutput io{
-        select( wf_input, false ).getDevicePtr( subgrid ),
-        select( wf_input, true ).getDevicePtr( subgrid ),
-        select( rv_input, false ).getDevicePtr( subgrid ),
-        select( rv_input, true ).getDevicePtr( subgrid ),
-        matrix.k_wavefunction_plus.getDevicePtr( subgrid, Index - 1 ),
-        matrix.k_wavefunction_minus.getDevicePtr( subgrid, Index - 1 ),
-        matrix.k_reservoir_plus.getDevicePtr( subgrid, Index - 1 ),
-        matrix.k_reservoir_minus.getDevicePtr( subgrid, Index - 1 ),
-    };
+    // JIT path (subplan 15): gp_scalar DSL kernel, compiled once per
+    // (stage -> ch/w, feature flags). Matrix bindings follow the AOT io layout.
+    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t n_pumps = solver_.dev_pump_oscillation.amp.size();
+    const size_t n_pulses = solver_.dev_pulse_oscillation.amp.size();
+    const size_t n_potentials = solver_.dev_potential_oscillation.amp.size();
+    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
-    PHOENIX::Dispatch::dispatch(
-        [&]( auto tetm_t, auto res_t, auto pulse_t, auto pump_t, auto pot_t, auto stoch_t ) {
-            constexpr bool use_tetm       = decltype( tetm_t )::value;
-            constexpr bool use_reservoir  = decltype( res_t )::value;
-            constexpr bool use_pulse      = decltype( pulse_t )::value;
-            constexpr bool use_pump       = decltype( pump_t )::value;
-            constexpr bool use_potential  = decltype( pot_t )::value;
-            constexpr bool use_stochastic = decltype( stoch_t )::value;
-            launch( PHOENIX::Kernel::Compute::gp_scalar<use_tetm, use_reservoir, use_pulse, use_pump, use_potential, use_stochastic>,
-                    "K", Index, grid, block, stream_, w, current_halo, *current_args_, io );
-        },
-        system.use_twin_mode, system.use_reservoir, system.use_pulses, system.use_pumps, system.use_potentials, system.use_stochastic );
+    JitRuntime::Key key;
+    key.family = JitRuntime::Family::Physics;
+    key.stage = Index;
+    key.ch = int( current_halo );
+    key.w = double( w );
+    key.tetm = system.use_twin_mode;
+    key.reservoir = system.use_reservoir;
+    key.pulse = system.use_pulses;
+    key.pump = system.use_pumps;
+    key.potential = system.use_potentials;
+    key.stochastic = system.use_stochastic;
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "in_wf_plus", DSL::SlangBuffer{ select( wf_input, false ).getDevicePtr( subgrid ), stage_stride } );
+    m.emplace( "in_wf_minus", DSL::SlangBuffer{ select( wf_input, true ).getDevicePtr( subgrid ), stage_stride } );
+    m.emplace( "in_rv_plus", DSL::SlangBuffer{ select( rv_input, false ).getDevicePtr( subgrid ), stage_stride } );
+    m.emplace( "in_rv_minus", DSL::SlangBuffer{ select( rv_input, true ).getDevicePtr( subgrid ), stage_stride } );
+    m.emplace( "out_wf_plus", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
+    m.emplace( "out_wf_minus", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
+    m.emplace( "out_rv_plus", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
+    m.emplace( "out_rv_minus", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
+    m.emplace( "pump_plus", DSL::SlangBuffer{ dp.pump_plus, n_pumps * stage_stride } );
+    m.emplace( "pump_minus", DSL::SlangBuffer{ dp.pump_minus, n_pumps * stage_stride } );
+    m.emplace( "pulse_plus", DSL::SlangBuffer{ dp.pulse_plus, n_pulses * stage_stride } );
+    m.emplace( "pulse_minus", DSL::SlangBuffer{ dp.pulse_minus, n_pulses * stage_stride } );
+    m.emplace( "potential_plus", DSL::SlangBuffer{ dp.potential_plus, n_potentials * stage_stride } );
+    m.emplace( "potential_minus", DSL::SlangBuffer{ dp.potential_minus, n_potentials * stage_stride } );
+    m.emplace( "pump_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pump_oscillation.amp ), n_pumps } );
+    m.emplace( "pump_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pump_oscillation.amp_next ), n_pumps } );
+    m.emplace( "pulse_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pulse_oscillation.amp ), n_pulses } );
+    m.emplace( "pulse_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pulse_oscillation.amp_next ), n_pulses } );
+    m.emplace( "potential_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_potential_oscillation.amp ), n_potentials } );
+    m.emplace( "potential_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_potential_oscillation.amp_next ), n_potentials } );
+    m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
+
+    jit_->launch( key, m, subgrid, grid, block, "K", Index, stream_ );
 }
 
+// Butcher weight contract (shared with finalSumK/errorK): the pack is a tableau ROW,
+// positional from K1. Weight n multiplies K[n+1], i.e. `k[i + n*stage_stride]`, and the
+// `k` buffer is bound at stage 0 with `sizeof...(Weights)` stages in view. To apply a
+// single weight to a later stage, pad with leading zeros -- `<3, 0.0, 0.0, 1.0>`, not
+// `<3, 1.0>`. (The retired AOT `runge_sum_to_input_k1` special-cased a lone weight to
+// mean K[Index-1]; that implicit rule is gone, and getting it wrong silently degrades
+// the method's order instead of failing loudly.) Zero weights cost nothing: the DSL
+// summation emitter skips them at codegen.
 template <Type::uint32 Index, Type::real... Weights>
 void DispatcherCUDA::intermediateSumK() {
+    static_assert( sizeof...( Weights ) <= Index,
+                   "Butcher weight pack exceeds the stage index: weight n multiplies K[n+1], so a stage-Index sum has at most Index weights." );
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = system.p.halo_size - Index;
+    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "intermediateSumK" );
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    PHOENIX::Dispatch::dispatch(
-        [&]( auto imag_t, auto stoch_t, auto res_t ) {
-            constexpr bool use_imag  = decltype( imag_t )::value;
-            constexpr bool use_stoch = decltype( stoch_t )::value;
-            constexpr bool use_res   = decltype( res_t )::value;
+    // JIT path (subplan 15): the DSL SumToInput kernel (out = in + dt*sum).
+    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
+    const std::vector<double> weights = { double( Weights )... };
+    const bool use_imag = system.imag_time_amplitude != 0.0;
+    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
-            sumToInput<use_imag, use_stoch, use_res, Index, Weights...>( grid, block, current_halo,
-                matrix.wavefunction_plus.getDevicePtr( subgrid ), matrix.buffer_wavefunction_plus.getDevicePtr( subgrid ), matrix.k_wavefunction_plus.getDevicePtr( subgrid ) );
-            if constexpr ( use_res )
-                sumToInput<use_imag, false, true, Index, Weights...>( grid, block, current_halo,
-                    matrix.reservoir_plus.getDevicePtr( subgrid ), matrix.buffer_reservoir_plus.getDevicePtr( subgrid ), matrix.k_reservoir_plus.getDevicePtr( subgrid ) );
-            if ( system.use_twin_mode ) {
-                sumToInput<use_imag, use_stoch, use_res, Index, Weights...>( grid, block, current_halo,
-                    matrix.wavefunction_minus.getDevicePtr( subgrid ), matrix.buffer_wavefunction_minus.getDevicePtr( subgrid ), matrix.k_wavefunction_minus.getDevicePtr( subgrid ) );
-                if constexpr ( use_res )
-                    sumToInput<use_imag, false, true, Index, Weights...>( grid, block, current_halo,
-                        matrix.reservoir_minus.getDevicePtr( subgrid ), matrix.buffer_reservoir_minus.getDevicePtr( subgrid ), matrix.k_reservoir_minus.getDevicePtr( subgrid ) );
-            }
-        },
-        system.imag_time_amplitude != 0.0, system.use_stochastic, system.use_reservoir );
+    auto sum = [&]( JitRuntime::MatrixBindings m, bool use_stoch, bool use_res ) {
+        JitRuntime::Key key;
+        key.family = JitRuntime::Family::SumToInput;
+        key.stage = Index;
+        key.ch = int( current_halo );
+        key.complex_dt = use_imag;
+        key.stochastic = use_stoch;
+        key.reservoir = use_res;
+        key.weights = weights;
+        if ( use_stoch ) {
+            m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
+            m.emplace( "reservoir_plus", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+        }
+        jit_->launch( key, m, subgrid, grid, block, "Sum for K", Index, stream_ );
+    };
+
+    JitRuntime::MatrixBindings m_plus;
+    m_plus.emplace( "in", DSL::SlangBuffer{ matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
+    m_plus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
+    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
+    sum( std::move( m_plus ), system.use_stochastic, system.use_reservoir );
+
+    if ( system.use_reservoir ) {
+        JitRuntime::MatrixBindings m_rv;
+        m_rv.emplace( "in", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+        m_rv.emplace( "out", DSL::SlangBuffer{ matrix.buffer_reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+        m_rv.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count } );
+        sum( std::move( m_rv ), false, true );
+    }
+    if ( system.use_twin_mode ) {
+        JitRuntime::MatrixBindings m_minus;
+        m_minus.emplace( "in", DSL::SlangBuffer{ matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
+        m_minus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
+        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
+        sum( std::move( m_minus ), system.use_stochastic, system.use_reservoir );
+        if ( system.use_reservoir ) {
+            JitRuntime::MatrixBindings m_rv_minus;
+            m_rv_minus.emplace( "in", DSL::SlangBuffer{ matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
+            m_rv_minus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
+            m_rv_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count } );
+            sum( std::move( m_rv_minus ), false, true );
+        }
+    }
 }
 
+// Same weight contract as intermediateSumK (see the comment there).
 template <Type::uint32 Index, Type::real... Weights>
 void DispatcherCUDA::finalSumK() {
+    static_assert( sizeof...( Weights ) <= Index,
+                   "Butcher weight pack exceeds the stage index: weight n multiplies K[n+1], so a stage-Index sum has at most Index weights." );
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = system.p.halo_size - Index;
+    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "finalSumK" );
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    PHOENIX::Dispatch::dispatch(
-        [&]( auto imag_t, auto stoch_t, auto res_t ) {
-            constexpr bool use_imag  = decltype( imag_t )::value;
-            constexpr bool use_stoch = decltype( stoch_t )::value;
-            constexpr bool use_res   = decltype( res_t )::value;
+    // JIT path (subplan 15): the DSL AddToInput kernel (io += dt*sum).
+    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
+    const std::vector<double> weights = { double( Weights )... };
+    const bool use_imag = system.imag_time_amplitude != 0.0;
+    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
-            addToInput<use_imag, use_stoch, use_res, Index, Weights...>( grid, block, current_halo,
-                matrix.wavefunction_plus.getDevicePtr( subgrid ), matrix.k_wavefunction_plus.getDevicePtr( subgrid ) );
-            if constexpr ( use_res )
-                addToInput<use_imag, false, true, Index, Weights...>( grid, block, current_halo,
-                    matrix.reservoir_plus.getDevicePtr( subgrid ), matrix.k_reservoir_plus.getDevicePtr( subgrid ) );
-            if ( system.use_twin_mode ) {
-                addToInput<use_imag, use_stoch, use_res, Index, Weights...>( grid, block, current_halo,
-                    matrix.wavefunction_minus.getDevicePtr( subgrid ), matrix.k_wavefunction_minus.getDevicePtr( subgrid ) );
-                if constexpr ( use_res )
-                    addToInput<use_imag, false, true, Index, Weights...>( grid, block, current_halo,
-                        matrix.reservoir_minus.getDevicePtr( subgrid ), matrix.k_reservoir_minus.getDevicePtr( subgrid ) );
-            }
-        },
-        system.imag_time_amplitude != 0.0, system.use_stochastic, system.use_reservoir );
+    auto add = [&]( JitRuntime::MatrixBindings m, bool use_stoch, bool use_res ) {
+        JitRuntime::Key key;
+        key.family = JitRuntime::Family::AddToInput;
+        key.stage = Index;
+        key.ch = int( current_halo );
+        key.complex_dt = use_imag;
+        key.stochastic = use_stoch;
+        key.reservoir = use_res;
+        key.weights = weights;
+        if ( use_stoch ) {
+            m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
+            m.emplace( "reservoir_plus", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+        }
+        jit_->launch( key, m, subgrid, grid, block, "Sum for K", Index, stream_ );
+    };
+
+    JitRuntime::MatrixBindings m_plus;
+    m_plus.emplace( "io", DSL::SlangBuffer{ matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
+    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
+    add( std::move( m_plus ), system.use_stochastic, system.use_reservoir );
+
+    if ( system.use_reservoir ) {
+        JitRuntime::MatrixBindings m_rv;
+        m_rv.emplace( "io", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+        m_rv.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count } );
+        add( std::move( m_rv ), false, true );
+    }
+    if ( system.use_twin_mode ) {
+        JitRuntime::MatrixBindings m_minus;
+        m_minus.emplace( "io", DSL::SlangBuffer{ matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
+        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
+        add( std::move( m_minus ), system.use_stochastic, system.use_reservoir );
+        if ( system.use_reservoir ) {
+            JitRuntime::MatrixBindings m_rv_minus;
+            m_rv_minus.emplace( "io", DSL::SlangBuffer{ matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
+            m_rv_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count } );
+            add( std::move( m_rv_minus ), false, true );
+        }
+    }
 }
 
 template <Type::real... Weights>
@@ -230,14 +340,33 @@ void DispatcherCUDA::errorK() {
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    PHOENIX::Dispatch::dispatch(
-        [&]( auto imag_t ) {
-            constexpr bool use_imag = decltype( imag_t )::value;
-            sumToError<use_imag, true, Weights...>( grid, block, current_halo, matrix.k_wavefunction_plus.getDevicePtr( subgrid ) );
-            if ( system.use_twin_mode )
-                sumToError<use_imag, false, Weights...>( grid, block, current_halo, matrix.k_wavefunction_minus.getDevicePtr( subgrid ) );
-        },
-        system.imag_time_amplitude != 0.0 );
+    // JIT path (subplan 15): the DSL Error kernel (rk_error += |dt*sum|^2).
+    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
+    const std::vector<double> weights = { double( Weights )... };
+    const bool use_imag = system.imag_time_amplitude != 0.0;
+
+    auto error = [&]( JitRuntime::MatrixBindings m, bool reset ) {
+        JitRuntime::Key key;
+        key.family = JitRuntime::Family::Error;
+        key.ch = int( current_halo );
+        key.complex_dt = use_imag;
+        key.reset = reset;
+        key.weights = weights;
+        jit_->launch( key, m, subgrid, grid, block, "Sum for Error", 0, stream_ );
+    };
+
+    JitRuntime::MatrixBindings m_plus;
+    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
+    m_plus.emplace( "rk_error", DSL::SlangBuffer{ matrix.rk_error.getDevicePtr( subgrid ), stage_stride } );
+    error( std::move( m_plus ), true );
+
+    if ( system.use_twin_mode ) {
+        JitRuntime::MatrixBindings m_minus;
+        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
+        m_minus.emplace( "rk_error", DSL::SlangBuffer{ matrix.rk_error.getDevicePtr( subgrid ), stage_stride } );
+        error( std::move( m_minus ), false );
+    }
 }
 
 template <typename T>
@@ -270,24 +399,6 @@ void DispatcherCUDA::launch( Kernel kernel, const char* prefix, Type::uint32 lab
     } else {
         kernel<<<grid, block, 0, stream>>>( 0, std::forward<Args>( args )... );
     }
-}
-
-template <bool use_imag, bool use_stoch, bool use_res, Type::uint32 Index, Type::real... Weights>
-void DispatcherCUDA::sumToInput( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* in, Type::complex* out, Type::complex* k_vec ) {
-    launch( Kernel::Summation::runge_sum_to_input_k<Type::complex, use_imag, use_stoch, use_res, Index, Weights...>,
-            "Sum for K", Index, grid, block, stream_, current_halo, *current_args_, in, out, k_vec );
-}
-
-template <bool use_imag, bool use_stoch, bool use_res, Type::uint32 Index, Type::real... Weights>
-void DispatcherCUDA::addToInput( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* in_out, Type::complex* k_vec ) {
-    launch( Kernel::Summation::runge_add_to_input_k<Type::complex, use_imag, use_stoch, use_res, Index, Weights...>,
-            "Sum for K", Index, grid, block, stream_, current_halo, *current_args_, in_out, k_vec );
-}
-
-template <bool use_imag, bool reset, Type::real... Weights>
-void DispatcherCUDA::sumToError( dim3 grid, dim3 block, Type::uint32 current_halo, Type::complex* k_vec ) {
-    launch( Kernel::Summation::runge_sum_to_error<Type::complex, use_imag, reset, Weights...>,
-            "Sum for Error", 0, grid, block, stream_, current_halo, *current_args_, k_vec );
 }
 
 } // namespace PHOENIX

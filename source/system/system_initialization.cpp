@@ -282,59 +282,30 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-benchmark", "--benchmark" }, argc, argv );
         if ( flag_idx != -1 ) {
             benchmark.enabled = true;
-            int i = flag_idx + 1;
-            while ( i < argc ) {
-                std::string tok = argv[i];
-                if ( !tok.empty() && tok[0] == '-' && tok != "-" ) break; // next flag
-                // Keyword+value: read the value through a local index (getNextInput
-                // advances it past the value), then continue from there so the next
-                // keyword is NOT skipped.
-                if ( tok == "from" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.from = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.from", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "to" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.to = PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.to", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "filter" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.filter = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.filter", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "path" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.path = PHOENIX::CLIO::getNextStringInput( argv, argc, "benchmark.path", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "warmup" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.warmup", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "iter" && i + 1 < argc ) {
-                    int v = i + 1;
-                    benchmark.iter = (int)PHOENIX::CLIO::getNextInput( argv, argc, "benchmark.iter", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "max-space" && i + 1 < argc ) {
-                    benchmark.max_space = parseSizeBytes( argv[i + 1] );
-                    if ( benchmark.max_space == 0 ) {
-                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + std::string( argv[i + 1] ) + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
-                        benchmark.max_space = 0; // 0 == default
-                    }
-                    i += 2;
-                    continue;
-                } else if ( tok == "verbose" ) {
-                    benchmark.verbose = 1;
-                    i++;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            bool verbose = false;
+            std::string max_space_text;
+            for ( int i = flag_idx + 1; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "from", benchmark.from, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "to", benchmark.to, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "filter", benchmark.filter, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", benchmark.path, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", benchmark.warmup, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "iter", benchmark.iter, "benchmark" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "max-space", max_space_text, "benchmark" ) ) {
+                    benchmark.max_space = parseSizeBytes( max_space_text );
+                    if ( benchmark.max_space == 0 )
+                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + max_space_text + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
                     continue;
                 }
-                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
-                i++;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "verbose", verbose ) ) continue;
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
             }
+            benchmark.verbose = verbose ? 1 : 0;
             std::cout << PHOENIX::CLIO::prettyPrint( "Benchmarking enabled" + ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
                                                      "  window=[" + PHOENIX::CLIO::to_str( benchmark.from ) + ".." +
                                                      ( benchmark.to > 0.0 ? PHOENIX::CLIO::to_str( benchmark.to ) : std::string( "t_end" ) ) + "] ps" +
@@ -347,51 +318,74 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    // --debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]
+    // Developer inspection of the JIT pipeline. Keyword grammar matches the
+    // --benchmark block: keywords run until the next dash-prefixed flag. The
+    // token directly after `kernels`, if it is not itself a keyword, is the
+    // name filter, so `--debug kernels sum*` reads the way it looks.
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-debug", "--debug" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            const auto is_keyword = []( const std::string& t ) {
+                return t == "kernels" || t == "path" || t == "stdout" || t == "cuda";
+            };
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            bool saw_topic = false;
+            for ( int i = flag_idx + 1; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "kernels", debug.dump_kernels ) ) {
+                    saw_topic = true;
+                    // The token right after the topic is its filter, unless it is
+                    // another keyword. Not a keyword+value pair, so matchKeyword
+                    // cannot express it.
+                    if ( i < block_end && !is_keyword( argv[i] ) ) debug.filter = argv[i++];
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", debug.path, "debug" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stdout", debug.to_stdout ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "cuda", debug.dump_cuda ) ) continue;
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --debug keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
+            }
+            // Bare `--debug` is almost certainly a typo for a topic, not a request
+            // to do nothing quietly.
+            if ( !saw_topic ) {
+                debug.dump_kernels = true;
+                std::cout << PHOENIX::CLIO::prettyPrint( "--debug given without a topic — assuming 'kernels'", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            }
+            if ( debug.dump_kernels )
+                std::cout << PHOENIX::CLIO::prettyPrint( "Kernel dumping enabled" + ( debug.filter.empty() ? "" : "  filter='" + debug.filter + "'" ) +
+                                                         ( debug.path.empty() ? "" : "  path='" + debug.path + "'" ) +
+                                                         ( debug.dump_cuda ? "  +cuda" : "" ) + ( debug.to_stdout ? "  +stdout" : "" ),
+                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
+        }
+    }
+
     // --harness <spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]
     // Informal config-matrix benchmark (subplan 10). Keyword grammar matches the
     // --benchmark block; keywords stop at the next dash-prefixed flag.
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-harness", "--harness" }, argc, argv );
         if ( flag_idx != -1 ) {
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             int i = flag_idx + 1;
-            bool have_spec = false;
-            while ( i < argc ) {
-                std::string tok = argv[i];
-                if ( !tok.empty() && tok[0] == '-' && tok != "-" ) break; // next flag
-                if ( !have_spec ) {
-                    harness.spec = tok;
-                    have_spec = true;
+            // The spec file is positional: it is the first token of the block.
+            if ( i < block_end ) harness.spec = argv[i++];
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", harness.warmup, "harness" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reps", harness.reps, "harness" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", harness.out, "harness" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "detail", harness.detail ) ) continue;
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
                     i++;
-                    continue;
                 }
-                // Keyword+value: read through a local index (getNextInput advances
-                // it past the value), then continue from there — the trailing loop
-                // increment is bypassed so the next keyword is not skipped.
-                if ( tok == "warmup" && i + 1 < argc ) {
-                    int v = i + 1;
-                    harness.warmup = (int)PHOENIX::CLIO::getNextInput( argv, argc, "harness.warmup", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "reps" && i + 1 < argc ) {
-                    int v = i + 1;
-                    harness.reps = (int)PHOENIX::CLIO::getNextInput( argv, argc, "harness.reps", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "out" && i + 1 < argc ) {
-                    int v = i + 1;
-                    harness.out = PHOENIX::CLIO::getNextStringInput( argv, argc, "harness.out", v );
-                    i = v;
-                    continue;
-                } else if ( tok == "detail" ) {
-                    harness.detail = true;
-                    i++;
-                    continue;
-                }
-                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness keyword '" + tok + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
-                i++;
             }
-            if ( !have_spec )
-                std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness spec file (first token) ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            if ( harness.spec.empty() )
+                std::cout << PHOENIX::CLIO::prettyPrint( "--harness needs a spec file as its first argument", PHOENIX::CLIO::Control::Warning ) << std::endl;
             else
                 std::cout << PHOENIX::CLIO::prettyPrint( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
                                                          "  reps=" + std::to_string( harness.reps ) + "  out=" + ( harness.out.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.out + "'" ) +

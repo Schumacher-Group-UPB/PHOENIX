@@ -24,3 +24,10 @@ bin/
 *.swp
 build
 .opencode
+
+# Build artefacts and run outputs that kept showing up untracked
+*.obj
+*.lib
+imgui.ini
+baselines/
+nvrtc_diag.*

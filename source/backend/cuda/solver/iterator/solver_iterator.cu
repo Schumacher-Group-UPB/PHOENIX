@@ -2,7 +2,6 @@
 
 // Include Cuda Kernel headers
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_compute.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
 #include "solver/solver.hpp"
@@ -27,13 +26,8 @@ void PHOENIX::Solver::updateKernelTime() {
     params.setParameter( "t_max", system.t_max );
     params.syncToDevice();
 
-    // TRANSITIONAL (removed by subplan 15): the hand-written AOT kernels still
-    // read the time device vector + temporal-envelope pointers from
-    // KernelArguments; once they are re-implemented in the DSL, the
-    // DeviceArguments path above is the only one.
-    Type::host_vector<Type::real> new_time = { system.p.t, system.p.dt };
-    time = new_time;
-    // And update the solver struct accordingly
+    // Update the temporal envelope amplitudes at t and t+dt (the DSL kernels
+    // read the amp / amp_next vectors via the JIT matrix bindings).
     system.pulse.updateTemporal( system.p.t );
     system.potential.updateTemporal( system.p.t );
     system.pump.updateTemporal( system.p.t );

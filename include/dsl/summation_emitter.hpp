@@ -5,9 +5,8 @@
 // weights are declared as scalar params (baked by the caller with precision-
 // correct literals via `baked_weights`). The result runs through the normal
 // emitter pipeline, so the summation kernel gets the same skeleton, Arguments
-// ABI and bake machinery as a hand-written kernel. AOT shape mirrored:
-// kernel_summation.cuh `runge_sum_to_input_k` / `runge_add_to_input_k` /
-// `runge_sum_to_error`.
+// ABI and bake machinery as a hand-written kernel. (The retired AOT mirror,
+// kernel_summation.cuh, was removed in subplan 15 — D-22.)
 //
 // Flavors:
 //   SumToInput   out[i] = in[i] + dt * sum(w_k * k[i + k*stage_stride])

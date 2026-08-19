@@ -42,10 +42,17 @@ option(SFML "Enable SFML+ImGui renderer" OFF)
 option(SFML_STATIC "Use static linking for sfml" OFF)
 
 # JIT/DSL phase (B234, subplan 11+): build the Slang toolchain (slangc via
-# FetchContent) and the DSL prelude harness. OFF by default so ordinary solver
-# builds never pay the Slang build cost; the DSL kernels do not consume the
-# prelude until the JIT phase (subplan 15+).
-option(PHOENIX_DSL "Build the Slang DSL toolchain + prelude harness" OFF)
+# FetchContent), the DSL parser library and the JIT kernel runtime. REQUIRED
+# since subplan 15: the solver's kernels are compiled at runtime from the DSL
+# sources (D-22: JIT replaces AOT entirely), so a build without the DSL cannot
+# run any simulation.
+option(PHOENIX_DSL "Build the Slang DSL toolchain + JIT kernel runtime" ON)
+if(NOT PHOENIX_DSL)
+    message(FATAL_ERROR
+        "\nConfig error: PHOENIX_DSL=OFF is no longer supported.\n"
+        "Subplan 15 retired the hand-written AOT kernels (D-22); the solver runs\n"
+        "only on JIT-compiled DSL kernels. Configure with -DPHOENIX_DSL=ON.\n")
+endif()
 
 if(SFML_STATIC AND NOT SFML)
     message(WARNING "SFML_STATIC=ON has no effect when SFML=OFF")

@@ -170,7 +170,13 @@ struct EmitConfig {
     std::string kernel_name;
     PrecisionCeiling ceiling = PrecisionCeiling::FP64;
     GridGeometry geometry;
-    std::map<std::string, std::string> bake_set; // scalar name -> literal text (D-46)
+    std::map<std::string, std::string> bake_set;   // scalar name -> literal text (D-46)
+    // Codegen feature-flag defines (I2, subplan 15): name -> "0"/"1" text,
+    // emitted as `#define <name> <value>` ahead of the body. The body selects
+    // variants with `#if <name>` (the parser does not interpret the body, so
+    // the preprocessor directives pass through verbatim). This is how the
+    // runtime 6-boolean feature dispatch (dispatch.cuh) becomes baked booleans.
+    std::map<std::string, std::string> flag_defines; // name -> text (baked boolean)
     int block_size = 256;
 };
 

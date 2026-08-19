@@ -37,33 +37,10 @@ class Solver : public PHOENIX::Bench::Sink {
     struct TemporalEvelope {
         Type::device_vector<Type::complex> amp;
         Type::device_vector<Type::complex> amp_next;
-
-        struct Pointers {
-            Type::complex* amp;
-            Type::complex* amp_next;
-            Type::uint32 n;
-        };
-
-        Pointers pointers() {
-            return Pointers{ GET_RAW_PTR( amp ), GET_RAW_PTR( amp_next ), Type::uint32( amp.size() ) };
-        }
     } dev_pulse_oscillation, dev_pump_oscillation, dev_potential_oscillation;
 
     // Host/Device Matrices
     MatrixContainer matrix;
-
-    struct InputOutput {
-        Type::complex* PHOENIX_RESTRICT in_wf_plus = nullptr;
-        Type::complex* PHOENIX_RESTRICT in_wf_minus = nullptr;
-        Type::complex* PHOENIX_RESTRICT in_rv_plus = nullptr;
-        Type::complex* PHOENIX_RESTRICT in_rv_minus = nullptr;
-        Type::complex* PHOENIX_RESTRICT out_wf_plus = nullptr;
-        Type::complex* PHOENIX_RESTRICT out_wf_minus = nullptr;
-        Type::complex* PHOENIX_RESTRICT out_rv_plus = nullptr;
-        Type::complex* PHOENIX_RESTRICT out_rv_minus = nullptr;
-    };
-
-    Type::device_vector<Type::real> time; // [0] is t, [1] is dt
 
     // Backend execution-plan dispatcher. Owns the CUDA-graph state and the RK
     // step verbs; constructed by the Solver constructor (source/backend/cuda).
@@ -121,19 +98,6 @@ class Solver : public PHOENIX::Bench::Sink {
     void drainMatricesToHost();
     void restoreMatricesFromHost();
 
-    // The parameters are all pointers so that the cuda compute graph uses the updated values.
-    // TRANSITIONAL (subplan 15 removes this AOT path): after the solver kernels
-    // are re-implemented in the DSL, params come from DeviceArguments
-    // (per-type vector loads, D-28) instead of the KernelParameters copy `p`.
-    struct KernelArguments {
-        TemporalEvelope::Pointers pulse_pointers;     // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.
-        TemporalEvelope::Pointers pump_pointers;      // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.
-        TemporalEvelope::Pointers potential_pointers; // The pointers to the envelopes. These are obtained by calling the .pointers() method on the envelopes.
-        Type::real* time;                             // Pointer to Device Memory of the time array. [0] is t, [1] is dt
-        MatrixContainer::Pointers dev_ptrs;           // All the pointers to the matrices. These are obtained by calling the .pointers() method on the matrices.
-        SystemParameters::KernelParameters p;         // The kernel parameters. These are obtained by copying the kernel_parameters object of the system.
-    };
-
     struct BenchEvent {
         cudaEvent_t start = nullptr;
         cudaEvent_t stop  = nullptr;
@@ -172,18 +136,6 @@ class Solver : public PHOENIX::Bench::Sink {
     // sink. begin/end forward to benchStart/benchStop.
     void begin( const std::string& name ) override;
     void end() override;
-
-    // Fixed Kernel Arguments. Every Compute Kernel will take one of these.
-    KernelArguments generateKernelArguments( const Type::uint32 subgrid = 0 ) {
-        auto kernel_arguments = KernelArguments();
-        kernel_arguments.pulse_pointers = dev_pulse_oscillation.pointers();
-        kernel_arguments.pump_pointers = dev_pump_oscillation.pointers();
-        kernel_arguments.potential_pointers = dev_potential_oscillation.pointers();
-        kernel_arguments.dev_ptrs = matrix.pointers( subgrid );
-        kernel_arguments.p = system.kernel_parameters;
-        kernel_arguments.time = GET_RAW_PTR( time );
-        return kernel_arguments;
-    }
 
     // Cache Maps
     std::map<std::string, std::vector<Type::real>> cache_map_scalar;

@@ -17,6 +17,7 @@ add_library(phoenix_dsl_parser STATIC
     "${PROJECT_SOURCE_DIR}/source/dsl/skeleton.cpp"
     "${PROJECT_SOURCE_DIR}/source/dsl/emitter.cpp"
     "${PROJECT_SOURCE_DIR}/source/dsl/summation_emitter.cpp"
+    "${PROJECT_SOURCE_DIR}/source/dsl/jit_compiler.cpp"
 )
 
 target_include_directories(phoenix_dsl_parser PUBLIC "${PROJECT_SOURCE_DIR}/include")
@@ -24,5 +25,12 @@ set_target_properties(phoenix_dsl_parser PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED YES
 )
+
+# The JitCompiler drives the I1 pipeline (slangc -> CUDA C++ -> NVRTC -> PTX ->
+# cuModuleLoadData), so the library links the NVRTC + driver-API libraries.
+# Subplan 15: the main solver binary links phoenix_dsl_parser and gets these
+# transitively.
+find_package(CUDAToolkit REQUIRED)
+target_link_libraries(phoenix_dsl_parser PUBLIC CUDA::nvrtc CUDA::cuda_driver)
 
 endif() # PHOENIX_DSL

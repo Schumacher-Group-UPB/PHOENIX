@@ -49,6 +49,14 @@ T cimag<T>(complex<T> z) where T : IFloat
     return z.i;
 }
 
+// Construct a complex value from its two components. Generic so the body can
+// build complex values without naming a concrete precision (`cmake(re, im)`
+// infers T from its arguments). Parity with `Type::complex{ re, im }`.
+complex<T> cmake<T>(T re, T im) where T : IFloat
+{
+    return complex<T>(re, im);
+}
+
 // ---- Arithmetic (generic; thrust-exact op order) ----
 
 complex<T> cadd<T>(complex<T> a, complex<T> b) where T : IFloat
@@ -195,8 +203,8 @@ complex<double> csqrt(complex<double> z)
     }
     else
     {
-        double u = (z.i < 0.0 ? -1.0 : 1.0) * sqrt(0.5 * (m - z.r));
-        return complex<double>(0.5 * z.i / u, u);
+        double u = (z.i < 0.0lf ? -1.0lf : 1.0lf) * sqrt(0.5lf * (m - z.r));
+        return complex<double>(0.5lf * z.i / u, u);
     }
 }
 

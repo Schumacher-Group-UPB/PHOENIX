@@ -11,6 +11,7 @@
 #include <string>
 #include <nlohmann/json.hpp>
 #include "system/system_parameters.hpp"
+#include "misc/commandline_io.hpp"
 #include "misc/timeit.hpp"
 #include <cuda_runtime.h>
 
@@ -43,32 +44,9 @@ std::string iso8601Timestamp() {
     return buf;
 }
 
-
-char toLower( char c ) {
-    return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c;
-}
-
-// Case-insensitive glob matching supporting '*' and '?'. Iterative backtracking
-// matcher (no recursion), used for the --benchmark filter keyword.
-bool globMatch( const std::string& pat, const std::string& text ) {
-    size_t p = 0, t = 0, star = std::string::npos, mark = 0;
-    while ( t < text.size() ) {
-        if ( p < pat.size() && ( pat[p] == '?' || toLower( pat[p] ) == toLower( text[t] ) ) ) {
-            p++;
-            t++;
-        } else if ( p < pat.size() && pat[p] == '*' ) {
-            star = p++;
-            mark = t;
-        } else if ( star != std::string::npos ) {
-            p = star + 1;
-            t = ++mark;
-        } else {
-            return false;
-        }
-    }
-    while ( p < pat.size() && pat[p] == '*' ) p++;
-    return p == pat.size();
-}
+// globMatch lives with the other CLI helpers in misc/commandline_io.hpp; the
+// --debug kernels name filter uses the same one.
+using PHOENIX::CLIO::globMatch;
 
 } // namespace
 

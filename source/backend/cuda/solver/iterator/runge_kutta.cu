@@ -1,7 +1,5 @@
 #include <omp.h>
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_compute.cuh"
-#include "kernel/kernel_summation.cuh"
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
@@ -43,7 +41,7 @@ void RungeKutta3::step( bool variable_time_step ) {
 
         dispatcher().calculateK<3>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<3, Type::real( 1.0 / 6.0 ), Type::real( 2.0 / 3.0 ), Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 6.0 )>();
+        dispatcher().finalSumK<3, Type::real( 1.0 / 6.0 ), Type::real( 2.0 / 3.0 ), Type::real( 1.0 / 6.0 )>();
     } );
 }
 
@@ -78,11 +76,14 @@ void RungeKutta4::step( bool variable_time_step ) {
 
         dispatcher().calculateK<2>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().intermediateSumK<2, Type::real( 0.5 )>();
+        // Leading zeros select the K stage: weight n multiplies K[n+1], so the
+        // tableau row (0, 1/2) means y + dt*1/2*K2 -- not K1. See the contract on
+        // DispatcherCUDA::intermediateSumK.
+        dispatcher().intermediateSumK<2, Type::real( 0.0 ), Type::real( 0.5 )>();
 
         dispatcher().calculateK<3>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().intermediateSumK<3, Type::real( 1.0 )>();
+        dispatcher().intermediateSumK<3, Type::real( 0.0 ), Type::real( 0.0 ), Type::real( 1.0 )>();
 
         dispatcher().calculateK<4>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 

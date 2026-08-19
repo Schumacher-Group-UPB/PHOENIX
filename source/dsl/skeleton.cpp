@@ -70,6 +70,16 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     out.defines["PHOENIX_GEOM_HALO"] = std::to_string( cfg.geometry.halo );
     out.defines["PHOENIX_GEOM_CH"] = std::to_string( cfg.geometry.ch );
     out.defines["PHOENIX_GEOM_ROW_OFFSET"] = std::to_string( cfg.geometry.row_offset );
+
+    // Baked feature-flag booleans (I2, subplan 15): `#define NAME 0|1` consumed
+    // by `#if NAME` blocks in the body. Validated like baked scalars so no
+    // comment/quote/paren injection reaches the emitted source.
+    for ( const auto& [name, value] : cfg.flag_defines ) {
+        if ( !isValidBakedLiteral( value ) )
+            throw std::runtime_error( "emitSkeleton: invalid flag literal for '" + name + "': " + value );
+        out.defines[name] = value;
+    }
+
     for ( const auto& [name, value] : out.defines ) {
         src += "#define ";
         src += name;

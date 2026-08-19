@@ -451,6 +451,14 @@ inline const std::vector<ParameterDescriptor>& all() {
           Type::real( 0 ), std::nullopt, Type::real( 0 ), nullptr,
           nullptr, nullptr },
 
+        { "-bake", "Bake kernel parameters",
+          "Bake the physics constants into the JIT kernels at codegen (all scalars except t/dt/t_max). Parameter edits then recompile the kernels; off = vector-loads (edits need no recompile).",
+          ParamCategory::Solver, ParamType::Bool, true,
+          getB( &S::bake_parameters ), setB( &S::bake_parameters ),
+          false, true, false, false, false,
+          std::nullopt, std::nullopt, Type::real( 0 ), nullptr,
+          nullptr, nullptr },
+
         // ---- Output ----
         { "--output", "Output keys",
           "Comma-separated matrix/scalar outputs written each output step",

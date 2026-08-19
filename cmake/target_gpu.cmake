@@ -78,6 +78,18 @@ add_prettycmd_definitions (${EXE_NAME})
 target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})
 
+# B234 subplan 15: the solver runs on JIT-compiled DSL kernels (D-22). Link the
+# DSL parser + JitCompiler library (which brings CUDA::nvrtc + the driver API
+# transitively), expose the runtime toolchain via compile definitions, and add
+# the build dir holding the embedded kernel sources (kernels/dsl/ -> dsl/
+# kernels_gen.hpp).
+target_link_libraries(${EXE_NAME} PRIVATE phoenix_dsl_parser)
+target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/dsl")
+target_compile_definitions(${EXE_NAME} PRIVATE
+    PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
+    PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
+)
+
 # Mixed-compiler ABI fix: nvcc defines __CUDA_ARCH_LIST__ and therefore puts
 # thrust into an arch-tagged inline namespace (thrust::THRUST_200700_520_NS),
 # while the host compiler (cl.exe) does not, producing a different mangled

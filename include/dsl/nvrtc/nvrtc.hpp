@@ -19,6 +19,7 @@
 
 #include <nvrtc.h>
 #include <cuda.h>
+#include <cuda_runtime_api.h> // dim3 for CudaModule::launch (host-safe header)
 
 #include <stdexcept>
 #include <string>

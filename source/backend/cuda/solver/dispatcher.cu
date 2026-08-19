@@ -13,7 +13,8 @@
 
 namespace PHOENIX {
 
-DispatcherCUDA::DispatcherCUDA( Solver& solver ) : solver_( solver ) {}
+DispatcherCUDA::DispatcherCUDA( Solver& solver )
+    : solver_( solver ), jit_( std::make_unique<JitRuntime>( solver, *this ) ) {}
 
 DispatcherCUDA::~DispatcherCUDA() {
     teardown();
@@ -29,14 +30,27 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
         if ( graph_created_ and solver_.parameters_are_dirty.load() )
             teardown();
 
-        std::vector<Solver::KernelArguments> v_kernel_arguments;
         const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
-        v_kernel_arguments.reserve( num_subgrids );
-        for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ )
-            v_kernel_arguments.push_back( solver_.generateKernelArguments( subgrid ) );
+
+        // JIT compile warm-up (subplan 15): run the verb sequence once in
+        // prepare mode BEFORE the stream capture so every DSL kernel is
+        // compiled and its scalar buffers + argument lists allocated outside
+        // the capture (a cudaMalloc / cudaMemcpy inside stream capture is
+        // illegal). Prepare mode performs no GPU work. In non-graph mode
+        // (adaptive/benchmarking) there is no capture, so the real run below
+        // compiles on the fly.
+        if ( eff_with_graph ) {
+            jit_->beginPrepare();
+            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+                current_subgrid_ = subgrid;
+                content();
+            }
+            jit_->endPrepare();
+        }
 
         if ( eff_with_graph ) {
             cudaStreamCreate( &stream_ );
+            jit_->beginCapture();
             cudaStreamBeginCapture( stream_, cudaStreamCaptureModeGlobal );
             std::cout << PHOENIX::CLIO::prettyPrint( "Capturing CUDA Graph", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
         }
@@ -56,13 +70,12 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
 
         for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
             current_subgrid_ = subgrid;
-            current_args_    = &v_kernel_arguments[subgrid];
             content();
         }
-        current_args_ = nullptr;
 
         if ( eff_with_graph ) {
             cudaStreamEndCapture( stream_, &graph_ );
+            jit_->endCapture();
             cudaGraphInstantiate( &instance_, graph_, NULL, NULL, 0 );
             graph_created_ = true;
             solver_.parameters_are_dirty.store( false );
@@ -221,6 +234,9 @@ void DispatcherCUDA::teardown() {
     nodes_              = nullptr;
     num_nodes_          = 0;
     graph_created_      = false;
+    // Per-subgrid launch argument lists reference the old subgrid pointer
+    // layouts; drop them so they are rebuilt for the re-recorded plan.
+    jit_->invalidate();
 }
 
 CUDAMatrix<Type::complex>& DispatcherCUDA::select( KInput in, bool minus ) {

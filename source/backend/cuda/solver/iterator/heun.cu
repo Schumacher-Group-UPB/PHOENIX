@@ -1,7 +1,5 @@
 #include <omp.h>
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_compute.cuh"
-#include "kernel/kernel_summation.cuh"
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
@@ -37,7 +35,7 @@ void Heun2::step( bool variable_time_step ) {
 
         dispatcher().calculateK<2>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<3, Type::real( 0.5 ), Type::real( 0.5 )>();
+        dispatcher().finalSumK<2, Type::real( 0.5 ), Type::real( 0.5 )>();
     } );
 }
 

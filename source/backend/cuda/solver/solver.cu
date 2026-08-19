@@ -2,7 +2,6 @@
 
 // Include Cuda Kernel headers
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_compute.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
 #include "solver/solver.hpp"
@@ -132,7 +131,6 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // If required, calculate new set of random numbers.
     // TODO: move this back into subgrids, because for large number of subgrids this will look very correlated!
     if ( system.evaluateStochastic() ) {
-        auto args = generateKernelArguments();
         const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
 
         Compute::Device::NoiseRequest req;
@@ -143,7 +141,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
         req.dx                = system.p.dx;
         req.dy                = system.p.dy;
 
-        rng_->generateNoise( args.dev_ptrs.random_number, system.p.subgrid_N2_with_halo, amp, amp, req );
+        // The noise buffer is a single shared device allocation (one padded
+        // subgrid's worth of elements, regenerated each step); subgrid 0's
+        // pointer is the shared buffer.
+        rng_->generateNoise( matrix.pointers( 0 ).random_number, system.p.subgrid_N2_with_halo, amp, amp, req );
     }
 
     updateKernelTime();

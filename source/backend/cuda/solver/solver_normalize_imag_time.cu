@@ -2,7 +2,6 @@
 #include "cuda/typedef.cuh"
 #include <iostream>
 #include "solver/solver.hpp"
-#include "kernel/kernel_compute.cuh"
 
 void PHOENIX::Solver::normalizeImaginaryTimePropagation() {
     // Calculate sums

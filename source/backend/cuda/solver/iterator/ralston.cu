@@ -1,7 +1,5 @@
 #include <omp.h>
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_compute.cuh"
-#include "kernel/kernel_summation.cuh"
 #include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
@@ -86,11 +84,15 @@ REGISTER_SOLVER( "Ralston3", Ralston3, false, "Ralston 3rd order method for time
 // ----------------------------------------------------------------------------------------------------- //
 
 Ralston4::Ralston4( SystemParameters& system ) : Solver( system ) {
-    k_max_ = 3;
-    halo_size_ = 3;
+    // Four stages (calculateK<1..4>, four final weights), so k_max/halo must be 4.
+    // They said 3, which made calculateK<4> write k_wavefunction slot 3 outside a
+    // 3-deep allocation and underflowed `halo_size - Index` to 2^32-1 in the
+    // stage-4 launch geometry. The name/description were RK3 copy-paste too.
+    k_max_ = 4;
+    halo_size_ = 4;
     is_adaptive_ = false;
-    name_ = "Ralston 3";
-    description_ = "Ralston 3rd order method for time integration.";
+    name_ = "Ralston 4";
+    description_ = "Ralston 4th order method for time integration.";
     butcher_tableau_ =
         "     0.0           | 0.0            0.0           0.0           0.0          \n"
         "     0.4           | 0.4            0.0           0.0           0.0          \n"
