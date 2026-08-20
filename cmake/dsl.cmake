@@ -113,6 +113,27 @@ phoenix_embed_dsl_sources(
     "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_linear_fourier.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_nonlinear.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_independent.dsl"
+    # subplan 16: FFT shift/mask, Philox RNG noise, block reductions, halo.
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/fft_mask.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/fft_shift.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/rng_gaussian.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/rng_uniform.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/noise_convolve.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/noise_scale.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_real.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_sum_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_abs2_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_finish_real.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_finish_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_extrema_blocks_real.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_extrema_blocks_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_extrema_finish.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_sync_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_sync_real.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_subgrid_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_subgrid_real.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_full_complex.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_full_real.dsl"
 )
 
 # Build-time SPIR-V compile check (done-criterion: prelude compiles to SPIR-V

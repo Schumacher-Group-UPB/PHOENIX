@@ -1,80 +1,17 @@
 #include "backend/cuda/rng_cuda.hpp"
 
+#include "backend/cuda/jit_runtime.hpp"
 #include "cuda/cuda_macro.cuh"
 #include "kernel/philox.cuh"
 
 namespace PHOENIX {
 
 // ============================================================
-// Device kernels
+// cuRAND engine kernels (AOT: the native engine's device state is cuRAND
+// state, so these cannot be re-expressed as DSL kernels — D-15 keeps them as
+// an opt-in that reproduces the legacy stream exactly).
 // ============================================================
 
-// Philox noise generation, Gaussian: one complex standard normal pair per
-// element from the counter (element, step) under key (seed). Stateless.
-PHOENIX_GLOBAL void philox_fill_gaussian( int i, Type::uint32 seed, Type::uint32 step, Type::complex* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
-    GET_THREAD_INDEX( i, N );
-
-    const Rng::PhiloxKey     key{ seed, 0 };
-    const Rng::PhiloxCounter ctr{ (Type::uint32)i, 0, step, 0 };
-    const auto               out = Rng::philox4x32_10( ctr, key );
-
-    Type::real z0, z1;
-    Rng::gaussian_pair( Rng::uniform_unit( out.c0 ), Rng::uniform_unit( out.c1 ), z0, z1 );
-    buffer[i] = Type::complex( z0 * real_amp, z1 * imag_amp );
-}
-
-// Philox noise generation, uniform: each channel uniform in [-amp, +amp].
-PHOENIX_GLOBAL void philox_fill_uniform( int i, Type::uint32 seed, Type::uint32 step, Type::complex* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
-    GET_THREAD_INDEX( i, N );
-
-    const Rng::PhiloxKey     key{ seed, 0 };
-    const Rng::PhiloxCounter ctr{ (Type::uint32)i, 0, step, 0 };
-    const auto               out = Rng::philox4x32_10( ctr, key );
-
-    buffer[i] = Type::complex( Rng::uniform_signed( out.c0 ) * real_amp, Rng::uniform_signed( out.c1 ) * imag_amp );
-}
-
-// Separable Gaussian convolution, one pass (horizontal or vertical) with
-// clamped (zero-flux) borders. Complex field: real/imag channels are
-// convolved identically. Kernel weights are computed inline so no kernel
-// buffer is transferred.
-enum class ConvPass { Horizontal, Vertical };
-template <ConvPass Pass>
-PHOENIX_GLOBAL void noise_convolve( int i, const Type::complex* in, Type::complex* out, Type::uint32 W, Type::uint32 H, Type::real sigma ) {
-    GET_THREAD_INDEX( i, W * H );
-
-    const Type::uint32 row = i / W;
-    const Type::uint32 col = i % W;
-    const int          r   = Rng::gaussianKernelRadius( sigma );
-
-    Type::real wsum = 0;
-    for ( int k = -r; k <= r; ++k )
-        wsum += Rng::gaussianKernelWeight( sigma, k );
-
-    Type::complex acc{};
-    for ( int k = -r; k <= r; ++k ) {
-        const Type::real w = Rng::gaussianKernelWeight( sigma, k ) / wsum;
-        if constexpr ( Pass == ConvPass::Horizontal ) {
-            const int pos = (int)col + k;
-            const int c   = pos < 0 ? 0 : ( pos >= (int)W ? (int)W - 1 : pos );
-            acc += w * in[row * W + c];
-        } else {
-            const int pos = (int)row + k;
-            const int rr  = pos < 0 ? 0 : ( pos >= (int)H ? (int)H - 1 : pos );
-            acc += w * in[rr * W + col];
-        }
-    }
-    out[i] = acc;
-}
-
-// In-place per-channel rescale of the convolved field.
-PHOENIX_GLOBAL void noise_scale( int i, Type::complex* buffer, const Type::uint32 N, const Type::real real_scale, const Type::real imag_scale ) {
-    GET_THREAD_INDEX( i, N );
-    buffer[i] = Type::complex( CUDA::real( buffer[i] ) * real_scale, CUDA::imag( buffer[i] ) * imag_scale );
-}
-
-// cuRAND engine (legacy solver RNG): per-element curandState, initialized once
-// per seed and advanced on every noise generation.
 namespace {
 
 PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed, curandState* state, const Type::uint32 N ) {
@@ -101,8 +38,8 @@ PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, Type::comple
 // RngCUDA
 // ============================================================
 
-RngCUDA::RngCUDA( Engine engine, Type::uint32 block_size )
-    : engine_( engine ), block_size_( block_size ) {}
+RngCUDA::RngCUDA( JitRuntime& jit, Engine engine, Type::uint32 block_size )
+    : jit_( jit ), engine_( engine ), block_size_( block_size ) {}
 
 void RngCUDA::reseed( Type::uint32 seed ) {
     seed_             = seed;
@@ -117,16 +54,79 @@ void RngCUDA::generateNoise( Type::complex* buffer, Type::uint32 count, Type::re
         generateCurand( buffer, count, real_amp, imag_amp, req );
 }
 
-void RngCUDA::generatePhilox( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
+// ------------------------------------------------------------------------ //
+// Philox path: DSL-generated kernels (subplan 16). The (seed, step) counters
+// and the amplitudes ride the JIT's per-launch scalar overrides; the noise
+// buffer is a full-grid binding (geometry {count, 1, 0, 0, count}).
+// ------------------------------------------------------------------------ //
+
+void RngCUDA::launchPhiloxFill( Type::complex* buffer, Type::uint32 count, Type::real real_amp,
+                                Type::real imag_amp, const std::string& prefix, bool gaussian ) {
     const dim3 block( block_size_, 1, 1 );
     const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
+
+    JitRuntime::Key key;
+    key.family = gaussian ? JitRuntime::Family::RngGaussian : JitRuntime::Family::RngUniform;
+    key.n = int( count );
+
+    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    overrides["seed"] = { double( seed_ ), 0.0 };
+    overrides["step"] = { double( step_ ), 0.0 };
+    overrides["real_amp"] = { double( real_amp ), 0.0 };
+    overrides["imag_amp"] = { double( imag_amp ), 0.0 };
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
+    jit_.launch( key, m, 0, grid, block, prefix.c_str(), 0, 0, &overrides );
+}
+
+void RngCUDA::launchNoiseConvolve( Type::complex* in, Type::complex* out, const Compute::Device::NoiseRequest& req,
+                                   Type::real sigma, int axis, const char* prefix ) {
+    const Type::uint32 count = req.width * req.height;
+    const dim3 block( block_size_, 1, 1 );
+    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
+
+    JitRuntime::Key key;
+    key.family = JitRuntime::Family::NoiseConvolve;
+    key.axis = axis;
+    key.n = int( count );
+
+    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    overrides["width"] = { double( req.width ), 0.0 };
+    overrides["height"] = { double( req.height ), 0.0 };
+    overrides["sigma"] = { double( sigma ), 0.0 };
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "in", DSL::SlangBuffer{ in, count } );
+    m.emplace( "out", DSL::SlangBuffer{ out, count } );
+    jit_.launch( key, m, 0, grid, block, prefix, 0, 0, &overrides );
+}
+
+void RngCUDA::launchNoiseScale( Type::complex* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale ) {
+    const dim3 block( block_size_, 1, 1 );
+    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
+
+    JitRuntime::Key key;
+    key.family = JitRuntime::Family::NoiseScale;
+    key.n = int( count );
+
+    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    overrides["real_scale"] = { double( real_scale ), 0.0 };
+    overrides["imag_scale"] = { double( imag_scale ), 0.0 };
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
+    jit_.launch( key, m, 0, grid, block, "noise_scale", 0, 0, &overrides );
+}
+
+void RngCUDA::generatePhilox( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
     const auto whiteGaussian = [&]( Type::complex* dst, Type::real ra, Type::real ia ) {
-        CALL_FULL_KERNEL( philox_fill_gaussian, "random_number_gen", grid, block, 0, seed_, step_, dst, count, ra, ia );
+        launchPhiloxFill( dst, count, ra, ia, "random_number_gen", true );
     };
 
     switch ( req.type ) {
         case Compute::Device::NoiseType::Random:
-            CALL_FULL_KERNEL( philox_fill_uniform, "random_number_gen", grid, block, 0, seed_, step_, buffer, count, real_amp, imag_amp );
+            launchPhiloxFill( buffer, count, real_amp, imag_amp, "random_number_gen", false );
             break;
         case Compute::Device::NoiseType::Correlated:
             generateCorrelated( buffer, count, real_amp, imag_amp, req, whiteGaussian );
@@ -187,11 +187,9 @@ void RngCUDA::generateCorrelated( Type::complex* buffer, Type::uint32 count, Typ
     white( buffer, Type::real( 1 ), Type::real( 1 ) );
     if ( scratch_.size() != count ) scratch_.resize( count );
 
-    const dim3 block( block_size_, 1, 1 );
-    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
-    CALL_FULL_KERNEL( noise_convolve<ConvPass::Horizontal>, "noise_conv_h", grid, block, 0, buffer, GET_RAW_PTR( scratch_ ), req.width, req.height, csx );
-    CALL_FULL_KERNEL( noise_convolve<ConvPass::Vertical>, "noise_conv_v", grid, block, 0, GET_RAW_PTR( scratch_ ), buffer, req.width, req.height, csy );
-    CALL_FULL_KERNEL( noise_scale, "noise_scale", grid, block, 0, buffer, count, real_amp / gain, imag_amp / gain );
+    launchNoiseConvolve( buffer, GET_RAW_PTR( scratch_ ), req, csx, 0, "noise_conv_h" );
+    launchNoiseConvolve( GET_RAW_PTR( scratch_ ), buffer, req, csy, 1, "noise_conv_v" );
+    launchNoiseScale( buffer, count, real_amp / gain, imag_amp / gain );
 }
 
 } // namespace PHOENIX

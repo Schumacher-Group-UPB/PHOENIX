@@ -1362,6 +1362,353 @@ static void roundTripDeviceArguments( const Device& dev ) {
 }
 
 // ---------------------------------------------------------------------------
+// Subplan 16: every new utility kernel must emit AND compile through the real
+// pipeline (parser -> emitter -> slangc -> NVRTC). Hard checks: a failed
+// compile is a failure. No device launch (the solver-side A/B lives in the
+// smoke matrix + manual physics comparison, D-51).
+// ---------------------------------------------------------------------------
+
+static void emitCompileSubplan16( const Device& dev ) {
+    std::printf( "-- device: subplan-16 kernel emission + compile --\n" );
+    const PHOENIX::DSL::PrecisionCeiling fp32 = PHOENIX::DSL::PrecisionCeiling::FP32;
+
+    auto check = [&]( const std::string& name, const PHOENIX::DSL::EmitConfig& cfg ) {
+        std::string label = "s16 " + name;
+        const std::string src = readFile( std::string( PHOENIX_KERNELS_DIR ) + "/" + name + ".dsl" );
+        if ( src.empty() ) {
+            CHECK( false, ( label + ".dsl readable" ).c_str() );
+            return;
+        }
+        try {
+            const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, name, cfg );
+            (void)compileKernel( dev, k, "s16_" + name );
+            CHECK( true, ( label + " emits + compiles" ).c_str() );
+        } catch ( const std::exception& e ) {
+            std::string m = label + ": " + e.what();
+            CHECK( false, m.c_str() );
+        }
+    };
+
+    const PHOENIX::DSL::GridGeometry full = { 96, 96, 0, 0, 96 };
+    const PHOENIX::DSL::GridGeometry linear = { 4096, 1, 0, 0, 4096 };
+    const PHOENIX::DSL::GridGeometry halo_geom = { 4 * 8 * 2 * 2, 1, 0, 0, 4 * 8 * 2 * 2,
+                                                   48, 48, 2, 2, 2 };
+    const PHOENIX::DSL::GridGeometry scatter_geom = { 96, 96, 0, 0, 96, 48, 48, 2, 2, 2 };
+
+    // FFT shift / mask (full-grid).
+    check( "fft_mask", { .kernel_name = "fft_mask", .ceiling = fp32, .geometry = full } );
+    check( "fft_shift", { .kernel_name = "fft_shift", .ceiling = fp32, .geometry = full } );
+
+    // Halo sync (whole-grid, both element types, both periodicity combos).
+    check( "halo_sync_complex",
+           { .kernel_name = "halo_sync_complex", .ceiling = fp32, .geometry = halo_geom,
+             .flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } } } );
+    check( "halo_sync_real",
+           { .kernel_name = "halo_sync_real", .ceiling = fp32, .geometry = halo_geom,
+             .flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } } } );
+
+    // Full grid <-> subgrid scatter/gather.
+    check( "halo_to_subgrid_complex", { .kernel_name = "halo_to_subgrid_complex", .ceiling = fp32, .geometry = scatter_geom } );
+    check( "halo_to_subgrid_real", { .kernel_name = "halo_to_subgrid_real", .ceiling = fp32, .geometry = scatter_geom } );
+    check( "halo_to_full_complex", { .kernel_name = "halo_to_full_complex", .ceiling = fp32, .geometry = scatter_geom } );
+    check( "halo_to_full_real", { .kernel_name = "halo_to_full_real", .ceiling = fp32, .geometry = scatter_geom } );
+    // The 1x1 / halo-0 display matrices (fft_display_*) must also compile: the
+    // subgrid-halo define is emitted as 0 (the body always references it).
+    check( "halo_to_subgrid_complex",
+           { .kernel_name = "halo_to_subgrid_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 } } );
+    check( "halo_to_full_complex",
+           { .kernel_name = "halo_to_full_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 } } );
+
+    // Reductions (Linear shape, fixed 256 block).
+    PHOENIX::DSL::EmitConfig reduce = { .kernel_name = "reduce_blocks_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
+    check( "reduce_blocks_real", reduce );
+    reduce.flag_defines = { { "PHOENIX_REDUCE_ABS2", "1" } };
+    check( "reduce_blocks_real", reduce ); // abs2 flavor (flag path)
+    check( "reduce_blocks_sum_complex", reduce );
+    check( "reduce_blocks_abs2_complex", reduce );
+    PHOENIX::DSL::EmitConfig finish = { .kernel_name = "reduce_finish_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
+    check( "reduce_finish_real", finish );
+    check( "reduce_finish_complex", finish );
+    check( "reduce_extrema_blocks_real", finish );
+    check( "reduce_extrema_blocks_complex", finish );
+    PHOENIX::DSL::EmitConfig extrema_finish = finish;
+    extrema_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
+    check( "reduce_extrema_finish", extrema_finish );
+
+    // Philox RNG + noise kernels (full-grid over the buffer).
+    check( "rng_gaussian", { .kernel_name = "rng_gaussian", .ceiling = fp32, .geometry = linear } );
+    check( "rng_uniform", { .kernel_name = "rng_uniform", .ceiling = fp32, .geometry = linear } );
+    PHOENIX::DSL::EmitConfig conv = { .kernel_name = "noise_convolve", .ceiling = fp32, .geometry = linear };
+    conv.flag_defines = { { "PHOENIX_CONVOLVE_AXIS", "0" } };
+    check( "noise_convolve", conv );
+    conv.flag_defines = { { "PHOENIX_CONVOLVE_AXIS", "1" } };
+    check( "noise_convolve", conv );
+    check( "noise_scale", { .kernel_name = "noise_scale", .ceiling = fp32, .geometry = linear } );
+}
+
+// ---------------------------------------------------------------------------
+// Halo family A/B (subplan 16): the DSL halo_sync / halo_to_subgrid /
+// halo_to_full kernels vs host references implementing the RETIRED AOT
+// semantics (kernel_halo.cuh) exactly — pure data movement, so the comparison
+// is bit-exact. Covers a 2x3 subgrid layout with non-periodic and periodic
+// boundaries, i.e. the cells that were visibly wrong / crashed in the field.
+// ---------------------------------------------------------------------------
+
+static bool sameC2( const C2& a, const C2& b ) {
+    return a.re == b.re && a.im == b.im;
+}
+
+// Port of Solver::initializeHaloMap (dr/dc/fr/fc/tr/tc per halo cell) — must
+// stay in sync with the AOT's map layout; the DSL kernel reads this map
+// unchanged.
+static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, int halo ) {
+    std::vector<int> map;
+    for ( int dr = -1; dr <= 1; ++dr ) {
+        for ( int dc = -1; dc <= 1; ++dc ) {
+            if ( dc == 0 && dr == 0 ) continue;
+            const auto d = []( int a, int b ) { return a == b ? 1 : 0; };
+            const int fr0 = d( -1, dr ) * subgrid_rows + ( 1 - d( -1, dr ) ) * halo;
+            const int fr1 = ( d( 0, dr ) + d( -1, dr ) ) * subgrid_rows + halo + d( dr, 1 ) * halo;
+            const int fc0 = d( -1, dc ) * subgrid_cols + ( 1 - d( -1, dc ) ) * halo;
+            const int fc1 = ( d( 0, dc ) + d( -1, dc ) ) * subgrid_cols + halo + d( dc, 1 ) * halo;
+            const int tr0 = d( 1, dr ) * subgrid_rows + ( 1 - d( -1, dr ) ) * halo;
+            const int tr1 = ( 1 - d( -1, dr ) ) * subgrid_rows + halo + d( 1, dr ) * halo;
+            const int tc0 = d( 1, dc ) * subgrid_cols + ( 1 - d( -1, dc ) ) * halo;
+            const int tc1 = ( 1 - d( -1, dc ) ) * subgrid_cols + halo + d( 1, dc ) * halo;
+            for ( int i = 0; i < fr1 - fr0; ++i )
+                for ( int j = 0; j < fc1 - fc0; ++j ) {
+                    map.push_back( dr );
+                    map.push_back( dc );
+                    map.push_back( fr0 + i );
+                    map.push_back( fc0 + j );
+                    map.push_back( tr0 + i );
+                    map.push_back( tc0 + j );
+                }
+        }
+    }
+    return map;
+}
+
+// ---- Host references (exact AOT kernel semantics) ----
+
+// full_grid_to_halo_grid: full grid -> subgrid interiors.
+static void refFullGridToHalos( const std::vector<C2>& full, std::vector<std::vector<C2>>& subgrids,
+                                int full_cols, int full_rows, int subgrids_columns, int subgrids_rows,
+                                int subgrid_cols, int subgrid_rows, int halo ) {
+    const int W = subgrid_cols + 2 * halo;
+    for ( int i = 0; i < full_cols * full_rows; ++i ) {
+        const int r = i / full_cols;
+        const int c = i % full_cols;
+        const int R = r / subgrid_rows;
+        const int C = c / subgrid_cols;
+        const int sg = R * subgrids_columns + C;
+        const int rs = halo + r % subgrid_rows;
+        const int cs = halo + c % subgrid_cols;
+        subgrids[sg][rs * W + cs] = full[i];
+    }
+}
+
+// synchronize_halos: cross-subgrid halo copy (uint32-wrapped neighbour index).
+static void refSyncHalos( std::vector<std::vector<C2>>& subgrids, const std::vector<int>& map,
+                          int subgrids_columns, int subgrids_rows, int subgrid_cols, int subgrid_rows,
+                          int halo, bool periodic_x, bool periodic_y ) {
+    const int W = subgrid_cols + 2 * halo;
+    const int halo_num = (int)map.size() / 6;
+    for ( int sg = 0; sg < subgrids_rows * subgrids_columns; ++sg ) {
+        const int R = sg / subgrids_columns;
+        const int C = sg % subgrids_columns;
+        for ( int e = 0; e < halo_num; ++e ) {
+            const int s = e * 6;
+            const int dr = map[s], dc = map[s + 1];
+            const int fr = map[s + 2], fc = map[s + 3];
+            const int tr = map[s + 4], tc = map[s + 5];
+            if ( ( !periodic_x && ( C + dc < 0 || C + dc >= subgrids_columns ) ) ||
+                 ( !periodic_y && ( R + dr < 0 || R + dr >= subgrids_rows ) ) ) {
+                subgrids[sg][tr * W + tc] = C2{ 0.0f, 0.0f };
+            } else {
+                const unsigned int r_new = (unsigned int)( R + dr ) % (unsigned int)subgrids_rows;
+                const unsigned int c_new = (unsigned int)( C + dc ) % (unsigned int)subgrids_columns;
+                subgrids[sg][tr * W + tc] = subgrids[r_new * subgrids_columns + c_new][fr * W + fc];
+            }
+        }
+    }
+}
+
+// halo_grid_to_full_grid: subgrid interiors -> full grid.
+static void refHaloGridToFull( const std::vector<std::vector<C2>>& subgrids, std::vector<C2>& full,
+                               int full_cols, int full_rows, int subgrids_columns, int subgrids_rows,
+                               int subgrid_cols, int subgrid_rows, int halo ) {
+    const int W = subgrid_cols + 2 * halo;
+    for ( int i = 0; i < full_cols * full_rows; ++i ) {
+        const int r = i / full_cols;
+        const int c = i % full_cols;
+        const int R = r / subgrid_rows;
+        const int C = c / subgrid_cols;
+        const int sg = R * subgrids_columns + C;
+        const int rs = halo + r % subgrid_rows;
+        const int cs = halo + c % subgrid_cols;
+        full[i] = subgrids[sg][rs * W + cs];
+    }
+}
+
+static void roundTripHalo( const Device& dev ) {
+    std::printf( "-- device: halo A/B round-trip (2x3 subgrids, periodic + non-periodic) --\n" );
+
+    const int full_cols = 12, full_rows = 8;
+    const int subgrids_columns = 3, subgrids_rows = 2;
+    const int subgrid_cols = full_cols / subgrids_columns; // 4
+    const int subgrid_rows = full_rows / subgrids_rows;    // 4
+    const int halo = 1;
+    const int W = subgrid_cols + 2 * halo;            // 6
+    const int padded = W * ( subgrid_rows + 2 * halo ); // 36
+    const int full_n = full_cols * full_rows;         // 96
+    const int S = subgrids_columns * subgrids_rows;   // 6
+    const std::vector<int> map = buildHaloMapHost( subgrid_cols, subgrid_rows, halo );
+    const int halo_num = (int)map.size() / 6;
+
+    // Inputs: full grid filled with a linear pattern; subgrids filled with a
+    // per-subgrid pattern so any misplaced copy is immediately visible.
+    std::vector<C2> full( full_n );
+    for ( int i = 0; i < full_n; ++i ) full[i] = C2{ float( i ), float( -i ) };
+    auto makeSubgrids = [&]() {
+        std::vector<std::vector<C2>> sg( S, std::vector<C2>( padded ) );
+        for ( int g = 0; g < S; ++g )
+            for ( int i = 0; i < padded; ++i ) sg[g][i] = C2{ float( g * 1000 + i ), float( -( g * 1000 + i ) ) };
+        return sg;
+    };
+
+    // ---- Phase 1: full grid -> subgrid interiors (halo_to_subgrid) ----
+    auto refA = makeSubgrids();
+    refFullGridToHalos( full, refA, full_cols, full_rows, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo );
+
+    // Emit the DSL kernels (fp32).
+    PHOENIX::DSL::EmitConfig cfg;
+    cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    cfg.kernel_name = "halo_to_subgrid";
+    cfg.geometry = { full_cols, full_rows, 0, 0, full_cols, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
+    const PHOENIX::DSL::DslKernel kToSub = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_subgrid_complex.dsl" ), "halo_to_subgrid", cfg );
+
+    cfg.kernel_name = "halo_sync";
+    cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
+    cfg.flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } };
+    const PHOENIX::DSL::DslKernel kSyncNp = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync_complex.dsl" ), "halo_sync", cfg );
+    cfg.flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } };
+    const PHOENIX::DSL::DslKernel kSyncP = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync_complex.dsl" ), "halo_sync", cfg );
+
+    cfg.kernel_name = "halo_to_full";
+    cfg.geometry = { full_cols, full_rows, 0, 0, full_cols, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
+    cfg.flag_defines.clear();
+    const PHOENIX::DSL::DslKernel kToFull = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_full_complex.dsl" ), "halo_to_full", cfg );
+
+    CompiledKernel ckToSub = compileKernel( dev, kToSub, "s16_halo_to_subgrid" );
+    CompiledKernel ckSyncNp = compileKernel( dev, kSyncNp, "s16_halo_sync_np" );
+    CompiledKernel ckSyncP = compileKernel( dev, kSyncP, "s16_halo_sync_p" );
+    CompiledKernel ckToFull = compileKernel( dev, kToFull, "s16_halo_to_full" );
+
+    // Device buffers: per-subgrid data, the pointer arrays, full grids, halo map.
+    std::vector<void*> sub_dev( S ), subB_dev( S );
+    for ( int g = 0; g < S; ++g ) {
+        cudaCheck( cudaMalloc( &sub_dev[g], padded * sizeof( C2 ) ), "cudaMalloc subgrid A" );
+        cudaCheck( cudaMalloc( &subB_dev[g], padded * sizeof( C2 ) ), "cudaMalloc subgrid B" );
+    }
+    void* ptrs_dev = nullptr, *ptrsB_dev = nullptr, *full_dev = nullptr, *full_out_dev = nullptr, *map_dev = nullptr;
+    cudaCheck( cudaMalloc( &ptrs_dev, S * sizeof( void* ) ), "cudaMalloc ptrs A" );
+    cudaCheck( cudaMalloc( &ptrsB_dev, S * sizeof( void* ) ), "cudaMalloc ptrs B" );
+    cudaCheck( cudaMalloc( &full_dev, full_n * sizeof( C2 ) ), "cudaMalloc full" );
+    cudaCheck( cudaMalloc( &full_out_dev, full_n * sizeof( C2 ) ), "cudaMalloc full out" );
+    cudaCheck( cudaMalloc( &map_dev, map.size() * sizeof( int ) ), "cudaMalloc halo map" );
+
+    // Phase 1 (toSubgrids) on set B.
+    auto devB = makeSubgrids();
+    for ( int g = 0; g < S; ++g )
+        cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy subgrid B" );
+    std::vector<void*> ptrsB_host( S );
+    for ( int g = 0; g < S; ++g ) ptrsB_host[g] = subB_dev[g];
+    cudaCheck( cudaMemcpy( ptrsB_dev, ptrsB_host.data(), S * sizeof( void* ), cudaMemcpyHostToDevice ), "copy ptrs B" );
+    cudaCheck( cudaMemcpy( full_dev, full.data(), full_n * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy full" );
+
+    OwnedArgVectors owned1;
+    auto plan1 = makeLaunchPlan( kToSub, { { "full_grid", full_dev }, { "subgrids", ptrsB_dev } }, 0, {}, owned1 );
+    launch( ckToSub.module, ckToSub.entry.c_str(), ( full_n + 255 ) / 256, plan1.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync halo_to_subgrid" );
+    for ( int g = 0; g < S; ++g )
+        cudaCheck( cudaMemcpy( devB[g].data(), subB_dev[g], padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull subgrid B" );
+
+    int sub_mismatch = 0;
+    for ( int g = 0; g < S; ++g )
+        for ( int i = 0; i < padded; ++i )
+            if ( !sameC2( devB[g][i], refA[g][i] ) ) ++sub_mismatch;
+    CHECK( sub_mismatch == 0, "halo_to_subgrid matches full_grid_to_halo_grid bit-exact" );
+
+    // ---- Phase 2: synchronize_halos (non-periodic + periodic) on set B ----
+    for ( const bool periodic : { false, true } ) {
+        // Copy set B (interiors filled) back to device, sync, read back.
+        for ( int g = 0; g < S; ++g )
+            cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "re-upload subgrid B" );
+        cudaCheck( cudaMemcpy( map_dev, map.data(), map.size() * sizeof( int ), cudaMemcpyHostToDevice ), "copy map" );
+
+        std::vector<std::vector<C2>> ref = devB;
+        refSyncHalos( ref, map, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo, periodic, periodic );
+
+        OwnedArgVectors owned2;
+        const CompiledKernel& ckSync = periodic ? ckSyncP : ckSyncNp;
+        const PHOENIX::DSL::DslKernel& kSync = periodic ? kSyncP : kSyncNp;
+        auto plan2 = makeLaunchPlan( kSync, { { "subgrids", ptrsB_dev }, { "halo_map", map_dev } }, 0, {}, owned2 );
+        launch( ckSync.module, ckSync.entry.c_str(), ( halo_num * S + 255 ) / 256, plan2.pointers() );
+
+        cudaCheck( cudaDeviceSynchronize(), "sync halo_sync" );
+        std::vector<std::vector<C2>> dev_synced( S, std::vector<C2>( padded ) );
+        for ( int g = 0; g < S; ++g )
+            cudaCheck( cudaMemcpy( dev_synced[g].data(), subB_dev[g], padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull synced subgrid" );
+
+        int sync_mismatch = 0;
+        for ( int g = 0; g < S; ++g )
+            for ( int i = 0; i < padded; ++i )
+                if ( !sameC2( dev_synced[g][i], ref[g][i] ) ) ++sync_mismatch;
+        const std::string sync_msg = "halo_sync matches synchronize_halos bit-exact (periodic="
+                                     + std::string( periodic ? "1" : "0" ) + ")";
+        CHECK( sync_mismatch == 0, sync_msg.c_str() );
+    }
+
+    // ---- Phase 3: halo_grid_to_full_grid on the re-uploaded set B ----
+    {
+        // devB is the post-toSubgrids (unsynced) host state; re-uploaded to the
+        // device, so toFull gathers the same interiors the reference reads.
+        std::vector<C2> ref_full( full_n );
+        refHaloGridToFull( devB, ref_full, full_cols, full_rows, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo );
+
+        for ( int g = 0; g < S; ++g )
+            cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "re-upload for toFull" );
+
+        OwnedArgVectors owned3;
+        auto plan3 = makeLaunchPlan( kToFull, { { "subgrids", ptrsB_dev }, { "full_grid", full_out_dev } }, 0, {}, owned3 );
+        launch( ckToFull.module, ckToFull.entry.c_str(), ( full_n + 255 ) / 256, plan3.pointers() );
+        cudaCheck( cudaDeviceSynchronize(), "sync halo_to_full" );
+        std::vector<C2> dev_full( full_n );
+        cudaCheck( cudaMemcpy( dev_full.data(), full_out_dev, full_n * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull full" );
+
+        int full_mismatch = 0;
+        for ( int i = 0; i < full_n; ++i )
+            if ( !sameC2( dev_full[i], ref_full[i] ) ) ++full_mismatch;
+        CHECK( full_mismatch == 0, "halo_to_full matches halo_grid_to_full_grid bit-exact" );
+    }
+
+    for ( int g = 0; g < S; ++g ) {
+        cudaFree( sub_dev[g] );
+        cudaFree( subB_dev[g] );
+    }
+    cudaFree( ptrs_dev );
+    cudaFree( ptrsB_dev );
+    cudaFree( full_dev );
+    cudaFree( full_out_dev );
+    cudaFree( map_dev );
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -1409,6 +1756,8 @@ int main( int argc, char** argv ) {
         roundTripSummation( dev, 256 );
         roundTripDatatypeSmoke( dev );
         roundTripDeviceArguments( dev );
+        emitCompileSubplan16( dev );
+        roundTripHalo( dev );
     } catch ( const std::exception& e ) {
         ++g_failures;
         std::printf( "FAIL: exception: %s\n", e.what() );

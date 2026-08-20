@@ -235,21 +235,16 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
         if ( used.count( t ) ) out.used_vectors.push_back( t );
 
     // Matrices: inputs read, outputs write; a name in both is emitted once as
-    // readwrite. Type list taken from the input declaration when present.
-    auto find_declared = [&]( const std::string& name ) -> const std::vector<VectorType>* {
-        for ( const DeclaredMatrix& m : src.inputs )
-            if ( m.name == name ) return &m.types;
-        for ( const DeclaredMatrix& m : src.outputs )
-            if ( m.name == name ) return &m.types;
-        return nullptr;
-    };
+    // readwrite. A pointer-array matrix (`& matrix*`) binds the T** per-subgrid
+    // pointer array (subplan 16 halo kernels): readwrite, no buffer index.
     std::unordered_set<std::string> emitted;
     for ( const DeclaredMatrix& m : src.inputs ) {
         Binding b;
         b.name = m.name;
         b.declared = m.types;
         b.is_matrix = true;
-        b.readwrite = false;
+        b.is_pointer_array = m.pointer_array;
+        b.readwrite = m.pointer_array; // pointer arrays are always written through
         b.selected = resolveType( m.types, cfg.ceiling, m.name );
         b.index = -1;
         out.matrices.push_back( std::move( b ) );
@@ -265,11 +260,23 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
         b.name = m.name;
         b.declared = m.types;
         b.is_matrix = true;
-        b.readwrite = true;
+        b.is_pointer_array = m.pointer_array;
+        b.readwrite = true; // outputs are always written
         b.selected = resolveType( m.types, cfg.ceiling, m.name );
         b.index = -1;
         out.matrices.push_back( std::move( b ) );
         emitted.insert( m.name );
+    }
+
+    // Shared (`-- Shared --`): groupshared arrays, compile-time storage only.
+    for ( const DeclaredShared& s : src.shared ) {
+        Binding b;
+        b.name = s.name;
+        b.declared = s.types;
+        b.is_shared = true;
+        b.selected = resolveType( s.types, cfg.ceiling, s.name );
+        b.index = -1;
+        out.shared.push_back( std::move( b ) );
     }
 
     return out;

@@ -23,7 +23,12 @@ void appendBindingLine( std::string& out, const Binding& b ) {
     out += vectorTypeName( b.selected );
 
     if ( b.is_matrix ) {
-        out += b.readwrite ? "  [matrix, readwrite]" : "  [matrix, input]";
+        if ( b.is_pointer_array )
+            out += "  [matrix*, pointer array]";
+        else
+            out += b.readwrite ? "  [matrix, readwrite]" : "  [matrix, input]";
+    } else if ( b.is_shared ) {
+        out += "  [groupshared]";
     } else if ( !b.baked_value.empty() ) {
         out += "  [BAKED] ";
         out += slangElementType( b.selected );
@@ -58,9 +63,10 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
     k.source = std::move( so.source );
     k.params = std::move( so.params );
     k.used_vectors = b.used_vectors;
-    k.bindings.reserve( b.scalars.size() + b.matrices.size() );
+    k.bindings.reserve( b.scalars.size() + b.matrices.size() + b.shared.size() );
     for ( Binding& x : b.scalars ) k.bindings.push_back( std::move( x ) );
     for ( Binding& x : b.matrices ) k.bindings.push_back( std::move( x ) );
+    for ( Binding& x : b.shared ) k.bindings.push_back( std::move( x ) );
     k.defines = std::move( so.defines );
     return k;
 }

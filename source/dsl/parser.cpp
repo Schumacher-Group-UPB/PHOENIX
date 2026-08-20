@@ -65,6 +65,7 @@ bool isIdentifier( const std::string& s ) {
 // Names the skeleton/emitter own; user declarations may not shadow them.
 bool isReserved( const std::string& s ) {
     return s == "arguments" || s == "i" || s == "row_stride" || s == "stage_stride" ||
+           s == "local_tid" || s == "group_id" ||
            s == "tid" || s == "complex" || s == "Arguments";
 }
 
@@ -76,13 +77,13 @@ bool isSectionMarker( const std::string& line, std::string& section_out ) {
     return true;
 }
 
-enum class Section { None, Input, Output };
+enum class Section { None, Input, Output, Shared };
 
-// Parse one declaration line: `name : type | type ... [& matrix]`.
+// Parse one declaration line: `name : type | type ... [& matrix[ * ]]`.
 // `in_output_section` gates scalar declarations (scalars are inputs only).
 void parseDeclaration( const std::string& line, int line_no, const std::string& source_name,
                        bool in_output_section, std::string& name_out,
-                       std::vector<VectorType>& types_out, bool& matrix_out ) {
+                       std::vector<VectorType>& types_out, bool& matrix_out, bool& pointer_array_out ) {
     const std::string t = trim( line );
     const std::size_t colon = t.find( ':' );
     if ( colon == std::string::npos )
@@ -96,8 +97,14 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '" + name + "' is a reserved name" );
 
     bool is_matrix = false;
+    bool pointer_array = false;
     const std::string matrix_suffix = "& matrix";
-    if ( rhs.size() >= matrix_suffix.size() && rhs.substr( rhs.size() - matrix_suffix.size() ) == matrix_suffix ) {
+    const std::string ptr_suffix = "& matrix*";
+    if ( rhs.size() >= ptr_suffix.size() && rhs.substr( rhs.size() - ptr_suffix.size() ) == ptr_suffix ) {
+        is_matrix = true;
+        pointer_array = true;
+        rhs = trim( rhs.substr( 0, rhs.size() - ptr_suffix.size() ) );
+    } else if ( rhs.size() >= matrix_suffix.size() && rhs.substr( rhs.size() - matrix_suffix.size() ) == matrix_suffix ) {
         is_matrix = true;
         rhs = trim( rhs.substr( 0, rhs.size() - matrix_suffix.size() ) );
     }
@@ -134,6 +141,7 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
     name_out  = name;
     types_out = std::move( types );
     matrix_out = is_matrix;
+    pointer_array_out = pointer_array;
 }
 
 } // namespace
@@ -145,7 +153,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
 
     // Reject duplicate names and scalar/matrix kind collisions. A matrix may
     // appear in both Input and Output (inout); anything else must be unique.
-    enum class Kind { Scalar, MatrixIn, MatrixOut };
+    enum class Kind { Scalar, Shared, MatrixIn, MatrixOut };
     std::map<std::string, Kind> seen;
 
     const std::vector<Line> lines = splitLines( text );
@@ -163,17 +171,33 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
             }
             if ( sec == "input" ) section = Section::Input;
             else if ( sec == "output" ) section = Section::Output;
-            else throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": unknown section '-- " + sec + " --' (expected Input, Output or Kernel)" );
+            else if ( sec == "shared" ) section = Section::Shared;
+            else throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": unknown section '-- " + sec + " --' (expected Input, Output, Shared or Kernel)" );
             continue;
         }
 
         if ( section == Section::None )
             throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": declaration outside of a section" );
 
+        if ( section == Section::Shared ) {
+            std::string decl_name;
+            std::vector<VectorType> types;
+            bool is_matrix = false, pointer_array = false;
+            parseDeclaration( line.text, line_no, src, false, decl_name, types, is_matrix, pointer_array );
+            if ( is_matrix || pointer_array )
+                throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": -- Shared -- declarations are plain types (no '& matrix')" );
+            if ( seen.count( decl_name ) ) {
+                throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": '" + decl_name + "' declared more than once" );
+            }
+            seen[decl_name] = Kind::Shared;
+            out.shared.push_back( { decl_name, std::move( types ) } );
+            continue;
+        }
+
         std::string decl_name;
         std::vector<VectorType> types;
-        bool is_matrix = false;
-        parseDeclaration( line.text, line_no, src, section == Section::Output, decl_name, types, is_matrix );
+        bool is_matrix = false, pointer_array = false;
+        parseDeclaration( line.text, line_no, src, section == Section::Output, decl_name, types, is_matrix, pointer_array );
 
         const auto report_dup = [&]() {
             throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": '" + decl_name + "' declared more than once" );
@@ -186,7 +210,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
         } else if ( section == Section::Input ) {
             if ( seen.count( decl_name ) ) report_dup();
             seen[decl_name] = Kind::MatrixIn;
-            out.inputs.push_back( { decl_name, std::move( types ) } );
+            out.inputs.push_back( { decl_name, std::move( types ), pointer_array } );
         } else { // matrix in Output
             const auto it = seen.find( decl_name );
             if ( it != seen.end() ) {
@@ -195,7 +219,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
             } else {
                 seen[decl_name] = Kind::MatrixOut;
             }
-            out.outputs.push_back( { decl_name, std::move( types ) } );
+            out.outputs.push_back( { decl_name, std::move( types ), pointer_array } );
         }
     }
 

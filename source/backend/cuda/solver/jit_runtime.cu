@@ -11,12 +11,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
 
 #include "backend/cuda/buffer_cuda.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/reduce_types.hpp"
 #include "dsl/emitter.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/summation_emitter.hpp"
@@ -97,8 +99,29 @@ const char* familyName( JitRuntime::Family f ) {
         case JitRuntime::Family::LinearFourier: return "gp_scalar_linear_fourier";
         case JitRuntime::Family::Nonlinear: return "gp_scalar_nonlinear";
         case JitRuntime::Family::Independent: return "gp_scalar_independent";
+        case JitRuntime::Family::FftMask: return "fft_mask";
+        case JitRuntime::Family::FftShift: return "fft_shift";
+        case JitRuntime::Family::HaloSync: return "halo_sync";
+        case JitRuntime::Family::HaloToSubgrid: return "halo_to_subgrid";
+        case JitRuntime::Family::HaloToFull: return "halo_to_full";
+        case JitRuntime::Family::ReduceBlocks: return "reduce_blocks";
+        case JitRuntime::Family::ReduceFinish: return "reduce_finish";
+        case JitRuntime::Family::ReduceExtremaBlocks: return "reduce_extrema_blocks";
+        case JitRuntime::Family::ReduceExtremaFinish: return "reduce_extrema_finish";
+        case JitRuntime::Family::RngGaussian: return "rng_gaussian";
+        case JitRuntime::Family::RngUniform: return "rng_uniform";
+        case JitRuntime::Family::NoiseConvolve: return "noise_convolve";
+        case JitRuntime::Family::NoiseScale: return "noise_scale";
     }
     return "kernel";
+}
+
+const char* elemText( JitRuntime::Elem e ) {
+    return e == JitRuntime::Elem::Real ? "r" : "c";
+}
+
+const char* mapText( JitRuntime::ReduceMap m ) {
+    return m == JitRuntime::ReduceMap::Abs2 ? "a" : "s";
 }
 
 const char* flagText( bool value ) {
@@ -169,6 +192,16 @@ std::string JitRuntime::Key::cacheKey() const {
     s += "|st" + std::string( flagText( stochastic ) );
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
+    // subplan 16 selectors (element type, reduce map, convolve axis, linear n)
+    s += "|e" + std::string( elemText( elem ) );
+    s += "|m" + std::string( mapText( map ) );
+    s += "|a" + std::to_string( axis );
+    s += "|n" + std::to_string( n );
+    // halo transfer layout (the matrix's own geometry; part of codegen)
+    s += "|g" + std::to_string( grid.full_cols ) + "," + std::to_string( grid.full_rows ) + ","
+         + std::to_string( grid.subgrids_columns ) + "," + std::to_string( grid.subgrids_rows ) + ","
+         + std::to_string( grid.subgrid_cols ) + "," + std::to_string( grid.subgrid_rows ) + ","
+         + std::to_string( grid.halo );
     s += "|wt:";
     for ( std::size_t i = 0; i < weights.size(); ++i ) {
         if ( i ) s += ',';
@@ -215,13 +248,6 @@ void JitRuntime::endPrepare()   { preparing_ = false; }
 void JitRuntime::beginCapture() { capturing_ = true; }
 void JitRuntime::endCapture()   { capturing_ = false; }
 
-void JitRuntime::syncScalars() {
-    for ( auto& [key, ck] : kernels_ ) {
-        (void)key;
-        syncKernelScalars( *ck );
-    }
-}
-
 DSL::PrecisionCeiling JitRuntime::ceiling() const {
     return sizeof( Type::real ) == 8 ? DSL::PrecisionCeiling::FP64 : DSL::PrecisionCeiling::FP32;
 }
@@ -233,21 +259,26 @@ DSL::PrecisionCeiling JitRuntime::ceiling() const {
 // `kstr` is the caller's already-built key.cacheKey(); it is passed in rather
 // than rebuilt because launch() needs the same string for the arglist lookup and
 // cacheKey() formats a dozen doubles every call.
+//
+// The compiled-kernel identity is `kstr` + the baked geometry: the Key covers
+// the codegen inputs except the geometry defines, which are baked into the
+// emitted source (D-19). Without the suffix a geometry change would reuse a
+// stale compiled kernel. The arglist identity (kernel + bindings + subgrid)
+// does NOT carry this suffix — see arglist().
 JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::string& kstr ) {
-    auto it = kernels_.find( kstr );
-    if ( it != kernels_.end() ) return *it->second;
+    auto& system = solver_.system;
 
     DSL::EmitConfig cfg;
     cfg.kernel_name = std::string( familyName( key.family ) ) + "_" + hex64( fnv1a64( kstr ) );
     cfg.ceiling = ceiling();
-    cfg.block_size = int( solver_.system.block_size );
+    cfg.block_size = int( system.block_size );
 
     DSL::DslKernel meta;
     switch ( key.family ) {
         case Family::Physics: {
-            cfg.geometry = { int( solver_.system.p.subgrid_N_c ), int( solver_.system.p.subgrid_N_r ),
-                             int( solver_.system.p.halo_size ), key.ch,
-                             int( solver_.system.p.subgrid_row_offset ) };
+            cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
+                             int( system.p.halo_size ), key.ch,
+                             int( system.p.subgrid_row_offset ) };
             cfg.flag_defines = physicsFlags( key );
             cfg.bake_set["w"] = literal( key.w );
             bakeScalars( kDslSource_gp_scalar, cfg );
@@ -257,9 +288,9 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
         case Family::SumToInput:
         case Family::AddToInput:
         case Family::Error: {
-            cfg.geometry = { int( solver_.system.p.subgrid_N_c ), int( solver_.system.p.subgrid_N_r ),
-                             int( solver_.system.p.halo_size ), key.ch,
-                             int( solver_.system.p.subgrid_row_offset ) };
+            cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
+                             int( system.p.halo_size ), key.ch,
+                             int( system.p.subgrid_row_offset ) };
             DSL::SummationOptions opts;
             opts.weights = key.weights;
             opts.mode = key.family == Family::SumToInput ? DSL::SummationMode::SumToInput
@@ -276,16 +307,16 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
             break;
         }
         case Family::LinearFourier: {
-            cfg.geometry = { int( solver_.system.p.N_c ), int( solver_.system.p.N_r ), 0, 0,
-                             int( solver_.system.p.N_c ) };
+            cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
+                             int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) } };
             bakeScalars( kDslSource_gp_scalar_linear_fourier, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar_linear_fourier, cfg.kernel_name, cfg );
             break;
         }
         case Family::Nonlinear: {
-            cfg.geometry = { int( solver_.system.p.N_c ), int( solver_.system.p.N_r ), 0, 0,
-                             int( solver_.system.p.N_c ) };
+            cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
+                             int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
             bakeScalars( kDslSource_gp_scalar_nonlinear, cfg );
@@ -293,20 +324,127 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
             break;
         }
         case Family::Independent: {
-            cfg.geometry = { int( solver_.system.p.N_c ), int( solver_.system.p.N_r ), 0, 0,
-                             int( solver_.system.p.N_c ) };
+            cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
+                             int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
             bakeScalars( kDslSource_gp_scalar_independent, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar_independent, cfg.kernel_name, cfg );
             break;
         }
+        // ---- subplan 16 utility families ----
+        case Family::FftMask: {
+            cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0, int( system.p.N_c ) };
+            meta = DSL::emitKernel( kDslSource_fft_mask, cfg.kernel_name, cfg );
+            break;
+        }
+        case Family::FftShift: {
+            cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0, int( system.p.N_c ) };
+            meta = DSL::emitKernel( kDslSource_fft_shift, cfg.kernel_name, cfg );
+            break;
+        }
+        case Family::HaloSync: {
+            const int S = int( system.p.subgrids_columns ) * int( system.p.subgrids_rows );
+            const int halo_num = int( solver_.matrix.halo_map.size() / 6 );
+            cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S,
+                             int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
+                             int( system.p.subgrids_columns ), int( system.p.subgrids_rows ),
+                             int( system.p.halo_size ) };
+            cfg.flag_defines = { { "PHOENIX_PERIODIC_X", flagText( system.p.periodic_boundary_x ) },
+                                 { "PHOENIX_PERIODIC_Y", flagText( system.p.periodic_boundary_y ) } };
+            meta = DSL::emitKernel( key.elem == Elem::Real ? kDslSource_halo_sync_real : kDslSource_halo_sync_complex,
+                                    cfg.kernel_name, cfg );
+            break;
+        }
+        case Family::HaloToSubgrid:
+        case Family::HaloToFull: {
+            // The MATRIX's own subgrid layout (HaloTransferGeometry in the
+            // Key), not the solver's: the 1x1 / halo-0 fft display matrices
+            // differ from the solver geometry and must scatter/gather exactly
+            // like the retired AOT kernels did with their own members.
+            const int f = key.grid.full_cols;
+            cfg.geometry = { f, int( key.grid.full_rows ), 0, 0, f,
+                             int( key.grid.subgrid_cols ), int( key.grid.subgrid_rows ),
+                             int( key.grid.subgrids_columns ), int( key.grid.subgrids_rows ),
+                             int( key.grid.halo ) };
+            const char* src = key.family == Family::HaloToSubgrid
+                                  ? ( key.elem == Elem::Real ? kDslSource_halo_to_subgrid_real : kDslSource_halo_to_subgrid_complex )
+                                  : ( key.elem == Elem::Real ? kDslSource_halo_to_full_real : kDslSource_halo_to_full_complex );
+            meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
+            break;
+        }
+        case Family::ReduceBlocks:
+        case Family::ReduceFinish:
+        case Family::ReduceExtremaBlocks:
+        case Family::ReduceExtremaFinish: {
+            // Fixed block size for the two-pass reduction (matches the host's
+            // launch configuration; PHOENIX_BLOCK_SIZE sizes the groupshared).
+            cfg.kind = DSL::SkeletonKind::Linear;
+            cfg.block_size = int( Reduce::kBlockSize );
+            cfg.geometry = { key.n, 1, 0, 0, key.n };
+            switch ( key.family ) {
+                case Family::ReduceBlocks: {
+                    if ( key.elem == Elem::Real )
+                        cfg.flag_defines = { { "PHOENIX_REDUCE_ABS2", flagText( key.map == ReduceMap::Abs2 ) } };
+                    const char* src = key.elem == Elem::Complex
+                                          ? ( key.map == ReduceMap::Abs2 ? kDslSource_reduce_blocks_abs2_complex : kDslSource_reduce_blocks_sum_complex )
+                                          : kDslSource_reduce_blocks_real;
+                    meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
+                    break;
+                }
+                case Family::ReduceFinish:
+                    meta = DSL::emitKernel( key.elem == Elem::Complex ? kDslSource_reduce_finish_complex : kDslSource_reduce_finish_real,
+                                            cfg.kernel_name, cfg );
+                    break;
+                case Family::ReduceExtremaBlocks:
+                    meta = DSL::emitKernel( key.elem == Elem::Complex ? kDslSource_reduce_extrema_blocks_complex : kDslSource_reduce_extrema_blocks_real,
+                                            cfg.kernel_name, cfg );
+                    break;
+                default: // ReduceExtremaFinish
+                    cfg.bake_set["lo_init"] = literal( std::numeric_limits<Type::real>::max() );
+                    cfg.bake_set["hi_init"] = literal( std::numeric_limits<Type::real>::lowest() );
+                    meta = DSL::emitKernel( kDslSource_reduce_extrema_finish, cfg.kernel_name, cfg );
+                    break;
+            }
+            break;
+        }
+        case Family::RngGaussian:
+        case Family::RngUniform:
+        case Family::NoiseConvolve:
+        case Family::NoiseScale: {
+            cfg.geometry = { key.n, 1, 0, 0, key.n };
+            if ( key.family == Family::NoiseConvolve )
+                cfg.flag_defines = { { "PHOENIX_CONVOLVE_AXIS", std::to_string( key.axis ) } };
+            const char* src = key.family == Family::RngGaussian ? kDslSource_rng_gaussian
+                            : key.family == Family::RngUniform ? kDslSource_rng_uniform
+                            : key.family == Family::NoiseConvolve ? kDslSource_noise_convolve
+                                                                  : kDslSource_noise_scale;
+            meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
+            break;
+        }
     }
+
+    // Geometry is part of the compiled kernel's identity (baked into source).
+    std::string geo = "|geo";
+    geo += std::to_string( cfg.geometry.N_c ); geo += ',';
+    geo += std::to_string( cfg.geometry.N_r ); geo += ',';
+    geo += std::to_string( cfg.geometry.halo ); geo += ',';
+    geo += std::to_string( cfg.geometry.ch ); geo += ',';
+    geo += std::to_string( cfg.geometry.row_offset ); geo += ',';
+    geo += std::to_string( cfg.geometry.subgrid_N_c ); geo += ',';
+    geo += std::to_string( cfg.geometry.subgrid_N_r ); geo += ',';
+    geo += std::to_string( cfg.geometry.subgrids_columns ); geo += ',';
+    geo += std::to_string( cfg.geometry.subgrids_rows ); geo += ',';
+    geo += std::to_string( cfg.geometry.subgrid_halo );
+    const std::string full_key = kstr + geo;
+
+    auto it = kernels_.find( full_key );
+    if ( it != kernels_.end() ) return *it->second;
 
     // --debug kernels: dump the emitted source BEFORE it reaches the compiler,
     // so what you read is exactly what slangc is handed. Once per distinct
     // kernel (we are on the cache-miss path), never per launch.
-    dumpKernelSource( key, kstr, meta );
+    dumpKernelSource( key, full_key, meta );
 
     DSL::JitCompiler compiler;
     DSL::JitCompiler::Result res = compiler.compile( meta, toolchain_ );
@@ -316,8 +454,9 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
     auto ck = std::make_unique<CompiledKernel>( std::move( meta ), std::move( res.module ), fn );
 
     // Scalar layout: the unbaked scalars in declaration order, per vector type.
+    // `-- Shared --` groupshared arrays are compile-time storage, not scalars.
     for ( const DSL::Binding& b : ck->meta.bindings ) {
-        if ( b.is_matrix || !b.baked_value.empty() ) continue;
+        if ( b.is_matrix || b.is_shared || !b.baked_value.empty() ) continue;
         ck->scalar_slots[b.selected].push_back( b.name );
     }
 
@@ -331,7 +470,7 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
                                              PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info )
               << std::endl;
 
-    auto emplaced = kernels_.emplace( kstr, std::move( ck ) );
+    auto emplaced = kernels_.emplace( full_key, std::move( ck ) );
     return *emplaced.first->second;
 }
 
@@ -447,6 +586,13 @@ JitRuntime::ScalarValue JitRuntime::scalarValue( const std::string& name ) const
     if ( name == "n_pulses" ) return re( double( solver_.dev_pulse_oscillation.amp.size() ) );
     if ( name == "n_potentials" ) return re( double( solver_.dev_potential_oscillation.amp.size() ) );
 
+    // Extrema-reduction sentinels (subplan 16): baked by kernel() into
+    // reduce_extrema_finish.dsl; also provided here so the -bake path and the
+    // explicit bake agree. A real value can never exceed max()/fall below
+    // lowest(), so the sentinel never pollutes the true min/max.
+    if ( name == "lo_init" ) return re( std::numeric_limits<Type::real>::max() );
+    if ( name == "hi_init" ) return re( std::numeric_limits<Type::real>::lowest() );
+
     throw std::runtime_error( "JitRuntime: unknown scalar parameter '" + name + "'" );
 }
 
@@ -471,7 +617,7 @@ void JitRuntime::bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) 
     }
 }
 
-void JitRuntime::syncKernelScalars( CompiledKernel& ck ) {
+void JitRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides ) {
     for ( auto& [type, names] : ck.scalar_slots ) {
         if ( names.empty() ) continue;
         auto& buf = ck.scalar_buffers[type];
@@ -483,8 +629,16 @@ void JitRuntime::syncKernelScalars( CompiledKernel& ck ) {
         // Pack the current values; skip the device copy when nothing changed
         // (the physics constants are constant, only dt moves per step).
         std::vector<std::uint8_t> bytes( names.size() * DSL::vectorTypeSize( type ) );
-        for ( std::size_t k = 0; k < names.size(); ++k )
-            packScalar( type, bytes.data() + k * DSL::vectorTypeSize( type ), scalarValue( names[k] ) );
+        for ( std::size_t k = 0; k < names.size(); ++k ) {
+            ScalarValue v;
+            if ( overrides ) {
+                const auto it = overrides->find( names[k] );
+                v = it != overrides->end() ? it->second : scalarValue( names[k] );
+            } else {
+                v = scalarValue( names[k] );
+            }
+            packScalar( type, bytes.data() + k * DSL::vectorTypeSize( type ), v );
+        }
         auto& last = ck.last_scalar_bytes[type];
         if ( last == bytes ) continue;
         last = bytes;
@@ -531,7 +685,8 @@ DSL::KernelArgList& JitRuntime::arglist( CompiledKernel& ck, const std::string& 
 // ------------------------------------------------------------------------ //
 
 void JitRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
-                         dim3 grid, dim3 block, const char* prefix, Type::uint32 label_index, CUstream stream ) {
+                         dim3 grid, dim3 block, const char* prefix, Type::uint32 label_index, CUstream stream,
+                         const std::map<std::string, ScalarValue>* overrides ) {
     // One cacheKey() build per launch, shared by the kernel and arglist lookups.
     const std::string key_str = key.cacheKey();
     CompiledKernel& ck = kernel( key, key_str );
@@ -539,7 +694,7 @@ void JitRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::u
     // Fill the scalar buffers only outside a stream capture (a synchronous H2D
     // copy is illegal there); in prepare mode this is the allocation+fill pass.
     if ( preparing_ || !capturing_ )
-        syncKernelScalars( ck );
+        syncKernelScalars( ck, overrides );
 
     DSL::KernelArgList& al = arglist( ck, key_str, matrices, subgrid );
     if ( preparing_ ) return;

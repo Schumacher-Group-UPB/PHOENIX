@@ -2,15 +2,14 @@
 
 #include "backend/dispatcher.hpp"
 #include "backend/cuda/jit_runtime.hpp"
+#include "backend/reduce_types.hpp"
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
-#include "kernel/kernel_reduce.cuh"
 #include "solver/solver.hpp"
-#include "kernel/kernel_halo.cuh"
-#include "misc/bench_sink.hpp"
 
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace PHOENIX {
@@ -46,11 +45,17 @@ class DispatcherCUDA final : public Dispatcher {
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
     // Reduction verbs (I-5 / D-33): two-pass block reduction over the buffer's
-    // device side (see kernel_reduce.cuh). Element type selected by
+    // device side (DSL kernels, subplan 16). Element type selected by
     // `element_size` (Type::real vs Type::complex). Implemented in dispatcher.cu.
     Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
     std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
+
+    // Full-grid <-> subgrid halo gather/scatter (subplan 16, DSL kernels).
+    void haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
+                         const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
+    void fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
+                          const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
 
     // RK step verbs, called from the solverSequence content. Index carries the
     // stage number, Weights... the compile-time Butcher weights. Since subplan
@@ -108,19 +113,21 @@ class DispatcherCUDA final : public Dispatcher {
     size_t reduce_scratch_bytes_ = 0;
     void   ensureReduceScratch( size_t bytes );
 
-    // Two-kernel reduction plumbing shared by the reduction verbs.
-    template <typename T, typename Acc, typename Map>
-    Acc runReduceSum( const void* base, Type::uint32 count );
+    // Two-kernel reduction plumbing shared by the reduction verbs. `abs2`
+    // selects the pass-1 map (|.|^2 vs identity); the accumulator type Acc is
+    // the pass-2 element type (real for abs2, the element type otherwise).
+    template <typename T, typename Acc>
+    Acc runReduceSum( const void* base, Type::uint32 count, bool abs2 );
     template <typename T>
     std::pair<Type::real, Type::real> runReduceExtrema( const void* base, Type::uint32 count );
 
-    CUDAMatrix<Type::complex>& select( KInput in, bool minus );
+    // Full-grid <-> subgrid halo transfer (shared by haloToFullGrid /
+    // fullGridToHalos): picks the DSL kernel by element size and launches it on
+    // the MATRIX's own geometry (HaloTransferGeometry).
+    void launchHaloGridTransfer( JitRuntime::Family family, void* full_grid, void* subgrid_ptrs,
+                                 size_t element_size, const HaloTransferGeometry& geometry, Type::stream_t stream );
 
-    // Benchmarking-aware kernel launch: wraps the launch in the thread-local
-    // Bench sink when active, launches directly otherwise. Benchmark names are
-    // built as prefix + label_index (prefix only when label_index is 0).
-    template <typename Kernel, typename... Args>
-    void launch( Kernel kernel, const char* prefix, Type::uint32 label_index, dim3 grid, dim3 block, Type::stream_t stream, Args&&... args );
+    CUDAMatrix<Type::complex>& select( KInput in, bool minus );
 };
 
 // ------------------------------------------------------------------------ //
@@ -375,30 +382,22 @@ void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, T** subgrids ) {
     auto& matrix = solver_.matrix;
 
     const Type::uint32 halo_map_size = matrix.halo_map.size() / 6;
-    auto [block, grid] = solver_.getLaunchParameters( halo_map_size * system.p.subgrids_columns * system.p.subgrids_rows );
+    const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
+    auto [block, grid] = solver_.getLaunchParameters( halo_map_size * S );
 
-    launch( Kernel::Halo::synchronize_halos<T>, "Synchronization", 0, grid, block, stream,
-            system.p.subgrids_columns, system.p.subgrids_rows, system.p.subgrid_N_c, system.p.subgrid_N_r,
-            system.p.halo_size, halo_map_size, system.p.periodic_boundary_x, system.p.periodic_boundary_y,
-            GET_RAW_PTR( matrix.halo_map ), subgrids );
+    // JIT path (subplan 16): the DSL halo_sync kernel, one launch per matrix.
+    JitRuntime::Key key;
+    key.family = JitRuntime::Family::HaloSync;
+    key.elem = std::is_same_v<T, Type::complex> ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "subgrids", DSL::SlangBuffer{ subgrids, S } );
+    m.emplace( "halo_map", DSL::SlangBuffer{ GET_RAW_PTR( matrix.halo_map ), matrix.halo_map.size() } );
+    jit_->launch( key, m, 0, grid, block, "Synchronization", 0, stream );
 }
 
 // ------------------------------------------------------------------------ //
-// ---- Launchers --------------------------------------------------------- //
+// ---- Templated step verbs (defined here; weights are template args) ---- //
 // ------------------------------------------------------------------------ //
-
-template <typename Kernel, typename... Args>
-void DispatcherCUDA::launch( Kernel kernel, const char* prefix, Type::uint32 label_index, dim3 grid, dim3 block, Type::stream_t stream, Args&&... args ) {
-    if ( PHOENIX::Bench::active() ) {
-        std::string name( prefix );
-        if ( label_index )
-            name += std::to_string( label_index );
-        PHOENIX::Bench::current()->begin( name );
-        kernel<<<grid, block, 0, stream>>>( 0, std::forward<Args>( args )... );
-        PHOENIX::Bench::current()->end();
-    } else {
-        kernel<<<grid, block, 0, stream>>>( 0, std::forward<Args>( args )... );
-    }
-}
 
 } // namespace PHOENIX

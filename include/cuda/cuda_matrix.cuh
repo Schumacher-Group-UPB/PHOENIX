@@ -9,7 +9,6 @@
 #include <type_traits>
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
-#include "kernel/kernel_halo.cuh"
 #include "misc/escape_sequences.hpp"
 #include "cuda/cuda_matrix_base.hpp"
 #include "misc/commandline_io.hpp"
@@ -486,20 +485,30 @@ class CUDAMatrix : CUDAMatrixBase {
         return total_size_host;
     }
 
+    // Build the matrix's own subgrid layout for the halo transfer verbs. The
+    // matrix geometry may differ from the solver's (e.g. the 1x1 / halo-0 fft
+    // display matrices), so the verbs must receive it explicitly — the retired
+    // AOT kernels read these same members.
+    inline HaloTransferGeometry haloTransferGeometry() const {
+        HaloTransferGeometry g;
+        g.full_cols          = cols;
+        g.full_rows          = rows;
+        g.subgrids_columns   = subgrids_columns;
+        g.subgrids_rows      = subgrids_rows;
+        g.subgrid_cols       = subgrid_cols;
+        g.subgrid_rows       = subgrid_rows;
+        g.halo               = halo_size;
+        return g;
+    }
+
     CUDAMatrix<T>& toFull( PHOENIX::Type::device_vector<T>& out, PHOENIX::Type::uint32 matrix = 0, PHOENIX::Type::stream_t stream = 0 ) {
         if ( not is_constructed )
             return *this;
         ensureDevice();
-// Copy all device data to a device buffer.
-        // On the GPU, we need at least one thread per cell
-        dim3 block_size( 256, 1 );
-        dim3 grid_size( ( rows * cols + block_size.x ) / block_size.x, 1 );
-        auto fullgrid_dev_ptr = GET_RAW_PTR( out );
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
             std::cout << PHOENIX::CLIO::prettyPrint( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
-        CALL_FULL_KERNEL( PHOENIX::Kernel::Halo::halo_grid_to_full_grid, "halo_to_full:" + name, grid_size, block_size, stream, cols, rows, subgrids_columns, subgrid_cols, subgrid_rows, halo_size, fullgrid_dev_ptr, dev_ptrs );
-
+        dispatcher_->haloToFullGrid( GET_RAW_PTR( out ), dev_ptrs, sizeof( T ), haloTransferGeometry(), stream );
         return *this;
     }
 
@@ -515,17 +524,10 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( not is_constructed )
             return *this;
         ensureDevice();
-// Copy all device data of a device_vector to the subgrids.
-        // On the GPU, we need at least one thread per cell
-        dim3 block_size( 256, 1 );
-        dim3 grid_size( ( rows * cols + block_size.x ) / block_size.x, 1 );
-
-        auto fullgrid_dev_ptr = GET_RAW_PTR( in );
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
             std::cout << PHOENIX::CLIO::prettyPrint( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
-        CALL_FULL_KERNEL( PHOENIX::Kernel::Halo::full_grid_to_halo_grid, "full_to_halo:" + name, grid_size, block_size, stream, cols, rows, subgrids_columns, subgrid_cols, subgrid_rows, halo_size, fullgrid_dev_ptr, dev_ptrs );
-
+        dispatcher_->fullGridToHalos( GET_RAW_PTR( in ), dev_ptrs, sizeof( T ), haloTransferGeometry(), stream );
         return *this;
     }
 

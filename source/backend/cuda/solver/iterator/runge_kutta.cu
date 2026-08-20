@@ -1,6 +1,5 @@
 #include <omp.h>
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_halo.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
 #include "backend/cuda/dispatcher_cuda.hpp"

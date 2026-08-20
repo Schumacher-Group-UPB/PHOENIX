@@ -1,9 +1,7 @@
 #include "cuda/typedef.cuh"
-#include "kernel/kernel_fft.cuh"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
-
-#define fft_template_type PHOENIX::Type::complex, PHOENIX::Type::real
+#include "backend/cuda/dispatcher_cuda.hpp"
 
 /*
  * This function calculates the Fast Fourier Transformation of Psi+ and Psi-
@@ -20,6 +18,7 @@
 
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
+    const size_t full = size_t( system.p.N_c ) * system.p.N_r;
 
     matrix.wavefunction_plus.toFull( matrix.fft_plus );
     // Calculate the actual FFTs
@@ -34,14 +33,18 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     if ( not apply_mask )
         return;
 
-    // Apply the FFT Mask Filter
-    CALL_FULL_KERNEL( PHOENIX::Kernel::kernel_mask_fft<fft_template_type>, "FFT Mask Plus", grid_size, block_size, 0, // 0 = default stream
-                      GET_RAW_PTR( matrix.fft_plus ), GET_RAW_PTR( matrix.fft_mask_plus ), system.p.N_c * system.p.N_r );
-
-    if ( system.use_twin_mode ) {
-        CALL_FULL_KERNEL( PHOENIX::Kernel::kernel_mask_fft<fft_template_type>, "FFT Mask Minus", grid_size, block_size, 0, // 0 = default stream
-                          GET_RAW_PTR( matrix.fft_minus ), GET_RAW_PTR( matrix.fft_mask_minus ), system.p.N_c * system.p.N_r );
-    }
+    // Apply the FFT Mask Filter (JIT path, subplan 16: the DSL fft_mask kernel).
+    auto mask = [&]( const char* name, void* data, void* mask_data ) {
+        JitRuntime::Key key;
+        key.family = JitRuntime::Family::FftMask;
+        JitRuntime::MatrixBindings m;
+        m.emplace( "data", DSL::SlangBuffer{ data, full } );
+        m.emplace( "mask", DSL::SlangBuffer{ mask_data, full } );
+        dispatcher().jit().launch( key, m, 0, grid_size, block_size, name, 0, 0 );
+    };
+    mask( "FFT Mask Plus", GET_RAW_PTR( matrix.fft_plus ), GET_RAW_PTR( matrix.fft_mask_plus ) );
+    if ( system.use_twin_mode )
+        mask( "FFT Mask Minus", GET_RAW_PTR( matrix.fft_minus ), GET_RAW_PTR( matrix.fft_mask_minus ) );
 
     // Transform back.
     fft_->transform_2d( GET_RAW_PTR( matrix.fft_plus ), matrix.wavefunction_plus.fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );

@@ -138,16 +138,29 @@ struct DeclaredScalar {
 struct DeclaredMatrix {
     std::string name;
     std::vector<VectorType> types; // declared list, highest first
+    bool pointer_array = false;    // `& matrix*`: binds the device array of
+                                   // per-subgrid base pointers (T**) instead of
+                                   // one subgrid's data (subplan 16 halo kernels)
+};
+
+// A `-- Shared --` declaration: a per-block `groupshared` array. Slang only
+// allows `groupshared` at file scope, so the skeleton emits it ahead of the
+// entry, sized by the baked PHOENIX_BLOCK_SIZE define. No launch argument, no
+// scalar buffer — purely compile-time storage for block reductions.
+struct DeclaredShared {
+    std::string name;
+    std::vector<VectorType> types; // declared list, highest first
 };
 
 struct DslSource {
     std::vector<DeclaredScalar> scalars;
     std::vector<DeclaredMatrix> inputs;
     std::vector<DeclaredMatrix> outputs;
+    std::vector<DeclaredShared> shared;
     std::string body;
 
     bool empty() const {
-        return scalars.empty() && inputs.empty() && outputs.empty() && body.empty();
+        return scalars.empty() && inputs.empty() && outputs.empty() && shared.empty() && body.empty();
     }
 };
 
@@ -158,13 +171,33 @@ struct DslSource {
 // Subgrid geometry (baked into the skeleton per D-19/I2). Values follow the
 // solver's KernelParameters naming (solver_initialization.cu): row_offset =
 // N_c + 2*halo, N2_with_halo = row_offset * (N_r + 2*halo).
+//
+// The `subgrid_*` / `subgrids_*` fields are only set for the cross-subgrid
+// halo family (subplan 16) and default to 0 (the skeleton omits the
+// corresponding defines then, so existing kernels keep byte-identical output).
 struct GridGeometry {
     int N_c = 0;
     int N_r = 0;
     int halo = 0;
     int ch = 0; // current halo (0 for the first K stage)
     int row_offset = 0;
+    // Cross-subgrid geometry (halo scatter/gather/sync kernels):
+    int subgrid_N_c = 0;       // one subgrid's interior width
+    int subgrid_N_r = 0;       // one subgrid's interior height
+    int subgrids_columns = 0;  // subgrids along the width
+    int subgrids_rows = 0;     // subgrids along the height
+    int subgrid_halo = 0;      // the MATRIX's halo ring (the launch-domain `halo`
+                               // stays 0 for full-grid/whole-grid kernels, so the
+                               // subgrid halo needs its own baked define)
 };
+
+// Skeleton addressing prologue shapes (D-25). Both expose `i` (padded-subgrid
+// index), `row_stride` and `stage_stride`; Linear additionally exposes
+// `local_tid` / `group_id` (thread-within-block / block index) for block
+// reductions (subplan 16). For full-grid and whole-grid kernels the geometry
+// is {count, 1, 0, 0, count}, which makes the Subgrid prologue degenerate to
+// `i = tid` over `count`.
+enum class SkeletonKind { Subgrid, Linear };
 
 struct EmitConfig {
     std::string kernel_name;
@@ -178,6 +211,7 @@ struct EmitConfig {
     // runtime 6-boolean feature dispatch (dispatch.cuh) becomes baked booleans.
     std::map<std::string, std::string> flag_defines; // name -> text (baked boolean)
     int block_size = 256;
+    SkeletonKind kind = SkeletonKind::Subgrid; // addressing prologue shape
 };
 
 // ---------------------------------------------------------------------------
@@ -189,6 +223,8 @@ struct Binding {
     std::vector<VectorType> declared; // as written
     VectorType selected = VectorType::Float32;
     bool is_matrix = false;
+    bool is_pointer_array = false;    // matrix binds the T** pointer array
+    bool is_shared = false;           // -- Shared -- groupshared storage
     bool readwrite = false;           // matrix emitted as RWStructuredBuffer
     int index = -1;                   // arguments vector index (-1 when baked/matrix)
     std::string baked_value;          // non-empty when baked (literal text, already cast)
@@ -198,6 +234,7 @@ struct ParamSpec {
     std::string name;       // kernel parameter name
     std::string slang_type; // full Slang type ("StructuredBuffer<complex<float>>", "Arguments")
     bool is_arguments = false;
+    bool is_pointer = false; // raw pointer param (Ptr<Ptr<T>>, 8-byte arg)
     bool readwrite = false;
 };
 

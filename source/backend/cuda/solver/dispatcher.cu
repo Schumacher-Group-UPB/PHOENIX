@@ -104,7 +104,7 @@ std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
 
 std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     const auto engine = solver_.system.rng_engine == "curand" ? RngCUDA::Engine::Curand : RngCUDA::Engine::Philox;
-    return std::make_unique<RngCUDA>( engine, solver_.system.block_size );
+    return std::make_unique<RngCUDA>( *jit_, engine, solver_.system.block_size );
 }
 
 // ------------------------------------------------------------------------ //
@@ -141,17 +141,17 @@ double Dispatcher::getParameter( const std::string& name ) const {
 // ------------------------------------------------------------------------ //
 // ---- Reduction verbs (I-5 / D-33) ------------------------------------- //
 // ------------------------------------------------------------------------ //
-// Deterministic two-pass block reduction (kernel_reduce.cuh): pass 1 writes
-// one partial per block, pass 2 (single block) reduces the partials, then the
-// result is copied back. Launches on the default stream (0), exactly like the
-// Thrust reductions they replace — legacy-stream ordering keeps them ordered
-// with the recorded-plan stream without extra synchronization.
+// Deterministic two-pass block reduction (DSL kernels, subplan 16): pass 1
+// writes one partial per block, pass 2 (single block) reduces the partials,
+// then the result is copied back. Launches on the default stream (0), exactly
+// like the Thrust reductions they replace — legacy-stream ordering keeps them
+// ordered with the recorded-plan stream without extra synchronization.
 
 namespace {
 
 // Number of pass-1 blocks for `count` elements at the fixed reduce block size.
 inline Type::uint32 reduceBlockCount( Type::uint32 count ) {
-    return ( count + Kernel::Reduce::kReduceBlockSize - 1 ) / Kernel::Reduce::kReduceBlockSize;
+    return ( count + Reduce::kBlockSize - 1 ) / Reduce::kBlockSize;
 }
 
 } // namespace
@@ -163,15 +163,35 @@ void DispatcherCUDA::ensureReduceScratch( size_t bytes ) {
     reduce_scratch_bytes_ = bytes;
 }
 
-template <typename T, typename Acc, typename Map>
-Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count ) {
+template <typename T, typename Acc>
+Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count, bool abs2 ) {
     const Type::uint32 num_blocks = reduceBlockCount( count );
-    const dim3 block( Kernel::Reduce::kReduceBlockSize, 1, 1 );
+    const dim3 block( Reduce::kBlockSize, 1, 1 );
     const dim3 grid( num_blocks, 1, 1 );
     Acc* partials = static_cast<Acc*>( reduce_scratch_ );
 
-    launch( Kernel::Reduce::reduce_sum_blocks<T, Acc, Map>, "reduce", 0, grid, block, 0, static_cast<const T*>( base ), partials, count );
-    launch( Kernel::Reduce::reduce_sum_finish<Acc>, "reduce", 0, dim3( 1, 1, 1 ), block, 0, partials, partials, num_blocks );
+    // Pass 1: per-block partials. The DSL source depends on the element type
+    // (complex vs real) and the map (|.|^2 vs identity).
+    JitRuntime::Key blocks;
+    blocks.family = JitRuntime::Family::ReduceBlocks;
+    blocks.elem = sizeof( T ) == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    blocks.map = abs2 ? JitRuntime::ReduceMap::Abs2 : JitRuntime::ReduceMap::Sum;
+    blocks.n = int( count );
+    JitRuntime::MatrixBindings mb;
+    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
+    mb.emplace( "partials", DSL::SlangBuffer{ partials, num_blocks } );
+    jit_->launch( blocks, mb, 0, grid, block, "reduce", 0, 0 );
+
+    // Pass 2: single block folds the partials in place (out aliases partials,
+    // exactly like the retired AOT `reduce_sum_finish`).
+    JitRuntime::Key finish;
+    finish.family = JitRuntime::Family::ReduceFinish;
+    finish.elem = std::is_same_v<Acc, Type::complex> ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    finish.n = int( num_blocks );
+    JitRuntime::MatrixBindings fm;
+    fm.emplace( "partials", DSL::SlangBuffer{ partials, num_blocks } );
+    fm.emplace( "out", DSL::SlangBuffer{ partials, num_blocks } );
+    jit_->launch( finish, fm, 0, dim3( 1, 1, 1 ), block, "reduce", 0, 0 );
 
     Acc result{};
     cudaMemcpy( &result, partials, sizeof( Acc ), cudaMemcpyDeviceToHost );
@@ -181,31 +201,48 @@ Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count ) {
 template <typename T>
 std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const void* base, Type::uint32 count ) {
     const Type::uint32 num_blocks = reduceBlockCount( count );
-    const dim3 block( Kernel::Reduce::kReduceBlockSize, 1, 1 );
+    const dim3 block( Reduce::kBlockSize, 1, 1 );
     const dim3 grid( num_blocks, 1, 1 );
-    auto* partials = static_cast<Kernel::Reduce::MinMax*>( reduce_scratch_ );
+    auto* partials = static_cast<Reduce::MinMax*>( reduce_scratch_ );
+    // The {min, max} pair is stored as two consecutive reals per block (the
+    // DSL layout), so the buffer is 2 * num_blocks reals wide.
+    const Type::uint32 partial_count = num_blocks * 2;
 
-    launch( Kernel::Reduce::reduce_extrema_blocks<T>, "extrema", 0, grid, block, 0, static_cast<const T*>( base ), partials, count );
-    launch( Kernel::Reduce::reduce_extrema_finish, "extrema", 0, dim3( 1, 1, 1 ), block, 0, partials, partials, num_blocks );
+    JitRuntime::Key blocks;
+    blocks.family = JitRuntime::Family::ReduceExtremaBlocks;
+    blocks.elem = sizeof( T ) == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    blocks.n = int( count );
+    JitRuntime::MatrixBindings mb;
+    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
+    mb.emplace( "partials", DSL::SlangBuffer{ partials, partial_count } );
+    jit_->launch( blocks, mb, 0, grid, block, "extrema", 0, 0 );
 
-    Kernel::Reduce::MinMax result{};
-    cudaMemcpy( &result, partials, sizeof( Kernel::Reduce::MinMax ), cudaMemcpyDeviceToHost );
+    JitRuntime::Key finish;
+    finish.family = JitRuntime::Family::ReduceExtremaFinish;
+    finish.n = int( num_blocks );
+    JitRuntime::MatrixBindings fm;
+    fm.emplace( "partials", DSL::SlangBuffer{ partials, partial_count } );
+    fm.emplace( "out", DSL::SlangBuffer{ partials, partial_count } );
+    jit_->launch( finish, fm, 0, dim3( 1, 1, 1 ), block, "extrema", 0, 0 );
+
+    Reduce::MinMax result{};
+    cudaMemcpy( &result, partials, sizeof( Reduce::MinMax ), cudaMemcpyDeviceToHost );
     return { result.lo, result.hi };
 }
 
 Type::real DispatcherCUDA::reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
     if ( count == 0 ) return Type::real( 0 );
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
     if ( element_size == sizeof( Type::complex ) )
-        return runReduceSum<Type::complex, Type::real, Kernel::Reduce::MapAbs2>( base, count );
-    return runReduceSum<Type::real, Type::real, Kernel::Reduce::MapAbs2>( base, count );
+        return runReduceSum<Type::complex, Type::real>( base, count, true );
+    return runReduceSum<Type::real, Type::real>( base, count, true );
 }
 
 std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
     if ( count == 0 ) return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
     if ( element_size == sizeof( Type::complex ) )
         return runReduceExtrema<Type::complex>( base, count );
     return runReduceExtrema<Type::real>( base, count );
@@ -214,10 +251,41 @@ std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer,
 Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
     if ( count == 0 ) return Type::complex( 0, 0 );
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Kernel::Reduce::MinMax ) );
+    ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
     if ( element_size == sizeof( Type::complex ) )
-        return runReduceSum<Type::complex, Type::complex, Kernel::Reduce::MapIdentity>( base, count );
-    return Type::complex( runReduceSum<Type::real, Type::real, Kernel::Reduce::MapIdentity>( base, count ), Type::real( 0 ) );
+        return runReduceSum<Type::complex, Type::complex>( base, count, false );
+    return Type::complex( runReduceSum<Type::real, Type::real>( base, count, false ), Type::real( 0 ) );
+}
+
+// ------------------------------------------------------------------------ //
+// ---- Full-grid <-> subgrid halo transfers (subplan 16) ----------------- //
+// ------------------------------------------------------------------------ //
+
+void DispatcherCUDA::launchHaloGridTransfer( JitRuntime::Family family, void* full_grid, void* subgrid_ptrs,
+                                             size_t element_size, const HaloTransferGeometry& geometry, Type::stream_t stream ) {
+    auto [block, grid] = solver_.getLaunchParameters( geometry.full_cols, geometry.full_rows );
+
+    JitRuntime::Key key;
+    key.family = family;
+    key.elem = element_size == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    key.grid = geometry; // the matrix's own layout -> baked into the kernel
+
+    JitRuntime::MatrixBindings m;
+    m.emplace( "full_grid", DSL::SlangBuffer{ full_grid, size_t( geometry.full_cols ) * geometry.full_rows } );
+    m.emplace( "subgrids", DSL::SlangBuffer{ subgrid_ptrs,
+                                             size_t( geometry.subgrids_columns ) * geometry.subgrids_rows } );
+    jit_->launch( key, m, 0, grid, block,
+                  family == JitRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
+}
+
+void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
+                                     const HaloTransferGeometry& geometry, Type::stream_t stream ) {
+    launchHaloGridTransfer( JitRuntime::Family::HaloToFull, full_grid, subgrid_ptrs, element_size, geometry, stream );
+}
+
+void DispatcherCUDA::fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
+                                      const HaloTransferGeometry& geometry, Type::stream_t stream ) {
+    launchHaloGridTransfer( JitRuntime::Family::HaloToSubgrid, full_grid, subgrid_ptrs, element_size, geometry, stream );
 }
 
 void DispatcherCUDA::teardown() {

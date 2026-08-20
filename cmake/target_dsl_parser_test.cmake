@@ -64,6 +64,7 @@ target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
     PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
     PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
     PHOENIX_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/dsl/parser"
+    PHOENIX_KERNELS_DIR="${PROJECT_SOURCE_DIR}/kernels/dsl"
     PHOENIX_TEST_DIR="${CMAKE_BINARY_DIR}/dsl_parser_test"
     PHOENIX_SPIKE_REF_CU="${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu"
     PHOENIX_CUDA_INCLUDE="${_phoenix_cuda_include}"

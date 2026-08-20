@@ -32,6 +32,7 @@ bool isValidBakedLiteral( const std::string& s );
 struct ResolvedBindings {
     std::vector<Binding> scalars;            // scalar declarations in order
     std::vector<Binding> matrices;           // matrix bindings (deduped inout)
+    std::vector<Binding> shared;             // -- Shared -- groupshared storage
     std::vector<VectorType> used_vectors;    // canonical order, vectors referenced by unbaked scalars
 };
 

@@ -156,14 +156,21 @@ void Solver::initializeMatricesFromSystem() {
     } else {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
         matrix.fft_mask_plus = buffer;
-        // Shift the filter
+        // Shift the filter (JIT path, subplan 16: the DSL fft_shift kernel).
         auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
-        CALL_FULL_KERNEL( Kernel::fft_shift_2D<Type::real>, "FFT Shift Plus", grid_size, block_size, 0, GET_RAW_PTR( matrix.fft_mask_plus ), system.p.N_c, system.p.N_r );
+        auto shift = [&]( const char* name, void* data ) {
+            JitRuntime::Key key;
+            key.family = JitRuntime::Family::FftShift;
+            JitRuntime::MatrixBindings m;
+            m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
+            dispatcher().jit().launch( key, m, 0, grid_size, block_size, name, 0, 0 );
+        };
+        shift( "FFT Shift Plus", GET_RAW_PTR( matrix.fft_mask_plus ) );
         if ( system.use_twin_mode ) {
             system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim, 1.0 /* Default if no mask is applied */ );
             matrix.fft_mask_minus = buffer;
             // Shift the filter
-            CALL_FULL_KERNEL( Kernel::fft_shift_2D<Type::real>, "FFT Shift Minus", grid_size, block_size, 0, GET_RAW_PTR( matrix.fft_mask_minus ), system.p.N_c, system.p.N_r );
+            shift( "FFT Shift Minus", GET_RAW_PTR( matrix.fft_mask_minus ) );
         }
     }
 

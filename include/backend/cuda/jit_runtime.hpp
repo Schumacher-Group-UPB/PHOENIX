@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "backend/halo_types.hpp"
 #include "cuda/typedef.cuh"
 #include "backend/buffer.hpp"
 #include "dsl/jit_compiler.hpp"
@@ -48,7 +49,28 @@ class JitRuntime {
         LinearFourier,  // SSFM linear half-step
         Nonlinear,      // SSFM nonlinear full-step
         Independent,    // SSFM pulse/stochastic/swap step
+        // ---- subplan 16 utility families (AOT kernels re-expressed) ----
+        FftMask,        // spectral-analysis mask: data/N * mask
+        FftShift,       // 2-D quadrant swap of a real filter mask
+        HaloSync,       // cross-subgrid halo copy via the halo map
+        HaloToSubgrid,  // full grid -> halo-padded subgrids
+        HaloToFull,     // halo-padded subgrids -> full grid
+        ReduceBlocks,   // pass 1: per-block partials
+        ReduceFinish,   // pass 2: single-block finish
+        ReduceExtremaBlocks,
+        ReduceExtremaFinish,
+        RngGaussian,    // Philox Gaussian noise fill
+        RngUniform,     // Philox uniform noise fill
+        NoiseConvolve,  // separable Gaussian convolution pass
+        NoiseScale,     // in-place per-channel rescale
     };
+
+    // Element type of the buffer a subplan-16 family operates on (the concrete
+    // DSL source differs per element type; the host knows it via sizeof).
+    enum class Elem { Complex, Real };
+
+    // Pre-reduction map for the sum-family pass-1 kernels.
+    enum class ReduceMap { Sum, Abs2 };
 
     struct Key {
         Family family = Family::Physics;
@@ -60,9 +82,20 @@ class JitRuntime {
         bool complex_dt = false;    // summation: -i*dt update
         bool reset = true;          // error only: overwrite (true) vs accumulate
         std::vector<double> weights;// summation: Butcher coefficients
+        // ---- subplan 16 ----
+        Elem elem = Elem::Complex;  // halo / reduce element type
+        ReduceMap map = ReduceMap::Sum; // reduce pass-1 map
+        int axis = 0;               // noise_convolve: 0=horizontal, 1=vertical
+        int n = 0;                  // linear domain (reduce count / RNG count /
+                                    // convolve area) — part of the cache identity
+        HaloTransferGeometry grid;  // halo scatter/gather: the MATRIX's own layout
+                                    // (may differ from the solver's, e.g. the 1x1
+                                    // halo-0 fft display matrices)
 
         // Deterministic, unique cache key (family + baked params + flags +
-        // precision). Also used to key the arglist storage.
+        // precision). Also used to key the arglist storage. The full compiled
+        // kernel identity additionally folds in the baked geometry (see
+        // kernel()): the Key is the codegen input minus the geometry defines.
         std::string cacheKey() const;
     };
 
@@ -99,6 +132,13 @@ class JitRuntime {
     void beginCapture();
     void endCapture();
 
+    // One scalar parameter value as (re, im) doubles (int/real use re only).
+    // Declared before launch() because its signature references it.
+    struct ScalarValue {
+        double re = 0.0;
+        double im = 0.0;
+    };
+
     // Compile (on first use) and launch one kernel. In prepare mode only the
     // compile/allocate/arglist work runs. `matrices` binds the kernel's declared
     // matrix names for the current subgrid.
@@ -109,19 +149,15 @@ class JitRuntime {
     // holds the device pointers. The same generated kernel is deliberately
     // shared across buffer sets — e.g. the plus and minus wavefunction sums in
     // twin mode — so the arglist must not be keyed on the Key alone.
+    //
+    // `overrides` supplies per-launch scalar values that are not solver params
+    // (RNG seed/step/amplitudes, convolve width/height/sigma): names that would
+    // otherwise be unknown to scalarValue(). nullptr keeps the kernel's declared
+    // scalars reading their solver values. Values only refresh the device
+    // scalar buffers when they actually change (the last_scalar_bytes cache).
     void launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
-                 dim3 grid, dim3 block, const char* prefix, Type::uint32 label_index, CUstream stream );
-
-    // Refresh every compiled kernel's scalar buffers from the authoritative
-    // host values (used by the dispatcher on re-record so parameter edits are
-    // picked up without recompiling).
-    void syncScalars();
-
-    // One scalar parameter value as (re, im) doubles (int/real use re only).
-    struct ScalarValue {
-        double re = 0.0;
-        double im = 0.0;
-    };
+                 dim3 grid, dim3 block, const char* prefix, Type::uint32 label_index, CUstream stream,
+                 const std::map<std::string, ScalarValue>* overrides = nullptr );
 
    private:
     struct CompiledKernel {
@@ -150,7 +186,7 @@ class JitRuntime {
     // Both take the caller's prebuilt key.cacheKey() so launch() formats it once
     // instead of once per lookup (it renders a dozen doubles).
     CompiledKernel& kernel( const Key& key, const std::string& key_str );
-    void syncKernelScalars( CompiledKernel& ck );
+    void syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides );
     void bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const;
     DSL::KernelArgList& arglist( CompiledKernel& ck, const std::string& key_str,
                                  const MatrixBindings& matrices, Type::uint32 subgrid );
