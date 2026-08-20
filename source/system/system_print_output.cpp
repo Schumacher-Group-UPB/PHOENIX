@@ -1,10 +1,11 @@
 #include <ctime>
 #include <iomanip> // std::setprecision, std::setw, std::setfill
 #include <algorithm>
-#include <ranges> // std::views::split
-#include <any>
 #include <map>
 #include <set>
+#include <sstream>
+#include <string>
+#include <vector>
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "cuda/cuda_matrix_base.hpp"
@@ -101,603 +102,212 @@ void print_name() {
     std::cout << EscapeSequence::ORANGE << PHOENIX::CLIO::centerStringRaw( ss.str(), console_width ) << EscapeSequence::RESET << std::endl;
 }
 
-// We use a semi-automated approach to generate the help, documentation and final output.
-// We use a custom struct for this that includes the name, key, description, use case examples and so on.
-// We can then add new parameters to the struct. Outputting is required to be added manually, but this way we define everything
-// relevant to the variable in a single scruct, allowing for easy access, modification and expansions.
-// We use a std::map<std::string, ArgInfo> to store the parameters and their information, which unfortunately cannot be made constexpr.
-// This also gives us the ability to print expecptions to the ArgInfo in different ways if we want that.
+// ---------------------------------------------------------------------------
+// --help / --helpVerbose / --markdown
+// ---------------------------------------------------------------------------
+// One renderer over one table. Every CLI flag is a ParameterRegistry entry; the
+// registry parses (applyParametersFromArgv), drives the GUI editor, backs config
+// load and timeline replay, and documents. Adding a flag means adding one entry
+// there and nothing here.
+//
+// This replaced a hand-written `arguments` map that documented ~35 flags and a
+// second loop that dumped the registry: neither list was complete, so a reader
+// had to union them and an author had to remember both. (The file's own TODO
+// asked for this: "arginfo weg, map von map".)
 
-struct ArgInfo {
-    std::string name = "";
-    std::string key = "";
-    std::string unit = "";
-    std::string short_description = "";
-    std::string long_description = "";
-    std::string short_usecase = "";
-    std::string long_usecase = "";
+namespace {
 
-    void print( const std::any& default_value, bool verbose = true ) const {
-        const size_t L1 = std::min<size_t>( 0.3 * console_width - 1, 50 );
-        const size_t L2 = std::min<size_t>( 0.3 * console_width - 1, 50 );
-        const size_t L3 = console_width - 15 - L2 - L1;
+// "--gammaC, --gamma_C, --gammac" — canonical key first, then the aliases, which
+// the registry stores space-separated without their dashes.
+std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
+    std::string out = d.cli_key ? d.cli_key : "";
+    if ( !d.aliases || !*d.aliases ) return out;
+    const std::string prefix = d.is_flag || ( d.cli_key && d.cli_key[0] == '-' && d.cli_key[1] != '-' ) ? "-" : "--";
+    std::istringstream iss( d.aliases );
+    std::string alias;
+    while ( iss >> alias )
+        out += ", " + prefix + alias;
+    return out;
+}
 
-        std::ostringstream oss;
-        oss << std::scientific << std::setprecision( 6 );
+// The "Inputs" column: an explicit signature when the flag takes something other
+// than one scalar, else the plain type label.
+std::string inputSignature( const PHOENIX::ParameterDescriptor& d ) {
+    if ( d.arg_signature && *d.arg_signature ) return d.arg_signature;
+    return PHOENIX::paramTypeName( d.type );
+}
 
-        std::string default_str = "";
-
-        if ( default_value.type() == typeid( int ) ) {
-            default_str = "Default is " + std::to_string( std::any_cast<int>( default_value ) ) + unit;
-        } else if ( default_value.type() == typeid( PHOENIX::Type::real ) ) {
-            oss.str( "" );
-            oss.clear();
-            oss << std::any_cast<PHOENIX::Type::real>( default_value );
-            default_str = "Default is " + oss.str() + unit;
-        } else if ( default_value.type() == typeid( PHOENIX::Type::complex ) ) {
-            oss.str( "" );
-            oss.clear();
-            oss << PHOENIX::CUDA::real( std::any_cast<PHOENIX::Type::complex>( default_value ) );
-            std::string real_str = oss.str();
-
-            oss.str( "" );
-            oss.clear();
-            oss << std::showpos << PHOENIX::CUDA::imag( std::any_cast<PHOENIX::Type::complex>( default_value ) );
-            std::string imag_str = oss.str();
-
-            default_str = "Default is " + real_str + imag_str + "i" + unit;
-        } else if ( default_value.type() == typeid( std::string ) ) {
-            default_str = "Default is '" + std::any_cast<std::string>( default_value ) + "'" + unit;
+// "Default is <value><unit>", from default_fn, else the live getter, else the
+// static default_text. Empty when the flag has no meaningful default.
+std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    std::string value;
+    if ( d.default_fn ) {
+        value = d.default_fn( sys );
+    } else if ( d.get ) {
+        const PHOENIX::ParamValue v = d.get( sys );
+        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
+            std::ostringstream oss;
+            oss << std::scientific << std::setprecision( 6 ) << *r;
+            value = oss.str();
+        } else if ( const auto* b = std::get_if<bool>( &v ) ) {
+            value = *b ? "true" : "false";
+        } else {
+            value = PHOENIX::paramValueToString( v );
         }
-
-        bool include_dot = ( verbose ? long_description : short_description ).back() != '.';
-        bool first = false;
-        for ( auto description : std::string_view( verbose ? long_description : short_description ) | std::views::split( '\n' ) ) {
-            std::string line{ std::ranges::begin( description ), std::ranges::end( description ) };
-            if ( !first ) {
-                std::cout << PHOENIX::CLIO::unifyLength( name, key, line + ( include_dot ? ". " : " " ) + default_str, L1, L2, L3 ) << std::endl;
-                first = true;
-            } else {
-                std::cout << PHOENIX::CLIO::unifyLength( "", "", line, L1, L2, L3 ) << std::endl;
-            }
-        }
-        for ( auto usecase : std::string_view( verbose ? long_usecase : short_usecase ) | std::views::split( '\n' ) ) {
-            std::string line{ std::ranges::begin( usecase ), std::ranges::end( usecase ) };
-            std::cout << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "", "", "Example: " + line, L1, L2, L3 ) << EscapeSequence::RESET << std::endl;
-        }
+    } else if ( d.default_text ) {
+        value = d.default_text;
     }
+    if ( value.empty() ) return "";
+    return "Default is '" + value + "'" + ( d.unit ? d.unit : "" );
+}
 
-    void print_markdown( const std::any& default_value ) const {
-    }
+// Annotations that only matter to someone editing at runtime.
+std::string flagNotes( const PHOENIX::ParameterDescriptor& d ) {
+    std::string s;
+    if ( d.requires_restart ) s += " (restart required)";
+    if ( d.multi_value ) s += " (multi-value)";
+    if ( d.gpu_only ) s += " (GPU builds only)";
+    if ( d.cpu_only ) s += " (CPU builds only)";
+    return s;
+}
 
-    void print_usecase( const std::any& default_value, bool verbose = true, bool markdown = false ) const {
-        if ( markdown )
-            print_markdown( default_value );
-        else
-            print( default_value, verbose );
-    }
-};
+// Split on '\n' without pulling in <ranges> gymnastics at every call site.
+std::vector<std::string> splitLines( const std::string& s ) {
+    std::vector<std::string> out;
+    std::string line;
+    std::istringstream iss( s );
+    while ( std::getline( iss, line ) ) out.push_back( line );
+    return out;
+}
 
-// TODO: arginfo weg, map von map.
-// clang-format off
-const std::map<std::string_view, ArgInfo> arguments{
-    { "path", 
-        { 
-            .name{ "--path" }, 
-            .key{ "<string>" }, 
-            .short_description{ "Working folder" }, 
-            .long_description{ "Target working folder for PHOENIX generated data. If this folder does not yet exist, PHOENIX will try and create it" }, 
-            .short_usecase{ "--path 'path/to/folder'" }, 
-            .long_usecase{ "--path 'path/to/folder'" } 
-        } 
-    },
-    { "config",
-        { 
-            .name{ "--config" },
-            .key{ "<string>" },
-            .short_description{ "Loads configuration from file" },
-            .long_description{ "Loads commandline arguments from a configuration file. Multiple configurations can be superimposed by using multiple config flags. Note: the different configuration files can overwrite previous parameters" },
-            .short_usecase{ "--config 'path/to/config.txt'" },
-            .long_usecase{ "--config 'path/to/config.txt'\n--config 'path/to/basic_config.txt' --config 'path/to/specific_superimposed_config.txt'" } 
-        }
-    },
-    { "output",
-        { 
-            .name{ "--output" },
-            .key{ "<string...>" },
-            .short_description{ "Output Options. Comma-separated list." },
-            .long_description{ "Comma-separated list of things to output. Available: mat, scalar, fft, pump, mask, psi, n. Options with _plus or _minus are also supported." },
-            .short_usecase{ "--output all\n--output wavefunction,scalar,fft" },
-            .long_usecase{ "--output all (outputs all matrices and scalar data)\n--output wavefunction,fft (outputs wavefunctions and scalar data for both plus and minus modes)\n--output scalar (only output scalar data, no matrices)\n--output wavefunction_plus,fft_minus (output wavefunction of plus mode and fft matrix if minus mode)" } 
-        } 
-    },
-    { "outEvery", 
-        { 
-            .name{ "--outEvery" }, 
-            .key{ "<float>" }, 
-            .unit{ "ps" }, 
-            .short_description{ "Output Modulus" }, 
-            .long_description{ "Output plots and scalar data every [x] ps. Set this value to be smaller than the timestep dt to output every iteration" }, 
-            .short_usecase{ "--outEvery 10.0" }, 
-            .long_usecase{ "--outEvery 10.0\n--outEvery 0.001 (output every iteration)" } 
-        } 
-    },
-    { "historyMatrix",
-        { 
-            .name{ "--historyMatrix" },
-            .key{ "<int> <int> <int> <int> <int>" },
-            .short_description{ "Output Matrices at different times with startx, endx, starty, endy, and matrix increment. Saved in 'timeoutput' subfolder" },
-            .long_description{ "Outputs matrices specified in --output. Matrices are saved in the 'timeoutput' subfolder. The arguments in order include startx, endx, starty, endy, and matrix increment. The increment is used to decrease the matrix size. This feature significantly slows down the execution time due to the constant I/O, so use this carefully." },
-            .short_usecase{ "--historyMatrix 0 100 0 100 1" },
-            .long_usecase{ "--historyMatrix 0 100 0 100 1 (outputs a 100x100 submatrix)\n--historyMatrix 0 100 0 100 5 (outputs a 20x20 matrix from the 100x100 submatrix)\n--historyMatrix 250 350 250 350 1 (outputs a submatrix from inside the total matrix)" } 
-        } 
-    },
-    { "historyTime",
-        { 
-            .name{ "--historyTime" },
-            .key{ "<float> <int>" },
-            .short_description{ "Output Matrices after time, freq with decreased frequency. Saved in 'timeoutput' subfolder." },
-            .long_description{ "Outputs matrices specified in --output after starting time, then every multiple*outEvery times. Matrices are saved in the 'timeoutput' subfolder. The increment uses multiples of --outEvery to decrease the output frequency. The increment can NOT be used to increase the output frequency again. Use smaller values for --outEvery instead to increase the output frequency. This parameter doesn't do anything if no --historyMatrix was specified." },
-            .short_usecase{ "--historyTime 1000.0 2" },
-            .long_usecase{ "--historyTime 1000.0 2 (output matrices after 1000ps every 2*outEvery ps)\n--historyTime 0 1 (output matrices after right from the start every outEvery ps)" } 
-        } 
-    },
-    { "norender", 
-        { 
-            .name{ "-norender" }, 
-            .key{ "no arguments" }, 
-            .short_description{ "Disables all live graphical output" }, 
-            .long_description{ "Disables all live graphical output if passed" }, 
-            .short_usecase{ "-norender" }, .long_usecase{ "-norender" } 
-        } 
-    },
-    { "N", 
-        { 
-            .name{ "--gridsize, --N" }, 
-            .key{ "<int> <int>" }, 
-            .short_description{ "Grid Dimensions" }, 
-            .long_description{ "Grid Dimensions (N x N). The grid is used for the spatial discretization of the wavefunction." }, 
-            .short_usecase{ "--N 100 100" }, 
-            .long_usecase{ "--N 100 100 (sets the grid to 100x100)\n--N 500 1000 (sets the grid to 500x1000)" } 
-        } 
-    },
-    { "subgrids",
-        { 
-            .name{ "--subgrids, --sg" },
-            .key{ "<int> <int>" },
-            .short_description{ "Subgrid Dimensions" },
-            .long_description{ "Subgrid Dimensions (N x N). Need to integer devide Nx,Ny. By default, the subgrids are determined automatically. The subgrids are used for the parallelization of the wavefunction. For GPUs, lower number of subgrids are advised. For CPUs, the number of subgrids should ideally match the number of cores used." },
-            .short_usecase{ "--subgrids 2 2" },
-            .long_usecase{ "--subgrids 2 2 (results in 2*2 = 4 subgrids)\n--subgrids 1 5 (results in 1*5 = 5 subgrids)" } 
-        } 
-    },
-    { "tstep", 
-        { 
-            .name{ "--tstep, --dt" }, 
-            .key{ "<double>" }, 
-            .unit{ "ps" }, 
-            .short_description{ "Timestep" }, 
-            .long_description{ "Timestep. It's advised to leave this parameter at its magic timestep default." }, 
-            .short_usecase{ "--tstep 0.1" }, 
-            .long_usecase{ "--tstep 0.1 (sets the timestep to 0.1ps)" } 
-        } 
-    },
-    { "tmax", 
-        { 
-            .name{ "--tmax, --tend" }, 
-            .key{ "<double>" }, 
-            .unit{ "ps" }, 
-            .short_description{ "Timelimit" }, 
-            .long_description{ " Timelimit. " }, 
-            .short_usecase{ "--tmax 1000" }, 
-            .long_usecase{ "--tmax 1000 (sets the simulation time to 1000ps)" } 
-        } 
-    },
-    {
-        "rkvdt",
-        {
-            .name{ "--rkvdt" },
-            .key{ "<double> <double>" },
-            .short_description{ "Minimum and maximum timestep for adaptive iterator." },
-            .long_description{ "Minimum and maximum timestep for adaptive iterator." },
-            .short_usecase{ "--rkvdt 0.1 1.0" },
-            .long_usecase{ "--rkvdt 0.01 1.0 (sets the minimum timestep to 0.01ps and the maximum timestep to 1.0ps)" }
-        }
-    }, 
-    {
-        "tol",
-        {
-            .name{ "--tol" },
-            .key{ "<double>" },
-            .short_description{ "Tolerance for adaptive iterator." },
-            .long_description{ "Tolerance for adaptive iterator." },
-            .short_usecase{ "--tol 0.1" },
-            .long_usecase{ "--tol 0.1 (sets the tolerance to 0.1)" }
-        }
-    },
-    { "iterator", 
-        { 
-            .name{ "--iterator" }, 
-            .key{ "<string>" }, 
-            .short_description{ "Iterator to use." }, 
-            .long_description{ "Iterator to use." }, 
-            .short_usecase{ "--iterator RK4" }, 
-            .long_usecase{ "--iterator RK4 (sets the iterator to RK4)\n--iterator SSFM (sets the iterator to SSFM)" } 
-        } 
-    },
-    { "adaptiveTimeStep", 
-        { 
-            .name{ "-adaptive, -adaptiveTimestep" }, 
-            .key{ "" }, 
-            .short_description{ "Use adaptive timestepping if available." }, 
-            .long_description{ "Use adaptive timestepping if available." }, 
-            .short_usecase{ "-adaptive" }, 
-            .long_usecase{ "-adaptive" } 
-        } 
-    },
-    { "imagTime", 
-        { 
-            .name{ "--imagTime" }, 
-            .key{ "<double>" }, 
-            .short_description{ "Use imaginary time propagation with normalization constant" }, 
-            .long_description{ "Use imaginary time propagation with normalization constant." }, 
-            .short_usecase{ "--imagTime 1" }, 
-            .long_usecase{ "--imagTime 1 (sets the imaginary time amplitude to 1)\n--imagTime 10 (sets the normalization constant to 10)" } 
-        } 
-    },
-    { "boundary", 
-        { 
-            .name{ "--boundary" }, 
-            .key{ "<string> <string>" }, 
-            .short_description{ "Boundary conditions for x and y" }, 
-            .long_description{ "Boundary conditions for x and y. Can be either 'periodic' or 'zero'." }, 
-            .short_usecase{ "--boundary periodic zero" }, 
-            .long_usecase{ "--boundary periodic periodic (sets periodic boundary conditions in x and y)\n--boundary periodic zero( sets periodic boundary conditions in x and zero boundary conditions in y ) " } 
-        } 
-    },
-    { "tetm", 
-        { 
-            .name{ "-tetm" }, 
-            .key{ "no arguments" }, 
-            .short_description{ "Enables TE/TM splitting" }, 
-            .long_description{ "Enables TE/TM splitting. This will split the wavefunction into TE and TM modes." }, 
-            .short_usecase{ "-tetm" }, 
-            .long_usecase{ "-tetm" } 
-        } 
-    },
-    { "gammaC", 
-        { 
-            .name{ "--gammaC, --gamma_C, --gamma_c, --gammac" }, 
-            .key{ "<double>" }, 
-            .unit{ "ps^-1" }, 
-            .short_description{ "Damping Coefficient" }, 
-            .long_description{ "Damping coefficient for the wavefunction." }, 
-            .short_usecase{ "--gammaC 0.1" }, 
-            .long_usecase{ "--gammaC 0.1 (sets the damping coefficient to 0.1ps^-1)" } 
-        } 
-    },
-    { "gammaR", 
-        { 
-            .name{ "--gammaR, --gamma_R, --gamma_r, --gammar" }, 
-            .key{ "<double>" }, 
-            .unit{ "ps^-1" }, 
-            .short_description{ "Reservoir Damping Coefficient" }, 
-            .long_description{ "Damping coefficient for the reservoir." }, 
-            .short_usecase{ "--gammaR 0.1" }, 
-            .long_usecase{ "--gammaR 0.1 (sets the radiative damping coefficient to 0.1 ps^-1)" } 
-        } 
-    },
-    { "gc", 
-        { 
-            .name{ "--gc, --g_c" }, 
-            .key{ "<double>" }, 
-            .unit{ "eV mum^2" }, 
-            .short_description{ "Nonlinear Coefficient" }, 
-            .long_description{ "Nonlinear coefficient for the wavefunction." }, 
-            .short_usecase{ "--gc 0.1" }, 
-            .long_usecase{ "--gc 0.1 (sets the nonlinear coefficient to 0.1 eV mum^2)" } 
-        } 
-    },
-    { "gr", 
-        { 
-            .name{ "--gr, --g_r" }, 
-            .key{ "<double>" }, 
-            .unit{ "eV mum^2" }, 
-            .short_description{ "Reservoir Nonlinear Coefficient" }, 
-            .long_description{ "Nonlinear coefficient for the reservoir." }, 
-            .short_usecase{ "--gr 0.1" }, 
-            .long_usecase{ "--gr 0.1 (sets the reservoir nonlinear coefficient to 0.1 eV mum^2)" } 
-        } 
-    },
-    { "R", 
-        { 
-            .name{ "--R" }, 
-            .key{ "<double>" }, 
-            .unit{ "ps^-1 mum^2" }, 
-            .short_description{ "Relaxation Rate" }, 
-            .long_description{ "Relaxation rate for the wavefunction." }, 
-            .short_usecase{ "--R 0.1" }, 
-            .long_usecase{ "--R 0.1 (sets the relaxation rate to 0.1 ps^-1 mum^2)" } 
-        } 
-    },
-    { "g_pm", 
-        { 
-            .name{ "--g_pm, --g_PM, --gpm" }, 
-            .key{ "<double>" }, 
-            .short_description{ "TE/TM Splitting" }, 
-            .long_description{ "Nonlinear coefficient for TE/TM splitting." }, 
-            .short_usecase{ "--g_pm 0.1" }, 
-            .long_usecase{ "--g_pm 0.1 (sets the TE/TM splitting coefficient to 0.1)" } 
-        } 
-    },
-    { "deltaLT", 
-        { 
-            .name{ "--deltaLT, --delta_LT, --deltalt, --dlt" }, 
-            .key{ "<double>" }, 
-            .unit{ "eV" }, 
-            .short_description{ "TE/TM Splitting Energy" }, 
-            .long_description{ "Energy difference for TE/TM splitting." }, 
-            .short_usecase{ "--deltaLT 0.1" }, 
-            .long_usecase{ "--deltaLT 0.1 (sets the TE/TM splitting energy difference to 0.1 eV)" } 
-        } 
-    },
-    { "L", 
-        { 
-            .name{ "--L, --gridlength, --xmax" }, 
-            .key{ "<double> <double>" }, 
-            .unit{ "mum" }, 
-            .short_description{ "System Size" }, 
-            .long_description{ "System size in x and y direction. For a given L, the grid spans from -L/2:L/2." }, 
-            .short_usecase{ "--L 1 1" }, 
-            .long_usecase{ "--L 1 1 (sets the system size to 1x1 mum)" } 
-        } 
-    },
-    { "meff", 
-        { 
-            .name{ "--m_eff, --meff" }, 
-            .key{ "<double>" }, 
-            .short_description{ "Effective Mass" }, 
-            .long_description{ "Effective mass for the wavefunction." }, 
-            .short_usecase{ "--meff 0.1" }, 
-            .long_usecase{ "--meff 0.1 (sets the effective mass to 0.1)" } 
-        } 
-    },
-    { "hbar_scaled", 
-        { 
-            .name{ "--hbar_scaled, --hbarscaled, --hbars" }, 
-            .key{ "<double>" }, 
-            .unit{ "" }, 
-            .short_description{ "Scaled hbar" }, 
-            .long_description{ "Scaled hbar value. This value is calculated automatically from the effective mass and the hbar value." }, 
-            .short_usecase{ "--hbar_scaled 0.1" }, 
-            .long_usecase{ "--hbar_scaled 0.1 (sets the scaled hbar value to 0.1)" } 
-        } 
-    },
-    { "hbar", 
-        { 
-            .name{ "--hbar" }, 
-            .key{ "<double>" }, 
-            .unit{ "" }, 
-            .short_description{ "SI hbar" }, 
-            .long_description{ "SI hbar value." }, 
-            .short_usecase{ "--hbar 1" }, 
-            .long_usecase{ "--hbar 1 (sets the SI hbar value to 1)" } 
-        } 
-    },
-    { "m_e", 
-        { 
-            .name{ "--m_e, --me, --electron_mass" }, 
-            .key{ "<double>" }, 
-            .unit{ "" }, 
-            .short_description{ "Electron mass" }, 
-            .long_description{ "Electron mass value." }, 
-            .short_usecase{ "--m_e 1" }, 
-            .long_usecase{ "--m_e 1 (sets the electron mass to 1)" } 
-        } 
-    },
-    { "e", 
-        { 
-            .name{ "--e, --electron_charge" }, 
-            .key{ "<double>" }, 
-            .unit{ "" }, 
-            .short_description{ "Electron charge" }, 
-            .long_description{ "Electron charge value." }, 
-            .short_usecase{ "--e 1" }, 
-            .long_usecase{ "--e 1 (sets the electron charge to 1)" } 
-        } 
-    },
-    { "envelope",
-        {
-            .name{ "--[envelope]" },
-            .key{ "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [pol <pol>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [time <kind> <t0> <sigma> <freq>]" },
-            .short_description{ "Envelope syntax for --pump, --pulse, --potential, --fftMask, --initialState, --initialReservoir. Amplitude and behaviour are required and positional; all other parameters are optional named keywords in any order. Defaults: pos=(0,0), pol=both, exponent=1, charge=none, type=gauss+noDivide, momenta=(0,0), no temporal (constant)." },
-            .long_description{ "Envelope syntax used by --pump, --pulse, --potential, --fftMask, --initialState, --initialReservoir.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with other envelopes in the same temporal group: add, multiply, replace, adaptive (scale by current matrix value), complex (multiply by i).\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi). Use integer or none. Default: none.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [time <kind> <t0> <sigma> <freq>]." },
-            .short_usecase{ "--[envelope] 15 add width 10 10" },
-            .long_usecase{ "--[envelope] 15 add width 10 10 (basic Gaussian at origin)\n--[envelope] 15 add width 20 10 pos 50 0 type ring+noDivide exponent 3 (steeper ring, asymmetric, shifted to x=50)\n--[envelope] 1 add width 0.3 0.3 pol plus type local+noDivide (local-mapped envelope -1:1, plus component only)\n--[envelope] 15 add width 2 2 momenta 1.0 0.5 (Gaussian with momentum kick, adds phase exp(i*(k0x*x+k0y*y)))\n--[envelope] 15 add width 10 10 time iexp 200 50 0.1 (time-dependent with complex oscillator)\n--[envelope] 1 add width 2 2 momenta 1 0 time iexp 0 1e5 0.1 (propagating pulse with momentum and temporal envelope)" }
-        }
-    },
-    { "envelope_time",
-        {
-            .name{ "--[envelope] (legacy time-dependent syntax)" },
-            .key{ "<amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] time <kind> <t0> <sigma> <freq>" },
-            .short_description{ "Legacy positional syntax for time-dependent envelopes. Prefer the named-keyword syntax above." },
-            .long_description{ "Legacy positional time-dependent syntax. All spatial parameters must be given in fixed order before the time keyword. Prefer the named-keyword syntax which allows omitting parameters and specifying them in any order.\ntime kind options: iexp ~exp(i*freq*(t-t0))*gauss(t0,sigma), cos ~cos(freq*(t-t0))*gauss(t0,sigma), gauss ~gauss(t0,sigma)^freq." },
-            .short_usecase{ "--[envelope] 15 add 10 10 0 0 both 1 none gauss+noDivide time iexp 200 50 0.1" },
-            .long_usecase{ "--[envelope] 15 add 10 10 0 0 both 1 none gauss+noDivide time iexp 200 50 0 (complex oscillator at t=200, width=50, no frequency)\n--[envelope] 15 add 10 10 0 0 both 1 3 gauss+noDivide time iexp 0 1e5 0.1 (topological charge 3, quasi-constant temporal, f=0.1)" }
-        }
-    },
-    { "envelope_loaded",
-        {
-            .name{ "--[envelope]" },
-            .key{ "load <string> <double> <string> <string> time load <string>" },
-            .short_description{ "Loaded Envelope Syntax. Space and Time can be loaded." },
-            .long_description{ "Loaded Envelope Syntax. Both the spatial as well as the temporal components can be loaded from files, indicated by replacing the respective set of parameters with 'load ...'. Loading a spatial matrix requires a matrix input, loading temporal input requires a t:value pair per line in the file. The final temporal envelope is then linearly interpolated from the input points. The remaining parameters are:\nSpatial "
-                            "Component:\npath: Path to the spatial envelope.\namp: Scaling amplitude. The loaded envelope will be multiplied by this value.\nBehaviour: Same as before.\npol: Polarization. Same as before.\nTemporal Components:\npath: Parth to the spatial envelope." },
-            .short_usecase{ "--[envelope] load 'path/to/spatial/envelope' 1 add both load 'path/to/temporal/envelope'" },
-            .long_usecase{ "--[envelope] load 'path/to/spatial/envelope' 1 add both load 'path/to/temporal/envelope' (loads a spatial and temporal envelope from the given paths)" }
-        }
-    },
-    { "fileoutPrecision",
-        {
-            .name{ "--fileout-precision, --fileoutPrecision" },
-            .key{ "<int>" },
-            .unit{ "" },
-            .short_description{ "Text output precision" },
-            .long_description{ "Number of significant digits used when writing text (.txt) output files. Set to -1 for full floating-point precision (default). Has no effect on binary formats (npy, ash, mat)." },
-            .short_usecase{ "--fileout-precision 6" },
-            .long_usecase{ "--fileout-precision 6 (6 significant digits in .txt output)\n--fileout-precision -1 (full precision, default)" }
-        }
-    },
-};
-// clang-format on
+} // namespace
 
 void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
-    print_name();
     const size_t L1 = std::min<size_t>( 0.3 * console_width - 1, 50 );
     const size_t L2 = std::min<size_t>( 0.3 * console_width - 1, 50 );
     const size_t L3 = console_width - 15 - L2 - L1;
 
-    std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << "\n"; // Horizontal Separator
+    // Every CLI-reachable entry, deduplicated by key (--rkvdt is registered twice,
+    // once per value) and kept in registry order within each category.
+    std::vector<const ParameterDescriptor*> entries;
+    {
+        std::set<std::string> seen;
+        for ( const auto& d : ParameterRegistry::all() ) {
+            if ( !d.cli_arg || !d.cli_key ) continue;
+            if ( !seen.insert( d.cli_key ).second ) continue;
+            entries.push_back( &d );
+        }
+    }
+    const ParamCategory kOrder[] = { ParamCategory::Files,     ParamCategory::Time,     ParamCategory::Numerics,
+                                     ParamCategory::Physics,   ParamCategory::SIScaling, ParamCategory::Solver,
+                                     ParamCategory::Output,    ParamCategory::Envelope, ParamCategory::Modes,
+                                     ParamCategory::Misc };
+
+    if ( markdown ) {
+        std::cout << "# PHOENIX command line reference\n\n";
+        std::cout << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp).\n\n";
+        for ( ParamCategory cat : kOrder ) {
+            bool header = false;
+            for ( const auto* d : entries ) {
+                if ( d->category != cat ) continue;
+                if ( !header ) {
+                    std::cout << "\n## " << categoryTitle( cat ) << "\n\n";
+                    std::cout << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
+                    header = true;
+                }
+                std::string desc = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
+                desc += flagNotes( *d );
+                // Pipes would break the table; the descriptions have none today,
+                // but escape defensively rather than emit a corrupt table later.
+                for ( auto& c : desc )
+                    if ( c == '|' ) c = '/';
+                std::string def = defaultText( *d, *this );
+                std::cout << "| `" << flagNames( *d ) << "` | `" << inputSignature( *d ) << "` | " << desc << " | "
+                          << ( def.empty() ? "" : def ) << " |\n";
+            }
+        }
+        std::cout << std::endl;
+        return;
+    }
+
+    print_name();
+    std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << "\n";
 
 #ifndef USE_32_BIT_PRECISION
     std::cout << "This program is compiled with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "double precision" << EscapeSequence::RESET << " numbers.\n";
 #else
     std::cout << "This program is compiled with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "single precision" << EscapeSequence::RESET << " numbers.\n";
 #endif
+    if ( !verbose )
+        std::cout << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET << " (or -hv) for the long descriptions, "
+                  << EscapeSequence::BOLD << "--markdown" << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
 
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << EscapeSequence::RESET << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "Option", "Inputs", "Description\n", L1, L2, L3 ) << std::endl;
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << EscapeSequence::RESET << std::endl;
 
-    // Program Options
-    arguments.at( "path" ).print_usecase( filehandler.outputPath, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "config" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "outEvery" ).print_usecase( output_every, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    arguments.at( "output" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    arguments.at( "fileoutPrecision" ).print_usecase( std::to_string( filehandler.fileout_precision ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "historyMatrix" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "historyTime" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "Numerical parameters", "", "", L1, L2, L3 ) << std::endl;
-    arguments.at( "N" ).print_usecase( std::to_string( p.N_c ) + " " + std::to_string( p.N_r ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "subgrids" ).print_usecase( std::to_string( p.subgrids_columns ) + " " + std::to_string( p.subgrids_rows ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "tstep" ).print_usecase( magic_timestep, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "tmax" ).print_usecase( t_max, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "rkvdt" ).print_usecase( std::to_string( dt_min ) + ":" + std::to_string( dt_max ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "tol" ).print_usecase( tolerance, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "iterator" ).print_usecase( iterator, verbose, markdown );
-    std::cout << PHOENIX::CLIO::unifyLength( "", "", "Available:", L1, L2, L3 ) << std::endl;
-    auto available_iterators = PHOENIX::IteratorInfoRegistry::registry();
-    for ( auto& [key, info] : available_iterators ) {
-        std::cout << PHOENIX::CLIO::unifyLength( "", "", key + ": " + std::string( info.description ) + ( !info.is_adaptive ? ( " (" + EscapeSequence::YELLOW + "fixed" + EscapeSequence::RESET + ")" ) : ( " (" + EscapeSequence::ORANGE + "adaptive" + EscapeSequence::RESET + ")" ) ), L1, L2, L3 ) << std::endl;
-    }
-    arguments.at( "adaptiveTimeStep" ).print_usecase( use_adaptive_timestep, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "imagTime" ).print_usecase( imag_time_amplitude, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "boundary" ).print_usecase(std::string( p.periodic_boundary_x ? "periodic" : "zero" ) + " " + ( p.periodic_boundary_y ? "periodic" : "zero" ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+    for ( ParamCategory cat : kOrder ) {
+        bool header = false;
+        bool first_in_section = true;
+        for ( const auto* d : entries ) {
+            if ( d->category != cat ) continue;
+            if ( !header ) {
+                std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::unifyLength( categoryTitle( cat ), "", "", L1, L2, L3 )
+                          << EscapeSequence::RESET << std::endl;
+                header = true;
+            }
+            if ( !first_in_section )
+                std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
+            first_in_section = false;
 
-    std::cout << PHOENIX::CLIO::unifyLength( "System Parameters", "", "", L1, L2, L3 ) << std::endl;
-    arguments.at( "gammaC" ).print_usecase( p.gamma_c, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "gammaR" ).print_usecase( p.gamma_r, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "gc" ).print_usecase( p.g_c, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "gr" ).print_usecase( p.g_r, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "R" ).print_usecase( p.R, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "tetm" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "g_pm" ).print_usecase( p.g_pm, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "deltaLT" ).print_usecase( p.delta_LT, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "L" ).print_usecase( "x: " + std::to_string( p.L_x ) + " y: " + std::to_string( p.L_y ), verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "SI Scalings", "", "", L1, L2, L3 ) << std::endl;
-    arguments.at( "hbar" ).print_usecase( p.h_bar, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "m_e" ).print_usecase( p.m_e, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "e" ).print_usecase( p.e_e, verbose, markdown );
-    std::cout << PHOENIX::CLIO::unifyLength( "Alternative Scaled Values", "", "", L1, L2, L3 ) << std::endl;
-    arguments.at( "meff" ).print_usecase( p.m_eff, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    arguments.at( "hbar_scaled" ).print_usecase( p.h_bar_s, verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+            // Row 1: names | inputs | description (+ notes, + default).
+            const std::string body = verbose && d->details ? d->details
+                                                           : ( d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" ) );
+            const std::vector<std::string> desc_lines = splitLines( body );
+            const std::string def = defaultText( *d, *this );
 
-    std::cout << PHOENIX::CLIO::unifyLength( "Envelopes", "", "", L1, L2, L3 ) << std::endl;
-    //std::cout << PHOENIX::CLIO::unifyLength( "Syntax for spatial and temporal envelopes or loading external files:", "", "" ) << std::endl;
-    arguments.at( "envelope" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    arguments.at( "envelope_time" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    arguments.at( "envelope_loaded" ).print_usecase( "", verbose, markdown );
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+            bool first_line = true;
+            for ( const std::string& line : desc_lines ) {
+                if ( first_line ) {
+                    std::string head = line;
+                    head += flagNotes( *d );
+                    if ( !def.empty() ) head += ( head.empty() || head.back() == '.' ? " " : ". " ) + def;
+                    std::cout << PHOENIX::CLIO::unifyLength( flagNames( *d ), inputSignature( *d ), head, L1, L2, L3 ) << std::endl;
+                    first_line = false;
+                } else {
+                    std::cout << PHOENIX::CLIO::unifyLength( "", "", line, L1, L2, L3 ) << std::endl;
+                }
+            }
 
-    std::cout << PHOENIX::CLIO::unifyLength( "Possible Envelopes include", "", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--pump", "Spatial and Temporal ~cos(wt)", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--potential", "Spatial and Temporal ~cos(wt)", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--initialState", "Spatial", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--initialReservoir", "Spatial", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--pulse", "Spatial and Temporal ~exp(iwt)", "", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--fftMask", "Spatial", "", L1, L2, L3 ) << std::endl;
+            // The iterator list is generated, not stored — it depends on which
+            // solvers registered themselves.
+            if ( d->cli_key && std::string( d->cli_key ) == "--iterator" ) {
+                std::cout << PHOENIX::CLIO::unifyLength( "", "", "Available:", L1, L2, L3 ) << std::endl;
+                for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() )
+                    std::cout << PHOENIX::CLIO::unifyLength( "", "", key + ": " + std::string( info.description ) +
+                                                                        ( info.is_adaptive ? ( " (" + EscapeSequence::ORANGE + "adaptive" + EscapeSequence::RESET + ")" )
+                                                                                           : ( " (" + EscapeSequence::YELLOW + "fixed" + EscapeSequence::RESET + ")" ) ),
+                                                            L1, L2, L3 )
+                              << std::endl;
+            }
 
-    // Additional Parameters
-    std::cout << "Additional Parameters:" << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--fftEvery", "<int>", "Apply FFT Filter every x ps", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--initRandom", "<double>", "Amplitude. Randomly initialize Psi", L1, L2, L3 ) << std::endl;
+            // Keyword sub-rows for the flags that take a trailing keyword block.
+            if ( d->sub_rows ) {
+                for ( const std::string& row : splitLines( d->sub_rows ) ) {
+                    const auto tab = row.find( '\t' );
+                    if ( tab == std::string::npos ) continue;
+                    std::cout << PHOENIX::CLIO::unifyLength( "", row.substr( 0, tab ), row.substr( tab + 1 ), L1, L2, L3 ) << std::endl;
+                }
+            }
 
-    // Benchmarking & Modes (keyword grammar, parsed manually in SystemParameters::init).
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    std::cout << "Benchmarking & Modes:" << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--benchmark", "[from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose] [max-space <bytes|suffix>]", "Record per-kernel timings for the current simulation and export benchmark_<run_id>.json/.csv/_series.csv at simulation end (D9-D12). Keywords stop at the next dash-prefixed flag.", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "from/to", "Record window in ps; to 0 = t_end", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "filter", "Export-only kernel-name glob ('*'/'?', case-insensitive)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "path", "Absolute output-dir override (default: <--path>/benchmarks/)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "warmup/iter", "Discard the first N samples per kernel / stop recording after N steps", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "verbose", "Print a text summary at simulation end", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "max-space", "In-memory sample-cache cap (e.g. 512mb, 1g; default 1 GB)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "", "Example: --benchmark from 10 to 90 filter 'K*' warmup 5 max-space 512mb verbose", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::fillLine( console_width, seperator ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "--harness", "<spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]", "Informal config-matrix benchmark (subplan 10): runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "warmup/reps", "Steps discarded before timing / recorded steady-state steps per config (default 10/100)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "out", "Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt (verbose report)", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "detail", "Also write per-config benchmark_<run_id>.json/.csv/_series.csv", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "", "Spec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (injected automatically).", L1, L2, L3 ) << std::endl;
-    std::cout << PHOENIX::CLIO::unifyLength( "", "", "Example: --harness baselines/matrix.sample.txt warmup 10 reps 100 out baselines detail", L1, L2, L3 ) << std::endl;
-
-    // Complete parameter list, generated from the ParameterRegistry (the single
-    // source of truth). Guarantees every CLI-able parameter — including
-    // --dw/--blocksize/--gpu/--seed/--dt-adaptive — is listed here.
-    std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
-    std::cout << "ParameterRegistry (complete CLI parameter list):" << std::endl;
-    {
-        std::set<std::string> printed;
-        for ( const auto& d : ParameterRegistry::all() ) {
-            if ( !d.cli_arg || !d.set || !d.cli_key ) continue;
-            if ( !printed.insert( d.cli_key ).second ) continue; // dedupe --rkvdt etc.
-            std::string desc = std::string( d.display_name ? d.display_name : "" );
-            if ( d.tooltip ) desc += " - " + std::string( d.tooltip );
-            if ( d.requires_restart ) desc += " (restart required)";
-            if ( d.multi_value ) desc += " (multi-value)";
-            std::cout << PHOENIX::CLIO::unifyLength( d.cli_key, paramTypeName( d.type ), desc, L1, L2, L3 ) << std::endl;
+            if ( d->examples ) {
+                for ( const std::string& ex : splitLines( d->examples ) )
+                    std::cout << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "", "", "Example: " + ex, L1, L2, L3 )
+                              << EscapeSequence::RESET << std::endl;
+            }
         }
+        if ( header )
+            std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
     }
 
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << std::endl;
@@ -833,12 +443,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     // Get current device (or use your existing device index if you have one)
     int dev = 0;
     cudaGetDevice(&dev);
-
-    /*
-     *
-     * Since the member 'memoryClockRate' was removed from the 'cudaDeviceProp'-struct in CUDA 13+ we need to consider two cases
-     *
-     */
 
     #if defined(CUDART_VERSION) && (CUDART_VERSION >= 13000)  // CUDA 13+: memoryClockRate was removed from cudaDeviceProp
 	int memClockKHz = 0;
