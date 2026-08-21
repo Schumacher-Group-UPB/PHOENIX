@@ -32,13 +32,19 @@
 // installReadyKernels() at each step boundary to install finished variants and
 // re-record once. First use (no fallback) compiles inline — the accepted
 // 0.1-2 s first-use budget, reduced to milliseconds by a disk-cache hit.
+//
+// That fallback behaviour is the DEFAULT, not the only one: --jit (parsed into
+// SystemParameters::JitConfig) chooses it. `stall` refuses to serve a superseded
+// variant at all — compileKernel() waits or compiles inline instead — and
+// `stallfor <ps>` lets the fallback run for a bounded amount of SIMULATION time
+// before installReadyKernels() blocks on it. The same flag sizes the worker pool
+// and configures the disk cache.
 
 #include <condition_variable>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -228,6 +234,7 @@ class JitRuntime {
         std::string family_geo;
         bool baked = false;
         bool dump_cuda = false;
+        bool verbose = false; // --jit verbose: append the compile time to the note
         Key key;
         DSL::DslKernel meta;
     };
@@ -250,7 +257,14 @@ class JitRuntime {
         std::string family_geo;
     };
 
-    void workerMain();
+    // One compile worker. Takes its toolchain BY VALUE: with --jit workers <n>
+    // each worker needs its own scratch directory (see the constructor).
+    void workerMain( DSL::JitToolchain tool );
+
+    // --jit stallfor <ps>: block until every compile that has been in flight for
+    // at least `stall_for` ps of simulation time has landed. Called from
+    // installReadyKernels (solver thread, outside any capture).
+    void stallForOverdueCompiles();
 
     // ---- compile + install helpers (all solver-thread safe) ------------ //
 
@@ -308,13 +322,15 @@ class JitRuntime {
     bool capturing_ = false;
 
     // ---- async compile state -------------------------------------------- //
-    std::unique_ptr<DSL::JitCache> cache_;
-    int device_ = 0; // the worker's cudaSetDevice target (primary context)
-    std::thread worker_;
+    std::unique_ptr<DSL::JitCache> cache_; // null = --jit nocache
+    int device_ = 0; // the workers' cudaSetDevice target (primary context)
+    std::vector<std::thread> workers_; // --jit workers <n>, at least one
     std::mutex async_mutex_;
     std::condition_variable async_cv_;
     std::deque<AsyncRequest> async_queue_;
-    std::set<std::string> async_inflight_;        // full_keys being compiled
+    // full_key -> the simulation time (ps) at which the compile was queued. The
+    // timestamp is what --jit stallfor <ps> measures its deadline against.
+    std::map<std::string, Type::real> async_inflight_;
     std::map<std::string, AsyncResult> async_results_; // finished, awaiting install
     std::map<std::string, std::string> async_errors_; // full_key -> failure message
     bool async_stop_ = false;

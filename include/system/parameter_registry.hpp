@@ -758,19 +758,6 @@ inline const std::vector<ParameterDescriptor>& all() {
           .set = setB( &S::bake_parameters ),
           .is_flag = true },
 
-        { .cli_key = "-forceRecompileKernel",
-          .display_name = "Force kernel recompile",
-          .tooltip = "Ignore the JIT disk cache and compile every kernel from source this run (the rebuilt PTX refreshes the cache).",
-          .category = ParamCategory::Solver,
-          .type = ParamType::Bool,
-          .get = getB( &S::force_recompile_kernels ),
-          .set = setB( &S::force_recompile_kernels ),
-          .requires_restart = true, // consumed once, when the JitRuntime is constructed
-          .is_flag = true,
-          .aliases = "frc",
-          .details = "Bypasses the stored PTX under ~/.cache/phoenix/ (PHOENIX_CACHE_DIR). Use after editing a .dsl kernel, the emitters or the prelude, when a stale cache entry would otherwise be served.",
-          .examples = "-forceRecompileKernel\n-frc" },
-
         // ---- Output ----
         { .cli_key = "--output",
           .display_name = "Output keys",
@@ -974,6 +961,16 @@ inline const std::vector<ParameterDescriptor>& all() {
           .details = "Dumps each DSL kernel exactly as it is handed to the JIT compiler: the emitted Slang source, with geometry, feature flags and baked scalars already substituted, so what you read is what gets compiled. Written once per distinct kernel (on compile, not per launch). Keywords stop at the next dash-prefixed flag.",
           .examples = "--debug kernels (dump every kernel)\n--debug kernels sum* (only the summation kernels)\n--debug kernels gp_scalar* cuda stdout (physics kernels, Slang + CUDA, also to console)",
           .sub_rows = "kernels [<glob>]	Dump the generated kernels; the optional glob filters by family or entry name\npath	Absolute output-dir override (default: <--path>/debug/kernels/)\nstdout	Also print each kernel source to the console\ncuda	Also dump slangc's CUDA translation (what NVRTC compiles)" },
+
+        { .cli_key = "--jit",
+          .display_name = "JIT compile policy",
+          .tooltip = "How the JIT schedules kernel recompiles, and how it caches them",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .arg_signature = "[nostall | stall | stallfor <ps>] [alwaysrecompile] [cache <dir> | nocache] [noprewarm] [workers <n>] [verbose]",
+          .details = "Controls the runtime kernel compiler. Recompiles during a run only happen with -bake (a baked value edit changes the emitted source), and this decides what the solver does while the rebuild is in flight: by default it keeps stepping on the PREVIOUS variant of that kernel — never a stall, but a window of steps computed with the old constants — while 'stall' trades that window for a pause and 'stallfor' bounds it. The first compile of a kernel has no previous variant and always blocks, in every mode. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--jit stall (never step on stale baked constants)\n--jit stallfor 1 (allow at most 1 ps of simulation time on the old kernel)\n--jit alwaysrecompile verbose (ignore stored PTX, report compile timings)\n--jit workers 4 cache D:/ptx_cache",
+          .sub_rows = "nostall	Default: keep stepping on the old variant, swap in when ready\nstall	Block until the new kernel is ready; no step ever runs stale constants\nstallfor <ps>	Run the old variant for at most <ps> of SIMULATION time, then block (0 = stall)\nalwaysrecompile	Ignore stored PTX on load; the fresh build still refreshes the cache\ncache <dir>	PTX cache directory (overrides PHOENIX_CACHE_DIR and ~/.cache/phoenix)\nnocache	No disk cache at all — neither load nor store\nnoprewarm	Skip the eager stage-1 compile queued at solver init\nworkers <n>	Compile worker threads (default 1)\nverbose	Per-compile wall-clock timing, cache hit/miss, and stall reporting" },
 
         // ---- Structural (runtime_updatable = false) ----
         { .cli_key = "--N",

@@ -363,6 +363,95 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    // --jit [nostall | stall | stallfor <ps>] [alwaysrecompile] [cache <dir> | nocache]
+    //       [noprewarm] [workers <n>] [verbose]
+    // JIT compile policy. Keyword grammar matches the --benchmark block; keywords
+    // stop at the next dash-prefixed flag.
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-jit", "--jit" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            // Shared sink for the valueless keywords whose effect is applied in
+            // the branch itself (matchKeyword needs a bool& it can set).
+            bool kw = false;
+            bool saw_keyword = false;
+            for ( int i = flag_idx + 1; i < block_end; ) {
+                const int before = i;
+                // The three stall keywords are mutually exclusive; the last one
+                // given wins, so they are matched independently and folded below.
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nostall", kw ) ) {
+                    jit.stall = JitConfig::Stall::No;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stall", kw ) ) {
+                    jit.stall = JitConfig::Stall::Always;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stallfor", jit.stall_for, "jit" ) ) {
+                    // `stallfor 0` is a stall with extra steps — treat it as one.
+                    jit.stall = jit.stall_for > Type::real( 0 ) ? JitConfig::Stall::After : JitConfig::Stall::Always;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "alwaysrecompile", jit.always_recompile ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "cache", jit.cache_dir, "jit" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nocache", kw ) ) {
+                    jit.no_cache = true;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "noprewarm", kw ) ) {
+                    jit.prewarm = false;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "workers", jit.workers, "jit" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "verbose", jit.verbose ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --jit keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
+            }
+            // Bare `--jit` selects nothing; say so rather than silently doing nothing.
+            if ( !saw_keyword )
+                std::cout << PHOENIX::CLIO::prettyPrint( "--jit given without a keyword — using the defaults", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            if ( jit.workers < 1 ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--jit workers must be at least 1 — using 1", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                jit.workers = 1;
+            }
+            if ( jit.no_cache && !jit.cache_dir.empty() )
+                std::cout << PHOENIX::CLIO::prettyPrint( "--jit nocache overrides cache '" + jit.cache_dir + "'", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                             std::string( "JIT policy: " ) +
+                                 ( jit.stall == JitConfig::Stall::Always ? "stall"
+                                   : jit.stall == JitConfig::Stall::After
+                                       ? "stallfor " + PHOENIX::CLIO::to_str( jit.stall_for ) + " ps"
+                                       : "nostall" ) +
+                                 ( jit.no_cache ? "  nocache"
+                                                : ( jit.cache_dir.empty() ? "" : "  cache='" + jit.cache_dir + "'" ) ) +
+                                 ( jit.always_recompile ? "  alwaysrecompile" : "" ) +
+                                 ( jit.prewarm ? "" : "  noprewarm" ) +
+                                 ( jit.workers > 1 ? "  workers=" + std::to_string( jit.workers ) : "" ) +
+                                 ( jit.verbose ? "  verbose" : "" ),
+                             PHOENIX::CLIO::Control::Info )
+                      << std::endl;
+        }
+    }
+
     // --harness <spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]
     // Informal config-matrix benchmark. Keyword grammar matches the --benchmark
     // block; keywords stop at the next dash-prefixed flag.

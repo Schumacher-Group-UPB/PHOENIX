@@ -42,10 +42,11 @@ class JitCache {
     // tag. Any codegen-affecting change yields a new key.
     static std::string keyFor( const std::string& source, const std::string& toolchain_tag );
 
-    // `-forceRecompileKernel` / `-frc`: make every load() report a miss, so the
-    // run compiles its kernels from source instead of reusing stored PTX.
-    // store() still runs, refreshing the entries this run rebuilt. Set once,
-    // before the async worker starts.
+    // `--jit alwaysrecompile`: make every load() report a miss, so the run
+    // compiles its kernels from source instead of reusing stored PTX. store()
+    // still runs, refreshing the entries this run rebuilt. Set once, before the
+    // compile workers start. (`--jit nocache` is expressed by not creating a
+    // JitCache at all.)
     void setBypassLoad( bool bypass ) { bypass_load_ = bypass; }
 
     // Load a previously stored PTX; false on miss / missing file / empty entry /

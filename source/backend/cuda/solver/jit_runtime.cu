@@ -4,6 +4,7 @@
 
 #include "backend/cuda/jit_runtime.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -157,6 +158,12 @@ void packScalar( DSL::VectorType t, std::uint8_t* out, const JitRuntime::ScalarV
     }
 }
 
+// Whole milliseconds elapsed since `start` (--jit verbose timings).
+long long msSince( std::chrono::steady_clock::time_point start ) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - start ).count();
+}
+
 // Secondary/info-level console line shared by the compile paths (inline and the
 // async worker).
 void printNote( const std::string& msg ) {
@@ -210,9 +217,16 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     : solver_( solver ), dispatcher_( dispatcher ) {
     toolchain_.slangc = unquote( PHOENIX_SLANGC );
     toolchain_.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    // Every compiler gets its own scratch directory under one run-unique base:
+    // slangc's input file is named after the kernel ENTRY name, which does not
+    // include the emitted-source hash, so two baked variants of the same key
+    // share a filename. As long as each thread writes into its own directory
+    // they cannot corrupt each other's input. `host` belongs to the solver
+    // thread (compileInline), `w<i>` to compile worker i.
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    toolchain_.work_dir = ( std::filesystem::temp_directory_path()
-                            / ( "phoenix_jit_" + std::to_string( stamp ) ) ).string();
+    const std::filesystem::path work_base =
+        std::filesystem::temp_directory_path() / ( "phoenix_jit_" + std::to_string( stamp ) );
+    toolchain_.work_dir = ( work_base / "host" ).string();
     std::filesystem::create_directories( toolchain_.work_dir );
     toolchain_.quiet = true;
 
@@ -234,11 +248,25 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     cudaDriverGetVersion( &driver_version );
     toolchain_.driver_version = std::to_string( driver_version );
 
-    cache_ = std::make_unique<DSL::JitCache>();
-    // `-forceRecompileKernel` / `-frc`: compile from source instead of loading
-    // stored PTX. Set before the worker starts, so both compile paths see it.
-    cache_->setBypassLoad( solver_.system.force_recompile_kernels );
-    worker_ = std::thread( [this] { workerMain(); } );
+    // --jit cache/nocache/alwaysrecompile. A null cache_ is the "no disk cache"
+    // state: JitCompiler::compile() falls straight through to compileSlow when
+    // setCache got a nullptr.
+    const auto& jit_cfg = solver_.system.jit;
+    if ( !jit_cfg.no_cache ) {
+        cache_ = jit_cfg.cache_dir.empty() ? std::make_unique<DSL::JitCache>()
+                                           : std::make_unique<DSL::JitCache>( jit_cfg.cache_dir );
+        // Set before the workers start, so every compile path sees it.
+        cache_->setBypassLoad( jit_cfg.always_recompile );
+    }
+
+    // --jit workers <n>: one thread each, every one with its own scratch dir.
+    const int worker_count = std::max( 1, jit_cfg.workers );
+    for ( int i = 0; i < worker_count; ++i ) {
+        DSL::JitToolchain tool = toolchain_;
+        tool.work_dir = ( work_base / ( "w" + std::to_string( i ) ) ).string();
+        std::filesystem::create_directories( tool.work_dir );
+        workers_.emplace_back( [this, tool] { workerMain( tool ); } );
+    }
 }
 
 JitRuntime::~JitRuntime() {
@@ -247,7 +275,8 @@ JitRuntime::~JitRuntime() {
         async_stop_ = true;
     }
     async_cv_.notify_all();
-    if ( worker_.joinable() ) worker_.join();
+    for ( auto& w : workers_ )
+        if ( w.joinable() ) w.join();
 }
 
 void JitRuntime::invalidate() {
@@ -520,12 +549,19 @@ void JitRuntime::purgeArgLists() {
 
 // Compile a missed variant. Paths, in order:
 //   1. the async worker already finished it (or failed) — install / throw;
-//   2. it is being compiled and a fallback exists — return the last variant,
+//   2. it is being compiled and a fallback may be used — return the last variant,
 //      the solver keeps stepping on it until installReadyKernels re-records;
-//   3. it is being compiled with no fallback (first use) — wait for it;
-//   4. not in flight — enqueue async if a fallback exists, else compile inline
-//      (the accepted 0.1-2 s first-use budget; disk hits are milliseconds).
+//   3. it is being compiled with no usable fallback — wait for it;
+//   4. not in flight — enqueue async if a fallback may be used, else compile
+//      inline (the accepted 0.1-2 s first-use budget; disk hits are ms).
+//
+// "May be used" is the --jit stall policy: under `stall` a superseded variant is
+// never served, which turns paths 2 and 4 into 3 and the inline compile. `stall`
+// is enforced here rather than in installReadyKernels because it must stop the
+// stale kernel from being handed out in the first place; `stallfor` is a
+// deadline on an already-running fallback and so lives at the step boundary.
 JitRuntime::CompiledKernel& JitRuntime::compileKernel( const Key& key, Emitted em ) {
+    const bool may_use_fallback = solver_.system.jit.stall != SystemParameters::JitConfig::Stall::Always;
     std::unique_lock<std::mutex> lk( async_mutex_ );
 
     if ( auto eit = async_errors_.find( em.full_key ); eit != async_errors_.end() )
@@ -533,23 +569,33 @@ JitRuntime::CompiledKernel& JitRuntime::compileKernel( const Key& key, Emitted e
     if ( auto it = async_results_.find( em.full_key ); it != async_results_.end() )
         return takeReadyResult( lk, em.full_key, em.family_geo );
     if ( async_inflight_.count( em.full_key ) ) {
-        if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) return *fb;
+        if ( may_use_fallback )
+            if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) return *fb;
+        const auto wait_start = std::chrono::steady_clock::now();
         async_cv_.wait( lk, [&] {
             return async_results_.count( em.full_key ) || async_errors_.count( em.full_key ) || async_stop_;
         } );
         if ( async_stop_ ) throw std::runtime_error( "JitRuntime: compile interrupted (worker stopped)" );
         if ( auto eit = async_errors_.find( em.full_key ); eit != async_errors_.end() )
             throw std::runtime_error( "JitRuntime: compile failed for '" + em.full_key + "': " + eit->second );
+        if ( solver_.system.jit.verbose )
+            printNote( "JIT stall: waited " + std::to_string( msSince( wait_start ) ) + " ms for "
+                       + familyName( key.family ) );
         return takeReadyResult( lk, em.full_key, em.family_geo );
     }
-    if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) {
-        async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
-                                              solver_.system.bake_parameters,
-                                              solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda,
-                                              key, std::move( em.meta ) } );
-        async_inflight_.insert( em.full_key );
-        async_cv_.notify_one();
-        return *fb;
+    if ( may_use_fallback ) {
+        if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) {
+            async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
+                                                  solver_.system.bake_parameters,
+                                                  solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda,
+                                                  solver_.system.jit.verbose,
+                                                  key, std::move( em.meta ) } );
+            // The enqueue time is simulation time, not wall clock: that is what
+            // --jit stallfor <ps> measures against.
+            async_inflight_[em.full_key] = solver_.system.p.t;
+            async_cv_.notify_one();
+            return *fb;
+        }
     }
     lk.unlock();
     return compileInline( key, std::move( em ) );
@@ -561,9 +607,11 @@ JitRuntime::CompiledKernel& JitRuntime::compileKernel( const Key& key, Emitted e
 JitRuntime::CompiledKernel& JitRuntime::compileInline( const Key& key, Emitted em ) {
     DSL::JitCompiler compiler;
     compiler.setCache( cache_.get() );
+    const auto started = std::chrono::steady_clock::now();
     DSL::JitCompiler::Result res = compiler.compile( em.meta, toolchain_ );
     printNote( compileNote( key, solver_.system.bake_parameters )
-               + ( res.from_cache ? " [loaded from cache]" : "" ) );
+               + ( res.from_cache ? " [loaded from cache]" : "" )
+               + ( solver_.system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
     if ( solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.cuda );
     auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.module ) );
@@ -609,6 +657,10 @@ void JitRuntime::installReadyKernels() {
     // still reference their modules.
     retired_.clear();
 
+    // --jit stallfor <ps>: before doing anything else, block on any compile that
+    // has been running on a stale fallback for longer than the allowance.
+    stallForOverdueCompiles();
+
     std::vector<AsyncResult> ready;
     {
         std::lock_guard<std::mutex> lk( async_mutex_ );
@@ -625,6 +677,40 @@ void JitRuntime::installReadyKernels() {
     purgeArgLists();
     solver_.parameters_are_dirty.store( true );
     printNote( "JIT kernel ready — re-recording execution plan" );
+}
+
+// --jit stallfor <ps>: a compile queued at simulation time t0 may keep running on
+// its stale fallback until t >= t0 + stall_for; after that the solver waits for
+// it. Called from installReadyKernels (solver thread, outside any capture), so
+// blocking here is safe. Waits for ALL overdue compiles, not just the first: they
+// are all overdue and the fallbacks are all stale.
+void JitRuntime::stallForOverdueCompiles() {
+    const auto& cfg = solver_.system.jit;
+    if ( cfg.stall != SystemParameters::JitConfig::Stall::After ) return;
+
+    std::unique_lock<std::mutex> lk( async_mutex_ );
+    if ( async_inflight_.empty() ) return;
+
+    const Type::real now = solver_.system.p.t;
+    std::vector<std::string> overdue;
+    for ( const auto& [full_key, queued_t] : async_inflight_ )
+        if ( now - queued_t >= cfg.stall_for ) overdue.push_back( full_key );
+    if ( overdue.empty() ) return;
+
+    const auto wait_start = std::chrono::steady_clock::now();
+    // The workers erase from async_inflight_ on success AND on failure, so a
+    // failed compile ends the wait instead of hanging it (the error surfaces at
+    // the next kernel() call for that key).
+    async_cv_.wait( lk, [&] {
+        if ( async_stop_ ) return true;
+        for ( const auto& k : overdue )
+            if ( async_inflight_.count( k ) ) return false;
+        return true;
+    } );
+    if ( cfg.verbose )
+        printNote( "JIT stall: waited " + std::to_string( msSince( wait_start ) ) + " ms for "
+                   + std::to_string( overdue.size() ) + " kernel(s) at t = "
+                   + PHOENIX::CLIO::to_str( now ) + " ps" );
 }
 
 // Eagerly queue the standard GPE variant (stage 1 with the solver's feature
@@ -655,17 +741,20 @@ void JitRuntime::prewarm() {
         async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                               sys.bake_parameters,
                                               sys.debug.dump_kernels && sys.debug.dump_cuda,
+                                              sys.jit.verbose,
                                               key, std::move( em.meta ) } );
-        async_inflight_.insert( em.full_key );
+        async_inflight_[em.full_key] = sys.p.t;
     }
     async_cv_.notify_one();
 }
 
-// The JIT worker: compiles queued variants one at a time on its own thread
-// (slangc subprocess + NVRTC + cuModuleLoadData with the primary context), so a
-// recompile never stalls the solver. Results are staged in async_results_ and
-// installed by the solver thread (installReadyKernels).
-void JitRuntime::workerMain() {
+// A JIT worker: compiles queued variants one at a time on its own thread (slangc
+// subprocess + NVRTC + cuModuleLoadData with the primary context), so a recompile
+// need not stall the solver. Results are staged in async_results_ and installed
+// by the solver thread (installReadyKernels). With --jit workers <n> several of
+// these run concurrently; `tool` is this worker's own toolchain (its own scratch
+// directory) and everything else is guarded by async_mutex_.
+void JitRuntime::workerMain( DSL::JitToolchain tool ) {
     cudaSetDevice( device_ );
     cudaFree( nullptr ); // initialize + make the primary context current on this thread (cuModuleLoadData needs it)
     DSL::JitCompiler compiler;
@@ -681,11 +770,14 @@ void JitRuntime::workerMain() {
             async_queue_.pop_front();
         }
         try {
-            DSL::JitCompiler::Result res = compiler.compile( req.meta, toolchain_ );
+            const auto started = std::chrono::steady_clock::now();
+            DSL::JitCompiler::Result res = compiler.compile( req.meta, tool );
+            const auto elapsed_ms = msSince( started );
             if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.cuda );
             auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.module ) );
             std::string note = compileNote( req.key, req.baked )
-                               + ( res.from_cache ? " [loaded from cache]" : "" );
+                               + ( res.from_cache ? " [loaded from cache]" : "" )
+                               + ( req.verbose ? " " + std::to_string( elapsed_ms ) + " ms" : "" );
             {
                 std::lock_guard<std::mutex> lk( async_mutex_ );
                 async_inflight_.erase( req.full_key );
