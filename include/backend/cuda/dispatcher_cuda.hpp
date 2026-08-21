@@ -382,6 +382,13 @@ void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, T** subgrids ) {
     auto& matrix = solver_.matrix;
 
     const Type::uint32 halo_map_size = matrix.halo_map.size() / 6;
+    // Nothing to exchange: an iterator with halo_size 0 (SSFM) builds an empty
+    // halo map. Returning here is not just an optimization — the halo_sync
+    // kernel bakes the map length and the padded subgrid width into its source,
+    // so emitting it with a zero-sized map produces `x / 0` and slangc rejects
+    // the kernel outright.
+    if ( halo_map_size == 0 ) return;
+
     const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
     auto [block, grid] = solver_.getLaunchParameters( halo_map_size * S );
 
