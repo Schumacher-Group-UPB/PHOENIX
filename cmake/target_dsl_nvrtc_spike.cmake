@@ -1,17 +1,17 @@
-# --- B234 JIT/DSL phase (subplan 12): NVRTC pipeline spike ---
+# --- JIT/DSL phase: NVRTC pipeline spike ---
 #
 # PHOENIX_dsl_nvrtc_spike — a standalone experiment (NOT production): runs the
-# I1 pipeline end-to-end on the scalar `gp_scalar` RHS. The Slang body
+# JIT pipeline end-to-end on the scalar `gp_scalar` RHS. The Slang body
 # (tests/dsl/spike/gp_scalar.slang) is emitted to CUDA C++ at build time via
 # phoenix_emit_slang_cuda; the harness then NVRTC-compiles it (-arch, -O3),
 # loads the PTX via cuModuleLoadData, resolves/launches the kernel with void**
 # args, verifies CUDA-graph capture of cuLaunchKernel launches, and benchmarks
-# baked vs vector-loads vs aot-style vs the production AOT kernel (D-27/D-28).
+# baked vs vector-loads vs aot-style vs the production AOT kernel.
 #
-# Variants are selected by slangc -D macros in one canonical body (D-46's
-# textual bake). The 7 physics constants are defined ONCE here and feed both
-# the baked slangc defines and the generated spike_params.h consumed by the
-# harness — a single source of truth.
+# Variants are selected by slangc -D macros in one canonical body (textual
+# bake). The 7 physics constants are defined ONCE here and feed both the baked
+# slangc defines and the generated spike_params.h consumed by the harness — a
+# single source of truth.
 #
 # Built only when PHOENIX_DSL=ON (see cmake/dsl.cmake). Lives entirely under
 # tests/ so the source/ glob of the main PHOENIX executable is unaffected.

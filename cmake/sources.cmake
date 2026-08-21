@@ -1,4 +1,4 @@
-# Mixed-compiler source sets (subplan 02):
+# Mixed-compiler source sets:
 #   CUDA_SOURCES — every *.cu under source/, compiled by nvcc.
 #   HOST_SOURCES — every *.cpp under source/, compiled by the host compiler.
 # The old CPU/GPU wrapper generation (cpu_*.cpp / gpu_*.cu) is gone.
@@ -11,9 +11,9 @@ file(GLOB_RECURSE HOST_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/
 # modules and the SFML-specific source/gui/sfml/ backend.
 list(FILTER CUDA_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
 list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
-# B234 JIT/DSL phase (subplan 13): source/dsl/ is owned by the phoenix_dsl_parser
-# static library (built only with -DPHOENIX_DSL=ON, see cmake/dsl_parser.cmake);
-# it is never part of the main solver binary.
+# source/dsl/ is owned by the phoenix_dsl_parser static library (built only with
+# -DPHOENIX_DSL=ON, see cmake/dsl_parser.cmake); it is never part of the main
+# solver binary.
 list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/dsl/.*")
 file(GLOB_RECURSE GUI_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/*.cu")
 list(APPEND CUDA_SOURCES ${GUI_CU})

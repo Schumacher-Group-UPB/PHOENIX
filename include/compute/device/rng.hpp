@@ -4,9 +4,9 @@
 //
 // Backend-neutral abstraction over noise generation for the solver's stochastic
 // path. Obtained from the Dispatcher (Dispatcher::getRNG), mirroring the device
-// FFT pattern. The default engine is counter-based Philox (D-15) so identical
-// seeds produce an identical noise stream on every backend; a backend may also
-// expose a native engine (e.g. cuRAND) behind the same interface as an opt-in
+// FFT pattern. The default engine is counter-based Philox so identical seeds
+// produce an identical noise stream on every backend; a backend may also expose
+// a native engine (e.g. cuRAND) behind the same interface as an opt-in
 // performance variant — cross-backend stream equality then only holds when all
 // backends use the same engine.
 //
@@ -14,7 +14,7 @@
 // regenerates one noise buffer per time step, and the RK kernels consume it
 // (args.dev_ptrs.random_number). Reseeding resets the engine's stream; the
 // engine state is host-visible where possible (Philox counters) so it can be
-// migrated by subplan 08.
+// migrated between backends.
 
 #include "cuda/typedef.cuh"
 

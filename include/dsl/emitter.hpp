@@ -1,9 +1,9 @@
 #pragma once
 
-// B234 subplan 13: kernel emitter. Single responsibility: orchestrate the
-// pipeline parse -> resolve/substitute -> skeleton into a complete `DslKernel`
+// Kernel emitter. Single responsibility: orchestrate the pipeline
+// parse -> resolve/substitute -> skeleton into a complete `DslKernel`
 // (emitted Slang source + the introspectable binding/param records the JIT
-// launcher and subplan 14 consume), and format the text debug report.
+// launcher and DeviceArguments consume), and format the text debug report.
 
 #include <string>
 
@@ -22,9 +22,9 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg,
 DslKernel emitKernel( const std::string& source_text, const std::string& name,
                       const EmitConfig& cfg, SkeletonBackend backend = SkeletonBackend::CUDA );
 
-// Text debug report (subplan 13 requirement): precision profile, per-name
-// declared -> selected -> vector/index or baked literal, bake set, and the
-// full emitted kernel source before compilation.
+// Text debug report: precision profile, per-name declared -> selected ->
+// vector/index or baked literal, bake set, and the full emitted kernel source
+// before compilation.
 std::string debugReport( const DslKernel& kernel );
 
 } // namespace PHOENIX::DSL

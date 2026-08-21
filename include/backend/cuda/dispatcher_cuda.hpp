@@ -18,8 +18,8 @@ namespace PHOENIX {
 // buffer state, wavefunction vs reservoir) without the old token-pasting macro.
 enum class KInput : int { Wavefunction, BufferWavefunction, Reservoir, BufferReservoir };
 
-// CUDA execution-plan dispatcher (I-4/I-6). Owns the CUDA-graph state that used
-// to live on Solver; the RK step verbs are templated so the Butcher weights stay
+// CUDA execution-plan dispatcher. Owns the CUDA-graph state that used to live
+// on Solver; the RK step verbs are templated so the Butcher weights stay
 // compile-time arguments. The subgrid loop runs inside the recorded plan.
 class DispatcherCUDA final : public Dispatcher {
    public:
@@ -33,34 +33,34 @@ class DispatcherCUDA final : public Dispatcher {
     void solverSequence( bool with_graph, const SequenceContent& content ) override;
     void invalidate() override;
 
-    // Create a CUDA Buffer (I-5): device allocation + on-demand host side,
-    // get()/set() per the H6 persistence flags.
+    // Create a CUDA Buffer: device allocation + on-demand host side, get()/set()
+    // per the persistence flags.
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
 
-    // Create the cuFFT backend of the device-FFT abstraction (D-32).
+    // Create the cuFFT backend of the device-FFT abstraction.
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
 
-    // Create the CUDA RNG backend of the device-RNG abstraction (D-15); engine
+    // Create the CUDA RNG backend of the device-RNG abstraction; engine
     // selection follows system.rng_engine (philox default, curand opt-in).
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
-    // Reduction verbs (I-5 / D-33): two-pass block reduction over the buffer's
-    // device side (DSL kernels, subplan 16). Element type selected by
-    // `element_size` (Type::real vs Type::complex). Implemented in dispatcher.cu.
+    // Reduction verbs: two-pass block reduction over the buffer's device side
+    // (DSL kernels). Element type selected by `element_size` (Type::real vs
+    // Type::complex). Implemented in dispatcher.cu.
     Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
     std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
 
-    // Full-grid <-> subgrid halo gather/scatter (subplan 16, DSL kernels).
+    // Full-grid <-> subgrid halo gather/scatter (DSL kernels).
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
                          const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
                           const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
 
     // RK step verbs, called from the solverSequence content. Index carries the
-    // stage number, Weights... the compile-time Butcher weights. Since subplan
-    // 15 the verb bodies launch the DSL-generated kernels through jit_ (D-22);
-    // the AOT path and its `--kernels` flag are gone.
+    // stage number, Weights... the compile-time Butcher weights. The verb bodies
+    // launch the DSL-generated kernels through jit_; the AOT path and its
+    // `--kernels` flag are gone.
     template <Type::uint32 Index>
     void calculateK( Type::real w, KInput wf_input, KInput rv_input );
 
@@ -73,9 +73,9 @@ class DispatcherCUDA final : public Dispatcher {
     template <Type::real... Weights>
     void errorK();
 
-    // The JIT kernel runtime (subplan 15): compiles/caches the DSL kernels and
-    // owns the launch argument lists. Exposed so the SSFM iterator can launch
-    // the full-grid DSL kernels directly.
+    // The JIT kernel runtime: compiles/caches the DSL kernels and owns the
+    // launch argument lists. Exposed so the SSFM iterator can launch the
+    // full-grid DSL kernels directly.
     JitRuntime& jit() {
         return *jit_;
     }
@@ -88,12 +88,12 @@ class DispatcherCUDA final : public Dispatcher {
    private:
     Solver& solver_;
 
-    // JIT kernel runtime (subplan 15): compiles + caches the DSL-generated
-    // physics/summation kernels and owns the per-(kernel, subgrid) launch
-    // argument lists. Constructed by the DispatcherCUDA constructor.
+    // JIT kernel runtime: compiles + caches the DSL-generated physics/summation
+    // kernels and owns the per-(kernel, subgrid) launch argument lists.
+    // Constructed by the DispatcherCUDA constructor.
     std::unique_ptr<JitRuntime> jit_;
 
-    // CUDA-graph state (moved from Solver, I-4).
+    // CUDA-graph state (moved from Solver).
     bool             graph_created_ = false;
     cudaGraph_t      graph_         = nullptr;
     cudaGraphExec_t  instance_      = nullptr;
@@ -161,7 +161,7 @@ void DispatcherCUDA::calculateK( Type::real w, KInput wf_input, KInput rv_input 
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    // JIT path (subplan 15): gp_scalar DSL kernel, compiled once per
+    // JIT path: gp_scalar DSL kernel, compiled once per
     // (stage -> ch/w, feature flags). Matrix bindings follow the AOT io layout.
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t n_pumps = solver_.dev_pump_oscillation.amp.size();
@@ -226,7 +226,7 @@ void DispatcherCUDA::intermediateSumK() {
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    // JIT path (subplan 15): the DSL SumToInput kernel (out = in + dt*sum).
+    // JIT path: the DSL SumToInput kernel (out = in + dt*sum).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
     const std::vector<double> weights = { double( Weights )... };
@@ -290,7 +290,7 @@ void DispatcherCUDA::finalSumK() {
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    // JIT path (subplan 15): the DSL AddToInput kernel (io += dt*sum).
+    // JIT path: the DSL AddToInput kernel (io += dt*sum).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
     const std::vector<double> weights = { double( Weights )... };
@@ -347,7 +347,7 @@ void DispatcherCUDA::errorK() {
     auto [block, grid] = solver_.getLaunchParameters( system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    // JIT path (subplan 15): the DSL Error kernel (rk_error += |dt*sum|^2).
+    // JIT path: the DSL Error kernel (rk_error += |dt*sum|^2).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
     const std::vector<double> weights = { double( Weights )... };
@@ -385,7 +385,7 @@ void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, T** subgrids ) {
     const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
     auto [block, grid] = solver_.getLaunchParameters( halo_map_size * S );
 
-    // JIT path (subplan 16): the DSL halo_sync kernel, one launch per matrix.
+    // JIT path: the DSL halo_sync kernel, one launch per matrix.
     JitRuntime::Key key;
     key.family = JitRuntime::Family::HaloSync;
     key.elem = std::is_same_v<T, Type::complex> ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;

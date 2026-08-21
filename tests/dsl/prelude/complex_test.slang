@@ -1,5 +1,5 @@
 // complex_test.slang — accuracy + perf harness kernels for the DSL complex
-// prelude (B234 subplan 11). One compute entry point per op per precision,
+// prelude. One compute entry point per op per precision,
 // reading/writing complex values through StructuredBuffer/RWStructuredBuffer
 // (lowered to typed pointers by the CUDA target; entry names are stable
 // extern "C" call points for complex_test_main.cu).

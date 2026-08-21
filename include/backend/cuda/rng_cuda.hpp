@@ -3,11 +3,10 @@
 // CUDA backend of the device RNG abstraction (Compute::Device::RNG).
 //
 // Two engines behind the same interface:
-//   - Philox (default, D-15): counter-based, stateless, host-visible seed/step
-//     counters -> identical noise stream on every backend, migratable (subplan 08).
-//     The noise kernels are DSL-generated (subplan 16, rng_gaussian /
-//     rng_uniform / noise_convolve / noise_scale) and launched through the
-//     JIT runtime.
+//   - Philox (default): counter-based, stateless, host-visible seed/step
+//     counters -> identical noise stream on every backend, migratable.
+//     The noise kernels are DSL-generated (rng_gaussian / rng_uniform /
+//     noise_convolve / noise_scale) and launched through the JIT runtime.
 //   - Curand: the former solver RNG (curandState + curand_normal2), kept as a
 //     native-CUDA opt-in engine that reproduces the legacy noise stream exactly.
 //     Its kernels are plain CUDA and stay AOT (a backend may offer its own

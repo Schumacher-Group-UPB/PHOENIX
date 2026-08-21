@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- halo_sync_complex (cross-subgrid halo copy)
 #
-# Op-for-op mirror of `synchronize_halos<T>` (subplan 16, D-25) for a complex
+# Op-for-op mirror of `synchronize_halos<T>` for a complex
 # matrix (wavefunction / reservoir / pulse). One thread per (subgrid, halo-map
 # entry): the halo map gives, for each ring of the target subgrid, the source
 # (fr,fc) and target (tr,tc) cell coordinates; each target cell is copied from

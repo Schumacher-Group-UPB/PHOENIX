@@ -719,7 +719,7 @@ inline const std::vector<ParameterDescriptor>& all() {
 
         { .cli_key = "--backend",
           .display_name = "Backend",
-          .tooltip = "Compute backend (compile-time activated, runtime-selected per D-34). Only 'cuda' is compiled in today; more backends land with the Vulkan phase.",
+          .tooltip = "Compute backend (compile-time activated, runtime-selected). Only 'cuda' is compiled in today; more backends land with the Vulkan phase.",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -938,7 +938,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "[from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose] [max-space <bytes|suffix>]",
-          .details = "Record per-kernel timings for the current simulation and export benchmark_<run_id>.json/.csv/_series.csv at simulation end (D9-D12). Keywords stop at the next dash-prefixed flag.",
+          .details = "Record per-kernel timings for the current simulation and export benchmark_<run_id>.json/.csv/_series.csv at simulation end. Keywords stop at the next dash-prefixed flag.",
           .examples = "--benchmark from 10 to 90 filter 'K*' warmup 5 max-space 512mb verbose",
           .sub_rows = "from/to	Record window in ps; to 0 = t_end\nfilter	Export-only kernel-name glob ('*'/'?', case-insensitive)\npath	Absolute output-dir override (default: <--path>/benchmarks/)\nwarmup/iter	Discard the first N samples per kernel / stop recording after N steps\nverbose	Print a text summary at simulation end\nmax-space	In-memory sample-cache cap (e.g. 512mb, 1g; default 1 GB)" },
 
@@ -948,7 +948,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "<spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]",
-          .details = "Informal config-matrix benchmark (subplan 10): runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.\nSpec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (it is injected automatically).",
+          .details = "Informal config-matrix benchmark: runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.\nSpec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (it is injected automatically).",
           .examples = "--harness baselines/matrix.sample.txt warmup 10 reps 100 out baselines detail",
           .sub_rows = "warmup/reps	Steps discarded before timing / recorded steady-state steps per config (default 10/100)\nout	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
 

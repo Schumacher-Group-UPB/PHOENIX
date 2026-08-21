@@ -31,9 +31,9 @@ void Solver::initialize() {
     // Then output all matrices to file. If --output was not passed in argv, this method outputs everything.
     outputInitialMatrices();
 
-    // Subplan 17: eagerly compile the standard GPE variant on the JIT worker.
-    // The geometry is only defined once the lines above ran, so prewarm has to
-    // live here (not in the dispatcher constructor) to match the first kernel.
+    // Eagerly compile the standard GPE variant on the JIT worker. The geometry
+    // is only defined once the lines above ran, so prewarm has to live here
+    // (not in the dispatcher constructor) to match the first kernel.
     dispatcher().jit().prewarm();
 }
 
@@ -161,7 +161,7 @@ void Solver::initializeMatricesFromSystem() {
     } else {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
         matrix.fft_mask_plus = buffer;
-        // Shift the filter (JIT path, subplan 16: the DSL fft_shift kernel).
+        // Shift the filter (JIT path: the DSL fft_shift kernel).
         auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
         auto shift = [&]( const char* name, void* data ) {
             JitRuntime::Key key;

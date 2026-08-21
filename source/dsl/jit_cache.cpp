@@ -1,4 +1,4 @@
-// B234 subplan 17: JitCache implementation (include/dsl/jit_cache.hpp).
+// JitCache implementation (include/dsl/jit_cache.hpp).
 
 #include "dsl/jit_cache.hpp"
 

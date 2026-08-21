@@ -1,11 +1,11 @@
 #pragma once
 
-// Reference for the B234 subplan-12 NVRTC spike. Exposes a single launch of the
-// scalar GPE reference so the spike can compare the JIT variants against a
-// fixed reference on identical geometry/data. Since subplan 15 the reference is
-// a standalone CUDA kernel (spike_aot_reference.cu) mirroring the retired
-// production `gp_scalar` scalar branch (D-22) — test-local only, kept in its
-// own nvcc TU because the old solver-header dependency chain is gone.
+// Reference for the NVRTC spike. Exposes a single launch of the scalar GPE
+// reference so the spike can compare the JIT variants against a fixed reference
+// on identical geometry/data. The reference is a standalone CUDA kernel
+// (spike_aot_reference.cu) mirroring the retired production `gp_scalar` scalar
+// branch — test-local only, kept in its own nvcc TU because the old
+// solver-header dependency chain is gone.
 
 #include <cstdint>
 

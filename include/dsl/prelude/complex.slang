@@ -1,4 +1,4 @@
-// complex.slang — PHOENIX DSL complex prelude (B234 subplan 11, D-45).
+// complex.slang — PHOENIX DSL complex prelude.
 //
 // The single complex type used by all DSL/Slang kernels. Written as a generic
 // struct over Slang's IFloat interface so one source covers fp32 and fp64;
@@ -130,7 +130,7 @@ complex<T> cdiv_scalar<T>(complex<T> z, T s) where T : IFloat
     return complex<T>(z.r / s, z.i / s);
 }
 
-// ---- Real/complex mixing (subplan 13 summation dw term; thrust parity:
+// ---- Real/complex mixing (summation dw term; thrust parity:
 // `complex += real` adds to the real part only) ----
 
 complex<T> cadd_real<T>(complex<T> z, T s) where T : IFloat

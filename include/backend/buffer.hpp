@@ -4,7 +4,7 @@
 
 namespace PHOENIX {
 
-// H6 persistence flags (D-36). A buffer may be transient on either side:
+// Persistence flags. A buffer may be transient on either side:
 //   persistent_device == false  -> the device allocation is freed after a
 //                                  host->device sync (set()).
 //   persistent_host    == false  -> the host allocation is freed after a
@@ -17,11 +17,11 @@ enum class BufferPersistence : int {
     PersistentBoth     = 3,
 };
 
-// Backend-agnostic memory handle (I-5): one contiguous region on the device
-// plus an optional host side. `get()` copies device -> host (allocating the
-// host side on demand), `set()` copies host -> device (allocating the device
-// side on demand). Matrices built on Buffers (A6) cache raw device pointers at
-// allocation time so the solver hot path never dispatches through Buffer.
+// Backend-agnostic memory handle: one contiguous region on the device plus an
+// optional host side. `get()` copies device -> host (allocating the host side
+// on demand), `set()` copies host -> device (allocating the device side on
+// demand). Matrices built on Buffers cache raw device pointers at allocation
+// time so the solver hot path never dispatches through Buffer.
 class Buffer {
    public:
     virtual ~Buffer() = default;
@@ -34,10 +34,10 @@ class Buffer {
     virtual void* hostPtr() = 0;
 
     // device -> host copy. The host side is (re)allocated on demand; after the
-    // copy the host side is freed unless persistent_host (H6 protocol).
+    // copy the host side is freed unless persistent_host.
     virtual void get() = 0;
     // host -> device copy. The device side is (re)allocated on demand; after
-    // the copy the device side is freed unless persistent_device (H6 protocol).
+    // the copy the device side is freed unless persistent_device.
     virtual void set() = 0;
 
     virtual bool persistentHost() const = 0;

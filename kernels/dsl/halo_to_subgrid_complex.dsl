@@ -1,7 +1,7 @@
 # PHOENIX DSL kernel -- halo_to_subgrid_complex (full grid -> halo-padded
 # subgrids)
 #
-# Op-for-op mirror of `full_grid_to_halo_grid<T>` (subplan 16): scatters the
+# Op-for-op mirror of `full_grid_to_halo_grid<T>`: scatters the
 # full grid buffer into the interior of every subgrid (halos stay untouched —
 # the caller synchronizes them separately). Full-grid skeleton (geometry
 # {N_c, N_r, 0, 0, N_c}); `row_stride` is the full width. The subgrid interior

@@ -1,6 +1,6 @@
-// B234 subplan 15: JitCompiler implementation (include/dsl/jit_compiler.hpp).
+// JitCompiler implementation (include/dsl/jit_compiler.hpp).
 // Promotes the parser-test's runSlangc + compileCu into the library so the
-// main solver (subplan 15) and the DSL tests share one compile path.
+// main solver and the DSL tests share one compile path.
 
 #include "dsl/jit_compiler.hpp"
 

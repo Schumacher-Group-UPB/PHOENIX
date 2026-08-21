@@ -1,6 +1,6 @@
-// B234 subplan 13: substitution pass (include/dsl/substitution.hpp).
+// Substitution pass (include/dsl/substitution.hpp).
 // Precision resolution, name->vector-index assignment, and the textually safe
-// body rewrite (D-28 vector-loads / D-46 textual bake).
+// body rewrite (vector-loads / textual bake).
 
 #include "dsl/substitution.hpp"
 
@@ -192,8 +192,8 @@ std::string trim( std::string s ) {
 
 bool isValidBakedLiteral( const std::string& s ) {
     if ( s.empty() ) return false;
-    // A single numeric literal, or a complex pair "re , im" (subplan 15: complex
-    // scalars bake as `complex<T>(re, im)`).
+    // A single numeric literal, or a complex pair "re , im" (complex scalars
+    // bake as `complex<T>(re, im)`).
     const std::size_t comma = s.find( ',' );
     if ( comma == std::string::npos ) return isNumberLiteral( s );
     if ( s.find( ',', comma + 1 ) != std::string::npos ) return false;
@@ -236,7 +236,7 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
 
     // Matrices: inputs read, outputs write; a name in both is emitted once as
     // readwrite. A pointer-array matrix (`& matrix*`) binds the T** per-subgrid
-    // pointer array (subplan 16 halo kernels): readwrite, no buffer index.
+    // pointer array (halo kernels): readwrite, no buffer index.
     std::unordered_set<std::string> emitted;
     for ( const DeclaredMatrix& m : src.inputs ) {
         Binding b;

@@ -1,5 +1,5 @@
-// parser_test_main.cpp — B234 subplan 13/14: DSL parser + skeleton round-trip
-// test (subplan 14 adds the DeviceArguments param model + KernelArgList).
+// parser_test_main.cpp — DSL parser + skeleton round-trip test (incl. the
+// DeviceArguments param model + KernelArgList).
 //
 // Exercises the hand-written DSL parser end to end:
 //   1. Unit checks (hard PASS/FAIL, exit code): metadata parse, precision
@@ -7,17 +7,17 @@
 //      bake-literal validation, binding indices, emitted-source structure,
 //      DeviceArguments param model (create/update/read, name -> index,
 //      fp32+fp64 coexistence, sync-to-buffer).
-//   2. Device round-trips (agreement printed per D-51, no physics gate):
+//   2. Device round-trips (agreement printed, no physics gate):
 //        gp_scalar   DSL -> parser -> emitted Slang -> slangc -> CUDA C++ ->
-//                    NVRTC -> cuLaunchKernel, compared bit-exact vs the
-//                    subplan-12 spike body reference (baked + unbaked scalars)
+//                    NVRTC -> cuLaunchKernel, compared bit-exact vs the spike
+//                    body reference (baked + unbaked scalars)
 //        summation   RK4 tableau -> summation emitter -> same pipeline,
 //                    compared vs a host reference (fp32 + fp64 + complex_dt)
 //        datatype    int64 + float16 scalar params through the Arguments ABI
 //                    (compile + launch check)
 //        arguments   DeviceArguments-backed params (fp32 + fp64 + int32) read
 //                    by a DSL kernel via index accesses; live setParameter +
-//                    sync visible without a re-record (D-28 vector-loads)
+//                    sync visible without a re-record (vector-loads)
 //
 // Compile definitions: PHOENIX_SLANGC, PHOENIX_PRELUDE_DIR, PHOENIX_FIXTURES_DIR,
 // PHOENIX_TEST_DIR, PHOENIX_SPIKE_REF_CU (see cmake/target_dsl_parser_test.cmake).
@@ -132,9 +132,9 @@ struct Device {
     }
 };
 
-// Toolchain for the shared JitCompiler (subplan 15): slangc path + prelude dir
-// come from the compile definitions (which carry their own CMake quotes), the
-// arch flag from the runtime device, the scratch dir from PHOENIX_TEST_DIR.
+// Toolchain for the shared JitCompiler: slangc path + prelude dir come from the
+// compile definitions (which carry their own CMake quotes), the arch flag from
+// the runtime device, the scratch dir from PHOENIX_TEST_DIR.
 static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
     PHOENIX::DSL::JitToolchain t;
     t.slangc = unquote( PHOENIX_SLANGC );
@@ -148,7 +148,7 @@ static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
 }
 
 // Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count) —
-// the reusable DSL::SlangBuffer (include/dsl/kernel_args.hpp, subplan 14).
+// the reusable DSL::SlangBuffer (include/dsl/kernel_args.hpp).
 using SlangBuffer = PHOENIX::DSL::SlangBuffer;
 
 // complex<float> / complex<double> PODs (layout-identical to the emitted
@@ -157,8 +157,8 @@ struct C2 { float re = 0.0f, im = 0.0f; };
 struct D2 { double re = 0.0, im = 0.0; };
 
 // Build the void** launch array for an emitted kernel via the library
-// KernelArgList (subplan 14 step 4; this used to be the local LaunchPlan).
-// Matrix params map to SlangBuffers (resolved by name), the Arguments struct
+// KernelArgList (this used to be the local LaunchPlan). Matrix params map to
+// SlangBuffers (resolved by name), the Arguments struct
 // to one SlangBuffer per used vector in canonical order. OwnedArgVectors owns
 // the cudaMalloc'd per-vector device buffers — KernelArgList itself is a view
 // and owns no device memory.
@@ -365,12 +365,12 @@ static void unitSubstitution() {
 }
 
 static void unitFlagDefines() {
-    std::printf( "-- unit: feature-flag defines (subplan 15) --\n" );
+    std::printf( "-- unit: feature-flag defines --\n" );
     using namespace PHOENIX::DSL;
 
     // The body selects variants with #if PHOENIX_USE_*; the flags are baked via
-    // EmitConfig.flag_defines (I2) so the emitted source carries the baked
-    // booleans ahead of the body. The parser must leave the #if lines untouched.
+    // EmitConfig.flag_defines so the emitted source carries the baked booleans
+    // ahead of the body. The parser must leave the #if lines untouched.
     const std::string src_text = "-- Input --\n"
                                  "in_wf : complex32 & matrix\n"
                                  "w : float64 | float32\n"
@@ -445,11 +445,11 @@ static void unitSummation() {
 }
 
 // ---------------------------------------------------------------------------
-// DeviceArguments (subplan 14) unit checks — host-only, in-memory Buffer.
+// DeviceArguments unit checks — host-only, in-memory Buffer.
 // ---------------------------------------------------------------------------
 
 // In-memory Buffer for the host-side DeviceArguments semantics checks. Mirrors
-// BufferCUDA's H6 behavior (persistent flags) but needs no CUDA runtime.
+// BufferCUDA's persistence behavior but needs no CUDA runtime.
 class FakeBuffer : public PHOENIX::Buffer {
    public:
     FakeBuffer( size_t bytes, PHOENIX::BufferPersistence flags, const std::string& name )
@@ -508,7 +508,7 @@ static void unitDeviceArguments() {
     CHECK_THROWS( params.getParameter( "nope" ), "getParameter unknown refused" );
     CHECK_THROWS( params.setParameter( "nope", 1.0 ), "setParameter unknown refused" );
 
-    // Precision flexibility: fp32 + fp64 + int slots coexist (D-13).
+    // Precision flexibility: fp32 + fp64 + int slots coexist.
     CHECK( params.count( VectorType::Float32 ) == 2, "float32 vector has 2 slots" );
     CHECK( params.count( VectorType::Float64 ) == 1, "float64 vector has 1 slot" );
     CHECK( params.count( VectorType::Int32 ) == 1, "int32 vector has 1 slot" );
@@ -534,7 +534,7 @@ static void unitDeviceArguments() {
 }
 
 static void unitJitCache() {
-    std::printf( "-- unit: JitCache disk cache (subplan 17) --\n" );
+    std::printf( "-- unit: JitCache disk cache --\n" );
     using namespace PHOENIX::DSL;
 
     const std::string dir = ( fs::temp_directory_path()
@@ -576,9 +576,9 @@ struct CompiledKernel {
 };
 
 // The compile pipeline (slangc -> CUDA C++ -> NVRTC -> CudaModule) is the
-// shared PHOENIX::DSL::JitCompiler (subplan 15); this is the only thin
-// test-side wrapper. `already_cuda` skips the slangc round-trip (build-time
-// emitted CUDA references are compiled by NVRTC directly).
+// shared PHOENIX::DSL::JitCompiler; this is the only thin test-side wrapper.
+// `already_cuda` skips the slangc round-trip (build-time emitted CUDA
+// references are compiled by NVRTC directly).
 static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslKernel& k,
                                      const std::string& tag, bool already_cuda = false ) {
     PHOENIX::DSL::JitCompiler compiler;
@@ -644,7 +644,7 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
     auto plan_baked = makeLaunchPlan( k_baked, { { "in_wf", in_dev }, { "out_wf", out_baked } }, padded, {}, owned_baked );
     launch( ck_baked.module, ck_baked.entry.c_str(), grid, plan_baked.pointers() );
 
-    // Reference (subplan-12 spike, vector_loads): 3 buffers + 5 geom ints + 7 phys floats.
+    // Reference (spike, vector_loads): 3 buffers + 5 geom ints + 7 phys floats.
     int geom[5] = { n, n, halo, 0, n + 2 * halo };
     float phys[7];
     std::memcpy( phys, kParams, sizeof( phys ) );
@@ -924,9 +924,9 @@ static void roundTripSummationAot( const Device& dev, int n, int halo ) {
     }
 }
 
-// Regression guard for the subplan-15 divergence: the summation emitter maps weight n
-// to K stage n POSITIONALLY, so a caller that wants a later stage pads with leading
-// zeros. RK4's `intermediateSumK<2, 0.5>` used to mean `0.5*K2` under the retired AOT's
+// Regression guard: the summation emitter maps weight n to K stage n
+// POSITIONALLY, so a caller that wants a later stage pads with leading zeros.
+// RK4's `intermediateSumK<2, 0.5>` used to mean `0.5*K2` under the retired AOT's
 // `runge_sum_to_input_k1` (which offset by Index-1); the DSL emitter has no such rule
 // and silently summed K1 instead, degrading RK4 to a first-order scheme that blew up.
 // Here: weights {0, 0.5} must produce `in + dt*0.5*K1`, reading stage 1 and NOT stage 0.
@@ -1214,8 +1214,8 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
 }
 
 // ---------------------------------------------------------------------------
-// DeviceArguments device round-trip (subplan 14): real CUDA buffers behind the
-// Buffer factory, DSL kernel reading params via index accesses (vector-loads).
+// DeviceArguments device round-trip: real CUDA buffers behind the Buffer
+// factory, DSL kernel reading params via index accesses (vector-loads).
 // ---------------------------------------------------------------------------
 
 // Minimal cudaMalloc-backed Buffer for the DeviceArguments device round-trip
@@ -1302,7 +1302,7 @@ static void roundTripDeviceArguments( const Device& dev ) {
     params_fp32.createParameter( "scale", PHOENIX::DSL::VectorType::Int32, 3 );
     params_fp32.syncToDevice();
 
-    // fp64 run: same names, but `a` lives on the float64 vector (D-13 runtime
+    // fp64 run: same names, but `a` lives on the float64 vector (runtime
     // datatype flexibility) — b/scale on float32/int32 as before.
     PHOENIX::DeviceArguments params_fp64( cudaFactory );
     params_fp64.createParameter( "a", PHOENIX::DSL::VectorType::Float64, 1.5 );
@@ -1370,11 +1370,11 @@ static void roundTripDeviceArguments( const Device& dev ) {
     launch( ck_fp64.module, ck_fp64.entry.c_str(), grid, plan_fp64.pointers() );
     cudaCheck( cudaDeviceSynchronize(), "sync fp64" );
     cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull fp64" );
-    CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.5f ), "fp64 kernel output matches host reference (float64 param, D-13)" );
+    CHECK( matchesShifted( host_out, host_in, n, row_offset, 6.5f ), "fp64 kernel output matches host reference (float64 param)" );
 
     // Live update: push new values, re-launch the SAME recorded-arg plan — the
     // kernel reads through pointer indirection, so no re-record is needed
-    // (D-28 vector-loads). out = in + (1.0 + 2.5 + 10) = in + 13.5.
+    // (vector-loads). out = in + (1.0 + 2.5 + 10) = in + 13.5.
     params_fp32.setParameter( "b", 2.5 );
     params_fp32.setParameter( "scale", 10 );
     params_fp32.syncToDevice();
@@ -1395,14 +1395,14 @@ static void roundTripDeviceArguments( const Device& dev ) {
 }
 
 // ---------------------------------------------------------------------------
-// Subplan 16: every new utility kernel must emit AND compile through the real
-// pipeline (parser -> emitter -> slangc -> NVRTC). Hard checks: a failed
-// compile is a failure. No device launch (the solver-side A/B lives in the
-// smoke matrix + manual physics comparison, D-51).
+// Every utility kernel must emit AND compile through the real pipeline
+// (parser -> emitter -> slangc -> NVRTC). Hard checks: a failed compile is a
+// failure. No device launch (the solver-side A/B lives in the smoke matrix +
+// manual physics comparison).
 // ---------------------------------------------------------------------------
 
-static void emitCompileSubplan16( const Device& dev ) {
-    std::printf( "-- device: subplan-16 kernel emission + compile --\n" );
+static void emitCompileUtilityKernels( const Device& dev ) {
+    std::printf( "-- device: utility-kernel emission + compile --\n" );
     const PHOENIX::DSL::PrecisionCeiling fp32 = PHOENIX::DSL::PrecisionCeiling::FP32;
 
     auto check = [&]( const std::string& name, const PHOENIX::DSL::EmitConfig& cfg ) {
@@ -1480,11 +1480,11 @@ static void emitCompileSubplan16( const Device& dev ) {
 }
 
 // ---------------------------------------------------------------------------
-// Halo family A/B (subplan 16): the DSL halo_sync / halo_to_subgrid /
-// halo_to_full kernels vs host references implementing the RETIRED AOT
-// semantics (kernel_halo.cuh) exactly — pure data movement, so the comparison
-// is bit-exact. Covers a 2x3 subgrid layout with non-periodic and periodic
-// boundaries, i.e. the cells that were visibly wrong / crashed in the field.
+// Halo family A/B: the DSL halo_sync / halo_to_subgrid / halo_to_full kernels
+// vs host references implementing the RETIRED AOT semantics (kernel_halo.cuh)
+// exactly — pure data movement, so the comparison is bit-exact. Covers a 2x3
+// subgrid layout with non-periodic and periodic boundaries, i.e. the cells that
+// were visibly wrong / crashed in the field.
 // ---------------------------------------------------------------------------
 
 static bool sameC2( const C2& a, const C2& b ) {
@@ -1750,7 +1750,7 @@ int main( int argc, char** argv ) {
     (void)argc;
     (void)argv;
 
-    std::printf( "PHOENIX DSL parser + skeleton round-trip test (B234 subplan 13)\n\n" );
+    std::printf( "PHOENIX DSL parser + skeleton round-trip test\n\n" );
 
     unitParser();
     unitPrecision();
@@ -1790,7 +1790,7 @@ int main( int argc, char** argv ) {
         roundTripSummation( dev, 256 );
         roundTripDatatypeSmoke( dev );
         roundTripDeviceArguments( dev );
-        emitCompileSubplan16( dev );
+        emitCompileUtilityKernels( dev );
         roundTripHalo( dev );
     } catch ( const std::exception& e ) {
         ++g_failures;

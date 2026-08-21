@@ -7,7 +7,7 @@
 
 namespace PHOENIX {
 
-// CUDA implementation of the backend-neutral Buffer (I-5 / H6). Owns one device
+// CUDA implementation of the backend-neutral Buffer. Owns one device
 // allocation (cudaMalloc) and, on demand, one host allocation. Copies use the
 // default stream (matching the current CUDAMatrix sync behavior).
 class BufferCUDA final : public Buffer {

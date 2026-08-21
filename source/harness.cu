@@ -107,10 +107,10 @@ int runSimulation( SystemParameters& system ) {
     cudaSetDevice( system.cuda_device );
     solver->initialize();
 
-    // Test hook (subplan 08): exercise the backend-migration scaffold with a
-    // same-backend round-trip before the simulation starts. The host-mirror
-    // drain -> re-record -> restore transport must leave the state intact, so a
-    // run with this flag produces identical output to one without it.
+    // Test hook: exercise the backend-migration scaffold with a same-backend
+    // round-trip before the simulation starts. The host-mirror drain ->
+    // re-record -> restore transport must leave the state intact, so a run with
+    // this flag produces identical output to one without it.
     if ( system.test_backend_migration ) {
         if ( !solver->migrateBackend( system.backend ) ) {
             std::cerr << PHOENIX::CLIO::prettyPrint(
@@ -148,7 +148,7 @@ int runSimulation( SystemParameters& system ) {
     st.pause_cv.notify_all();
     solver_thread.join();
 
-    // Auto-dump benchmark results at simulation end (decision D11). Covers both
+    // Auto-dump benchmark results at simulation end. Covers both
     // headless --benchmark runs and GUI runs that reach t_max. Output goes to the
     // benchmark's path override (absolute), or <--path>/benchmarks/ by default.
     // Skipped when the run was aborted early.

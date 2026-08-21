@@ -45,13 +45,13 @@ class Solver : public PHOENIX::Bench::Sink {
     // step verbs; constructed by the Solver constructor (source/backend/cuda).
     std::unique_ptr<Dispatcher> dispatcher_;
 
-    // Backend device FFT (cuFFT today), created by the dispatcher (D-32). All
+    // Backend device FFT (cuFFT today), created by the dispatcher. All
     // device FFT work (SSFM, FFT filter) goes through this interface.
     std::unique_ptr<Compute::Device::FFT> fft_;
 
-    // Backend device RNG for the stochastic noise (D-15), created by the
-    // dispatcher. Stateless Philox by default; the CUDA backend also exposes a
-    // native cuRAND engine via --rngEngine.
+    // Backend device RNG for the stochastic noise, created by the dispatcher.
+    // Stateless Philox by default; the CUDA backend also exposes a native cuRAND
+    // engine via --rngEngine.
     std::unique_ptr<Compute::Device::RNG> rng_;
 
     // Host-side RNG (Philox) for the random initial-state noise. Same generator
@@ -80,20 +80,20 @@ class Solver : public PHOENIX::Bench::Sink {
     // (takes effect at solver construction, i.e. next start).
     void setRngEngine( const std::string& engine );
 
-    // Live backend migration scaffold (D-34): pause → drain → host snapshot →
-    // (new backend) → re-record → resume. The host mirror is the migration
-    // transport (D-53). Only a single backend is compiled in today, so this
-    // performs the same-backend round-trip (drain → invalidate/re-record →
-    // restore) and reports false for any backend that is not available or not
-    // switchable. Subplan 21 replaces the re-record step with "allocate on the
+    // Live backend migration scaffold: pause → drain → host snapshot → (new
+    // backend) → re-record → resume. The host mirror is the migration
+    // transport. Only a single backend is compiled in today, so this performs
+    // the same-backend round-trip (drain → invalidate/re-record → restore) and
+    // reports false for any backend that is not available or not switchable.
+    // A multi-backend build replaces the re-record step with "allocate on the
     // new backend" (state is already on the host). Must be called under
     // ScopedSolverPause.
     bool migrateBackend( const std::string& target_backend );
 
     // Transport helpers used by migrateBackend. drainMatricesToHost() copies
-    // every state matrix device → host keeping the mirror (D-53 "sync all to
-    // host, then clear"); restoreMatricesFromHost() copies back host → device,
-    // frees the mirrors and re-synchronizes the halos.
+    // every state matrix device → host keeping the mirror ("sync all to host,
+    // then clear"); restoreMatricesFromHost() copies back host → device, frees
+    // the mirrors and re-synchronizes the halos.
     void drainMatricesToHost();
     void restoreMatricesFromHost();
 

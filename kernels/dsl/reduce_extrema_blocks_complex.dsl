@@ -1,7 +1,7 @@
 # PHOENIX DSL kernel -- reduce_extrema_blocks_complex (pass 1: min/max of
 # |z|^2 over a complex field)
 #
-# Op-for-op mirror of `reduce_extrema_blocks<T>` (subplan 07, D-33). Identical
+# Op-for-op mirror of `reduce_extrema_blocks<T>`. Identical
 # to reduce_extrema_blocks_real.dsl except the pre-reduction map is |z|^2.
 
 -- Input --

@@ -246,8 +246,8 @@ class GuiApp {
 
         renderNotifications( notifications_ );
 
-        // Subplan 17 (D-29): fire a settled baked-parameter edit as a single
-        // re-bake request (≤1 recompile + graph re-capture after a drag).
+        // Fire a settled baked-parameter edit as a single re-bake request
+        // (≤1 recompile + graph re-capture after a drag).
         solver_ctl_.pollDebouncedDirty();
 
         ImGui::SFML::Render( window_.window );

@@ -33,7 +33,7 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     if ( not apply_mask )
         return;
 
-    // Apply the FFT Mask Filter (JIT path, subplan 16: the DSL fft_mask kernel).
+    // Apply the FFT Mask Filter (JIT path: the DSL fft_mask kernel).
     auto mask = [&]( const char* name, void* data, void* mask_data ) {
         JitRuntime::Key key;
         key.family = JitRuntime::Family::FftMask;

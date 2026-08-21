@@ -1,4 +1,4 @@
-// B234 subplan 13 / D-18: summation-kernel emitter (include/dsl/summation_emitter.hpp).
+// Summation-kernel emitter (include/dsl/summation_emitter.hpp).
 // Butcher tableau + RK wiring flags -> DslSource (weights as baked scalar params).
 
 #include "dsl/summation_emitter.hpp"

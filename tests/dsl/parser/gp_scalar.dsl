@@ -1,5 +1,5 @@
 # PHOENIX DSL kernel -- scalar GPE RHS (non-tetm, no reservoir/pulse/pump/
-# potential/stochastic). Math mirrors the validated subplan-12 spike body
+# potential/stochastic). Math mirrors the spike body
 # (tests/dsl/spike/gp_scalar.slang) op-for-op; `var` keeps the body
 # precision-flexible (fp32 on an fp32 run, fp64 on an fp64 run).
 #

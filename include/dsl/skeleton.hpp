@@ -1,10 +1,10 @@
 #pragma once
 
-// B234 subplan 13: per-backend fixed skeleton templates (D-25). The skeleton
-// is the launch/indexing scaffolding (thread index, subgrid+halo addressing,
-// bounds check, row stride) the DSL body is injected into. The body is
-// verbatim Slang; only the metadata-derived pieces (matrix buffer params, the
-// per-kernel Arguments struct, baked defines) are generated.
+// Per-backend fixed skeleton templates. The skeleton is the launch/indexing
+// scaffolding (thread index, subgrid+halo addressing, bounds check, row stride)
+// the DSL body is injected into. The body is verbatim Slang; only the
+// metadata-derived pieces (matrix buffer params, the per-kernel Arguments
+// struct, baked defines) are generated.
 //
 // The skeleton exposes the reserved body-visible names `i` (padded-subgrid
 // index), `row_stride` (padded row width) and `stage_stride` (padded area,
@@ -19,7 +19,7 @@
 
 namespace PHOENIX::DSL {
 
-enum class SkeletonBackend { CUDA }; // Vulkan arrives in subplan 21
+enum class SkeletonBackend { CUDA }; // Vulkan arrives in a later phase
 
 struct SkeletonOutput {
     std::string source;                    // complete emitted Slang source

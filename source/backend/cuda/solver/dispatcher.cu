@@ -24,9 +24,9 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
     auto& system = solver_.system;
     const bool eff_with_graph = with_graph && !system.benchmarkingActive();
 
-    // Subplan 17: install any finished async compiles and (via the dirty flag
-    // set there) re-record with them. Runs before the record/replay decision —
-    // outside any stream capture — so the arglist purge it performs is safe.
+    // Install any finished async compiles and (via the dirty flag set there)
+    // re-record with them. Runs before the record/replay decision — outside any
+    // stream capture — so the arglist purge it performs is safe.
     jit_->installReadyKernels();
 
     // Record when: first call, benchmarking bypass (run kernels directly), or
@@ -37,8 +37,8 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
 
         const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
 
-        // JIT compile warm-up (subplan 15): run the verb sequence once in
-        // prepare mode BEFORE the stream capture so every DSL kernel is
+        // JIT compile warm-up: run the verb sequence once in prepare mode BEFORE
+        // the stream capture so every DSL kernel is
         // compiled and its scalar buffers + argument lists allocated outside
         // the capture (a cudaMalloc / cudaMemcpy inside stream capture is
         // illegal). Prepare mode performs no GPU work. In non-graph mode
@@ -113,12 +113,12 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
 }
 
 // ------------------------------------------------------------------------ //
-// ---- Named-parameter verbs (D-28/H3, subplan 14) ----------------------- //
+// ---- Named-parameter verbs --------------------------------------------- //
 // ------------------------------------------------------------------------ //
 // Backend-neutral (DeviceArguments is Buffer-based); the param Buffers are
-// created through the backend's getBuffer (PersistentDevice, H6). Created
-// lazily on first use (e.g. Solver::updateKernelTime) — never inside a
-// recorded CUDA-graph capture (cudaMalloc is illegal there).
+// created through the backend's getBuffer (PersistentDevice). Created lazily on
+// first use (e.g. Solver::updateKernelTime) — never inside a recorded CUDA-graph
+// capture (cudaMalloc is illegal there).
 
 DeviceArguments& Dispatcher::parameters() {
     if ( !params_ )
@@ -144,12 +144,12 @@ double Dispatcher::getParameter( const std::string& name ) const {
 }
 
 // ------------------------------------------------------------------------ //
-// ---- Reduction verbs (I-5 / D-33) ------------------------------------- //
+// ---- Reduction verbs --------------------------------------------------- //
 // ------------------------------------------------------------------------ //
-// Deterministic two-pass block reduction (DSL kernels, subplan 16): pass 1
-// writes one partial per block, pass 2 (single block) reduces the partials,
-// then the result is copied back. Launches on the default stream (0), exactly
-// like the Thrust reductions they replace — legacy-stream ordering keeps them
+// Deterministic two-pass block reduction (DSL kernels): pass 1 writes one
+// partial per block, pass 2 (single block) reduces the partials, then the
+// result is copied back. Launches on the default stream (0), exactly like the
+// Thrust reductions they replace — legacy-stream ordering keeps them
 // ordered with the recorded-plan stream without extra synchronization.
 
 namespace {
@@ -263,7 +263,7 @@ Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, siz
 }
 
 // ------------------------------------------------------------------------ //
-// ---- Full-grid <-> subgrid halo transfers (subplan 16) ----------------- //
+// ---- Full-grid <-> subgrid halo transfers ------------------------------ //
 // ------------------------------------------------------------------------ //
 
 void DispatcherCUDA::launchHaloGridTransfer( JitRuntime::Family family, void* full_grid, void* subgrid_ptrs,

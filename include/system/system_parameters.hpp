@@ -87,7 +87,7 @@ class SystemParameters {
     // CUDA device index (selected via --gpu N)
     int cuda_device = 0;
 
-    // Compute backend selected at runtime via --backend (D-34). Must be one of
+    // Compute backend selected at runtime via --backend. Must be one of
     // BackendRegistry::all(); validated by the ParameterRegistry setter.
     // "cuda" is the only backend compiled in today (Vulkan lands in a later phase).
     std::string backend = "cuda";
@@ -103,15 +103,15 @@ class SystemParameters {
     Type::uint32 random_seed;
 
     // RNG engine for the stochastic noise (philox | curand). The CUDA backend
-    // exposes both; philox is the cross-backend default (D-15), curand is the
-    // native-CUDA legacy-stream engine (see subplan 06).
+    // exposes both; philox is the cross-backend default, curand is the
+    // native-CUDA legacy-stream engine.
     std::string rng_engine = "philox";
 
-    // Bake kernel parameters as immediates at codegen (D-19 / I-2, `-bake`):
-    // when true the JIT kernels are compiled with the physics constants (all
-    // scalars except t/dt/t_max, which stay runtime per D-35) baked into the
-    // source, so a parameter change recompiles + re-records the graph. When
-    // false (default) they are vector-loaded and edits need no recompile.
+    // Bake kernel parameters as immediates at codegen (`-bake`): when true the
+    // JIT kernels are compiled with the physics constants (all scalars except
+    // t/dt/t_max, which stay runtime) baked into the source, so a parameter
+    // change recompiles + re-records the graph. When false (default) they are
+    // vector-loaded and edits need no recompile.
     bool bake_parameters = false;
 
     // Stochastic noise distribution: "gauss" (default) | "random" (uniform) |
@@ -146,8 +146,8 @@ class SystemParameters {
     bool use_dense = false; // When true, all matrices are allocated regardless of envelope presence
     bool started_without_args = false; // True when the program was launched with no CLI arguments
 
-    // Subplan 08 test hook: exercise the backend-migration scaffold (drain ->
-    // re-record -> restore round-trip) before the simulation starts.
+    // Test hook: exercise the backend-migration scaffold (drain -> re-record ->
+    // restore round-trip) before the simulation starts.
     bool test_backend_migration = false;
 
     // Benchmarking configuration (backend). CLI-parsed at startup, live-editable
@@ -192,9 +192,9 @@ class SystemParameters {
         }
     } debug;
 
-    // Informal benchmark harness (subplan 10): runs a matrix of full runstrings
-    // (one per line in `spec`) back-to-back, times each steady-state, and emits a
-    // comparison report into `out` (default "baselines/"). No acceptance gates.
+    // Informal benchmark harness: runs a matrix of full runstrings (one per line
+    // in `spec`) back-to-back, times each steady-state, and emits a comparison
+    // report into `out` (default "baselines/"). No acceptance gates.
     struct HarnessConfig {
         std::string spec;   // spec file: one full runstring per line, '#' comments
         int         warmup = 10;  // steps discarded before timing (steady-state ramp)

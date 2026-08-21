@@ -3,11 +3,11 @@
 // Device-side FFT primitives (PHOENIX::Compute::Device::FFT).
 //
 // Backend-neutral abstraction over the device FFT library — cuFFT today, VkFFT
-// with the Vulkan backend (B234 subplan 21). The concrete backend owns the plan
-// cache (one plan per shape, reused across calls — never per call) and destroys
-// its plans on destruction. Type::complex carries the build precision
-// (fp32/fp64), mirroring Compute::Host::FFT. Transforms run on the default
-// stream, matching every current device-FFT call site (SSFM, FFT filter).
+// with the Vulkan backend. The concrete backend owns the plan cache (one plan
+// per shape, reused across calls — never per call) and destroys its plans on
+// destruction. Type::complex carries the build precision (fp32/fp64), mirroring
+// Compute::Host::FFT. Transforms run on the default stream, matching every
+// current device-FFT call site (SSFM, FFT filter).
 //
 // The GUI's spectral analysis keeps using Compute::Host::FFT for now; it will
 // migrate to this interface when its displays move to the activated backend.

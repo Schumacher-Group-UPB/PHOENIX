@@ -1,5 +1,4 @@
-// B234 subplan 13: datatype-catalog helpers for the DSL data model
-// (include/dsl/kernel_format.hpp).
+// Datatype-catalog helpers for the DSL data model (include/dsl/kernel_format.hpp).
 
 #include "dsl/kernel_format.hpp"
 

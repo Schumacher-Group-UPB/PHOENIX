@@ -6,9 +6,8 @@ endif()
 set(CMAKE_CUDA_COMPILER "${NVCC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
 enable_language(CUDA)
 
-# Mixed-compiler target (subplan 02): CUDA_SOURCES (.cu) are compiled by nvcc,
-# HOST_SOURCES (.cpp) by the host compiler, and everything is linked into one
-# binary.
+# Mixed-compiler target: CUDA_SOURCES (.cu) are compiled by nvcc, HOST_SOURCES
+# (.cpp) by the host compiler, and everything is linked into one binary.
 add_executable(${EXE_NAME} ${CUDA_SOURCES} ${HOST_SOURCES})
 
 set_target_properties(${EXE_NAME} PROPERTIES
@@ -78,11 +77,10 @@ add_prettycmd_definitions (${EXE_NAME})
 target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})
 
-# B234 subplan 15: the solver runs on JIT-compiled DSL kernels (D-22). Link the
-# DSL parser + JitCompiler library (which brings CUDA::nvrtc + the driver API
-# transitively), expose the runtime toolchain via compile definitions, and add
-# the build dir holding the embedded kernel sources (kernels/dsl/ -> dsl/
-# kernels_gen.hpp).
+# The solver runs on JIT-compiled DSL kernels. Link the DSL parser + JitCompiler
+# library (which brings CUDA::nvrtc + the driver API transitively), expose the
+# runtime toolchain via compile definitions, and add the build dir holding the
+# embedded kernel sources (kernels/dsl/ -> dsl/kernels_gen.hpp).
 target_link_libraries(${EXE_NAME} PRIVATE phoenix_dsl_parser)
 target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/dsl")
 target_compile_definitions(${EXE_NAME} PRIVATE
@@ -123,9 +121,9 @@ set_target_properties(${EXE_NAME} PROPERTIES
 
 target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_VERSION="${PHOENIX_VERSION}" GIT_COMMIT="${GIT_COMMIT}")
 
-# Compile-time backend activation (H1): the backends linked into this binary.
+# Compile-time backend activation: the backends linked into this binary.
 # PHOENIX_BACKEND_CUDA is always set (BUILD_ARCH=gpu only); the Vulkan backend
-# (subplan 21) adds PHOENIX_BACKEND_VULKAN when it is configured in.
+# adds PHOENIX_BACKEND_VULKAN when it is configured in.
 target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_BACKEND_CUDA)
 
 if(PHOENIX_DEV_BUILD)

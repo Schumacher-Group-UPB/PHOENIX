@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- reduce_blocks_sum_complex (pass 1: plain complex sum)
 #
-# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` (subplan 07, D-33) with
+# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` with
 # Map = identity over a complex field: each block sums its slice into one
 # complex partial. Fixed block size + fixed binary-tree order (same rationale
 # as reduce_blocks_real.dsl). Pass 2: reduce_finish_complex.

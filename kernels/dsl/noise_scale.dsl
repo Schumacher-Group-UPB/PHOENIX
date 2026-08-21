@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- noise_scale (in-place per-channel rescale)
 #
-# Op-for-op mirror of `noise_scale` (subplan 06): scales the real and imag
+# Op-for-op mirror of `noise_scale`: scales the real and imag
 # channels of a correlated-noise field back to the requested amplitude after
 # the separable convolution (the analytic-gain division is folded into the
 # scales by the host RNG).

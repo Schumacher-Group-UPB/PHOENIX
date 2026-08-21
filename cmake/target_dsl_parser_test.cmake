@@ -1,16 +1,16 @@
-# --- B234 JIT/DSL phase (subplan 13): parser + skeleton round-trip test ---
+# --- JIT/DSL phase: parser + skeleton round-trip test ---
 #
 # PHOENIX_dsl_parser_test — a host-only harness (no nvcc in it) that exercises
 # the hand-written DSL parser end to end:
 #   1. unit checks: metadata parse, precision resolution (incl. demotion-floor
 #      refusal), textually safe substitution, bake-literal validation, binding
 #      indices, emitted-source structure (hard PASS/FAIL, exit code);
-#   2. device round-trips (informal agreement per D-51): one gp_scalar variant
+#   2. device round-trips (informal agreement, no gate): one gp_scalar variant
 #      (baked + unbaked scalars) and one summation kernel,
 #      DSL -> parser -> emitted Slang -> slangc -> CUDA C++ -> NVRTC ->
 #      cuLaunchKernel, outputs compared against references.
 #
-# The gp_scalar reference is the validated subplan-12 spike body
+# The gp_scalar reference is the validated spike body
 # (tests/dsl/spike/gp_scalar.slang), emitted at build time with the
 # vector-loads defines and NVRTC-compiled at runtime; the summation reference
 # is computed on the host. Built only when PHOENIX_DSL=ON (cmake/dsl.cmake);
@@ -23,8 +23,8 @@ set(_prelude_slang  "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
 set(_spike_slang    "${PROJECT_SOURCE_DIR}/tests/dsl/spike/gp_scalar.slang")
 
 # --- reference emission: the spike gp_scalar body, vector-loads variant ---
-# Geometry from kernel params, physics from a params buffer (D-28 vector-load
-# path). Same defines as the subplan-12 spike target; NVRTC'd at runtime.
+# Geometry from kernel params, physics from a params buffer (vector-load path).
+# NVRTC'd at runtime.
 set(_ref_defs
     SPIKE_N_C=geom_N_c
     SPIKE_N_R=geom_N_r

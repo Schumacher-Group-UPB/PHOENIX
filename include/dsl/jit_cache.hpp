@@ -1,7 +1,6 @@
 #pragma once
 
-// B234 subplan 17: the JIT disk cache (include/dsl/jit_cache.hpp +
-// source/dsl/jit_cache.cpp).
+// The JIT disk cache (include/dsl/jit_cache.hpp + source/dsl/jit_cache.cpp).
 //
 // Persistent PTX store under ~/.cache/phoenix/ (override with PHOENIX_CACHE_DIR).
 // A cache hit loads the PTX directly (cuModuleLoadData) and skips slangc +

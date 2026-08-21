@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- reduce_extrema_finish (pass 2: reduce {min, max} pairs)
 #
-# Op-for-op mirror of `reduce_extrema_finish` (subplan 07, D-33). One block
+# Op-for-op mirror of `reduce_extrema_finish`. One block
 # (256 threads) folds the per-block {lo, hi} pairs (stored as consecutive reals)
 # with a strided loop, then the fixed binary-tree reduce per channel. The
 # sentinel lo/hi initials are baked by the JIT from the host's real limits

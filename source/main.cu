@@ -34,8 +34,8 @@ int main( int argc, char* argv[] ) {
     auto config = PHOENIX::readConfigFromFile( argc, argv );
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
 
-    // Informal benchmark harness (subplan 10): runs a config matrix headless and
-    // exits. Takes precedence over the normal simulation/GUI path.
+    // Informal benchmark harness: runs a config matrix headless and exits.
+    // Takes precedence over the normal simulation/GUI path.
     if ( !system.harness.spec.empty() )
         return PHOENIX::BenchHarness::run( system );
 

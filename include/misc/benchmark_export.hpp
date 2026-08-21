@@ -8,9 +8,9 @@ class SystemParameters;
 }
 
 // File export for the Benchmarking tool: JSON (metadata + kernel aggregates,
-// stable keys for B2 diffing) + a flat CSV alongside for spreadsheet users.
-// Decisions D9-D12. Aggregates only — no per-iteration series (D10).
-// The logic lives here (not in the GUI) so headless --benchmark runs can reuse it.
+// stable keys for diffing) + a flat CSV alongside for spreadsheet users.
+// Aggregates only — no per-iteration series. The logic lives here (not in the
+// GUI) so headless --benchmark runs can reuse it.
 namespace PHOENIX::BenchmarkExport {
 
 // CSV field escaping: fields containing separators/quotes/newlines are
@@ -41,7 +41,7 @@ struct KernelStats {
     double      total_us  = 0.0;
 };
 
-// Run metadata written into the JSON header (decision D12).
+// Run metadata written into the JSON header.
 struct Metadata {
     std::string git_commit;
     std::string precision;        // "fp32" | "fp64"

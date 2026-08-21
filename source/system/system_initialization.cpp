@@ -65,9 +65,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
 
-    // Capability-based precision refusal (D-5/D-39): a backend without fp64
-    // support cannot run an fp64 binary. CUDA supports both, so this only fires
-    // once a non-fp64 backend (e.g. Vulkan/MoltenVK) is compiled in.
+    // Capability-based precision refusal: a backend without fp64 support cannot
+    // run an fp64 binary. CUDA supports both, so this only fires once a
+    // non-fp64 backend (e.g. Vulkan/MoltenVK) is compiled in.
 #ifndef USE_32_BIT_PRECISION
     if ( const auto* backend_info = BackendRegistry::find( backend );
          backend_info && !backend_info->supports_fp64 ) {
@@ -364,8 +364,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // --harness <spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]
-    // Informal config-matrix benchmark (subplan 10). Keyword grammar matches the
-    // --benchmark block; keywords stop at the next dash-prefixed flag.
+    // Informal config-matrix benchmark. Keyword grammar matches the --benchmark
+    // block; keywords stop at the next dash-prefixed flag.
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-harness", "--harness" }, argc, argv );
         if ( flag_idx != -1 ) {
@@ -417,8 +417,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     std::cout << PHOENIX::CLIO::prettyPrint( "Using Potentials: " + std::to_string( use_potentials ), PHOENIX::CLIO::Control::Info ) << std::endl;
     std::cout << PHOENIX::CLIO::prettyPrint( "Using Stochastic: " + std::to_string( use_stochastic ), PHOENIX::CLIO::Control::Info ) << std::endl;
 
-    // Startup backend capability report (D-34): active backend, precision
-    // support, compute devices, and available RNG engines.
+    // Startup backend capability report: active backend, precision support,
+    // compute devices, and available RNG engines.
     printCapabilities();
 
     ///////////////////////////////////////

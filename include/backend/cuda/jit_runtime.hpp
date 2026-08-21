@@ -1,16 +1,16 @@
 #pragma once
 
-// B234 subplan 15: the solver's JIT kernel runtime (include/backend/cuda/
-// jit_runtime.hpp + source/backend/cuda/solver/jit_runtime.cu).
+// The solver's JIT kernel runtime (include/backend/cuda/jit_runtime.hpp +
+// source/backend/cuda/solver/jit_runtime.cu).
 //
 // Owns the DSL kernel lifecycle for the RK physics + summation + SSFM kernels:
 //   - emit + compile on cache miss (JitCompiler: slangc -> CUDA C++ -> NVRTC),
-//     backed by the subplan-17 disk cache (JitCache: PTX under ~/.cache/phoenix/,
-//     keyed by emitted-source hash + toolchain identity)
+//     backed by the disk cache (JitCache: PTX under ~/.cache/phoenix/, keyed by
+//     emitted-source hash + toolchain identity)
 //   - per-kernel scalar buffers: the unbaked scalars each kernel declares are
-//     materialized into per-kernel device vectors (vector-loads, D-28) in the
-//     kernel's own declaration order. Values come from a single name -> value
-//     provider over KernelParameters + time + envelope counts, so kernels stay
+//     materialized into per-kernel device vectors (vector-loads) in the kernel's
+//     own declaration order. Values come from a single name -> value provider
+//     over KernelParameters + time + envelope counts, so kernels stay
 //     independent of any shared param-vector layout.
 //   - per-(kernel, subgrid) KernelArgList storage: the void** arrays a recorded
 //     CUDA graph re-reads on replay must outlive the capture.
@@ -23,14 +23,14 @@
 // non-graph (adaptive/benchmark/SSFM) mode both flags are false and the first
 // launch compiles + fills on the fly.
 //
-// Subplan 17 (async compile + fallback + debounce): the compiled-kernel key is
-// the codegen identity PLUS a hash of the emitted source, so a baked-value edit
-// (same flags/geometry, new immediates) yields a new key while the old variant
-// stays installed as the fallback. On a memory+disk miss with a fallback
-// available the compile is queued on a worker thread and the last variant of
-// the same family+geometry keeps running ("solver never stalls"); the dispatcher
-// calls installReadyKernels() at each step boundary to install finished variants
-// and re-record once. First use (no fallback) compiles inline — the accepted
+// Async compile + fallback + debounce: the compiled-kernel key is the codegen
+// identity PLUS a hash of the emitted source, so a baked-value edit (same
+// flags/geometry, new immediates) yields a new key while the old variant stays
+// installed as the fallback. On a memory+disk miss with a fallback available the
+// compile is queued on a worker thread and the last variant of the same
+// family+geometry keeps running ("solver never stalls"); the dispatcher calls
+// installReadyKernels() at each step boundary to install finished variants and
+// re-record once. First use (no fallback) compiles inline — the accepted
 // 0.1-2 s first-use budget, reduced to milliseconds by a disk-cache hit.
 
 #include <condition_variable>
@@ -67,7 +67,7 @@ class JitRuntime {
         LinearFourier,  // SSFM linear half-step
         Nonlinear,      // SSFM nonlinear full-step
         Independent,    // SSFM pulse/stochastic/swap step
-        // ---- subplan 16 utility families (AOT kernels re-expressed) ----
+        // ---- utility families (AOT kernels re-expressed) ----
         FftMask,        // spectral-analysis mask: data/N * mask
         FftShift,       // 2-D quadrant swap of a real filter mask
         HaloSync,       // cross-subgrid halo copy via the halo map
@@ -83,7 +83,7 @@ class JitRuntime {
         NoiseScale,     // in-place per-channel rescale
     };
 
-    // Element type of the buffer a subplan-16 family operates on (the concrete
+    // Element type of the buffer a utility family operates on (the concrete
     // DSL source differs per element type; the host knows it via sizeof).
     enum class Elem { Complex, Real };
 
@@ -100,7 +100,7 @@ class JitRuntime {
         bool complex_dt = false;    // summation: -i*dt update
         bool reset = true;          // error only: overwrite (true) vs accumulate
         std::vector<double> weights;// summation: Butcher coefficients
-        // ---- subplan 16 ----
+        // ---- utility families ----
         Elem elem = Elem::Complex;  // halo / reduce element type
         ReduceMap map = ReduceMap::Sum; // reduce pass-1 map
         int axis = 0;               // noise_convolve: 0=horizontal, 1=vertical
@@ -129,20 +129,20 @@ class JitRuntime {
     JitRuntime& operator=( const JitRuntime& ) = delete;
 
     // Drop the cached arglists (per-subgrid pointer layouts change on geometry
-    // changes). Compiled kernels are NOT dropped since subplan 17: the compiled
+    // changes). Compiled kernels are NOT dropped: the compiled
     // kernel key now includes a hash of the emitted source, so a baked-value
     // edit produces a new key and the old variant stays installed as the async
     // fallback until its replacement compiles. Called from dispatcher teardown.
     void invalidate();
 
-    // Subplan 17: install any finished async-compiled kernels and mark the plan
+    // Install any finished async-compiled kernels and mark the plan
     // dirty so the dispatcher re-records with them at the next step boundary.
     // Safe to call outside a stream capture only (the dispatcher runs it at the
     // top of solverSequence, before the record/replay decision). No-op when the
     // worker has nothing ready.
     void installReadyKernels();
 
-    // Subplan 17: eagerly compile the standard GPE variant (stage 1, the
+    // Eagerly compile the standard GPE variant (stage 1, the
     // solver's feature flags) on the worker thread at load, so the first graph
     // capture finds it compiled or compiling. Called from Solver::initialize
     // (the subgrid geometry only exists after that point).
@@ -203,7 +203,7 @@ class JitRuntime {
         // the new one.
         std::string identity;
         // Per-vector device buffers holding the kernel's unbaked scalars in
-        // declaration order (PersistentDevice, H6).
+        // declaration order (PersistentDevice).
         std::map<DSL::VectorType, std::unique_ptr<Buffer>> scalar_buffers;
         // Per-vector scalar slot layout: for each type, the declared scalar
         // names in index order.
@@ -219,7 +219,7 @@ class JitRuntime {
         std::map<Type::uint32, std::unique_ptr<DSL::KernelArgList>> by_subgrid;
     };
 
-    // ---- subplan 17 async machinery ------------------------------------ //
+    // ---- async compile machinery --------------------------------------- //
 
     // One queued compile: enough to drive the worker without touching solver
     // state (safest: the worker never reads solver_).
@@ -297,7 +297,7 @@ class JitRuntime {
     bool preparing_ = false;
     bool capturing_ = false;
 
-    // ---- subplan 17 async state ---------------------------------------- //
+    // ---- async compile state -------------------------------------------- //
     std::unique_ptr<DSL::JitCache> cache_;
     int device_ = 0; // the worker's cudaSetDevice target (primary context)
     std::thread worker_;

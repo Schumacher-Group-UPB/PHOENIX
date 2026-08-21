@@ -1,18 +1,18 @@
-// spike_main.cu — B234 subplan 12: NVRTC pipeline spike harness.
+// spike_main.cu — NVRTC pipeline spike harness.
 //
-// Runs the I1 pipeline end-to-end on one scalar `gp_scalar` variant:
+// Runs the JIT pipeline end-to-end on one scalar `gp_scalar` variant:
 //   Slang body (gp_scalar.slang) -> slangc -> CUDA C++ (build time)
 //   -> NVRTC (-arch, -O3) -> PTX -> cuModuleLoadData -> cuModuleGetFunction
 //   -> cuLaunchKernel with void** args.
 // Verifies (1) cuLaunchKernel kernels capture into a CUDA graph and
 // (2) measures baked vs vector-loads vs AOT-struct-args vs production-AOT
-// steady-state kernel time — the numbers behind D-27/D-28. Informal per
-// D-51: correctness is a printed agreement table (no gate).
+// steady-state kernel time. Informal: correctness is a printed agreement table
+// (no gate).
 //
 // Variants (all on identical single-subgrid geometry, halo=1, K1 -> ch=0):
-//   baked        NVRTC -O3, geometry + physics folded into immediates (D-46)
-//   vector_loads NVRTC -O3, physics read from a device params buffer (D-28)
-//   aot_style    NVRTC -O3, physics as by-value kernel params (D-27 same-O)
+//   baked        NVRTC -O3, geometry + physics folded into immediates
+//   vector_loads NVRTC -O3, physics read from a device params buffer
+//   aot_style    NVRTC -O3, physics as by-value kernel params
 //   aot_prod     embedded production gp_scalar, struct args, -O0 (reality)
 //
 // aot_prod is only meaningful in builds where nvcc generates correct device
@@ -315,7 +315,7 @@ static int runSpike( int argc, char** argv ) {
     // level by default (matching nvcc's default; the plan's "NVRTC -O3").
     const std::vector<std::string> options = { arch, "-std=c++17" };
 
-    std::printf( "PHOENIX DSL NVRTC pipeline spike (B234 subplan 12)\n" );
+    std::printf( "PHOENIX DSL NVRTC pipeline spike\n" );
     std::printf( "device: %s (CC %d.%d)  sizes: ", prop.name, prop.major, prop.minor );
     for ( size_t k = 0; k < sizes.size(); ++k ) std::printf( "%s%d", k ? "," : "", sizes[k] );
     std::printf( "  reps=%d warmup=%d\n\n", reps, warmup );
@@ -438,7 +438,7 @@ static int runSpike( int argc, char** argv ) {
         const bool aotUsable = maxRelDiff( outAot.data(), outVec.data(), n ) < 1e-3;
 
         std::printf( "\n=== size %d x %d (interior), padded %d x %d ===\n", n, n, n + 2, n + 2 );
-        std::printf( "correctness (max rel diff over interior, informal D-51):\n" );
+        std::printf( "correctness (max rel diff over interior, informal):\n" );
         if ( !aotUsable )
             std::printf( "  aot_prod   UNUSABLE in this build (nvcc -O0/MSVC Debug miscompiles\n"
                          "              by-value KernelArguments field reads; param bytes arrive\n"
@@ -489,9 +489,9 @@ static int runSpike( int argc, char** argv ) {
             else std::printf( "%-18s %10.3f %10.3f\n", v.name, d, g );
         }
 
-        std::printf( "\n  baked/vector_loads ratio       : %.3f  (D-28: does baking beat vector-loads?)\n",
+        std::printf( "\n  baked/vector_loads ratio       : %.3f  (does baking beat vector-loads?)\n",
                      directUs[V_BAKED] / directUs[V_VECTOR] );
-        std::printf( "  vector_loads/aot_style ratio   : %.3f  (D-27: void**/vector-loads vs struct args, same -O3)\n",
+        std::printf( "  vector_loads/aot_style ratio   : %.3f  (void**/vector-loads vs struct args, same -O3)\n",
                      directUs[V_VECTOR] / directUs[V_AOT_STYLE] );
         if ( aotUsable )
             std::printf( "  vector_loads/aot_prod ratio    : %.3f  (reality: -O3 JIT vs -O0 AOT, MSVC nvcc constraint)\n",
@@ -509,6 +509,6 @@ static int runSpike( int argc, char** argv ) {
     }
 
     check( cudaStreamDestroy( stream ), "stream destroy" );
-    std::printf( "\nDone. Correctness = printed agreement only (no gate, D-51).\n" );
+    std::printf( "\nDone. Correctness = printed agreement only (no gate).\n" );
     return 0;
 }

@@ -1,13 +1,12 @@
 #pragma once
 
-// B234 subplan 14 (step 4): reusable kernel-argument array builder — the
-// "generateKernelArguments" contract for JIT kernels. Turns an emitted
-// DslKernel's param/metadata lists into the ordered void** array that feeds
-// cuLaunchKernel:
+// Reusable kernel-argument array builder — the "generateKernelArguments"
+// contract for JIT kernels. Turns an emitted DslKernel's param/metadata lists
+// into the ordered void** array that feeds cuLaunchKernel:
 //   - each matrix ParamSpec -> one SlangBuffer ({data ptr, count} by value —
 //     the ABI slangc emits for StructuredBuffer<T> on the CUDA target)
-//   - a pointer-array ParamSpec (subplan 16 halo kernels) -> one raw 8-byte
-//     pointer argument (the device base of the per-subgrid pointer array, T**)
+//   - a pointer-array ParamSpec (halo kernels) -> one raw 8-byte pointer
+//     argument (the device base of the per-subgrid pointer array, T**)
 //   - the Arguments ParamSpec -> one SlangBuffer per used vector, stored in
 //     `used_vectors` (canonical) order — the emitted `struct Arguments` is a
 //     contiguous block of these {ptr,count} pairs.

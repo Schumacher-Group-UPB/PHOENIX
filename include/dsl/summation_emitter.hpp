@@ -1,12 +1,11 @@
 #pragma once
 
-// B234 subplan 13 / D-18: the "solver -> summation kernel" generator. Given a
-// Butcher tableau (weights) and the RK wiring flags, produce a DslSource whose
-// weights are declared as scalar params (baked by the caller with precision-
-// correct literals via `baked_weights`). The result runs through the normal
-// emitter pipeline, so the summation kernel gets the same skeleton, Arguments
-// ABI and bake machinery as a hand-written kernel. (The retired AOT mirror,
-// kernel_summation.cuh, was removed in subplan 15 — D-22.)
+// The "solver -> summation kernel" generator. Given a Butcher tableau (weights)
+// and the RK wiring flags, produce a DslSource whose weights are declared as
+// scalar params (baked by the caller with precision-correct literals via
+// `baked_weights`). The result runs through the normal emitter pipeline, so the
+// summation kernel gets the same skeleton, Arguments ABI and bake machinery as
+// a hand-written kernel.
 //
 // Flavors:
 //   SumToInput   out[i] = in[i] + dt * sum(w_k * k[i + k*stage_stride])
@@ -16,7 +15,7 @@
 // thrust `complex(0, -dt) * res` the AOT uses). `include_dw` adds the
 // stochastic noise term (non-reservoir: sqrt(gamma_c/(4*dV)); reservoir:
 // sqrt((R*reservoir_plus + gamma_c)/(4*dV))). The dw term and the real/complex
-// mixing it needs use the prelude ops added in subplan 13.
+// mixing it needs use the prelude ops added for it.
 
 #include <map>
 #include <string>

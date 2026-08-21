@@ -26,15 +26,15 @@ namespace PHOENIX {
  * the full size host matrices (NxN) and the device matrices, which are halo'ed
  * and may be composed of multiple MxM subgrids, each with its own device pointer.
  *
- * Since subplan 04 the per-subgrid device allocations are backend-neutral
- * Buffers (I-5/A6) created via the Dispatcher's getBuffer() verb. The H6
- * persistence flags (D-36) control whether the host mirror survives a sync:
+ * The per-subgrid device allocations are backend-neutral Buffers created via
+ * the Dispatcher's getBuffer() verb. The persistence flags control whether the
+ * host mirror survives a sync:
  *  - persistent_host == false  -> host mirror created on demand, freed after a
  *                                 sync unless keep_host is passed.
  *  - persistent_device == false -> device side allocated on demand, freed after
  *                                 a host->device sync unless kept.
  * Raw device pointers are cached at allocation time so the solver hot path
- * (getDevicePtr) never dispatches virtually per call (H2).
+ * (getDevicePtr) never dispatches virtually per call.
  *
  * @tparam T either Type::real or Type::complex
  */
@@ -59,27 +59,27 @@ class CUDAMatrix : CUDAMatrixBase {
     // Name of the Matrix. Mostly used for debugging purposes.
     std::string name;
 
-    // H6 persistence flags (D-36). At least one of host/device must persist.
+    // Persistence flags. At least one of host/device must persist.
     BufferPersistence persistence_ = BufferPersistence::PersistentBoth;
 
     // The dispatcher this matrix was constructed with; provides the reduction
-    // verbs (subplan 07). Set in construct(); never null for constructed
-    // matrices (nullptr-guarded via is_constructed in the reduction methods).
+    // verbs. Set in construct(); never null for constructed matrices
+    // (nullptr-guarded via is_constructed in the reduction methods).
     Dispatcher* dispatcher_ = nullptr;
 
     // Device side: one Buffer per subgrid, each holding num_matrices chained
     // matrices of subgrid_size_with_halo elements. Created via the Dispatcher's
-    // getBuffer() verb (I-5). Allocation is lazy (transient device side).
+    // getBuffer() verb. Allocation is lazy (transient device side).
     std::vector<std::unique_ptr<Buffer>> device_buffers_;
     // Cached raw device base pointers per subgrid (set by rebuildSubgridPointers,
     // nulled by freeDevice). Used by getDevicePtr — no virtual dispatch in the
-    // hot path (H2). Invalidated when the device side is freed.
+    // hot path. Invalidated when the device side is freed.
     Type::host_vector<T*> device_base_;
     // Save a host vector of device vectors of pointers to the subgrids. this way we can access a pointer to the respective subgrids of each submatrix.
     Type::host_vector<Type::device_vector<T*>> subgrid_pointers_device;
     // Host Vector. When using nvcc, this is a thrust::host_vector. When using gcc, this is a std::vector
-    // Allocated on demand (H6 refinement): persistent_host matrices keep it,
-    // transient matrices allocate it for a transfer and free it afterwards.
+    // Allocated on demand: persistent_host matrices keep it, transient matrices
+    // allocate it for a transfer and free it afterwards.
     Type::host_vector<T> host_data;
 
     // Static buffer for the full size device matrix. This is used when the full grid is required on the device, for example
@@ -117,7 +117,7 @@ class CUDAMatrix : CUDAMatrixBase {
         global_total_host_mb_max = std::max( global_total_host_mb, global_total_host_mb_max );
     }
 
-    // Releases the host mirror (H6: transient host is freed after a sync).
+    // Releases the host mirror (transient host is freed after a sync).
     void freeHost() {
         if ( not host_allocated_ ) return;
         host_data = Type::host_vector<T>();
@@ -168,7 +168,7 @@ class CUDAMatrix : CUDAMatrixBase {
         }
     }
 
-    // device -> host copy without the H6 freeing step (used by the host accessors,
+    // device -> host copy without the freeing step (used by the host accessors,
     // which must keep the mirror alive for the returned pointer/reference).
     void syncDeviceToHost( Type::uint32 matrix = 0 ) {
         ensureDevice();
@@ -184,7 +184,7 @@ class CUDAMatrix : CUDAMatrixBase {
         host_is_ahead = true;
     }
 
-    // host -> device copy without the H6 freeing step.
+    // host -> device copy without the freeing step.
     void syncHostToDevice( Type::uint32 matrix = 0 ) {
         ensureHost();
         ensureDevice();
@@ -314,8 +314,8 @@ class CUDAMatrix : CUDAMatrixBase {
 
     /**
      * Constructs the Device Matrix. This function only allocates the memory and does not copy any data.
-     * The per-subgrid device buffers are created via the Dispatcher's getBuffer() verb (I-5) and allocated
-     * according to the H6 persistence flags (D-36). The host mirror is only allocated on demand.
+     * The per-subgrid device buffers are created via the Dispatcher's getBuffer() verb and allocated
+     * according to the persistence flags. The host mirror is only allocated on demand.
      * @return: ptr to this matrix.
      */
     CUDAMatrix<T>& construct( Dispatcher& dispatcher, Type::uint32 rows, Type::uint32 cols, Type::uint32 subgrids_columns, Type::uint32 subgrids_rows, Type::uint32 halo_size, const std::string& name, const Type::uint32 num_matrices = 1, BufferPersistence persistence = BufferPersistence::PersistentBoth ) {
@@ -345,7 +345,7 @@ class CUDAMatrix : CUDAMatrixBase {
                                                      PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary )
                       << std::endl;
         // Create one Buffer per subgrid. The device allocation is lazy per the
-        // H6 flags (persistent_device is allocated now via ensureDevice).
+        // persistence flags (persistent_device is allocated now via ensureDevice).
         device_buffers_.resize( total_num_subgrids );
         const size_t subgrid_bytes = (size_t)subgrid_size_with_halo * num_matrices * sizeof( T );
         for ( int i = 0; i < (int)total_num_subgrids; i++ )
@@ -388,7 +388,7 @@ class CUDAMatrix : CUDAMatrixBase {
      * This functions usually doesn't have to be called manually by the user. Instead, is called automatically
      * depending on which access methods are called by the user.
      * This function ALWAYS syncronizes all num_matrices individual matrices.
-     * `keep_host` overrides the H6 persistent_host flag: when false the host
+     * `keep_host` overrides the persistent_host flag: when false the host
      * mirror is freed after the sync (created on demand on the next access).
      */
     CUDAMatrix<T>& hostToDeviceSync( PHOENIX::Type::uint32 matrix = 0 ) {
@@ -417,7 +417,7 @@ class CUDAMatrix : CUDAMatrixBase {
      * Synchronize the Host and Device matrices and copies the device data to the host.
      * This functions usually doesn't have to be called manually by the user. Instead, is called automatically
      * depending on which access methods are called by the user.
-     * `keep_host` overrides the H6 persistent_host flag: when false the host
+     * `keep_host` overrides the persistent_host flag: when false the host
      * mirror is freed after the sync (created on demand on the next access).
      */
     CUDAMatrix<T>& deviceToHostSync( PHOENIX::Type::uint32 matrix = 0 ) {
@@ -547,8 +547,8 @@ class CUDAMatrix : CUDAMatrixBase {
     /**
      * Returns the raw pointer to the device memory. This is used in the Kernels, because they
      * cannot directly work with std::vector or thrust::device_vectors.
-     * The pointer comes from a cached non-virtual base pointer (H2): allocation
-     * and the pointer-table rebuild happen once, not per call.
+     * The pointer comes from a cached non-virtual base pointer: allocation and
+     * the pointer-table rebuild happen once, not per call.
      */
     inline T* getDevicePtr( Type::uint32 subgrid = 0, Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
@@ -579,8 +579,8 @@ class CUDAMatrix : CUDAMatrixBase {
 
     /**
      * Returns the raw pointer to the host memory. The host mirror is created
-     * on demand (H6) and kept alive until the next explicit sync with
-     * keep_host=false / a non-persistent host.
+     * on demand and kept alive until the next explicit sync with keep_host=false
+     * / a non-persistent host.
     */
     inline T* getHostPtr( Type::uint32 matrix = 0 ) {
         if ( not is_constructed )
@@ -642,7 +642,7 @@ class CUDAMatrix : CUDAMatrixBase {
         return host_data;
     }
 
-    // H6 persistence accessors (used as the default `keep_host` for the syncs).
+    // Persistence accessors (used as the default `keep_host` for the syncs).
     bool persistentHost() const {
         return persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth;
     }
@@ -720,7 +720,7 @@ class CUDAMatrix : CUDAMatrixBase {
 
     /**
      * Reduces the device data in the matrix to the sum of |element|^2 over all
-     * subgrids (subplan 07 reduction kernels via the Dispatcher, replacing the
+     * subgrids (two-pass block reduction via the Dispatcher, replacing the
      * former Thrust transform_reduce). The reduction domain is unchanged
      * (halo-inclusive per subgrid). Does not change the device data.
      * @return: Type::real - The sum of |element|^2 of the matrix.
@@ -738,7 +738,7 @@ class CUDAMatrix : CUDAMatrixBase {
 
     /**
      * Calculates the minimum and maximum magnitudes (sqrt of min/max |element|^2)
-     * of the device data in the matrix (subplan 07 reduction kernels via the
+     * of the device data in the matrix (two-pass block reduction via the
      * Dispatcher, replacing the former Thrust minmax_element on the abs2
      * ordering). The observable values for consumers are unchanged. Does not
      * change the device data.
@@ -760,8 +760,8 @@ class CUDAMatrix : CUDAMatrixBase {
     }
 
     /**
-     * Calculates the sum of the device data in the matrix (subplan 07 reduction
-     * kernels via the Dispatcher, replacing the former Thrust reduce). The
+     * Calculates the sum of the device data in the matrix (two-pass block
+     * reduction via the Dispatcher, replacing the former Thrust reduce). The
      * reduction domain is unchanged (halo-inclusive per subgrid). Does not
      * change the device data.
      * @return: T - The sum of the matrix.

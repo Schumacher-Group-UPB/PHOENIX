@@ -2,16 +2,15 @@
 #
 # Op-for-op mirror of the AOT scalar + TE/TM branches in
 # include/kernel/kernel_gp_compute.cuh (`gp_scalar`), using the thrust-exact
-# prelude ops. Feature selection is compile-time baked (I2): the body is gated
-# by #if PHOENIX_USE_* defines that the skeleton emits from
-# EmitConfig.flag_defines, so the runtime 6-boolean dispatch (dispatch.cuh)
-# becomes baked booleans at codegen.
+# prelude ops. Feature selection is compile-time baked: the body is gated by
+# #if PHOENIX_USE_* defines that the skeleton emits from EmitConfig.flag_defines,
+# so the runtime 6-boolean dispatch becomes baked booleans at codegen.
 #
-# Scalar ABI (D-28 vector-loads): every unbaked scalar reads
+# Scalar ABI (vector-loads): every unbaked scalar reads
 # `arguments.<type>[index]` in the order below. `w` (RK stage abscissa) is a
-# declared scalar that the caller bakes per stage (D-35 refinement); the
-# temporal-envelope amplitudes (pump_amp/pump_amp_next/...) are small complex
-# buffers bound to the solver's dev_*_oscillation vectors (count = groups).
+# declared scalar that the caller bakes per stage; the temporal-envelope
+# amplitudes (pump_amp/pump_amp_next/...) are small complex buffers bound to the
+# solver's dev_*_oscillation vectors (count = groups).
 #
 # Matrix names bind to the solver's per-subgrid pointers at launch time:
 #   in_wf_plus/minus   - current or buffer wavefunction (KInput selection)

@@ -14,7 +14,7 @@ struct GuiContext;
 // Persisted view-state of one matrix panel: every toolbar-settable field,
 // minus runtime-only artifacts (texture, min/max history, dock node, status).
 // See matrix_panel_state.hpp for the live counterpart. Layout = view state
-// only (decision D14); simulation data is handled by the A2 project files.
+// only; simulation data is handled by the project files.
 struct PanelLayoutState {
     int    panel_id = 0; // stable per-panel id — the "##view_<id>" suffix
 

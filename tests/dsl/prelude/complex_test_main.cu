@@ -1,10 +1,10 @@
-// complex_test_main.cu — CUDA comparison harness for the DSL complex prelude
-// (B234 subplan 11, D-45). Runs the Slang-emitted prelude kernels (compiled to
-// CUDA C++ by slangc and nvcc in this same target) against thrust::complex
-// reference kernels computing the same expressions, and prints:
+// complex_test_main.cu — CUDA comparison harness for the DSL complex prelude.
+// Runs the Slang-emitted prelude kernels (compiled to CUDA C++ by slangc and
+// nvcc in this same target) against thrust::complex reference kernels computing
+// the same expressions, and prints:
 //   - a correctness diff table (exact-match count, max ulp, max rel err)
 //   - a timing table (median µs/launch, prelude vs thrust)
-// Informal check per D-51/D-45: reports numbers, enforces no gate.
+// Informal check: reports numbers, enforces no gate.
 //
 // ABI note: the Slang kernels are emitted as `extern "C" __global__` with
 // compiler-generated struct names for `complex<float>/<double>`. Those structs
@@ -463,6 +463,6 @@ int main(int argc, char** argv) {
         else
             runOp<float>(kOps[i], n, reps);
     }
-    printf("\nDone. Correctness = last-ulp agreement (informal, D-51); perf = median launch time.\n");
+    printf("\nDone. Correctness = last-ulp agreement (informal); perf = median launch time.\n");
     return 0;
 }

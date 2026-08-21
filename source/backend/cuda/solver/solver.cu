@@ -272,9 +272,10 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
         return false;
     }
 
-    // Same-backend round-trip: move all state through the host mirror (D-53),
+    // Same-backend round-trip: move all state through the host mirror,
     // invalidate the recorded plan so the next solverSequence re-records.
-    // Subplan 21 replaces the invalidate step with allocation on the new backend.
+    // A multi-backend build replaces the invalidate step with allocation on
+    // the new backend.
     std::cout << CLIO::prettyPrint( "Migrating backend '" + target_backend + "' (round-trip via host mirror)", CLIO::Control::Info ) << std::endl;
     drainMatricesToHost();
     dispatcher().invalidate();

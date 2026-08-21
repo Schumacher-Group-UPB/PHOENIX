@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- noise_convolve (separable Gaussian convolution pass)
 #
-# Op-for-op mirror of `noise_convolve<ConvPass>` (subplan 06): one clamped
+# Op-for-op mirror of `noise_convolve<ConvPass>`: one clamped
 # (zero-flux border) 1-D convolution pass over the complex field's real/imag
 # channels. The axis is baked: PHOENIX_CONVOLVE_AXIS 1 = vertical, 0 =
 # horizontal (the AOT's ConvPass template). Kernel weights are computed inline

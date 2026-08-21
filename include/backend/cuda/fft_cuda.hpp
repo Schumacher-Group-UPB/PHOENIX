@@ -8,11 +8,10 @@
 
 namespace PHOENIX {
 
-// cuFFT backend of the device-FFT abstraction (D-32, subplan 05). Owns the
-// plan cache: one cufft plan per shape, created lazily on first use and
-// destroyed on destruction — the old solver_fft.cu leaked a single static
-// plan. Transforms run on the default stream, matching the current SSFM /
-// FFT-filter kernel streams.
+// cuFFT backend of the device-FFT abstraction. Owns the plan cache: one cufft
+// plan per shape, created lazily on first use and destroyed on destruction —
+// the old solver_fft.cu leaked a single static plan. Transforms run on the
+// default stream, matching the current SSFM / FFT-filter kernel streams.
 class FFTCUDA final : public Compute::Device::FFT {
    public:
     FFTCUDA() = default;

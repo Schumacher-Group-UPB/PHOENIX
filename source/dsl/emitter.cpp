@@ -1,4 +1,4 @@
-// B234 subplan 13: kernel emitter (include/dsl/emitter.hpp).
+// Kernel emitter (include/dsl/emitter.hpp).
 
 #include "dsl/emitter.hpp"
 
@@ -105,7 +105,7 @@ std::string debugReport( const DslKernel& k ) {
         out += "\n";
     }
 
-    out += "\n-- defines (bake set, D-46)\n";
+    out += "\n-- defines (bake set)\n";
     for ( const auto& [name, value] : k.defines ) {
         out += "  #define ";
         out += name;

@@ -1,8 +1,8 @@
 #pragma once
 
-// Full-grid <-> subgrid halo transfer layout (subplan 16). A CUDAMatrix's own
-// construct geometry, which may differ from the solver's — e.g. the 1x1 /
-// halo-0 fft display matrices (fft_display_plus/minus, fft_mask_display_*).
+// Full-grid <-> subgrid halo transfer layout. A CUDAMatrix's own construct
+// geometry, which may differ from the solver's — e.g. the 1x1 / halo-0 fft
+// display matrices (fft_display_plus/minus, fft_mask_display_*).
 // CUDAMatrix::toFull/toSubgrids fill it from their members and thread it
 // through the Dispatcher verbs into the DSL kernel emission, so the scatter /
 // gather always uses the matrix's own subgrid layout.

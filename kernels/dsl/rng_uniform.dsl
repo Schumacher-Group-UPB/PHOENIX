@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- rng_uniform (Philox uniform noise fill)
 #
-# Op-for-op mirror of `philox_fill_uniform` (subplan 06, D-15): each channel is
+# Op-for-op mirror of `philox_fill_uniform`: each channel is
 # uniform in [-amp, +amp] from the counter (element, step) under key (seed).
 # Same launch shape and stream discipline as rng_gaussian.dsl.
 

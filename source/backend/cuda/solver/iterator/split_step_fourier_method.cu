@@ -22,9 +22,9 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
  * Split Step Fourier Method
  *
  * The three physics kernels (linear half-step, nonlinear full-step, pulse/
- * stochastic independent step) are the DSL-generated full-grid kernels
- * (subplan 15); the FFT stays a library (cuFFT, D-32). Matrix bindings mirror
- * the retired AOT io layout per kernel.
+ * stochastic independent step) are the DSL-generated full-grid kernels; the
+ * FFT stays a library (cuFFT). Matrix bindings mirror the retired AOT io
+ * layout per kernel.
  */
 void SSFM::step( bool variable_time_step ) {
     auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );

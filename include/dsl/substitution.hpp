@@ -1,12 +1,11 @@
 #pragma once
 
-// B234 subplan 13: the name->index / name->immediate substitution pass (D-28,
-// D-46). Single responsibility: resolve each declared name to a concrete type
-// and binding, then rewrite the verbatim body so unbaked scalars read
-// `arguments.<member>[index]` while baked scalars keep their name (a #define
-// supplies the value at compile time). The body tokenizer skips comments,
-// string literals and member accesses after `.` so substitution is textually
-// safe.
+// The name->index / name->immediate substitution pass. Single responsibility:
+// resolve each declared name to a concrete type and binding, then rewrite the
+// verbatim body so unbaked scalars read `arguments.<member>[index]` while baked
+// scalars keep their name (a #define supplies the value at compile time). The
+// body tokenizer skips comments, string literals and member accesses after `.`
+// so substitution is textually safe.
 
 #include <string>
 #include <vector>
@@ -22,11 +21,11 @@ namespace PHOENIX::DSL {
 VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeiling ceiling,
                         const std::string& name = {} );
 
-// True when `s` is a safe numeric literal for textual injection (D-46): a
-// signed/unsigned integer or decimal/hex-float literal, optionally with a C/C++
+// True when `s` is a safe numeric literal for textual injection: a signed or
+// unsigned integer or decimal/hex-float literal, optionally with a C/C++
 // suffix, and nothing else (no newlines, comments, quotes, `#`, parens, ...).
 // A complex pair "re , im" (two numeric literals separated by one comma) is also
-// accepted so complex scalars bake as `complex<T>(re, im)` (subplan 15).
+// accepted so complex scalars bake as `complex<T>(re, im)`.
 bool isValidBakedLiteral( const std::string& s );
 
 struct ResolvedBindings {

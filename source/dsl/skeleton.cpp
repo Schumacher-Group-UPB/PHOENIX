@@ -1,8 +1,8 @@
-// B234 subplan 13: per-backend skeleton assembly (include/dsl/skeleton.hpp).
+// Per-backend skeleton assembly (include/dsl/skeleton.hpp).
 // Fixed launch/indexing scaffolding + metadata-derived param/define generation.
-// Subplan 16 extends it with: the Linear addressing prologue (block reductions),
-// the `-- Shared --` groupshared storage, the pointer-array (`& matrix*`)
-// raw-pointer params (halo kernels) and the cross-subgrid geometry defines.
+// Includes the Linear addressing prologue (block reductions), the `-- Shared --`
+// groupshared storage, the pointer-array (`& matrix*`) raw-pointer params (halo
+// kernels) and the cross-subgrid geometry defines.
 
 #include "dsl/skeleton.hpp"
 
@@ -23,8 +23,8 @@ std::string bufferParamSlangType( const Binding& m ) {
 }
 
 // Pointer-array matrix (`& matrix*`): the per-subgrid pointer array as a Slang
-// pointer-to-pointer (emits `T**` on the CUDA target; verified subplan 16).
-// Always readwrite — the halo kernels write through it.
+// pointer-to-pointer (emits `T**` on the CUDA target). Always readwrite — the
+// halo kernels write through it.
 std::string pointerArrayParam( const Binding& m ) {
     return std::string( "Ptr<Ptr<" ) + slangElementType( m.selected ) + ">> " + m.name;
 }
@@ -43,10 +43,9 @@ std::string geometryDefine( const char* name, int value ) {
 }
 
 // The fixed addressing prologue shared by every CUDA kernel. Geometry comes
-// from the baked PHOENIX_GEOM_* defines (D-19); `i`, `row_stride` and
-// `stage_stride` are the body-visible names. With geometry {count, 1, 0, 0,
-// count} it degenerates to `i = tid` over `count` (full-grid / whole-grid
-// kernels, subplan 16).
+// from the baked PHOENIX_GEOM_* defines; `i`, `row_stride` and `stage_stride`
+// are the body-visible names. With geometry {count, 1, 0, 0, count} it
+// degenerates to `i = tid` over `count` (full-grid / whole-grid kernels).
 const char* kCudaPrologue = R"SLANG(
     const int phx_N_c = PHOENIX_GEOM_N_C;
     const int phx_N_r = PHOENIX_GEOM_N_R;
@@ -64,8 +63,8 @@ const char* kCudaPrologue = R"SLANG(
     const int stage_stride = phx_row_offset * (phx_N_r + 2 * phx_halo);
 )SLANG";
 
-// Linear prologue: the Subgrid prologue plus the block-reduction thread ids
-// (subplan 16). `local_tid` / `group_id` map tid onto the baked block size.
+// Linear prologue: the Subgrid prologue plus the block-reduction thread ids.
+// `local_tid` / `group_id` map tid onto the baked block size.
 const char* kLinearPrologue = R"SLANG(
     const int phx_N_c = PHOENIX_GEOM_N_C;
     const int phx_N_r = PHOENIX_GEOM_N_R;
@@ -106,17 +105,17 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     src += "#include \"complex.slang\"\n";
     src += "#include \"philox.slang\"\n";
 
-    // Geometry is always baked (D-19/I2).
+    // Geometry is always baked.
     out.defines["PHOENIX_GEOM_N_C"] = std::to_string( cfg.geometry.N_c );
     out.defines["PHOENIX_GEOM_N_R"] = std::to_string( cfg.geometry.N_r );
     out.defines["PHOENIX_GEOM_HALO"] = std::to_string( cfg.geometry.halo );
     out.defines["PHOENIX_GEOM_CH"] = std::to_string( cfg.geometry.ch );
     out.defines["PHOENIX_GEOM_ROW_OFFSET"] = std::to_string( cfg.geometry.row_offset );
 
-    // Cross-subgrid geometry (subplan 16): emitted only when present, so
-    // existing kernels keep byte-identical emitted source (the parser test
-    // pins it). The subgrid halo is emitted even when 0 (the 1x1 / halo-0 fft
-    // display matrices) — the halo bodies always reference it.
+    // Cross-subgrid geometry: emitted only when present, so existing kernels
+    // keep byte-identical emitted source (the parser test pins it). The subgrid
+    // halo is emitted even when 0 (the 1x1 / halo-0 fft display matrices) — the
+    // halo bodies always reference it.
     if ( cfg.geometry.subgrid_N_c || cfg.geometry.subgrid_N_r ||
          cfg.geometry.subgrids_columns || cfg.geometry.subgrids_rows ||
          cfg.geometry.subgrid_halo ) {
@@ -131,8 +130,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     // size off the same baked define so the two always agree.
     out.defines["PHOENIX_BLOCK_SIZE"] = std::to_string( cfg.block_size );
 
-    // Baked feature-flag booleans (I2, subplan 15): `#define NAME 0|1` consumed
-    // by `#if NAME` blocks in the body. Validated like baked scalars so no
+    // Baked feature-flag booleans: `#define NAME 0|1` consumed by `#if NAME`
+    // blocks in the body. Validated like baked scalars so no
     // comment/quote/paren injection reaches the emitted source.
     for ( const auto& [name, value] : cfg.flag_defines ) {
         if ( !isValidBakedLiteral( value ) )
@@ -148,9 +147,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
         src += '\n';
     }
 
-    // Baked scalars (D-46): `#define name T(literal)` with the concrete-type
-    // cast so the precision choice is explicit and literal suffixes stay
-    // unambiguous.
+    // Baked scalars: `#define name T(literal)` with the concrete-type cast so
+    // the precision choice is explicit and literal suffixes stay unambiguous.
     for ( const Binding& b : bindings.scalars )
         if ( !b.baked_value.empty() ) {
             const std::string def = slangElementType( b.selected ) + "(" + b.baked_value + ")";
@@ -163,8 +161,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
         }
 
     // Per-kernel Arguments struct: only the vectors the kernel references, in
-    // canonical order (subplan 13 decision — keeps descriptors/params lean).
-    // Omitted entirely when every scalar is baked (nothing reads it).
+    // canonical order (keeps descriptors/params lean). Omitted entirely when
+    // every scalar is baked (nothing reads it).
     if ( !bindings.used_vectors.empty() ) {
         src += "\nstruct Arguments\n{\n";
         for ( VectorType t : bindings.used_vectors ) {

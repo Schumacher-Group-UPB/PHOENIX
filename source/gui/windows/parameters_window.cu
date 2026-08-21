@@ -141,8 +141,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 } else {
                     ScopedSolverPause pause( ctx.solver_ctl );
                     d.set( sys, *newval );
-                    // Debounced (D-29): rapid edits / slider drags coalesce into
-                    // a single re-bake + recompile + graph re-capture.
+                    // Debounced: rapid edits / slider drags coalesce into a
+                    // single re-bake + recompile + graph re-capture.
                     ctx.solver_ctl.markParametersDirtyDebounced();
                     if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
                         ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
@@ -249,7 +249,7 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
 void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.solver.system;
 
-    // Compile-time-activated backends (H1). A single item today (cuda); any
+    // Compile-time-activated backends. A single item today (cuda); any
     // change requires a restart (matching --iterator/--gpu).
     const auto& backends = BackendRegistry::all();
     std::vector<std::string> labels;

@@ -1,4 +1,4 @@
-// B234 subplan 13: metadata-block parser (include/dsl/parser.hpp).
+// Metadata-block parser (include/dsl/parser.hpp).
 // Single responsibility: `-- Input --` / `-- Output --` / `-- Kernel --`
 // sections -> DslSource metadata model, body verbatim.
 

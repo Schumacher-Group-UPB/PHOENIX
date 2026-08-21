@@ -1,12 +1,12 @@
-// spike_aot_reference.cu — self-contained scalar reference for the B234
-// subplan-12 NVRTC spike (see spike_aot_reference.hpp).
+// spike_aot_reference.cu — self-contained scalar reference for the NVRTC spike
+// (see spike_aot_reference.hpp).
 //
-// NOTE (subplan 15): this used to launch the production AOT `gp_scalar` kernel
-// (include/kernel/kernel_gp_compute.cuh). That kernel is retired (D-22: JIT
-// replaces AOT), so the reference is now a standalone CUDA kernel mirroring the
-// retired scalar branch op-for-op — the DSL variants are still validated
-// against a fixed reference on identical geometry/data. Test-local only; it is
-// NOT part of the solver's kernel path.
+// This used to launch the production AOT `gp_scalar` kernel
+// (include/kernel/kernel_gp_compute.cuh). That kernel is retired (JIT replaces
+// AOT), so the reference is now a standalone CUDA kernel mirroring the retired
+// scalar branch op-for-op — the DSL variants are still validated against a
+// fixed reference on identical geometry/data. Test-local only; it is NOT part
+// of the solver's kernel path.
 
 #include "spike_aot_reference.hpp"
 

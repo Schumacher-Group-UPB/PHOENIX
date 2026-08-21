@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- reduce_blocks_real (pass 1: block-reduce a real field)
 #
-# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` (subplan 07, D-33) with
+# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` with
 # a real element type. The pre-reduction map is baked: PHOENIX_REDUCE_ABS2 1 =
 # |x|^2 (norm), 0 = identity (plain sum). Fixed block size (the dispatcher
 # launches 256 threads), fixed binary-tree order over groupshared -> the same

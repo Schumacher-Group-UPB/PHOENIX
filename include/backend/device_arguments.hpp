@@ -1,22 +1,22 @@
 #pragma once
 
-// B234 subplan 14 (H3 / D-10 / D-13 / D-28 / D-35): the named-parameter model.
-// A struct of per-type device vectors (int32/64, float32/64, complex32/64 — the
-// DSL VectorType catalog) plus a host-side name -> (type, index) map. Kernel
-// code reads parameters as vector loads (`arguments.<type>[index]`); a
-// host-side service syncs values (updateKernelTime for t/dt/t_max, D-35).
+// The named-parameter model: a struct of per-type device vectors (int32/64,
+// float32/64, complex32/64 — the DSL VectorType catalog) plus a host-side
+// name -> (type, index) map. Kernel code reads parameters as vector loads
+// (`arguments.<type>[index]`); a host-side service syncs values
+// (updateKernelTime for t/dt/t_max).
 //
 // Semantics:
 //  - The host value mirror (`values`) is authoritative; `getParameter` reads it
 //    directly and `syncToDevice()` pushes a copy device-side. Complex params
 //    store (re, im) pairs (2 doubles per element).
 //  - The per-type device Buffers are PersistentDevice: the device side must
-//    survive every kernel launch that reads the vector (vector-loads, D-28).
-//    They come from an injected factory so host tests can substitute an
-//    in-memory buffer; production uses Dispatcher::getBuffer.
-//  - Float16 is part of the DSL catalog but not of the runtime param store (the
-//    plan's six types); a kernel declaring an unbaked float16 scalar is refused
-//    by the caller's resolver until subplan 18 extends the runtime datatypes.
+//    survive every kernel launch that reads the vector. They come from an
+//    injected factory so host tests can substitute an in-memory buffer;
+//    production uses Dispatcher::getBuffer.
+//  - Float16 is part of the DSL catalog but not of the runtime param store; a
+//    kernel declaring an unbaked float16 scalar is refused by the caller's
+//    resolver until the runtime datatypes extend to it.
 //  - Buffer growth only happens in createParameter; creating params must occur
 //    before the execution plan is recorded (a reallocation changes the device
 //    addresses a captured graph would read stale).

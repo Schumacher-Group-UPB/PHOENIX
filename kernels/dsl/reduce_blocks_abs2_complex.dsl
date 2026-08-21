@@ -1,7 +1,7 @@
 # PHOENIX DSL kernel -- reduce_blocks_abs2_complex (pass 1: norm of a complex
 # field)
 #
-# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` (subplan 07, D-33) with
+# Op-for-op mirror of `reduce_sum_blocks<T, Acc, Map>` with
 # Map = |.|^2 over a complex field: the accumulator (and hence each block
 # partial) is real. Fixed block size + fixed binary-tree order (same rationale
 # as reduce_blocks_real.dsl). Pass 2: reduce_finish_real.

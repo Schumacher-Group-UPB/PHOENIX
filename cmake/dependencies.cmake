@@ -1,4 +1,4 @@
-# --- A1: Core dependency (serialisation backbone, needed for timeline I/O) ---
+# --- Core dependency (serialisation backbone, needed for timeline I/O) ---
 
 # Serialisation (must precede VisualNodeSystem — first-declare wins)
 FetchContent_Declare(nlohmann_json
@@ -12,7 +12,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 # System package preferred; official 3.3.11 tarball built otherwise (see cmake/fftw.cmake).
 include(cmake/fftw.cmake)
 
-# B234 JIT/DSL phase: Slang toolchain + emit wiring, gated behind -DPHOENIX_DSL
+# JIT/DSL phase: Slang toolchain + emit wiring, gated behind -DPHOENIX_DSL
 # (default OFF). See cmake/dsl.cmake.
 include(cmake/dsl.cmake)
 
@@ -91,7 +91,7 @@ if(SFML)
     endif()
     include_directories("${implot_SOURCE_DIR}")
 
-    # --- A1: Additional GUI dependencies ---
+    # --- Additional GUI dependencies ---
 
     # Native OS file dialogs
     FetchContent_Declare(nativefiledialog-extended

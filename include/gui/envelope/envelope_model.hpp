@@ -49,7 +49,7 @@ void resolveNoiseSeed( NoiseState& ns );
 // Apply one component's noise overlay to a W×H buffer (complex or real).
 // Shared by the CPU preview and the matrix apply path. Noise comes from the
 // shared Philox host RNG (Compute::Host::RNG) — the same generator as the
-// solver's device noise (subplan 06).
+// solver's device noise.
 template <typename T>
 inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t H,
                                  Type::real dx, Type::real dy ) {

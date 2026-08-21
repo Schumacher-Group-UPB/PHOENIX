@@ -1,6 +1,6 @@
-# PHOENIX DSL kernel -- DeviceArguments round-trip (subplan 14).
+# PHOENIX DSL kernel -- DeviceArguments round-trip.
 #
-# Three unbaked scalar params read via the Arguments ABI (D-28 vector-loads).
+# Three unbaked scalar params read via the Arguments ABI (vector-loads).
 # The body references the declared names; the parser rewrites them:
 #   fp32 ceiling: a -> arguments.float32[0], b -> arguments.float32[1]
 #   fp64 ceiling: a -> arguments.float64[0], b -> arguments.float32[0]

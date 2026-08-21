@@ -1,6 +1,6 @@
 #pragma once
 
-// B234 subplan 17: tiny shared hashing helpers (include/dsl/hash.hpp).
+// Tiny shared hashing helpers (include/dsl/hash.hpp).
 //
 // FNV-1a is deterministic, cheap and good enough for kernel-identity hashes
 // (the JIT entry-name derivation and the disk-cache key). Single home so the

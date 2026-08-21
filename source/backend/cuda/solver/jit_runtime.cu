@@ -1,4 +1,4 @@
-// B234 subplan 15: JitRuntime implementation (include/backend/cuda/jit_runtime.hpp).
+// JitRuntime implementation (include/backend/cuda/jit_runtime.hpp).
 // Emits + compiles + caches the DSL physics/summation/SSFM kernels, materializes
 // the per-kernel scalar buffers and owns the launch argument lists.
 
@@ -184,7 +184,7 @@ std::string JitRuntime::Key::cacheKey() const {
     s += "|st" + std::string( flagText( stochastic ) );
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
-    // subplan 16 selectors (element type, reduce map, convolve axis, linear n)
+    // Utility selectors (element type, reduce map, convolve axis, linear n)
     s += "|e" + std::string( elemText( elem ) );
     s += "|m" + std::string( mapText( map ) );
     s += "|a" + std::to_string( axis );
@@ -226,7 +226,7 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     cudaDeviceGetAttribute( &minor, cudaDevAttrComputeCapabilityMinor, device_ );
     toolchain_.arch_flag = "-arch=sm_" + std::to_string( major * 10 + minor );
 
-    // Subplan 17: the disk-cache identity needs the running device + driver.
+    // The disk-cache identity needs the running device + driver.
     cudaDeviceProp prop;
     cudaGetDeviceProperties( &prop, device_ );
     toolchain_.device_name = prop.name;
@@ -249,7 +249,7 @@ JitRuntime::~JitRuntime() {
 
 void JitRuntime::invalidate() {
     arglists_.clear();
-    // Compiled kernels are kept: since subplan 17 the compiled-kernel identity
+    // Compiled kernels are kept: the compiled-kernel identity
     // includes a hash of the emitted source, so a baked-value edit yields a new
     // key and the previous variant stays installed as the async fallback until
     // its replacement is ready (installReadyKernels evicts it).
@@ -274,12 +274,12 @@ DSL::PrecisionCeiling JitRuntime::ceiling() const {
 //
 // The compiled-kernel identity is `kstr` + the baked geometry (the Key covers
 // the codegen inputs except the geometry defines, which are baked into the
-// emitted source, D-19) + a hash of the emitted source. The source hash is what
-// makes a baked-value edit (same flags/geometry, new immediates) a NEW kernel:
+// emitted source) + a hash of the emitted source. The source hash is what makes
+// a baked-value edit (same flags/geometry, new immediates) a NEW kernel:
 // without it the old variant would be served with stale baked constants and the
 // disk cache would collide. It is also what keeps the old variant alive as the
-// async-compile fallback (subplan 17). The arglist identity is the kernel's
-// identity + bindings + subgrid — see arglist().
+// async-compile fallback. The arglist identity is the kernel's identity +
+// bindings + subgrid — see arglist().
 JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& kstr ) {
     auto& system = solver_.system;
 
@@ -347,7 +347,7 @@ JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& k
             meta = DSL::emitKernel( kDslSource_gp_scalar_independent, cfg.kernel_name, cfg );
             break;
         }
-        // ---- subplan 16 utility families ----
+        // ---- utility families ----
         case Family::FftMask: {
             cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0, int( system.p.N_c ) };
             meta = DSL::emitKernel( kDslSource_fft_mask, cfg.kernel_name, cfg );
@@ -497,7 +497,7 @@ void JitRuntime::purgeArgLists() {
     }
 }
 
-// Subplan 17: compile a missed variant. Three paths, in order:
+// Compile a missed variant. Paths, in order:
 //   1. the async worker already finished it (or failed) — install / throw;
 //   2. it is being compiled and a fallback exists — return the last variant,
 //      the solver keeps stepping on it until installReadyKernels re-records;
@@ -577,9 +577,9 @@ std::unique_ptr<JitRuntime::CompiledKernel> JitRuntime::makeCompiledKernel(
     return ck;
 }
 
-// Subplan 17: install every finished async compile and force a re-record. The
-// dispatcher calls this at the top of solverSequence, outside any stream
-// capture, so the arglist purge below cannot dangle a recorded graph.
+// Install every finished async compile and force a re-record. The dispatcher
+// calls this at the top of solverSequence, outside any stream capture, so the
+// arglist purge below cannot dangle a recorded graph.
 void JitRuntime::installReadyKernels() {
     std::vector<AsyncResult> ready;
     {
@@ -595,8 +595,8 @@ void JitRuntime::installReadyKernels() {
     printNote( "JIT kernel ready — re-recording execution plan" );
 }
 
-// Subplan 17: eagerly queue the standard GPE variant (stage 1 with the solver's
-// feature flags) so the first graph capture finds it compiled or compiling.
+// Eagerly queue the standard GPE variant (stage 1 with the solver's feature
+// flags) so the first graph capture finds it compiled or compiling.
 void JitRuntime::prewarm() {
     const auto& sys = solver_.system;
 
@@ -627,7 +627,7 @@ void JitRuntime::prewarm() {
 // The JIT worker: compiles queued variants one at a time on its own thread
 // (slangc subprocess + NVRTC + cuModuleLoadData with the primary context), so a
 // recompile never stalls the solver. Results are staged in async_results_ and
-// installed by the solver thread (installReadyKernels), respecting D-37.
+// installed by the solver thread (installReadyKernels).
 void JitRuntime::workerMain() {
     cudaSetDevice( device_ );
     cudaFree( nullptr ); // initialize + make the primary context current on this thread (cuModuleLoadData needs it)
@@ -786,9 +786,9 @@ JitRuntime::ScalarValue JitRuntime::scalarValue( const std::string& name ) const
     if ( name == "n_pulses" ) return re( double( solver_.dev_pulse_oscillation.amp.size() ) );
     if ( name == "n_potentials" ) return re( double( solver_.dev_potential_oscillation.amp.size() ) );
 
-    // Extrema-reduction sentinels (subplan 16): baked by kernel() into
-    // reduce_extrema_finish.dsl; also provided here so the -bake path and the
-    // explicit bake agree. A real value can never exceed max()/fall below
+    // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;
+    // also provided here so the -bake path and the explicit bake agree. A real
+    // value can never exceed max()/fall below
     // lowest(), so the sentinel never pollutes the true min/max.
     if ( name == "lo_init" ) return re( std::numeric_limits<Type::real>::max() );
     if ( name == "hi_init" ) return re( std::numeric_limits<Type::real>::lowest() );
@@ -796,12 +796,12 @@ JitRuntime::ScalarValue JitRuntime::scalarValue( const std::string& name ) const
     throw std::runtime_error( "JitRuntime: unknown scalar parameter '" + name + "'" );
 }
 
-// Parameter baking (D-19/I-2, `-bake`): when enabled, every declared scalar of
-// the kernel's source is baked into the emitted source as an immediate — except
-// the runtime time params t/dt/t_max (D-35) and the stage abscissa `w` (already
-// baked per stage). Complex scalars bake as `complex<T>(re, im)`. The baked
-// values are part of the compiled artifact, so a change recompiles (the emitted
-// source hash is part of the kernel identity — subplan 17).
+// Parameter baking (`-bake`): when enabled, every declared scalar of the
+// kernel's source is baked into the emitted source as an immediate — except
+// the runtime time params t/dt/t_max and the stage abscissa `w` (already baked
+// per stage). Complex scalars bake as `complex<T>(re, im)`. The baked values are
+// part of the compiled artifact, so a change recompiles (the emitted source
+// hash is part of the kernel identity).
 void JitRuntime::bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const {
     if ( !solver_.system.bake_parameters ) return;
     const DSL::DslSource parsed = DSL::parseDslSource( source, cfg.kernel_name );

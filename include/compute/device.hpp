@@ -4,10 +4,10 @@
 #include <string>
 #include <cuda_runtime.h>
 
-// Backend-neutral device enumeration. This is the B234 seam: the GUI and any
-// consumer ask the backend how many compute devices exist and what they are,
-// without including CUDA headers directly. CUDA is implemented here; other
-// backends (Vulkan, ...) slot in during B234.
+// Backend-neutral device enumeration. This is the backend-abstraction seam: the
+// GUI and any consumer ask the backend how many compute devices exist and what
+// they are, without including CUDA headers directly. CUDA is implemented here;
+// other backends (Vulkan, ...) slot in later.
 namespace PHOENIX::Compute::Device {
 
 struct Info {

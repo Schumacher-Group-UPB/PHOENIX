@@ -1,10 +1,9 @@
 #pragma once
 
-// B234 subplan 13: hand-written parser for the DSL kernel metadata block
-// (D-17/D-24). Turns the `-- Input --` / `-- Output --` / `-- Kernel --`
-// sections into the metadata model; the body is stored verbatim (the parser
-// does NOT interpret math). Throws std::runtime_error with line-numbered
-// messages on malformed metadata.
+// Hand-written parser for the DSL kernel metadata block. Turns the
+// `-- Input --` / `-- Output --` / `-- Kernel --` sections into the metadata
+// model; the body is stored verbatim (the parser does NOT interpret math).
+// Throws std::runtime_error with line-numbered messages on malformed metadata.
 
 #include <string>
 

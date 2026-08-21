@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * Philox4x32 counter-based PRNG core (D-15).
+ * Philox4x32 counter-based PRNG core.
  *
  * Pure host+device math (uint32 arithmetic + Box-Muller), written so every
  * backend (CUDA now, Vulkan later) produces the identical noise stream for an

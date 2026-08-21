@@ -1,8 +1,8 @@
-// gp_scalar.slang — scalar GPE RHS for the B234 subplan-12 NVRTC spike (I1).
+// gp_scalar.slang — scalar GPE RHS for the NVRTC spike.
 //
 // ONE source of truth for the kernel body; the spike's three JIT variants
-// differ ONLY through preprocessor defines passed to slangc (D-46's textual
-// bake mechanism — the values are substituted into the source before compile):
+// differ ONLY through preprocessor defines passed to slangc (textual bake
+// mechanism — the values are substituted into the source before compile):
 //
 //   vector_loads  SPIKE_M_EFF_SCALED=params[0]  ...  (physics from a device
 //                                                    buffer, vector-loads)
@@ -17,7 +17,7 @@
 // The arithmetic mirrors the AOT scalar branch of `gp_scalar` in
 // include/kernel/kernel_gp_compute.cuh (non-tetm, no reservoir/pulse/pump/
 // potential/stochastic) using the prelude's thrust-exact op order, so the
-// variants agree to ~1 ulp (informal correctness, D-51).
+// variants agree to ~1 ulp (informal correctness).
 //
 // All parameters (buffers + scalars) stay in the signature for every variant;
 // unused ones are passed dummy values by the harness (kernel params are part
@@ -25,7 +25,7 @@
 //
 // The complex prelude (include/dsl/prelude/complex.slang) is NOT #included
 // here — slangc compiles this file together with the prelude as one TU (the
-// subplan-11 harness pattern), so including it would double-declare everything.
+// standard harness pattern), so including it would double-declare everything.
 
 // ---- Geometry: thread id -> padded-subgrid index (GENERATE_SUBGRID_INDEX) ----
 // The defines supply N_c, N_r, halo, ch (current halo) and the padded

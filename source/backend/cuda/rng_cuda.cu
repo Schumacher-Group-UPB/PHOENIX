@@ -8,8 +8,8 @@ namespace PHOENIX {
 
 // ============================================================
 // cuRAND engine kernels (AOT: the native engine's device state is cuRAND
-// state, so these cannot be re-expressed as DSL kernels — D-15 keeps them as
-// an opt-in that reproduces the legacy stream exactly).
+// state, so these cannot be re-expressed as DSL kernels — they are kept as an
+// opt-in that reproduces the legacy stream exactly).
 // ============================================================
 
 namespace {
@@ -55,9 +55,9 @@ void RngCUDA::generateNoise( Type::complex* buffer, Type::uint32 count, Type::re
 }
 
 // ------------------------------------------------------------------------ //
-// Philox path: DSL-generated kernels (subplan 16). The (seed, step) counters
-// and the amplitudes ride the JIT's per-launch scalar overrides; the noise
-// buffer is a full-grid binding (geometry {count, 1, 0, 0, count}).
+// Philox path: DSL-generated kernels. The (seed, step) counters and the
+// amplitudes ride the JIT's per-launch scalar overrides; the noise buffer is a
+// full-grid binding (geometry {count, 1, 0, 0, count}).
 // ------------------------------------------------------------------------ //
 
 void RngCUDA::launchPhiloxFill( Type::complex* buffer, Type::uint32 count, Type::real real_amp,

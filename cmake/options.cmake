@@ -2,9 +2,9 @@
 # ---------------- Mandatory choice:  BUILD_ARCH = gpu ---------------
 # -------------------------------------------------------------------
 # Only CUDA (GPU) builds remain. BUILD_ARCH=cpu was removed with the
-# CPU/OpenMP backend (subplan 02). BUILD_ARCH is kept as a cache option
-# only so existing -DBUILD_ARCH=gpu invocations keep working; passing
-# "cpu" is a configuration error.
+# CPU/OpenMP backend. BUILD_ARCH is kept as a cache option only so existing
+# -DBUILD_ARCH=gpu invocations keep working; passing "cpu" is a configuration
+# error.
 set(BUILD_ARCH "gpu" CACHE STRING "gpu")
 set_property(CACHE BUILD_ARCH PROPERTY STRINGS gpu)
 
@@ -17,7 +17,7 @@ endif()
 if(NOT BUILD_ARCH STREQUAL "gpu")
     message(FATAL_ERROR
         "\nConfig error: BUILD_ARCH='${BUILD_ARCH}' is no longer supported.\n"
-        "The CPU/OpenMP backend was removed in subplan 02; only 'gpu' builds exist.\n")
+        "The CPU/OpenMP backend was removed; only 'gpu' builds exist.\n")
 endif()
 
 if(MSVC)
@@ -41,17 +41,16 @@ set_property(CACHE PRETTYCMD PROPERTY STRINGS all colors symbols none)
 option(SFML "Enable SFML+ImGui renderer" OFF)
 option(SFML_STATIC "Use static linking for sfml" OFF)
 
-# JIT/DSL phase (B234, subplan 11+): build the Slang toolchain (slangc via
-# FetchContent), the DSL parser library and the JIT kernel runtime. REQUIRED
-# since subplan 15: the solver's kernels are compiled at runtime from the DSL
-# sources (D-22: JIT replaces AOT entirely), so a build without the DSL cannot
-# run any simulation.
+# JIT/DSL phase: build the Slang toolchain (slangc via FetchContent), the DSL
+# parser library and the JIT kernel runtime. REQUIRED: the solver's kernels are
+# compiled at runtime from the DSL sources (JIT replaces AOT entirely), so a
+# build without the DSL cannot run any simulation.
 option(PHOENIX_DSL "Build the Slang DSL toolchain + JIT kernel runtime" ON)
 if(NOT PHOENIX_DSL)
     message(FATAL_ERROR
         "\nConfig error: PHOENIX_DSL=OFF is no longer supported.\n"
-        "Subplan 15 retired the hand-written AOT kernels (D-22); the solver runs\n"
-        "only on JIT-compiled DSL kernels. Configure with -DPHOENIX_DSL=ON.\n")
+        "The hand-written AOT kernels are retired; the solver runs only on\n"
+        "JIT-compiled DSL kernels. Configure with -DPHOENIX_DSL=ON.\n")
 endif()
 
 if(SFML_STATIC AND NOT SFML)

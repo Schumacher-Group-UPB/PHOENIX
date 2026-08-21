@@ -1,8 +1,7 @@
 #pragma once
 
-// RAII wrapper around the I1 NVRTC pipeline (B234 subplan 12 spike; the seed
-// of the JIT-phase compile pipeline, reused by subplans 13/17). Two small,
-// single-responsibility classes:
+// RAII wrapper around the NVRTC pipeline. Two small, single-responsibility
+// classes:
 //
 //   NvrtcProgram — owns an nvrtcProgram. Compiles a self-contained CUDA C++
 //                  source string (as produced by Slang -> CUDA C++ emission)
@@ -10,8 +9,8 @@
 //                  throws std::runtime_error carrying the NVRTC compile log.
 //   CudaModule   — owns a CUmodule loaded from PTX, resolves kernels by name
 //                  (cuModuleGetFunction) and launches them with cuLaunchKernel
-//                  through a void** argument array (I1/H2: kernels operate only
-//                  on raw pointers).
+//                  through a void** argument array (kernels operate only on raw
+//                  pointers).
 //
 // Both are move-only and throw on error; there is no CUDA return code to check
 // at call sites. Driver-API calls require a current context (the harness
@@ -150,7 +149,7 @@ class CudaModule {
         return fn;
     }
 
-    // `args` is the I1 void** array: one entry per kernel parameter, each
+    // `args` is the void** array: one entry per kernel parameter, each
     // pointing at the by-value argument (scalars) or at the pointer value
     // (buffer params, incl. Slang's 16-byte StructuredBuffer layout).
     void launch( CUfunction fn, dim3 grid, dim3 block, void** args, CUstream stream = nullptr, size_t shared = 0 ) const {

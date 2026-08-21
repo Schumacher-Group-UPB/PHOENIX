@@ -13,7 +13,7 @@
  * device-only types and kernel macros are confined to the __CUDACC__ branch.
  *
  * When compiled by nvcc, this is effectively the single CUDA path — the former
- * USE_CPU branch was removed with the CPU/OpenMP backend (subplan 02).
+ * USE_CPU branch was removed with the CPU/OpenMP backend.
  */
 
 #ifdef __CUDACC__
@@ -74,8 +74,8 @@ template <typename T>
 using device_vector = thrust::device_vector<T>;
 
 // Random Generator States and Streams
-// curandState powers the optional cuRAND RNG engine (RngCUDA, subplan 06);
-// the default Philox engine is stateless and needs no state type.
+// curandState powers the optional cuRAND RNG engine; the default Philox engine
+// is stateless and needs no state type.
 using cuda_random_state = curandState;
 using stream_t = cudaStream_t;
 #endif

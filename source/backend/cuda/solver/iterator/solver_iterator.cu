@@ -9,11 +9,10 @@
 #include "misc/commandline_io.hpp"
 
 void PHOENIX::Solver::updateKernelTime() {
-    // JIT param path (D-35): t/dt/t_max are named runtime params in
-    // DeviceArguments (vector-loads, never baked), synced once per step.
-    // Created lazily on the first sync; the concrete type follows the build
-    // precision so a DSL kernel's `t : float64 | float32` resolution (subplan
-    // 15) lands on the same vector.
+    // JIT param path: t/dt/t_max are named runtime params in DeviceArguments
+    // (vector-loads, never baked), synced once per step. Created lazily on the
+    // first sync; the concrete type follows the build precision so a DSL
+    // kernel's `t : float64 | float32` resolution lands on the same vector.
     auto& params = dispatcher_->parameters();
     if ( !params.has( "t" ) ) {
         const auto time_type = sizeof( Type::real ) == 8 ? DSL::VectorType::Float64 : DSL::VectorType::Float32;

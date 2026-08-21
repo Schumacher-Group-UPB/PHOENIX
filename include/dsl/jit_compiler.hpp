@@ -1,10 +1,8 @@
 #pragma once
 
-// B234 subplan 15: the runtime JIT compile pipeline, promoted from the
-// subplan-12/13 parser-test scaffolding (runSlangc + compileCu) into a
-// reusable, single-responsibility component. One DslKernel (complete Slang
-// source, geometry + feature flags baked) -> slangc (Slang -> CUDA C++) ->
-// NVRTC (CUDA C++ -> PTX) -> CudaModule, ready for cuLaunchKernel through a
+// The runtime JIT compile pipeline: one DslKernel (complete Slang source,
+// geometry + feature flags baked) -> slangc (Slang -> CUDA C++) -> NVRTC
+// (CUDA C++ -> PTX) -> CudaModule, ready for cuLaunchKernel through a
 // KernelArgList.
 //
 // Toolchain paths are injected via JitToolchain so the library stays decoupled
@@ -26,8 +24,8 @@ struct JitToolchain {
     std::string work_dir;      // scratch directory for slangc outputs
     std::string arch_flag;     // e.g. "-arch=sm_86" (matches the runtime device)
     std::string cuda_include;  // CUDA toolkit include dir (needed for the half path)
-    // Disk-cache identity (subplan 17): the running device + driver, filled by
-    // the JitRuntime constructor. Empty in test toolchains (no caching there).
+    // Disk-cache identity: the running device + driver, filled by the
+    // JitRuntime constructor. Empty in test toolchains (no caching there).
     std::string device_name;
     std::string driver_version;
     bool quiet = true;         // suppress the slangc command echo

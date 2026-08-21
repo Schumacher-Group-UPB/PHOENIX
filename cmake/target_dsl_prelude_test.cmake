@@ -1,4 +1,4 @@
-# --- B234 JIT/DSL phase (subplan 11): prelude test harness ---
+# --- JIT/DSL phase: prelude test harness ---
 #
 # PHOENIX_dsl_prelude_test — a standalone CUDA executable that compiles the
 # Slang complex prelude (via slangc -> CUDA C++, then nvcc) together with a

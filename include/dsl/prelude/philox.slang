@@ -1,4 +1,4 @@
-// philox.slang — PHOENIX DSL RNG prelude (B234 subplan 16, D-15).
+// philox.slang — PHOENIX DSL RNG prelude.
 //
 // Counter-based Philox4x32-10 noise helpers: the single DSL source used by the
 // stochastic solver kernels (rng_gaussian / rng_uniform / noise_convolve /

@@ -6,11 +6,11 @@
 
 namespace PHOENIX {
 
-// Capabilities of one compile-time-activated compute backend (H1). The runtime
-// selection (--backend / GUI dropdown, D-34) only ever picks among these.
-// `supports_fp64` drives the fp64-refusal policy (D-5/D-39): an fp64 build on a
-// backend without fp64 support is refused with a clear error and a hint to
-// rebuild with -DPRECISION=fp32.
+// Capabilities of one compile-time-activated compute backend. The runtime
+// selection (--backend / GUI dropdown) only ever picks among these.
+// `supports_fp64` drives the fp64-refusal policy: an fp64 build on a backend
+// without fp64 support is refused with a clear error and a hint to rebuild with
+// -DPRECISION=fp32.
 struct BackendCapabilities {
     const char* name = nullptr;         // CLI key, e.g. "cuda"
     const char* display_name = nullptr; // human label, e.g. "CUDA"
@@ -20,8 +20,8 @@ struct BackendCapabilities {
 
 namespace BackendRegistry {
 
-// Compile-time-activated backends (H1). CUDA is always compiled in today; the
-// Vulkan backend (subplan 21) appends its entry behind its own macro.
+// Compile-time-activated backends. CUDA is always compiled in today; the Vulkan
+// backend appends its entry behind its own macro.
 inline const std::vector<BackendCapabilities>& all() {
     static const std::vector<BackendCapabilities> registry = {
 #ifdef PHOENIX_BACKEND_CUDA

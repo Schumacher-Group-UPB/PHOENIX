@@ -1,12 +1,11 @@
 #pragma once
 
-// B234 subplan 13 (D-17/D-24/D-25/D-28/D-46): the PHOENIX DSL kernel source
-// format — data model only. The format is the contract between the hand-written
-// parser (source/dsl/) and the JIT compile pipeline (subplan 17). Documented in
-// interface_spec.md section 10.
+// The PHOENIX DSL kernel source format — data model only. The format is the
+// contract between the hand-written parser (source/dsl/) and the JIT compile
+// pipeline.
 //
 // A DSL kernel source is a small metadata block followed by a verbatim Slang
-// body (D-21: the parser does NOT interpret math):
+// body (the parser does NOT interpret math):
 //
 //   # PHOENIX DSL kernel — scalar GPE RHS
 //   -- Input --
@@ -19,20 +18,20 @@
 //   <verbatim Slang body>
 //
 // Semantics:
-//  - Datatype catalog (D-13): int32, int64, float16, float32, float64,
-//    complex32, complex64. `& matrix` binds a logical name to a device buffer
-//    (any catalog type); a bare name binds to a scalar parameter stored in the
-//    per-kernel `Arguments` struct (D-28): name -> `arguments.<type>[index]`.
-//  - Precision ranges (owner direction, subplan 13): `T1 | T2 | ...` lists the
-//    accepted types highest-first. The emitter picks the highest declared type
-//    the run's precision ceiling permits; if even the lowest declared type
-//    exceeds the ceiling the kernel is refused (a variable is never demoted
-//    below what its declaration allows). Declarations must be family-homogeneous
-//    (all real / all complex / all int).
-//  - Baking (D-46/D-19): baked scalars are substituted as `#define name T(lit)`
-//    with the concrete-type cast; geometry (N_c/N_r/halo/ch/row_offset) is
-//    always baked via PHOENIX_GEOM_* defines. Unbaked scalars become
-//    `arguments.<type>[index]` vector loads (vector-loads only, D-28).
+//  - Datatype catalog: int32, int64, float16, float32, float64, complex32,
+//    complex64. `& matrix` binds a logical name to a device buffer (any catalog
+//    type); a bare name binds to a scalar parameter stored in the per-kernel
+//    `Arguments` struct: name -> `arguments.<type>[index]`.
+//  - Precision ranges: `T1 | T2 | ...` lists the accepted types highest-first.
+//    The emitter picks the highest declared type the run's precision ceiling
+//    permits; if even the lowest declared type exceeds the ceiling the kernel
+//    is refused (a variable is never demoted below what its declaration
+//    allows). Declarations must be family-homogeneous (all real / all complex /
+//    all int).
+//  - Baking: baked scalars are substituted as `#define name T(lit)` with the
+//    concrete-type cast; geometry (N_c/N_r/halo/ch/row_offset) is always baked
+//    via PHOENIX_GEOM_* defines. Unbaked scalars become `arguments.<type>[index]`
+//    vector loads.
 //  - The body is injected verbatim after the skeleton's addressing prologue and
 //    may reference the reserved names `i` (padded-subgrid index) and
 //    `row_stride` / `stage_stride` (padded width / padded area). `arguments` is
@@ -49,7 +48,7 @@
 namespace PHOENIX::DSL {
 
 // ---------------------------------------------------------------------------
-// Datatype catalog (D-13)
+// Datatype catalog
 // ---------------------------------------------------------------------------
 
 enum class VectorType : std::uint8_t {
@@ -62,9 +61,9 @@ enum class VectorType : std::uint8_t {
     Complex64,
 };
 
-// Canonical member order of the per-kernel Arguments struct (subplan 13
-// decision: only the vectors a kernel actually uses are emitted, in this fixed
-// order so output is deterministic).
+// Canonical member order of the per-kernel Arguments struct: only the vectors a
+// kernel actually uses are emitted, in this fixed order so output is
+// deterministic.
 inline constexpr VectorType kCanonicalVectorOrder[] = {
     VectorType::Int32, VectorType::Int64, VectorType::Float16,
     VectorType::Float32, VectorType::Float64,
@@ -73,8 +72,8 @@ inline constexpr VectorType kCanonicalVectorOrder[] = {
 inline constexpr std::size_t kVectorTypeCount = 7;
 
 // Metadata spelling ("int32", "complex64", ...). Header-only inline so the
-// always-built main binary (DeviceArguments buffer names, subplan 14) shares
-// the catalog without depending on the DSL library (PHOENIX_DSL=OFF builds).
+// always-built main binary (DeviceArguments buffer names) shares the catalog
+// without depending on the DSL library (PHOENIX_DSL=OFF builds).
 inline const char* vectorTypeName( VectorType t ) {
     switch ( t ) {
         case VectorType::Int32: return "int32";
@@ -101,8 +100,8 @@ inline const char* vectorMemberName( VectorType t ) {
 bool vectorTypeFromString( const std::string& s, VectorType& out );
 
 // Element size in bytes of a VectorType value. Header-only inline constexpr so
-// the always-built main binary (DeviceArguments, subplan 14) can use it even
-// when the DSL library itself is not compiled in (PHOENIX_DSL=OFF).
+// the always-built main binary (DeviceArguments) can use it even when the DSL
+// library itself is not compiled in (PHOENIX_DSL=OFF).
 inline constexpr std::size_t vectorTypeSize( VectorType t ) {
     switch ( t ) {
         case VectorType::Int32: return 4;
@@ -122,12 +121,12 @@ int vectorRank( VectorType t );
 
 bool sameFamily( VectorType a, VectorType b );
 
-// Runtime precision ceiling (D-13: fp32/fp64 runtime-flexible for DSL paths).
+// Runtime precision ceiling (fp32/fp64 runtime-flexible for DSL paths).
 enum class PrecisionCeiling { FP16, FP32, FP64 };
 const char* precisionCeilingName( PrecisionCeiling c );
 
 // ---------------------------------------------------------------------------
-// Parsed metadata model (D-24)
+// Parsed metadata model
 // ---------------------------------------------------------------------------
 
 struct DeclaredScalar {
@@ -140,7 +139,7 @@ struct DeclaredMatrix {
     std::vector<VectorType> types; // declared list, highest first
     bool pointer_array = false;    // `& matrix*`: binds the device array of
                                    // per-subgrid base pointers (T**) instead of
-                                   // one subgrid's data (subplan 16 halo kernels)
+                                   // one subgrid's data (halo kernels)
 };
 
 // A `-- Shared --` declaration: a per-block `groupshared` array. Slang only
@@ -168,13 +167,13 @@ struct DslSource {
 // Emit configuration
 // ---------------------------------------------------------------------------
 
-// Subgrid geometry (baked into the skeleton per D-19/I2). Values follow the
+// Subgrid geometry (baked into the skeleton). Values follow the
 // solver's KernelParameters naming (solver_initialization.cu): row_offset =
 // N_c + 2*halo, N2_with_halo = row_offset * (N_r + 2*halo).
 //
 // The `subgrid_*` / `subgrids_*` fields are only set for the cross-subgrid
-// halo family (subplan 16) and default to 0 (the skeleton omits the
-// corresponding defines then, so existing kernels keep byte-identical output).
+// halo family and default to 0 (the skeleton omits the corresponding defines
+// then, so existing kernels keep byte-identical output).
 struct GridGeometry {
     int N_c = 0;
     int N_r = 0;
@@ -191,31 +190,30 @@ struct GridGeometry {
                                // subgrid halo needs its own baked define)
 };
 
-// Skeleton addressing prologue shapes (D-25). Both expose `i` (padded-subgrid
-// index), `row_stride` and `stage_stride`; Linear additionally exposes
-// `local_tid` / `group_id` (thread-within-block / block index) for block
-// reductions (subplan 16). For full-grid and whole-grid kernels the geometry
-// is {count, 1, 0, 0, count}, which makes the Subgrid prologue degenerate to
-// `i = tid` over `count`.
+// Skeleton addressing prologue shapes. Both expose `i` (padded-subgrid index),
+// `row_stride` and `stage_stride`; Linear additionally exposes `local_tid` /
+// `group_id` (thread-within-block / block index) for block reductions. For
+// full-grid and whole-grid kernels the geometry is {count, 1, 0, 0, count},
+// which makes the Subgrid prologue degenerate to `i = tid` over `count`.
 enum class SkeletonKind { Subgrid, Linear };
 
 struct EmitConfig {
     std::string kernel_name;
     PrecisionCeiling ceiling = PrecisionCeiling::FP64;
     GridGeometry geometry;
-    std::map<std::string, std::string> bake_set;   // scalar name -> literal text (D-46)
-    // Codegen feature-flag defines (I2, subplan 15): name -> "0"/"1" text,
-    // emitted as `#define <name> <value>` ahead of the body. The body selects
-    // variants with `#if <name>` (the parser does not interpret the body, so
-    // the preprocessor directives pass through verbatim). This is how the
-    // runtime 6-boolean feature dispatch (dispatch.cuh) becomes baked booleans.
+    std::map<std::string, std::string> bake_set;   // scalar name -> literal text
+    // Codegen feature-flag defines: name -> "0"/"1" text, emitted as
+    // `#define <name> <value>` ahead of the body. The body selects variants
+    // with `#if <name>` (the parser does not interpret the body, so the
+    // preprocessor directives pass through verbatim). This turns the runtime
+    // feature dispatch into baked booleans.
     std::map<std::string, std::string> flag_defines; // name -> text (baked boolean)
     int block_size = 256;
     SkeletonKind kind = SkeletonKind::Subgrid; // addressing prologue shape
 };
 
 // ---------------------------------------------------------------------------
-// Result model (what the JIT pipeline and subplan 14 consume)
+// Result model (what the JIT pipeline and DeviceArguments consume)
 // ---------------------------------------------------------------------------
 
 struct Binding {

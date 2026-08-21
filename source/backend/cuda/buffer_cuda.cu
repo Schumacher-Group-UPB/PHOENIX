@@ -10,7 +10,7 @@ namespace PHOENIX {
 
 BufferCUDA::BufferCUDA( size_t bytes, BufferPersistence flags, const std::string& name, Type::stream_t stream )
     : bytes_( bytes ), persistence_( flags ), name_( name ), stream_( stream ) {
-    // H6: at least one persistence flag must be set.
+    // At least one persistence flag must be set.
     if ( not persistentHost() and not persistentDevice() ) {
         std::cout << PHOENIX::CLIO::prettyPrint( "Buffer '" + name_ + "': at least one of persistent_host / persistent_device must be set.", PHOENIX::CLIO::Control::Error ) << std::endl;
     }
