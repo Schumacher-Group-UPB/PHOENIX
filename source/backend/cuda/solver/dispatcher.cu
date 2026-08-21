@@ -24,6 +24,11 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
     auto& system = solver_.system;
     const bool eff_with_graph = with_graph && !system.benchmarkingActive();
 
+    // Subplan 17: install any finished async compiles and (via the dirty flag
+    // set there) re-record with them. Runs before the record/replay decision —
+    // outside any stream capture — so the arglist purge it performs is safe.
+    jit_->installReadyKernels();
+
     // Record when: first call, benchmarking bypass (run kernels directly), or
     // runtime parameter changes. Otherwise replay the recorded plan.
     if ( not graph_created_ or not eff_with_graph or solver_.parameters_are_dirty.load() ) {

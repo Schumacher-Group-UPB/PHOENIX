@@ -58,6 +58,23 @@ bool usesHalf( const DslKernel& kernel ) {
 } // namespace
 
 JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitToolchain& tool ) {
+    if ( cache_ ) {
+        const std::string key = JitCache::keyFor( kernel.source,
+            jitToolchainTag( tool.arch_flag, tool.device_name, tool.driver_version ) );
+        std::string cached_ptx;
+        if ( cache_->load( key, cached_ptx ) ) {
+            Result res{ NVRTC::CudaModule( cached_ptx ), cached_ptx, "JIT disk cache hit" };
+            res.from_cache = true;
+            return res;
+        }
+        Result res = compileSlow( kernel, tool );
+        if ( !res.ptx.empty() ) cache_->store( key, res.ptx );
+        return res;
+    }
+    return compileSlow( kernel, tool );
+}
+
+JitCompiler::Result JitCompiler::compileSlow( const DslKernel& kernel, const JitToolchain& tool ) {
     const std::string slang_path = tool.work_dir + "/" + kernel.entry_name + ".slang";
     const std::string cu_path = tool.work_dir + "/" + kernel.entry_name + "_generated.cu";
     writeFile( slang_path, kernel.source );

@@ -30,6 +30,11 @@ void Solver::initialize() {
     initializeMatricesFromSystem();
     // Then output all matrices to file. If --output was not passed in argv, this method outputs everything.
     outputInitialMatrices();
+
+    // Subplan 17: eagerly compile the standard GPE variant on the JIT worker.
+    // The geometry is only defined once the lines above ran, so prewarm has to
+    // live here (not in the dispatcher constructor) to match the first kernel.
+    dispatcher().jit().prewarm();
 }
 
 void Solver::initializeMatricesFromSystem() {

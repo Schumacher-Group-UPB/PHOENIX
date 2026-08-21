@@ -4,7 +4,9 @@
 // jit_runtime.hpp + source/backend/cuda/solver/jit_runtime.cu).
 //
 // Owns the DSL kernel lifecycle for the RK physics + summation + SSFM kernels:
-//   - emit + compile on cache miss (JitCompiler: slangc -> CUDA C++ -> NVRTC)
+//   - emit + compile on cache miss (JitCompiler: slangc -> CUDA C++ -> NVRTC),
+//     backed by the subplan-17 disk cache (JitCache: PTX under ~/.cache/phoenix/,
+//     keyed by emitted-source hash + toolchain identity)
 //   - per-kernel scalar buffers: the unbaked scalars each kernel declares are
 //     materialized into per-kernel device vectors (vector-loads, D-28) in the
 //     kernel's own declaration order. Values come from a single name -> value
@@ -20,15 +22,31 @@
 // only LAUNCHES (no allocation, no memcpy) because `capturing_` is set. In
 // non-graph (adaptive/benchmark/SSFM) mode both flags are false and the first
 // launch compiles + fills on the fly.
+//
+// Subplan 17 (async compile + fallback + debounce): the compiled-kernel key is
+// the codegen identity PLUS a hash of the emitted source, so a baked-value edit
+// (same flags/geometry, new immediates) yields a new key while the old variant
+// stays installed as the fallback. On a memory+disk miss with a fallback
+// available the compile is queued on a worker thread and the last variant of
+// the same family+geometry keeps running ("solver never stalls"); the dispatcher
+// calls installReadyKernels() at each step boundary to install finished variants
+// and re-record once. First use (no fallback) compiles inline — the accepted
+// 0.1-2 s first-use budget, reduced to milliseconds by a disk-cache hit.
 
+#include <condition_variable>
+#include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "backend/halo_types.hpp"
 #include "cuda/typedef.cuh"
 #include "backend/buffer.hpp"
+#include "dsl/jit_cache.hpp"
 #include "dsl/jit_compiler.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/kernel_format.hpp"
@@ -111,12 +129,24 @@ class JitRuntime {
     JitRuntime& operator=( const JitRuntime& ) = delete;
 
     // Drop the cached arglists (per-subgrid pointer layouts change on geometry
-    // changes). Compiled kernels are keyed by geometry/feature flags and stay;
-    // a changed key simply compiles a fresh kernel. When parameter baking is
-    // active (system.bake_parameters, `-bake`) any invalidation also drops the
-    // compiled kernels so a baked-value edit recompiles (I2). Called from
-    // dispatcher teardown.
+    // changes). Compiled kernels are NOT dropped since subplan 17: the compiled
+    // kernel key now includes a hash of the emitted source, so a baked-value
+    // edit produces a new key and the old variant stays installed as the async
+    // fallback until its replacement compiles. Called from dispatcher teardown.
     void invalidate();
+
+    // Subplan 17: install any finished async-compiled kernels and mark the plan
+    // dirty so the dispatcher re-records with them at the next step boundary.
+    // Safe to call outside a stream capture only (the dispatcher runs it at the
+    // top of solverSequence, before the record/replay decision). No-op when the
+    // worker has nothing ready.
+    void installReadyKernels();
+
+    // Subplan 17: eagerly compile the standard GPE variant (stage 1, the
+    // solver's feature flags) on the worker thread at load, so the first graph
+    // capture finds it compiled or compiling. Called from Solver::initialize
+    // (the subgrid geometry only exists after that point).
+    void prewarm();
 
     // Prepare pass brackets: with `preparing_` set, launch() compiles, fills
     // scalar buffers and builds arglists WITHOUT launching. The dispatcher runs
@@ -166,6 +196,12 @@ class JitRuntime {
         DSL::DslKernel meta;
         DSL::NVRTC::CudaModule module;
         CUfunction fn = nullptr;
+        // The compiled kernel's identity (cacheKey + geometry + emitted-source
+        // hash, see kernel()). Distinct baked variants share an entry name but
+        // NOT an identity, and the arglist cache is keyed on it: an arglist
+        // built from the old variant's scalar buffers must never be served to
+        // the new one.
+        std::string identity;
         // Per-vector device buffers holding the kernel's unbaked scalars in
         // declaration order (PersistentDevice, H6).
         std::map<DSL::VectorType, std::unique_ptr<Buffer>> scalar_buffers;
@@ -183,13 +219,65 @@ class JitRuntime {
         std::map<Type::uint32, std::unique_ptr<DSL::KernelArgList>> by_subgrid;
     };
 
+    // ---- subplan 17 async machinery ------------------------------------ //
+
+    // One queued compile: enough to drive the worker without touching solver
+    // state (safest: the worker never reads solver_).
+    struct AsyncRequest {
+        std::string full_key;
+        std::string family_geo;
+        bool baked = false;
+        bool dump_cuda = false;
+        Key key;
+        DSL::DslKernel meta;
+    };
+    // A finished compile, installed by the solver thread via installReadyKernels
+    // (or taken directly on the first-use wait path).
+    struct AsyncResult {
+        std::string full_key;
+        std::string family_geo;
+        std::unique_ptr<CompiledKernel> kernel;
+    };
+    // Emitted kernel + its identity, produced by emitKernel() and shared by
+    // kernel() and prewarm() (DRY: one emission path).
+    struct Emitted {
+        DSL::DslKernel meta;
+        std::string full_key;
+        std::string family_geo;
+    };
+
+    void workerMain();
+
+    // ---- compile + install helpers (all solver-thread safe) ------------ //
+
+    Emitted emitKernel( const Key& key, const std::string& kstr );
+    std::unique_ptr<CompiledKernel> makeCompiledKernel( const std::string& full_key,
+                                                        DSL::DslKernel meta, DSL::NVRTC::CudaModule module );
+    // The currently installed variant for a family+geometry, or nullptr. This
+    // is the async-compile fallback: while the new variant compiles, the last
+    // one keeps running (stale but never stalling).
+    CompiledKernel* currentVariant( const std::string& family_geo );
+    // Insert a compiled kernel as the live variant of its family+geometry,
+    // evicting the previous one. Called from the solver thread only.
+    void install( const std::string& full_key, const std::string& family_geo,
+                  std::unique_ptr<CompiledKernel> ck );
+    // Drop arglists whose kernel is no longer installed (replaced variants).
+    // Must run outside a stream capture; the dispatcher does so.
+    void purgeArgLists();
+    CompiledKernel& compileKernel( const Key& key, Emitted em );
+    CompiledKernel& compileInline( const Key& key, Emitted em );
+    // Caller holds `lk` (async_mutex_); the result for full_key is present and
+    // not an error. Unlocks, installs and returns the installed kernel.
+    CompiledKernel& takeReadyResult( std::unique_lock<std::mutex>& lk,
+                                     const std::string& full_key, const std::string& family_geo );
+    std::string compileNote( const Key& key, bool baked ) const;
+
     // Both take the caller's prebuilt key.cacheKey() so launch() formats it once
     // instead of once per lookup (it renders a dozen doubles).
     CompiledKernel& kernel( const Key& key, const std::string& key_str );
     void syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides );
     void bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const;
-    DSL::KernelArgList& arglist( CompiledKernel& ck, const std::string& key_str,
-                                 const MatrixBindings& matrices, Type::uint32 subgrid );
+    DSL::KernelArgList& arglist( CompiledKernel& ck, const MatrixBindings& matrices, Type::uint32 subgrid );
     ScalarValue scalarValue( const std::string& name ) const;
     DSL::PrecisionCeiling ceiling() const;
 
@@ -208,7 +296,20 @@ class JitRuntime {
     std::map<std::string, std::unique_ptr<ArgSlot>> arglists_;
     bool preparing_ = false;
     bool capturing_ = false;
-    bool last_baking_ = false;
+
+    // ---- subplan 17 async state ---------------------------------------- //
+    std::unique_ptr<DSL::JitCache> cache_;
+    int device_ = 0; // the worker's cudaSetDevice target (primary context)
+    std::thread worker_;
+    std::mutex async_mutex_;
+    std::condition_variable async_cv_;
+    std::deque<AsyncRequest> async_queue_;
+    std::set<std::string> async_inflight_;        // full_keys being compiled
+    std::map<std::string, AsyncResult> async_results_; // finished, awaiting install
+    std::map<std::string, std::string> async_errors_; // full_key -> failure message
+    bool async_stop_ = false;
+    // The installed variant key per family+geometry (the async fallback).
+    std::map<std::string, std::string> variant_key_;
 };
 
 } // namespace PHOENIX

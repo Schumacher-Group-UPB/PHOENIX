@@ -6,19 +6,39 @@ PHOENIX is designed to allow users to customize its computational behavior by ed
 
 ### Editing the Kernels
 
-All kernel-related computations are found in the file:
+Since the JIT/DSL phase (B234 subplans 15+16) the physics kernels are authored as
+hand-written Slang in the DSL kernel directory:
 
-- **Kernel Source File**: [`include/kernel/kernel_gp_compute.cuh`](include/kernel/kernel_gp_compute.cuh)  
+- **Kernel Source Directory**: [`kernels/dsl/`](kernels/dsl/)
 
-The kernels are responsible for solving the nonlinear Schrödinger equation. To modify the kernel logic, locate the designated section within this file.
+The main physics file is [`kernels/dsl/gp_scalar.dsl`](kernels/dsl/gp_scalar.dsl)
+(RK right-hand side, scalar + TE/TM × all feature flags); the Split-Step Fourier
+kernels live in the SSFM trio (`gp_scalar_linear_fourier.dsl`,
+`gp_scalar_nonlinear.dsl`, `gp_scalar_independent.dsl`). The halo / FFT-mask-shift /
+reduction / Philox-RNG kernels live in the `fft_*.dsl` / `halo_*.dsl` /
+`reduce_*.dsl` / `rng_*.dsl` / `noise_*.dsl` files.
 
-#### Key Sections of the Kernel Source File
+#### Structure of a DSL Kernel
 
-- **Complete Kernel Function**:  
-  This is used for the Runge-Kutta (RK) iterator. Modify this section for changes affecting the RK solver.
+Each file is a small metadata block followed by a verbatim Slang body:
 
-- **Partial Functions**:  
-  These are used for the Split-Step Fourier (SSF) solver. If you want both solvers to reflect your changes, ensure you edit these as well.
+```
+-- Input --
+in_wf : complex64 | complex32 & matrix   # device buffer (complex, fp64 preferred)
+g_c : float64 | float32                  # scalar param (vector-loaded)
+-- Output --
+out_wf : complex64 | complex32 & matrix
+-- Kernel --
+<verbatim Slang body>
+```
+
+- `& matrix` binds a device buffer; `& matrix*` binds a per-subgrid pointer array
+  (halo kernels); `-- Shared --` declares per-block `groupshared` storage.
+- Feature flags are baked as `#if PHOENIX_USE_*` blocks at compile time — editing
+  the RK body automatically covers both RK and SSF only where they share a source.
+- Complex math helpers come from the prelude
+  [`include/dsl/prelude/complex.slang`](include/dsl/prelude/complex.slang)
+  (`cadd`, `cmul`, `cmi_conjugate`, `cabs2`, ...).
 
 ---
 
@@ -57,7 +77,10 @@ if ((index = findInArgv("--custom_vars", argc, argv)) != -1) {
 }
 ```
 
-Once added, the variable will be accessible in the kernel code using `p.custom_var`.
+Once added, the variable must be exposed to the DSL kernels: declare its name in
+the `.dsl` source's `-- Input --` section (with its accepted precisions) and return
+its value from `JitRuntime::scalarValue()` (`include/backend/cuda/jit_runtime.hpp`).
+The kernel body then reads it by name.
 
 You can now pass this variable as the command-line argument 
 

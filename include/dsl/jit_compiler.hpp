@@ -14,18 +14,23 @@
 #include <string>
 #include <vector>
 
+#include "dsl/jit_cache.hpp"
 #include "dsl/kernel_format.hpp"
 #include "dsl/nvrtc/nvrtc.hpp"
 
 namespace PHOENIX::DSL {
 
 struct JitToolchain {
-    std::string slangc;       // path to slangc (PHOENIX_SLANGC)
-    std::string prelude_dir;  // -I include path to the complex prelude
-    std::string work_dir;     // scratch directory for slangc outputs
-    std::string arch_flag;    // e.g. "-arch=sm_86" (matches the runtime device)
-    std::string cuda_include; // CUDA toolkit include dir (needed for the half path)
-    bool quiet = true;        // suppress the slangc command echo
+    std::string slangc;        // path to slangc (PHOENIX_SLANGC)
+    std::string prelude_dir;   // -I include path to the complex prelude
+    std::string work_dir;      // scratch directory for slangc outputs
+    std::string arch_flag;     // e.g. "-arch=sm_86" (matches the runtime device)
+    std::string cuda_include;  // CUDA toolkit include dir (needed for the half path)
+    // Disk-cache identity (subplan 17): the running device + driver, filled by
+    // the JitRuntime constructor. Empty in test toolchains (no caching there).
+    std::string device_name;
+    std::string driver_version;
+    bool quiet = true;         // suppress the slangc command echo
 };
 
 // Moves the Slang -> CUDA C++ -> PTX pipeline into one unit. `compile`
@@ -43,7 +48,15 @@ class JitCompiler {
         // compile(); empty for the compileCu() path, whose caller already has it.
         // Kept so `--debug kernels cuda` can show what NVRTC actually sees.
         std::string cuda;
+        // True when compile() returned a disk-cache hit (no slangc/NVRTC ran;
+        // `cuda` is empty then). False for a fresh compile and for compileCu().
+        bool from_cache = false;
     };
+
+    // The disk cache is opt-in (default: no caching) so the parser/spike tests
+    // keep their exact pipeline; the solver hands its JitCache via setCache.
+    JitCompiler() = default;
+    void setCache( JitCache* cache ) { cache_ = cache; }
 
     // Slang -> CUDA C++ -> NVRTC -> module for an emitted kernel. `needs_half`
     // is derived from the kernel's used_vectors (Float16 in the Arguments ABI).
@@ -53,6 +66,12 @@ class JitCompiler {
     // at build time by phoenix_emit_slang_cuda).
     Result compileCu( const std::string& cuda_source, const std::string& name,
                       bool needs_half, const JitToolchain& tool );
-};
 
+   private:
+    // slangc + NVRTC (the actual compile); compile() consults the disk cache
+    // first and stores the produced PTX on a miss.
+    Result compileSlow( const DslKernel& kernel, const JitToolchain& tool );
+
+    JitCache* cache_ = nullptr;
+};
 } // namespace PHOENIX::DSL

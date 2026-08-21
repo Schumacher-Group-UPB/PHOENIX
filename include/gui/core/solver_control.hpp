@@ -74,10 +74,40 @@ class SolverControl {
     // Tell the solver that kernel parameters changed (call under ScopedSolverPause).
     void markParametersDirty() { solver_->parameters_are_dirty = true; }
 
+    // Debounced variant (D-29, subplan 17): while a baked parameter is being
+    // edited (slider drag / rapid edits) a recompile per change would be a
+    // recompile storm. With baking on, the dirty flag is deferred until the
+    // edits settle (~250 ms); with baking off a re-record is cheap, so it fires
+    // immediately. The settle check runs from the GUI frame loop
+    // (pollDebouncedDirty). Call under ScopedSolverPause like markParametersDirty.
+    void markParametersDirtyDebounced() {
+        if ( !solver_->system.bake_parameters ) {
+            markParametersDirty();
+            return;
+        }
+        last_edit_ = std::chrono::steady_clock::now();
+        dirty_pending_ = true;
+    }
+
+    // Fires the deferred dirty flag once the edits settled. Returns true when
+    // it did. Call once per GUI frame, after the windows rendered.
+    bool pollDebouncedDirty() {
+        if ( !dirty_pending_ ) return false;
+        if ( std::chrono::steady_clock::now() - last_edit_ < kDebounceDelay ) return false;
+        dirty_pending_ = false;
+        solver_->parameters_are_dirty.store( true );
+        return true;
+    }
+
    private:
     Solver*            solver_ = nullptr;
     SolverThreadState* st_     = nullptr;
     bool               paused_ = false;
+
+    // Debounced re-bake state (D-29).
+    static constexpr std::chrono::milliseconds kDebounceDelay{ 250 };
+    std::chrono::steady_clock::time_point last_edit_{};
+    bool dirty_pending_ = false;
 };
 
 // RAII guard for "pause solver -> mutate parameters/matrices -> resume".

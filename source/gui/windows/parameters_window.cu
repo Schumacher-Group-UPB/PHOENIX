@@ -141,7 +141,9 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 } else {
                     ScopedSolverPause pause( ctx.solver_ctl );
                     d.set( sys, *newval );
-                    ctx.solver_ctl.markParametersDirty();
+                    // Debounced (D-29): rapid edits / slider drags coalesce into
+                    // a single re-bake + recompile + graph re-capture.
+                    ctx.solver_ctl.markParametersDirtyDebounced();
                     if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
                         ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
                     ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,

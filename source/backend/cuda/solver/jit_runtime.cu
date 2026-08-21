@@ -20,6 +20,7 @@
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/reduce_types.hpp"
 #include "dsl/emitter.hpp"
+#include "dsl/hash.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "misc/bench_sink.hpp"
@@ -34,23 +35,6 @@ namespace {
 std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
-}
-
-// Deterministic 64-bit FNV-1a (used to derive a short, stable kernel entry name
-// from the full cache key).
-std::uint64_t fnv1a64( const std::string& s ) {
-    std::uint64_t h = 14695981039346656037ull;
-    for ( unsigned char c : s ) {
-        h ^= c;
-        h *= 1099511628211ull;
-    }
-    return h;
-}
-
-std::string hex64( std::uint64_t v ) {
-    char buf[24];
-    std::snprintf( buf, sizeof( buf ), "%016llx", static_cast<unsigned long long>( v ) );
-    return buf;
 }
 
 // Identity of one launch's buffer set. A compiled kernel is SHARED across buffer
@@ -173,6 +157,14 @@ void packScalar( DSL::VectorType t, std::uint8_t* out, const JitRuntime::ScalarV
     }
 }
 
+// Secondary/info-level console line shared by the compile paths (inline and the
+// async worker).
+void printNote( const std::string& msg ) {
+    std::cout << PHOENIX::CLIO::prettyPrint( msg,
+                                             PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info )
+              << std::endl;
+}
+
 } // namespace
 
 // ------------------------------------------------------------------------ //
@@ -215,7 +207,7 @@ std::string JitRuntime::Key::cacheKey() const {
 // ------------------------------------------------------------------------ //
 
 JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
-    : solver_( solver ), dispatcher_( dispatcher ), last_baking_( solver.system.bake_parameters ) {
+    : solver_( solver ), dispatcher_( dispatcher ) {
     toolchain_.slangc = unquote( PHOENIX_SLANGC );
     toolchain_.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -224,23 +216,43 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     std::filesystem::create_directories( toolchain_.work_dir );
     toolchain_.quiet = true;
 
-    int dev = 0, major = 0, minor = 0;
-    cudaGetDevice( &dev );
-    cudaDeviceGetAttribute( &major, cudaDevAttrComputeCapabilityMajor, dev );
-    cudaDeviceGetAttribute( &minor, cudaDevAttrComputeCapabilityMinor, dev );
+    // The disk-cache identity needs the running device + driver. Use the
+    // system's chosen device (the harness calls cudaSetDevice only after the
+    // solver is constructed), so --gpu N picks the right arch, cache key and
+    // worker context.
+    device_ = int( solver_.system.cuda_device );
+    int major = 0, minor = 0;
+    cudaDeviceGetAttribute( &major, cudaDevAttrComputeCapabilityMajor, device_ );
+    cudaDeviceGetAttribute( &minor, cudaDevAttrComputeCapabilityMinor, device_ );
     toolchain_.arch_flag = "-arch=sm_" + std::to_string( major * 10 + minor );
+
+    // Subplan 17: the disk-cache identity needs the running device + driver.
+    cudaDeviceProp prop;
+    cudaGetDeviceProperties( &prop, device_ );
+    toolchain_.device_name = prop.name;
+    int driver_version = 0;
+    cudaDriverGetVersion( &driver_version );
+    toolchain_.driver_version = std::to_string( driver_version );
+
+    cache_ = std::make_unique<DSL::JitCache>();
+    worker_ = std::thread( [this] { workerMain(); } );
 }
 
-JitRuntime::~JitRuntime() = default;
+JitRuntime::~JitRuntime() {
+    {
+        std::lock_guard<std::mutex> lk( async_mutex_ );
+        async_stop_ = true;
+    }
+    async_cv_.notify_all();
+    if ( worker_.joinable() ) worker_.join();
+}
 
 void JitRuntime::invalidate() {
     arglists_.clear();
-    // With baked parameters a value edit changes the emitted source, so the
-    // compiled kernels must go too (recompiled on the next launch). Track the
-    // previous bake state so toggling -bake off also drops the baked kernels.
-    const bool baking = solver_.system.bake_parameters;
-    if ( baking || last_baking_ ) kernels_.clear();
-    last_baking_ = baking;
+    // Compiled kernels are kept: since subplan 17 the compiled-kernel identity
+    // includes a hash of the emitted source, so a baked-value edit yields a new
+    // key and the previous variant stays installed as the async fallback until
+    // its replacement is ready (installReadyKernels evicts it).
 }
 
 void JitRuntime::beginPrepare() { preparing_ = true; }
@@ -260,16 +272,19 @@ DSL::PrecisionCeiling JitRuntime::ceiling() const {
 // than rebuilt because launch() needs the same string for the arglist lookup and
 // cacheKey() formats a dozen doubles every call.
 //
-// The compiled-kernel identity is `kstr` + the baked geometry: the Key covers
+// The compiled-kernel identity is `kstr` + the baked geometry (the Key covers
 // the codegen inputs except the geometry defines, which are baked into the
-// emitted source (D-19). Without the suffix a geometry change would reuse a
-// stale compiled kernel. The arglist identity (kernel + bindings + subgrid)
-// does NOT carry this suffix — see arglist().
-JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::string& kstr ) {
+// emitted source, D-19) + a hash of the emitted source. The source hash is what
+// makes a baked-value edit (same flags/geometry, new immediates) a NEW kernel:
+// without it the old variant would be served with stale baked constants and the
+// disk cache would collide. It is also what keeps the old variant alive as the
+// async-compile fallback (subplan 17). The arglist identity is the kernel's
+// identity + bindings + subgrid — see arglist().
+JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& kstr ) {
     auto& system = solver_.system;
 
     DSL::EmitConfig cfg;
-    cfg.kernel_name = std::string( familyName( key.family ) ) + "_" + hex64( fnv1a64( kstr ) );
+    cfg.kernel_name = std::string( familyName( key.family ) ) + "_" + DSL::hex64( DSL::fnv1a64( kstr ) );
     cfg.ceiling = ceiling();
     cfg.block_size = int( system.block_size );
 
@@ -436,22 +451,122 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
     geo += std::to_string( cfg.geometry.subgrids_columns ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrids_rows ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrid_halo );
-    const std::string full_key = kstr + geo;
 
-    auto it = kernels_.find( full_key );
+    const std::string full_key = kstr + geo + "|src" + DSL::hex64( DSL::fnv1a64( meta.source ) );
+    return Emitted{ std::move( meta ), full_key, std::string( familyName( key.family ) ) + geo };
+}
+
+// The sync-ish entry point: installed hit returns immediately; otherwise dump
+// (debug) and hand the miss to compileKernel, which decides between an async
+// compile with fallback and an inline (blocking) first-use compile.
+JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::string& kstr ) {
+    Emitted em = emitKernel( key, kstr );
+    auto it = kernels_.find( em.full_key );
     if ( it != kernels_.end() ) return *it->second;
 
     // --debug kernels: dump the emitted source BEFORE it reaches the compiler,
     // so what you read is exactly what slangc is handed. Once per distinct
     // kernel (we are on the cache-miss path), never per launch.
-    dumpKernelSource( key, full_key, meta );
+    dumpKernelSource( key, em.full_key, em.meta );
 
+    return compileKernel( key, std::move( em ) );
+}
+
+JitRuntime::CompiledKernel* JitRuntime::currentVariant( const std::string& family_geo ) {
+    auto it = variant_key_.find( family_geo );
+    if ( it == variant_key_.end() ) return nullptr;
+    auto k = kernels_.find( it->second );
+    return k != kernels_.end() ? k->second.get() : nullptr;
+}
+
+void JitRuntime::install( const std::string& full_key, const std::string& family_geo,
+                          std::unique_ptr<CompiledKernel> ck ) {
+    auto it = variant_key_.find( family_geo );
+    if ( it != variant_key_.end() && it->second != full_key )
+        kernels_.erase( it->second ); // replaced variant is dead; its arglists are purged at the next safe point
+    variant_key_[family_geo] = full_key;
+    kernels_[full_key] = std::move( ck );
+}
+
+void JitRuntime::purgeArgLists() {
+    for ( auto it = arglists_.begin(); it != arglists_.end(); ) {
+        const auto pos = it->first.find( "|mb" );
+        const std::string identity = pos == std::string::npos ? it->first : it->first.substr( 0, pos );
+        if ( kernels_.count( identity ) ) { ++it; continue; }
+        it = arglists_.erase( it );
+    }
+}
+
+// Subplan 17: compile a missed variant. Three paths, in order:
+//   1. the async worker already finished it (or failed) — install / throw;
+//   2. it is being compiled and a fallback exists — return the last variant,
+//      the solver keeps stepping on it until installReadyKernels re-records;
+//   3. it is being compiled with no fallback (first use) — wait for it;
+//   4. not in flight — enqueue async if a fallback exists, else compile inline
+//      (the accepted 0.1-2 s first-use budget; disk hits are milliseconds).
+JitRuntime::CompiledKernel& JitRuntime::compileKernel( const Key& key, Emitted em ) {
+    std::unique_lock<std::mutex> lk( async_mutex_ );
+
+    if ( auto eit = async_errors_.find( em.full_key ); eit != async_errors_.end() )
+        throw std::runtime_error( "JitRuntime: compile failed for '" + em.full_key + "': " + eit->second );
+    if ( auto it = async_results_.find( em.full_key ); it != async_results_.end() )
+        return takeReadyResult( lk, em.full_key, em.family_geo );
+    if ( async_inflight_.count( em.full_key ) ) {
+        if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) return *fb;
+        async_cv_.wait( lk, [&] {
+            return async_results_.count( em.full_key ) || async_errors_.count( em.full_key ) || async_stop_;
+        } );
+        if ( async_stop_ ) throw std::runtime_error( "JitRuntime: compile interrupted (worker stopped)" );
+        if ( auto eit = async_errors_.find( em.full_key ); eit != async_errors_.end() )
+            throw std::runtime_error( "JitRuntime: compile failed for '" + em.full_key + "': " + eit->second );
+        return takeReadyResult( lk, em.full_key, em.family_geo );
+    }
+    if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) {
+        async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
+                                              solver_.system.bake_parameters,
+                                              solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda,
+                                              key, std::move( em.meta ) } );
+        async_inflight_.insert( em.full_key );
+        async_cv_.notify_one();
+        return *fb;
+    }
+    lk.unlock();
+    return compileInline( key, std::move( em ) );
+}
+
+// First use of a variant with nothing to fall back on: compile on the solver
+// thread. The disk cache makes this milliseconds; a genuine miss costs the
+// accepted first-use budget.
+JitRuntime::CompiledKernel& JitRuntime::compileInline( const Key& key, Emitted em ) {
     DSL::JitCompiler compiler;
-    DSL::JitCompiler::Result res = compiler.compile( meta, toolchain_ );
-    if ( solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda )
-        dumpKernelCuda( key, meta, res.cuda );
-    const CUfunction fn = res.module.kernel( meta.entry_name.c_str() );
-    auto ck = std::make_unique<CompiledKernel>( std::move( meta ), std::move( res.module ), fn );
+    compiler.setCache( cache_.get() );
+    DSL::JitCompiler::Result res = compiler.compile( em.meta, toolchain_ );
+    printNote( compileNote( key, solver_.system.bake_parameters )
+               + ( res.from_cache ? " [loaded from cache]" : "" ) );
+    if ( solver_.system.debug.dump_kernels && solver_.system.debug.dump_cuda && !res.from_cache )
+        dumpKernelCuda( key, em.meta, res.cuda );
+    auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.module ) );
+    install( em.full_key, em.family_geo, std::move( ck ) );
+    return *kernels_[em.full_key];
+}
+
+// Caller holds `lk` (async_mutex_) and the result for full_key is present (and
+// not an error). Unlocks, installs and returns the installed kernel.
+JitRuntime::CompiledKernel& JitRuntime::takeReadyResult( std::unique_lock<std::mutex>& lk,
+                                                         const std::string& full_key,
+                                                         const std::string& family_geo ) {
+    auto ck = std::move( async_results_[full_key].kernel );
+    async_results_.erase( full_key );
+    lk.unlock();
+    install( full_key, family_geo, std::move( ck ) );
+    return *kernels_[full_key];
+}
+
+std::unique_ptr<JitRuntime::CompiledKernel> JitRuntime::makeCompiledKernel(
+    const std::string& full_key, DSL::DslKernel meta, DSL::NVRTC::CudaModule module ) {
+    const CUfunction fn = module.kernel( meta.entry_name.c_str() );
+    auto ck = std::make_unique<CompiledKernel>( std::move( meta ), std::move( module ), fn );
+    ck->identity = full_key;
 
     // Scalar layout: the unbaked scalars in declaration order, per vector type.
     // `-- Shared --` groupshared arrays are compile-time storage, not scalars.
@@ -459,19 +574,104 @@ JitRuntime::CompiledKernel& JitRuntime::kernel( const Key& key, const std::strin
         if ( b.is_matrix || b.is_shared || !b.baked_value.empty() ) continue;
         ck->scalar_slots[b.selected].push_back( b.name );
     }
+    return ck;
+}
 
+// Subplan 17: install every finished async compile and force a re-record. The
+// dispatcher calls this at the top of solverSequence, outside any stream
+// capture, so the arglist purge below cannot dangle a recorded graph.
+void JitRuntime::installReadyKernels() {
+    std::vector<AsyncResult> ready;
+    {
+        std::lock_guard<std::mutex> lk( async_mutex_ );
+        if ( async_results_.empty() ) return;
+        for ( auto& [key, res] : async_results_ ) ready.push_back( std::move( res ) );
+        async_results_.clear();
+    }
+    for ( auto& res : ready )
+        install( res.full_key, res.family_geo, std::move( res.kernel ) );
+    purgeArgLists();
+    solver_.parameters_are_dirty.store( true );
+    printNote( "JIT kernel ready — re-recording execution plan" );
+}
+
+// Subplan 17: eagerly queue the standard GPE variant (stage 1 with the solver's
+// feature flags) so the first graph capture finds it compiled or compiling.
+void JitRuntime::prewarm() {
+    const auto& sys = solver_.system;
+
+    Key key;
+    key.family = Family::Physics;
+    key.stage = 1;
+    key.ch = int( sys.p.halo_size ) - 1; // currentHaloFor(halo_size, 1)
+    key.tetm = sys.use_twin_mode;
+    key.reservoir = sys.use_reservoir;
+    key.pulse = sys.use_pulses;
+    key.pump = sys.use_pumps;
+    key.potential = sys.use_potentials;
+    key.stochastic = sys.use_stochastic;
+
+    Emitted em = emitKernel( key, key.cacheKey() );
+    {
+        std::unique_lock<std::mutex> lk( async_mutex_ );
+        if ( kernels_.count( em.full_key ) || async_inflight_.count( em.full_key ) ) return;
+        async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
+                                              sys.bake_parameters,
+                                              sys.debug.dump_kernels && sys.debug.dump_cuda,
+                                              key, std::move( em.meta ) } );
+        async_inflight_.insert( em.full_key );
+    }
+    async_cv_.notify_one();
+}
+
+// The JIT worker: compiles queued variants one at a time on its own thread
+// (slangc subprocess + NVRTC + cuModuleLoadData with the primary context), so a
+// recompile never stalls the solver. Results are staged in async_results_ and
+// installed by the solver thread (installReadyKernels), respecting D-37.
+void JitRuntime::workerMain() {
+    cudaSetDevice( device_ );
+    cudaFree( nullptr ); // initialize + make the primary context current on this thread (cuModuleLoadData needs it)
+    DSL::JitCompiler compiler;
+    compiler.setCache( cache_.get() );
+
+    for ( ;; ) {
+        AsyncRequest req;
+        {
+            std::unique_lock<std::mutex> lk( async_mutex_ );
+            async_cv_.wait( lk, [&] { return async_stop_ || !async_queue_.empty(); } );
+            if ( async_stop_ && async_queue_.empty() ) return;
+            req = std::move( async_queue_.front() );
+            async_queue_.pop_front();
+        }
+        try {
+            DSL::JitCompiler::Result res = compiler.compile( req.meta, toolchain_ );
+            if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.cuda );
+            auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.module ) );
+            {
+                std::lock_guard<std::mutex> lk( async_mutex_ );
+                async_inflight_.erase( req.full_key );
+                async_results_[req.full_key] = AsyncResult{ req.full_key, req.family_geo, std::move( ck ) };
+            }
+            printNote( compileNote( req.key, req.baked )
+                       + ( res.from_cache ? " [loaded from cache]" : "" ) );
+            async_cv_.notify_all();
+        } catch ( const std::exception& e ) {
+            std::lock_guard<std::mutex> lk( async_mutex_ );
+            async_inflight_.erase( req.full_key );
+            async_errors_[req.full_key] = e.what();
+            async_cv_.notify_all();
+        }
+    }
+}
+
+std::string JitRuntime::compileNote( const Key& key, bool baked ) const {
     std::ostringstream note;
     note << "JIT compiled " << familyName( key.family ) << " (stage " << key.stage
-         << ", baked=" << ( solver_.system.bake_parameters ? "yes" : "no" )
+         << ", baked=" << ( baked ? "yes" : "no" )
          << ", flags: tetm=" << key.tetm << " reservoir=" << key.reservoir
          << " pulse=" << key.pulse << " pump=" << key.pump
          << " potential=" << key.potential << " stochastic=" << key.stochastic << ")";
-    std::cout << PHOENIX::CLIO::prettyPrint( note.str(),
-                                             PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info )
-              << std::endl;
-
-    auto emplaced = kernels_.emplace( full_key, std::move( ck ) );
-    return *emplaced.first->second;
+    return note.str();
 }
 
 // ------------------------------------------------------------------------ //
@@ -600,8 +800,8 @@ JitRuntime::ScalarValue JitRuntime::scalarValue( const std::string& name ) const
 // the kernel's source is baked into the emitted source as an immediate — except
 // the runtime time params t/dt/t_max (D-35) and the stage abscissa `w` (already
 // baked per stage). Complex scalars bake as `complex<T>(re, im)`. The baked
-// values are part of the compiled artifact, so a change recompiles (the
-// dispatcher's invalidate drops the cached kernels while baking).
+// values are part of the compiled artifact, so a change recompiles (the emitted
+// source hash is part of the kernel identity — subplan 17).
 void JitRuntime::bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const {
     if ( !solver_.system.bake_parameters ) return;
     const DSL::DslSource parsed = DSL::parseDslSource( source, cfg.kernel_name );
@@ -651,12 +851,15 @@ void JitRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::stri
 // Argument lists
 // ------------------------------------------------------------------------ //
 
-// Cached per (kernel, bindings, subgrid). The Key alone identifies the COMPILED
-// KERNEL (codegen inputs); it does not identify the buffers the kernel runs on,
-// so the binding hash has to be part of the arglist key — see bindingHash above.
-DSL::KernelArgList& JitRuntime::arglist( CompiledKernel& ck, const std::string& key_str,
-                                         const MatrixBindings& matrices, Type::uint32 subgrid ) {
-    const std::string kstr = key_str + "|mb" + hex64( bindingHash( matrices ) );
+// Cached per (kernel identity, bindings, subgrid). The identity is the kernel's
+// full compiled-kernel key (cacheKey + geometry + emitted-source hash), NOT the
+// caller's key.cacheKey(): distinct baked variants share a key_str but must
+// never share an arglist (an arglist built from the old variant's scalar
+// buffers would be passed to the new kernel). The buffers the kernel runs on
+// are part of the key too, so the binding hash is folded in — see bindingHash.
+DSL::KernelArgList& JitRuntime::arglist( CompiledKernel& ck, const MatrixBindings& matrices,
+                                         Type::uint32 subgrid ) {
+    const std::string kstr = ck.identity + "|mb" + DSL::hex64( bindingHash( matrices ) );
     auto& slot = arglists_[kstr];
     if ( !slot ) slot = std::make_unique<ArgSlot>();
     auto it = slot->by_subgrid.find( subgrid );
@@ -696,7 +899,7 @@ void JitRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::u
     if ( preparing_ || !capturing_ )
         syncKernelScalars( ck, overrides );
 
-    DSL::KernelArgList& al = arglist( ck, key_str, matrices, subgrid );
+    DSL::KernelArgList& al = arglist( ck, matrices, subgrid );
     if ( preparing_ ) return;
 
     if ( PHOENIX::Bench::active() ) {

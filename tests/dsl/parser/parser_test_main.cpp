@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "dsl/emitter.hpp"
+#include "dsl/jit_cache.hpp"
 #include "dsl/jit_compiler.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
@@ -530,6 +531,38 @@ static void unitDeviceArguments() {
     params.setParameter( "omega", 9.0 );
     params.syncToDevice();
     CHECK( static_cast<const float*>( params.devicePtr( VectorType::Float32 ) )[1] == 9.0f, "re-sync picks up the update" );
+}
+
+static void unitJitCache() {
+    std::printf( "-- unit: JitCache disk cache (subplan 17) --\n" );
+    using namespace PHOENIX::DSL;
+
+    const std::string dir = ( fs::temp_directory_path()
+                              / ( "phoenix_cache_test_" + std::to_string( g_checks ) ) ).string();
+
+    // Deterministic key: identical source+toolchain, differs on either.
+    const std::string tag = jitToolchainTag( "-arch=sm_86", "RTX 3070 Ti", "12040" );
+    const std::string k1 = JitCache::keyFor( "some emitted source", tag );
+    CHECK( k1 == JitCache::keyFor( "some emitted source", tag ), "cache key deterministic" );
+    CHECK( JitCache::keyFor( "other source", tag ) != k1, "source is part of the key" );
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_80", "RTX 3070 Ti", "12040" ) ) != k1,
+           "arch is part of the key" );
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_86", "RTX 4090", "12040" ) ) != k1,
+           "device is part of the key" );
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_86", "RTX 3070 Ti", "11000" ) ) != k1,
+           "driver is part of the key" );
+
+    // miss -> store -> hit round-trip, plus a corrupt (empty) entry == miss.
+    JitCache cache( dir );
+    std::string ptx;
+    CHECK( !cache.load( k1, ptx ), "cache miss before store" );
+    cache.store( k1, "some ptx bytes" );
+    CHECK( cache.load( k1, ptx ) && ptx == "some ptx bytes", "cache hit round-trip" );
+    cache.store( k1, "" );
+    CHECK( !cache.load( k1, ptx ), "empty entry treated as a miss" );
+
+    fs::remove_all( dir );
+    CHECK( true, "cache test cleanup" );
 }
 
 // ---------------------------------------------------------------------------
@@ -1726,6 +1759,7 @@ int main( int argc, char** argv ) {
     unitFlagDefines();
     unitSummation();
     unitDeviceArguments();
+    unitJitCache();
 
     try {
         Device dev;
