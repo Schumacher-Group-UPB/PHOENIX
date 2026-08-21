@@ -3,6 +3,8 @@
 #include "backend/cuda/fft_cuda.hpp"
 #include "backend/cuda/rng_cuda.hpp"
 
+#include <cuda_fp16.h>
+
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -61,16 +63,16 @@ void DispatcherCUDA::solverSequence( bool with_graph, const SequenceContent& con
         }
 
         if ( system.use_twin_mode ) {
-            synchronizeHalos( stream_, solver_.matrix.wavefunction_plus.getSubgridDevicePtrs() );
-            synchronizeHalos( stream_, solver_.matrix.wavefunction_minus.getSubgridDevicePtrs() );
+            synchronizeHalos( stream_, solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
+            synchronizeHalos( stream_, solver_.matrix.wavefunction_minus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_minus.deviceElemType() );
             if ( system.use_reservoir ) {
-                synchronizeHalos( stream_, solver_.matrix.reservoir_plus.getSubgridDevicePtrs() );
-                synchronizeHalos( stream_, solver_.matrix.reservoir_minus.getSubgridDevicePtrs() );
+                synchronizeHalos( stream_, solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
+                synchronizeHalos( stream_, solver_.matrix.reservoir_minus.getSubgridDevicePtrs(), solver_.matrix.reservoir_minus.deviceElemType() );
             }
         } else {
-            synchronizeHalos( stream_, solver_.matrix.wavefunction_plus.getSubgridDevicePtrs() );
+            synchronizeHalos( stream_, solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
             if ( system.use_reservoir )
-                synchronizeHalos( stream_, solver_.matrix.reservoir_plus.getSubgridDevicePtrs() );
+                synchronizeHalos( stream_, solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
         }
 
         for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
@@ -104,12 +106,12 @@ std::unique_ptr<Buffer> DispatcherCUDA::getBuffer( size_t bytes, BufferPersisten
 }
 
 std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
-    return std::make_unique<FFTCUDA>();
+    return std::make_unique<FFTCUDA>( solver_.system.precision );
 }
 
 std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     const auto engine = solver_.system.rng_engine == "curand" ? RngCUDA::Engine::Curand : RngCUDA::Engine::Philox;
-    return std::make_unique<RngCUDA>( *jit_, engine, solver_.system.block_size );
+    return std::make_unique<RngCUDA>( *jit_, *this, engine, solver_.system.block_size );
 }
 
 // ------------------------------------------------------------------------ //
@@ -159,6 +161,33 @@ inline Type::uint32 reduceBlockCount( Type::uint32 count ) {
     return ( count + Reduce::kBlockSize - 1 ) / Reduce::kBlockSize;
 }
 
+// The real component type of a device element C++ type (the partial readback
+// type for the abs2/extrema reductions): complex<T> -> T, plain reals -> T.
+template <typename T>
+struct ReduceRealOf {
+    using type = T;
+};
+template <typename R>
+struct ReduceRealOf<thrust::complex<R>> {
+    using type = R;
+};
+
+// Element family (Complex vs Real) from a DEVICE C++ TYPE. Type-based, not
+// size-based: a bare byte size would be ambiguous (8 bytes is both Complex32
+// and Float64), which silently selects the wrong reduce/halo kernel.
+template <typename T>
+inline JitRuntime::Elem elemOf() {
+    return ( std::is_same_v<T, thrust::complex<float>> || std::is_same_v<T, thrust::complex<double>> )
+               ? JitRuntime::Elem::Complex
+               : JitRuntime::Elem::Real;
+}
+
+inline JitRuntime::Elem elemFamily( DSL::VectorType t ) {
+    return ( t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32 )
+               ? JitRuntime::Elem::Complex
+               : JitRuntime::Elem::Real;
+}
+
 } // namespace
 
 void DispatcherCUDA::ensureReduceScratch( size_t bytes ) {
@@ -179,7 +208,7 @@ Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count, bool abs
     // (complex vs real) and the map (|.|^2 vs identity).
     JitRuntime::Key blocks;
     blocks.family = JitRuntime::Family::ReduceBlocks;
-    blocks.elem = sizeof( T ) == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    blocks.elem = elemOf<T>();
     blocks.map = abs2 ? JitRuntime::ReduceMap::Abs2 : JitRuntime::ReduceMap::Sum;
     blocks.n = int( count );
     JitRuntime::MatrixBindings mb;
@@ -191,16 +220,28 @@ Acc DispatcherCUDA::runReduceSum( const void* base, Type::uint32 count, bool abs
     // exactly like the retired AOT `reduce_sum_finish`).
     JitRuntime::Key finish;
     finish.family = JitRuntime::Family::ReduceFinish;
-    finish.elem = std::is_same_v<Acc, Type::complex> ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    finish.elem = elemOf<Acc>();
     finish.n = int( num_blocks );
     JitRuntime::MatrixBindings fm;
     fm.emplace( "partials", DSL::SlangBuffer{ partials, num_blocks } );
     fm.emplace( "out", DSL::SlangBuffer{ partials, num_blocks } );
     jit_->launch( finish, fm, 0, dim3( 1, 1, 1 ), block, "reduce", 0, 0 );
 
-    Acc result{};
-    cudaMemcpy( &result, partials, sizeof( Acc ), cudaMemcpyDeviceToHost );
-    return result;
+    // Read back at the DEVICE precision: complex sums read the device complex
+    // type; the abs2 (and real-sum) partials are reals of the device precision.
+    if constexpr ( std::is_same_v<Acc, Type::complex> ) {
+        T result{};
+        cudaMemcpy( &result, partials, sizeof( T ), cudaMemcpyDeviceToHost );
+        return Acc( result.real(), result.imag() );
+    } else {
+        using RealT = typename ReduceRealOf<T>::type;
+        RealT result{};
+        cudaMemcpy( &result, partials, sizeof( RealT ), cudaMemcpyDeviceToHost );
+        if constexpr ( std::is_same_v<RealT, __half> )
+            return static_cast<Type::real>( __half2float( result ) );
+        else
+            return static_cast<Type::real>( result );
+    }
 }
 
 template <typename T>
@@ -215,7 +256,7 @@ std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const void* 
 
     JitRuntime::Key blocks;
     blocks.family = JitRuntime::Family::ReduceExtremaBlocks;
-    blocks.elem = sizeof( T ) == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    blocks.elem = elemOf<T>();
     blocks.n = int( count );
     JitRuntime::MatrixBindings mb;
     mb.emplace( "data", DSL::SlangBuffer{ base, count } );
@@ -230,36 +271,64 @@ std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const void* 
     fm.emplace( "out", DSL::SlangBuffer{ partials, partial_count } );
     jit_->launch( finish, fm, 0, dim3( 1, 1, 1 ), block, "extrema", 0, 0 );
 
-    Reduce::MinMax result{};
-    cudaMemcpy( &result, partials, sizeof( Reduce::MinMax ), cudaMemcpyDeviceToHost );
-    return { result.lo, result.hi };
+    // Read the {lo, hi} pair at the device real precision.
+    using RealT = typename ReduceRealOf<T>::type;
+    RealT lo{};
+    RealT hi{};
+    cudaMemcpy( &lo, partials, sizeof( RealT ), cudaMemcpyDeviceToHost );
+    cudaMemcpy( &hi, reinterpret_cast<unsigned char*>( partials ) + sizeof( RealT ), sizeof( RealT ), cudaMemcpyDeviceToHost );
+    if constexpr ( std::is_same_v<RealT, __half> )
+        return { static_cast<Type::real>( __half2float( lo ) ), static_cast<Type::real>( __half2float( hi ) ) };
+    else
+        return { static_cast<Type::real>( lo ), static_cast<Type::real>( hi ) };
 }
 
-Type::real DispatcherCUDA::reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+Type::real DispatcherCUDA::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
     if ( count == 0 ) return Type::real( 0 );
+    const size_t element_size = DSL::vectorTypeSize( elem );
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
     ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
-    if ( element_size == sizeof( Type::complex ) )
-        return runReduceSum<Type::complex, Type::real>( base, count, true );
-    return runReduceSum<Type::real, Type::real>( base, count, true );
+    switch ( elem ) {
+        case DSL::VectorType::Complex64: return runReduceSum<thrust::complex<double>, Type::real>( base, count, true );
+        case DSL::VectorType::Complex32: return runReduceSum<thrust::complex<float>, Type::real>( base, count, true );
+        case DSL::VectorType::Float64:   return runReduceSum<double, Type::real>( base, count, true );
+        case DSL::VectorType::Float32:   return runReduceSum<float, Type::real>( base, count, true );
+        case DSL::VectorType::Float16:   return runReduceSum<__half, Type::real>( base, count, true );
+        default: throw std::runtime_error( "DispatcherCUDA::reduceNorm: unsupported device element type "
+                                           + std::string( DSL::vectorTypeName( elem ) ) );
+    }
 }
 
-std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
     if ( count == 0 ) return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
+    const size_t element_size = DSL::vectorTypeSize( elem );
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
     ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
-    if ( element_size == sizeof( Type::complex ) )
-        return runReduceExtrema<Type::complex>( base, count );
-    return runReduceExtrema<Type::real>( base, count );
+    switch ( elem ) {
+        case DSL::VectorType::Complex64: return runReduceExtrema<thrust::complex<double>>( base, count );
+        case DSL::VectorType::Complex32: return runReduceExtrema<thrust::complex<float>>( base, count );
+        case DSL::VectorType::Float64:   return runReduceExtrema<double>( base, count );
+        case DSL::VectorType::Float32:   return runReduceExtrema<float>( base, count );
+        case DSL::VectorType::Float16:   return runReduceExtrema<__half>( base, count );
+        default: throw std::runtime_error( "DispatcherCUDA::reduceExtrema: unsupported device element type "
+                                           + std::string( DSL::vectorTypeName( elem ) ) );
+    }
 }
 
-Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset ) {
+Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
     if ( count == 0 ) return Type::complex( 0, 0 );
+    const size_t element_size = DSL::vectorTypeSize( elem );
     const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
     ensureReduceScratch( reduceBlockCount( count ) * sizeof( Reduce::MinMax ) );
-    if ( element_size == sizeof( Type::complex ) )
-        return runReduceSum<Type::complex, Type::complex>( base, count, false );
-    return Type::complex( runReduceSum<Type::real, Type::real>( base, count, false ), Type::real( 0 ) );
+    switch ( elem ) {
+        case DSL::VectorType::Complex64: return runReduceSum<thrust::complex<double>, Type::complex>( base, count, false );
+        case DSL::VectorType::Complex32: return runReduceSum<thrust::complex<float>, Type::complex>( base, count, false );
+        case DSL::VectorType::Float64:   return Type::complex( runReduceSum<double, Type::real>( base, count, false ), Type::real( 0 ) );
+        case DSL::VectorType::Float32:   return Type::complex( runReduceSum<float, Type::real>( base, count, false ), Type::real( 0 ) );
+        case DSL::VectorType::Float16:   return Type::complex( runReduceSum<__half, Type::real>( base, count, false ), Type::real( 0 ) );
+        default: throw std::runtime_error( "DispatcherCUDA::reduceSum: unsupported device element type "
+                                           + std::string( DSL::vectorTypeName( elem ) ) );
+    }
 }
 
 // ------------------------------------------------------------------------ //
@@ -267,12 +336,12 @@ Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, siz
 // ------------------------------------------------------------------------ //
 
 void DispatcherCUDA::launchHaloGridTransfer( JitRuntime::Family family, void* full_grid, void* subgrid_ptrs,
-                                             size_t element_size, const HaloTransferGeometry& geometry, Type::stream_t stream ) {
+                                             DSL::VectorType elem, const HaloTransferGeometry& geometry, Type::stream_t stream ) {
     auto [block, grid] = solver_.getLaunchParameters( geometry.full_cols, geometry.full_rows );
 
     JitRuntime::Key key;
     key.family = family;
-    key.elem = element_size == sizeof( Type::complex ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    key.elem = elemFamily( elem );
     key.grid = geometry; // the matrix's own layout -> baked into the kernel
 
     JitRuntime::MatrixBindings m;
@@ -283,14 +352,14 @@ void DispatcherCUDA::launchHaloGridTransfer( JitRuntime::Family family, void* fu
                   family == JitRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
 }
 
-void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
+void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                      const HaloTransferGeometry& geometry, Type::stream_t stream ) {
-    launchHaloGridTransfer( JitRuntime::Family::HaloToFull, full_grid, subgrid_ptrs, element_size, geometry, stream );
+    launchHaloGridTransfer( JitRuntime::Family::HaloToFull, full_grid, subgrid_ptrs, elem, geometry, stream );
 }
 
-void DispatcherCUDA::fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
+void DispatcherCUDA::fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                       const HaloTransferGeometry& geometry, Type::stream_t stream ) {
-    launchHaloGridTransfer( JitRuntime::Family::HaloToSubgrid, full_grid, subgrid_ptrs, element_size, geometry, stream );
+    launchHaloGridTransfer( JitRuntime::Family::HaloToSubgrid, full_grid, subgrid_ptrs, elem, geometry, stream );
 }
 
 void DispatcherCUDA::teardown() {

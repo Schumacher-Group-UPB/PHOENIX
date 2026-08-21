@@ -17,6 +17,7 @@
 // migrated between backends.
 
 #include "cuda/typedef.cuh"
+#include "dsl/kernel_format.hpp"
 
 namespace PHOENIX::Compute::Device {
 
@@ -50,10 +51,13 @@ class RNG {
     // generateNoise call.
     virtual void reseed( Type::uint32 seed ) = 0;
 
-    // Fill `buffer` with `count` complex noise values according to `req`
-    // (each channel ~ distribution × its amplitude) and advance the per-step
-    // stream counter. Non-blocking; runs on the default stream.
-    virtual void generateNoise( Type::complex* buffer, Type::uint32 count,
+    // Fill `buffer` with `count` complex noise values according to `req` (each
+    // channel ~ distribution × its amplitude) and advance the per-step stream
+    // counter. `elem` is the DEVICE element type of the buffer (Complex32 or
+    // Complex64 — the host side is always fp64); the engine writes exactly
+    // DSL::vectorTypeSize(elem) bytes per value. Non-blocking; runs on the
+    // default stream.
+    virtual void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
                                 Type::real real_amp, Type::real imag_amp,
                                 const NoiseRequest& req ) = 0;
 };

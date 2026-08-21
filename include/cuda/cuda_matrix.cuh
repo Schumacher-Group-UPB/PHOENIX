@@ -6,7 +6,10 @@
 #include <memory>
 #include <fstream>
 #include <algorithm>
+#include <cstring>
 #include <type_traits>
+#include <stdexcept>
+#include <cuda_fp16.h>
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_macro.cuh"
 #include "misc/escape_sequences.hpp"
@@ -14,6 +17,9 @@
 #include "misc/commandline_io.hpp"
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
+#include "dsl/kernel_args.hpp"
+#include "dsl/kernel_format.hpp"
+#include "solver/tagged_device_buffer.hpp"
 
 namespace PHOENIX {
 
@@ -35,6 +41,12 @@ namespace PHOENIX {
  *                                 a host->device sync unless kept.
  * Raw device pointers are cached at allocation time so the solver hot path
  * (getDevicePtr) never dispatches virtually per call.
+ *
+ * DEVICE PRECISION: the device element type (DSL::VectorType, chosen at
+ * construct()) may differ from the host element type T. Device buffers are
+ * sized by the device element size; host <-> device syncs convert between T and
+ * the device type through a host staging buffer (demote/widen). Raw device
+ * accessors return void* so the JIT bindings / Pointers are type-erased.
  *
  * @tparam T either Type::real or Type::complex
  */
@@ -67,25 +79,44 @@ class CUDAMatrix : CUDAMatrixBase {
     // (nullptr-guarded via is_constructed in the reduction methods).
     Dispatcher* dispatcher_ = nullptr;
 
+    // Device element type: the per-run device precision ceiling converted into a
+    // concrete DSL::VectorType for this matrix's family. Set (and validated
+    // against T) in construct().
+    DSL::VectorType device_elem_ = std::is_same_v<T, Type::complex> ? DSL::VectorType::Complex64 : DSL::VectorType::Float64;
+
     // Device side: one Buffer per subgrid, each holding num_matrices chained
-    // matrices of subgrid_size_with_halo elements. Created via the Dispatcher's
-    // getBuffer() verb. Allocation is lazy (transient device side).
+    // matrices of subgrid_size_with_halo DEVICE elements. Created via the
+    // Dispatcher's getBuffer() verb. Allocation is lazy (transient device side).
     std::vector<std::unique_ptr<Buffer>> device_buffers_;
     // Cached raw device base pointers per subgrid (set by rebuildSubgridPointers,
     // nulled by freeDevice). Used by getDevicePtr — no virtual dispatch in the
     // hot path. Invalidated when the device side is freed.
-    Type::host_vector<T*> device_base_;
-    // Save a host vector of device vectors of pointers to the subgrids. this way we can access a pointer to the respective subgrids of each submatrix.
-    Type::host_vector<Type::device_vector<T*>> subgrid_pointers_device;
+    std::vector<void*> device_base_;
+    // Host vector of device vectors of pointers to the subgrids. this way we can access a pointer to the respective subgrids of each submatrix.
+    std::vector<Type::device_vector<void*>> subgrid_pointers_device;
     // Host Vector. When using nvcc, this is a thrust::host_vector. When using gcc, this is a std::vector
     // Allocated on demand: persistent_host matrices keep it, transient matrices
     // allocate it for a transfer and free it afterwards.
     Type::host_vector<T> host_data;
 
+    // Key of the shared static full-grid staging buffer: total size (in device
+    // elements, one matrix worth — the staging region of matrix `m` is at
+    // element offset m*total_size_host of the HOST mirror, but the shared
+    // device staging holds ONE matrix at byte offset 0, mirroring the pre-FFT
+    // static layout) + device element type. Shared across all matrices of the
+    // same size and device precision.
+    struct FullGridKey {
+        Type::uint32 size;
+        DSL::VectorType elem;
+        bool operator<( const FullGridKey& o ) const {
+            if ( size != o.size ) return size < o.size;
+            return static_cast<int>( elem ) < static_cast<int>( o.elem );
+        }
+    };
     // Static buffer for the full size device matrix. This is used when the full grid is required on the device, for example
     // when doing a FFT or when synchronizing the device with the host matrices. We specifically use a map here to allow
     // for multiple sizes of matrices. Shared across all matrices of the same size.
-    inline static std::map<Type::uint32, Type::device_vector<T>> device_data_full;
+    inline static std::map<FullGridKey, std::unique_ptr<TaggedDeviceBuffer>> device_data_full;
 
     // Size of this Matrix. Mostly used for debugging and the Summary
     double size_in_mb_host = 0;
@@ -158,13 +189,158 @@ class CUDAMatrix : CUDAMatrixBase {
             return;
         subgrid_pointers_device.resize( num_matrices );
         for ( int nm = 0; nm < (int)num_matrices; nm++ )
-            subgrid_pointers_device[nm] = Type::device_vector<T*>( total_num_subgrids );
+            subgrid_pointers_device[nm] = Type::device_vector<void*>( total_num_subgrids );
         device_base_.resize( total_num_subgrids );
+        const size_t matrix_bytes = (size_t)subgrid_size_with_halo * deviceElemSize();
         for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            T* base = device_buffers_[i] ? reinterpret_cast<T*>( device_buffers_[i]->devicePtr() ) : nullptr;
+            void* base = device_buffers_[i] ? device_buffers_[i]->devicePtr() : nullptr;
             device_base_[i] = base;
             for ( int nm = 0; nm < (int)num_matrices; nm++ )
-                subgrid_pointers_device[nm][i] = base + nm * subgrid_size_with_halo;
+                subgrid_pointers_device[nm][i] = static_cast<unsigned char*>( base ) + nm * matrix_bytes;
+        }
+    }
+
+    // Looks up / lazily creates the shared full-grid staging buffer for
+    // (total_size_host, device_elem_). The buffer holds ONE matrix's worth of
+    // device elements; the sync paths stage one matrix at a time at byte
+    // offset 0 (mirroring the retired static device_vector layout, which all
+    // matrices of the same size shared regardless of num_matrices).
+    TaggedDeviceBuffer& fullGridBuffer() {
+        const FullGridKey key{ total_size_host, device_elem_ };
+        auto it = device_data_full.find( key );
+        if ( it == device_data_full.end() ) {
+            if ( not dispatcher_ )
+                throw std::runtime_error( "CUDAMatrix::fullGridBuffer: matrix not constructed" );
+            if ( global_matrix_creation_log )
+                std::cout << PHOENIX::CLIO::prettyPrint( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            auto buf = std::make_unique<TaggedDeviceBuffer>();
+            buf->construct( *dispatcher_, device_elem_, total_size_host, name + "_fullgrid", BufferPersistence::PersistentDevice );
+            it = device_data_full.emplace( key, std::move( buf ) ).first;
+        }
+        return *it->second;
+    }
+
+    // True when the host element T and the device element have the same byte
+    // layout, so host <-> device syncs can skip the conversion staging.
+    bool byteCompatibleHostDevice() const {
+        return deviceElemSize() == sizeof( T );
+    }
+
+    // Host mirror -> device byte buffer (n DEVICE elements at `dst`). Dispatched
+    // on device_elem_; converts (demotes) from T when the sizes differ.
+    void convertHostToDevice( const T* src, void* dst, size_t n ) const {
+        if constexpr ( std::is_same_v<T, Type::complex> ) {
+            switch ( device_elem_ ) {
+                case DSL::VectorType::Complex64: {
+                    if constexpr ( sizeof( Type::complex ) == sizeof( thrust::complex<double> ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::complex ) );
+                    } else {
+                        auto* out = static_cast<thrust::complex<double>*>( dst );
+                        for ( size_t i = 0; i < n; i++ )
+                            out[i] = thrust::complex<double>( static_cast<double>( src[i].real() ), static_cast<double>( src[i].imag() ) );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Complex32: {
+                    if constexpr ( sizeof( Type::complex ) == sizeof( thrust::complex<float> ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::complex ) );
+                    } else {
+                        auto* out = static_cast<thrust::complex<float>*>( dst );
+                        for ( size_t i = 0; i < n; i++ )
+                            out[i] = thrust::complex<float>( static_cast<float>( src[i].real() ), static_cast<float>( src[i].imag() ) );
+                    }
+                    break;
+                }
+                default:
+                    throw std::invalid_argument( "CUDAMatrix::convertHostToDevice: complex host matrix requires Complex32 or Complex64 device type" );
+            }
+        } else {
+            switch ( device_elem_ ) {
+                case DSL::VectorType::Float64: {
+                    if constexpr ( sizeof( Type::real ) == sizeof( double ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::real ) );
+                    } else {
+                        auto* out = static_cast<double*>( dst );
+                        for ( size_t i = 0; i < n; i++ ) out[i] = static_cast<double>( src[i] );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Float32: {
+                    if constexpr ( sizeof( Type::real ) == sizeof( float ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::real ) );
+                    } else {
+                        auto* out = static_cast<float*>( dst );
+                        for ( size_t i = 0; i < n; i++ ) out[i] = static_cast<float>( src[i] );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Float16: {
+                    auto* out = static_cast<__half*>( dst );
+                    for ( size_t i = 0; i < n; i++ ) out[i] = __float2half( static_cast<float>( src[i] ) );
+                    break;
+                }
+                default:
+                    throw std::invalid_argument( "CUDAMatrix::convertHostToDevice: real host matrix requires Float16, Float32 or Float64 device type" );
+            }
+        }
+    }
+
+    // Device byte buffer (n DEVICE elements at `src`) -> host mirror. Dispatched
+    // on device_elem_; converts (widens) to T when the sizes differ.
+    void convertDeviceToHost( const void* src, T* dst, size_t n ) const {
+        if constexpr ( std::is_same_v<T, Type::complex> ) {
+            switch ( device_elem_ ) {
+                case DSL::VectorType::Complex64: {
+                    if constexpr ( sizeof( Type::complex ) == sizeof( thrust::complex<double> ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::complex ) );
+                    } else {
+                        const auto* in = static_cast<const thrust::complex<double>*>( src );
+                        for ( size_t i = 0; i < n; i++ )
+                            dst[i] = T( static_cast<Type::real>( in[i].real() ), static_cast<Type::real>( in[i].imag() ) );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Complex32: {
+                    if constexpr ( sizeof( Type::complex ) == sizeof( thrust::complex<float> ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::complex ) );
+                    } else {
+                        const auto* in = static_cast<const thrust::complex<float>*>( src );
+                        for ( size_t i = 0; i < n; i++ )
+                            dst[i] = T( static_cast<Type::real>( in[i].real() ), static_cast<Type::real>( in[i].imag() ) );
+                    }
+                    break;
+                }
+                default:
+                    throw std::invalid_argument( "CUDAMatrix::convertDeviceToHost: complex host matrix requires Complex32 or Complex64 device type" );
+            }
+        } else {
+            switch ( device_elem_ ) {
+                case DSL::VectorType::Float64: {
+                    if constexpr ( sizeof( Type::real ) == sizeof( double ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::real ) );
+                    } else {
+                        const auto* in = static_cast<const double*>( src );
+                        for ( size_t i = 0; i < n; i++ ) dst[i] = static_cast<Type::real>( in[i] );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Float32: {
+                    if constexpr ( sizeof( Type::real ) == sizeof( float ) ) {
+                        std::memcpy( dst, src, n * sizeof( Type::real ) );
+                    } else {
+                        const auto* in = static_cast<const float*>( src );
+                        for ( size_t i = 0; i < n; i++ ) dst[i] = static_cast<Type::real>( in[i] );
+                    }
+                    break;
+                }
+                case DSL::VectorType::Float16: {
+                    const auto* in = static_cast<const __half*>( src );
+                    for ( size_t i = 0; i < n; i++ ) dst[i] = static_cast<Type::real>( __half2float( in[i] ) );
+                    break;
+                }
+                default:
+                    throw std::invalid_argument( "CUDAMatrix::convertDeviceToHost: real host matrix requires Float16, Float32 or Float64 device type" );
+            }
         }
     }
 
@@ -175,11 +351,26 @@ class CUDAMatrix : CUDAMatrixBase {
         ensureHost();
         const Type::uint32 fullgrid_host_ptr_matrix_offset = total_size_host * matrix;
         if ( subgrid_size == 1 and halo_size == 0 ) {
-            const auto dev = thrust::device_pointer_cast( device_base_[0] );
-            thrust::copy( dev + fullgrid_host_ptr_matrix_offset, dev + fullgrid_host_ptr_matrix_offset + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
+            const size_t byte_off = static_cast<size_t>( matrix ) * subgrid_size_with_halo * deviceElemSize();
+            if ( byteCompatibleHostDevice() ) {
+                const T* dev = static_cast<const T*>( device_base_[0] ) + matrix * subgrid_size_with_halo;
+                thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
+            } else {
+                Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
+                cudaMemcpy( staging.data(), static_cast<unsigned char*>( device_base_[0] ) + byte_off, staging.size(), cudaMemcpyDeviceToHost );
+                convertDeviceToHost( staging.data(), host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host );
+            }
         } else {
             toFull( matrix );
-            thrust::copy( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), host_data.begin() + fullgrid_host_ptr_matrix_offset );
+            TaggedDeviceBuffer& fb = fullGridBuffer();
+            if ( byteCompatibleHostDevice() ) {
+                const T* dev = reinterpret_cast<const T*>( fb.devicePtr() );
+                thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
+            } else {
+                Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
+                fb.toHost( staging.data() );
+                convertDeviceToHost( staging.data(), host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host );
+            }
         }
         host_is_ahead = true;
     }
@@ -190,9 +381,25 @@ class CUDAMatrix : CUDAMatrixBase {
         ensureDevice();
         const Type::uint32 fullgrid_host_ptr_matrix_offset = total_size_host * matrix;
         if ( subgrid_size == 1 and halo_size == 0 ) {
-            thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, thrust::device_pointer_cast( device_base_[0] ) + fullgrid_host_ptr_matrix_offset );
+            const size_t byte_off = static_cast<size_t>( matrix ) * subgrid_size_with_halo * deviceElemSize();
+            if ( byteCompatibleHostDevice() ) {
+                T* dev = static_cast<T*>( device_base_[0] ) + matrix * subgrid_size_with_halo;
+                thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, thrust::device_pointer_cast( dev ) );
+            } else {
+                Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
+                convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
+                cudaMemcpy( static_cast<unsigned char*>( device_base_[0] ) + byte_off, staging.data(), staging.size(), cudaMemcpyHostToDevice );
+            }
         } else {
-            thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, device_data_full[total_size_host].begin() );
+            TaggedDeviceBuffer& fb = fullGridBuffer();
+            if ( byteCompatibleHostDevice() ) {
+                T* dev = reinterpret_cast<T*>( fb.devicePtr() );
+                thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, thrust::device_pointer_cast( dev ) );
+            } else {
+                Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
+                convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
+                fb.fromHost( staging.data() );
+            }
             toSubgrids( matrix );
         }
         host_is_ahead = false;
@@ -302,7 +509,7 @@ class CUDAMatrix : CUDAMatrixBase {
         total_size_host = rows * cols;
         size_in_mb_host = total_size_host * sizeof( T ) / 1024.0 / 1024.0;
         total_size_device = ( rows + 2 * halo_size ) * ( cols + 2 * halo_size );
-        size_in_mb_device = total_size_device * sizeof( T ) / 1024.0 / 1024.0;
+        size_in_mb_device = total_size_device * deviceElemSize() / 1024.0 / 1024.0;
         subgrid_rows = rows / subgrids_rows;
         subgrid_rows_with_halo = subgrid_rows + 2 * halo_size;
         subgrid_cols = cols / subgrids_columns;
@@ -316,9 +523,19 @@ class CUDAMatrix : CUDAMatrixBase {
      * Constructs the Device Matrix. This function only allocates the memory and does not copy any data.
      * The per-subgrid device buffers are created via the Dispatcher's getBuffer() verb and allocated
      * according to the persistence flags. The host mirror is only allocated on demand.
+     * `device_elem` is the runtime device element type (must be in the same family as T: complex host
+     * matrices accept Complex32/Complex64, real host matrices Float16/Float32/Float64).
      * @return: ptr to this matrix.
      */
-    CUDAMatrix<T>& construct( Dispatcher& dispatcher, Type::uint32 rows, Type::uint32 cols, Type::uint32 subgrids_columns, Type::uint32 subgrids_rows, Type::uint32 halo_size, const std::string& name, const Type::uint32 num_matrices = 1, BufferPersistence persistence = BufferPersistence::PersistentBoth ) {
+    CUDAMatrix<T>& construct( Dispatcher& dispatcher, Type::uint32 rows, Type::uint32 cols, Type::uint32 subgrids_columns, Type::uint32 subgrids_rows, Type::uint32 halo_size, DSL::VectorType device_elem, const std::string& name, const Type::uint32 num_matrices = 1, BufferPersistence persistence = BufferPersistence::PersistentBoth ) {
+        // Validate the device element type against the host element family.
+        if constexpr ( std::is_same_v<T, Type::complex> ) {
+            if ( device_elem != DSL::VectorType::Complex64 and device_elem != DSL::VectorType::Complex32 )
+                throw std::invalid_argument( "CUDAMatrix<complex>::construct: device element type must be Complex32 or Complex64" );
+        } else {
+            if ( device_elem != DSL::VectorType::Float64 and device_elem != DSL::VectorType::Float32 and device_elem != DSL::VectorType::Float16 )
+                throw std::invalid_argument( "CUDAMatrix<real>::construct: device element type must be Float16, Float32 or Float64" );
+        }
         this->name = name;
         this->dispatcher_ = &dispatcher;
         this->rows = rows;
@@ -328,6 +545,7 @@ class CUDAMatrix : CUDAMatrixBase {
         this->halo_size = halo_size;
         this->num_matrices = num_matrices;
         this->persistence_ = persistence;
+        this->device_elem_ = device_elem;
         // Calculate the total size of this matrix as well as its size in bytes
         calculateSizes();
         if ( this->rows * this->cols == 0 ) {
@@ -347,17 +565,12 @@ class CUDAMatrix : CUDAMatrixBase {
         // Create one Buffer per subgrid. The device allocation is lazy per the
         // persistence flags (persistent_device is allocated now via ensureDevice).
         device_buffers_.resize( total_num_subgrids );
-        const size_t subgrid_bytes = (size_t)subgrid_size_with_halo * num_matrices * sizeof( T );
+        const size_t subgrid_bytes = (size_t)subgrid_size_with_halo * num_matrices * deviceElemSize();
         for ( int i = 0; i < (int)total_num_subgrids; i++ )
             device_buffers_[i] = dispatcher.getBuffer( subgrid_bytes, persistence_, name + "_sg" + std::to_string( i ) );
 
-        // Allocate a full-sized device matrix for manipulation of the full grid in e.g. FFTs or transfers.
-        // This is the size of only one matrix, even if num_matrices is greater than 1. For larger matrices, a temporary buffer is created instead.
-        if ( not device_data_full.count( total_size_host ) ) {
-            if ( global_matrix_creation_log )
-                std::cout << PHOENIX::CLIO::prettyPrint( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
-            device_data_full[total_size_host] = Type::device_vector<T>( total_size_host );
-        }
+        // The shared full-grid staging buffer is created lazily on first use
+        // (fullGridBuffer), keyed by (total size, device element type).
 
         // persistent_device: allocate the device side now. persistent_host:
         // allocate the host mirror now (the mirror is otherwise created on demand).
@@ -446,11 +659,12 @@ class CUDAMatrix : CUDAMatrixBase {
     void print() {
         if ( not is_constructed or device_buffers_.empty() ) return;
         ensureDevice();
-        Type::host_vector<T> tmp( subgrid_size_with_halo );
-        thrust::copy( thrust::device_pointer_cast( device_base_[0] ), thrust::device_pointer_cast( device_base_[0] ) + subgrid_size_with_halo, tmp.begin() );
-        for ( int i = 0; i < 10 && i < (int)subgrid_rows_with_halo; i++ ) {
-            for ( int j = 0; j < (int)subgrid_cols_with_halo; j++ ) {
-                std::cout << tmp[i * subgrid_cols_with_halo + j] << " ";
+        syncDeviceToHost( 0 );
+        const size_t nrows = std::min<size_t>( subgrid_rows_with_halo, 10 );
+        for ( size_t i = 0; i < nrows; i++ ) {
+            for ( size_t j = 0; j < subgrid_cols_with_halo; j++ ) {
+                if ( i * subgrid_cols_with_halo + j >= total_size_host ) break;
+                std::cout << host_data[i * subgrid_cols_with_halo + j] << " ";
             }
             std::cout << std::endl;
         }
@@ -459,11 +673,14 @@ class CUDAMatrix : CUDAMatrixBase {
     void dumpToFile( std::string path, std::string fp ) {
         if ( not is_constructed or device_buffers_.empty() ) return;
         ensureDevice();
-        Type::host_vector<T> tmp( subgrid_size_with_halo );
+        const size_t n = subgrid_size_with_halo;
+        Type::host_vector<unsigned char> staging( n * deviceElemSize() );
+        Type::host_vector<T> tmp( n );
         for ( int r = 0; r < (int)subgrids_rows; r++ ) {
             for ( int c = 0; c < (int)subgrids_columns; c++ ) {
                 const int sg = r * subgrids_columns + c;
-                thrust::copy( thrust::device_pointer_cast( device_base_[sg] ), thrust::device_pointer_cast( device_base_[sg] ) + subgrid_size_with_halo, tmp.begin() );
+                cudaMemcpy( staging.data(), device_buffers_[sg]->devicePtr(), staging.size(), cudaMemcpyDeviceToHost );
+                convertDeviceToHost( staging.data(), tmp.data(), n );
                 std::ofstream file;
                 file.open( path + std::to_string( r ) + std::string( "_" ) + std::to_string( c ) + std::string( "_" ) + fp + std::string( ".txt" ) );
                 for ( int i = 0; i < (int)subgrid_rows_with_halo; i++ ) {
@@ -485,6 +702,33 @@ class CUDAMatrix : CUDAMatrixBase {
         return total_size_host;
     }
 
+    // The runtime device element type of this matrix's device buffers (used by
+    // the dispatcher for halo-sync / reduction kernel variant selection).
+    DSL::VectorType deviceElemType() const {
+        return device_elem_;
+    }
+
+    // The runtime device element size in bytes of this matrix's device buffers.
+    // The JIT binding sites use it to tag SlangBuffers with the actual element
+    // size (the arglist cross-check then verifies kernel-expected type == buffer
+    // type).
+    size_t deviceElemSize() const {
+        return DSL::vectorTypeSize( device_elem_ );
+    }
+
+    // Build a DSL binding for `ptr` (one of this matrix's device pointers) with
+    // the actual element size attached for the arglist cross-check. A null
+    // `ptr` means the matrix is not constructed / has no device side: the
+    // binding is a never-read placeholder for a kernel whose feature flag is
+    // off (the DSL emitter still declares every metadata binding, resolved at
+    // the run ceiling), and the default element type of an unconstructed
+    // matrix is meaningless — leave it untagged so the arglist cross-check is
+    // skipped. Real buffers always carry the tag.
+    DSL::SlangBuffer binding( void* ptr, size_t count ) const {
+        if ( !ptr ) return { ptr, count };
+        return { ptr, count, deviceElemSize() };
+    }
+
     // Build the matrix's own subgrid layout for the halo transfer verbs. The
     // matrix geometry may differ from the solver's (e.g. the 1x1 / halo-0 fft
     // display matrices), so the verbs must receive it explicitly — the retired
@@ -501,14 +745,16 @@ class CUDAMatrix : CUDAMatrixBase {
         return g;
     }
 
-    CUDAMatrix<T>& toFull( PHOENIX::Type::device_vector<T>& out, PHOENIX::Type::uint32 matrix = 0, PHOENIX::Type::stream_t stream = 0 ) {
+    // Gather the subgrids of `matrix` into an external full-grid device buffer
+    // of deviceElemSize()*total_size_host bytes (one matrix's worth).
+    CUDAMatrix<T>& toFull( void* out, PHOENIX::Type::uint32 matrix = 0, PHOENIX::Type::stream_t stream = 0 ) {
         if ( not is_constructed )
             return *this;
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
             std::cout << PHOENIX::CLIO::prettyPrint( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
-        dispatcher_->haloToFullGrid( GET_RAW_PTR( out ), dev_ptrs, sizeof( T ), haloTransferGeometry(), stream );
+        dispatcher_->haloToFullGrid( out, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }
 
@@ -516,18 +762,22 @@ class CUDAMatrix : CUDAMatrixBase {
         // Copy all device data to the full static device_data_full buffer
         // This function will copy the data within the respective halos, if they exist,
         // to the full matrix.
-        toFull( device_data_full[total_size_host], matrix, stream );
+        if ( not is_constructed )
+            return *this;
+        toFull( fullGridBuffer().devicePtr(), matrix, stream );
         return *this;
     }
 
-    CUDAMatrix<T>& toSubgrids( PHOENIX::Type::device_vector<T>& in, PHOENIX::Type::uint32 matrix = 0, PHOENIX::Type::stream_t stream = 0 ) {
+    // Scatter an external full-grid device buffer (deviceElemSize()*total_size_host
+    // bytes) into the subgrids of `matrix`.
+    CUDAMatrix<T>& toSubgrids( void* in, PHOENIX::Type::uint32 matrix = 0, PHOENIX::Type::stream_t stream = 0 ) {
         if ( not is_constructed )
             return *this;
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
             std::cout << PHOENIX::CLIO::prettyPrint( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
-        dispatcher_->fullGridToHalos( GET_RAW_PTR( in ), dev_ptrs, sizeof( T ), haloTransferGeometry(), stream );
+        dispatcher_->fullGridToHalos( in, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }
 
@@ -535,7 +785,9 @@ class CUDAMatrix : CUDAMatrixBase {
         // Copy all device data of the full static device_data_full buffer
         // This function will copy the data within the full matrix to the respective subgrid
         // The halos will remain unsynchronized
-        toSubgrids( device_data_full[total_size_host], matrix, stream );
+        if ( not is_constructed )
+            return *this;
+        toSubgrids( fullGridBuffer().devicePtr(), matrix, stream );
         return *this;
     }
 
@@ -549,8 +801,11 @@ class CUDAMatrix : CUDAMatrixBase {
      * cannot directly work with std::vector or thrust::device_vectors.
      * The pointer comes from a cached non-virtual base pointer: allocation and
      * the pointer-table rebuild happen once, not per call.
+     * The pointer is type-erased (void*): the device element type is a runtime
+     * property (device_elem_), so the JIT bindings reinterpret it by the baked
+     * kernel element type.
      */
-    inline T* getDevicePtr( Type::uint32 subgrid = 0, Type::uint32 matrix = 0 ) {
+    inline void* getDevicePtr( Type::uint32 subgrid = 0, Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
             return nullptr;
         // If the host is ahead, synchronize first
@@ -563,14 +818,15 @@ class CUDAMatrix : CUDAMatrixBase {
             if ( device_base_.size() <= subgrid or not device_base_[subgrid] )
                 return nullptr;
         }
-        return device_base_[subgrid] + matrix * subgrid_size_with_halo;
+        return static_cast<unsigned char*>( device_base_[subgrid] ) + static_cast<size_t>( matrix ) * subgrid_size_with_halo * deviceElemSize();
     }
 
     /**
      * Returns a vector of device pointers
-     * @return T** - Pointer to the device pointers
+     * @return void** - Pointer to the device pointers (one per subgrid, base of
+     * `matrix` inside each subgrid buffer)
      */
-    inline T** getSubgridDevicePtrs( Type::uint32 matrix = 0 ) {
+    inline void** getSubgridDevicePtrs( Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
             return nullptr;
         ensureDevice();
@@ -610,25 +866,34 @@ class CUDAMatrix : CUDAMatrixBase {
      * use toFull().fullMatrixPointer().
      */
     // Pointer
-    T* fullMatrixPointer() {
+    void* fullMatrixPointer() {
         if ( not is_constructed )
             return nullptr;
-        return GET_RAW_PTR( device_data_full[total_size_host] );
-    }
-    // Begin Iterator
-    auto fullMatrixBegin() {
-        return device_data_full[total_size_host].begin();
-    }
-    // End Iterator
-    auto fullMatrixEnd() {
-        return device_data_full[total_size_host].end();
+        return fullGridBuffer().devicePtr();
     }
 
-    Type::device_vector<T>& getFullMatrix( bool sync = false, PHOENIX::Type::uint32 matrix = 0 ) {
+    // Full-grid staging buffer contents as a HOST vector of T (converted from
+    // the device element type). `sync` gathers the subgrids into the staging
+    // buffer first (toFull(matrix)); otherwise the existing staging contents
+    // are converted.
+    Type::host_vector<T> getFullMatrix( bool sync = false, PHOENIX::Type::uint32 matrix = 0 ) {
+        Type::host_vector<T> out;
+        if ( not is_constructed )
+            return out;
+        out.resize( total_size_host );
         if ( sync ) {
             toFull( matrix );
         }
-        return device_data_full[total_size_host];
+        TaggedDeviceBuffer& fb = fullGridBuffer();
+        if ( byteCompatibleHostDevice() ) {
+            const T* dev = reinterpret_cast<const T*>( fb.devicePtr() );
+            thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, out.begin() );
+        } else {
+            Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
+            fb.toHost( staging.data() );
+            convertDeviceToHost( staging.data(), out.data(), total_size_host );
+        }
+        return out;
     }
 
     // Direct access to the host mirror (no implicit device sync). The GUI reads
@@ -675,6 +940,7 @@ class CUDAMatrix : CUDAMatrixBase {
         swap( name, other.name );
         swap( persistence_, other.persistence_ );
         swap( dispatcher_, other.dispatcher_ );
+        swap( device_elem_, other.device_elem_ );
         swap( device_buffers_, other.device_buffers_ );
         swap( device_base_, other.device_base_ );
         swap( subgrid_pointers_device, other.subgrid_pointers_device );
@@ -693,28 +959,24 @@ class CUDAMatrix : CUDAMatrixBase {
     // =------------------------- Transformations -------------------------= //
     // ===================================================================== //
     // These functions are used to transform the device data in the matrix.
-    // They are applied per-subgrid and may change the actual subgrid device
-    // data in place. The host data is then marked as outdated.
-    // Oh and these also transform all num_matrices matrices. :)
+    // They are applied over the HOST mirror (which is pushed to the device after
+    // the transform), so they are device-precision agnostic: the sync step
+    // converts at the matrix boundary.
 
     /**
-     * Transforms the device data in the matrix using a lambda function.
-     * Transformations happen per subgrid. This function changes the device data in place.
+     * Transforms the data in the matrix using a lambda function. The transform
+     * runs over the host mirror (pulled from the device if it is ahead), then
+     * the result is pushed back to the device.
      * @param func: Lambda function that takes a T and returns a T.
      */
     template <typename Func>
     CUDAMatrix<T>& transform( Func func, size_t matrix = 0 ) {
-        ensureDevice();
-        size_t matrix_start = matrix * subgrid_size_with_halo;
-        size_t matrix_end = ( matrix + 1 ) * subgrid_size_with_halo;
-// Transform the data
-        for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            const auto base = thrust::device_pointer_cast( device_base_[i] );
-            thrust::transform( base + matrix_start, base + matrix_end, base + matrix_start, func );
-        }
-        // The device matrix is now ahead
-        host_is_ahead = false;
-        // Return this pointer
+        ensureHost();
+        if ( not host_is_ahead )
+            syncDeviceToHost( (Type::uint32)matrix );
+        T* slice = host_data.data() + matrix * total_size_host;
+        std::transform( slice, slice + total_size_host, slice, func );
+        hostToDeviceSync( (Type::uint32)matrix, /*keep_host=*/true );
         return *this;
     }
 
@@ -732,7 +994,7 @@ class CUDAMatrix : CUDAMatrixBase {
         const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
         Type::real result = Type::real( 0 );
         for ( size_t sg = 0; sg < device_buffers_.size(); sg++ )
-            result += dispatcher_->reduceNorm( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
+            result += dispatcher_->reduceNorm( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
         return result;
     }
 
@@ -752,7 +1014,7 @@ class CUDAMatrix : CUDAMatrixBase {
         Type::real lo = std::numeric_limits<Type::real>::max();
         Type::real hi = std::numeric_limits<Type::real>::lowest();
         for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
-            const auto [sg_lo, sg_hi] = dispatcher_->reduceExtrema( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
+            const auto [sg_lo, sg_hi] = dispatcher_->reduceExtrema( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
             lo = CUDA::min( lo, sg_lo );
             hi = CUDA::max( hi, sg_hi );
         }
@@ -773,53 +1035,13 @@ class CUDAMatrix : CUDAMatrixBase {
         const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
         T result = T( 0 );
         for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
-            const Type::complex part = dispatcher_->reduceSum( *device_buffers_[sg], subgrid_size_with_halo, sizeof( T ), offset );
+            const Type::complex part = dispatcher_->reduceSum( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
             if constexpr ( std::is_same_v<T, Type::real> )
                 result += CUDA::real( part );
             else
                 result += part;
         }
         return result;
-    }
-
-    // MARK: Transforms on Static Device Data
-    // ===================================================================== //
-    // =---------------- Transformations on Static Data -------------------= //
-    // ===================================================================== //
-    // These functions are used to transform the full device data in the matrix.
-    // They are applied to the full device data and do not change any of the
-    // subgrid device data.
-
-    // Example usecase: m.staticCWiseAbs2(true).staticNormalize().toSubgrids()
-    // Which calculates moves the subgrid data to the static device buffer,
-    // calculates the cwise abs2 and normalizes the full matrix, and then moves
-    // the data back to the subgrids.
-    // m.staticFunc(true) is equivalent to m.toFull().staticFunc()
-
-    CUDAMatrix<T>& staticCWiseAbs2( bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
-        if ( first_time )
-            toFull( matrix );
-        thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [] PHOENIX_DEVICE( T x ) { return CUDA::abs2( x ); } );
-        return *this;
-    }
-
-    CUDAMatrix<T>& staticNormalize( T& min, T& max, bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
-        if ( first_time )
-            toFull( matrix );
-        thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [min, max] PHOENIX_DEVICE( T x ) { return ( x - min ) / ( max - min ); } );
-        return *this;
-    }
-
-    CUDAMatrix<T>& staticNormalize( bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
-        auto [min, max] = extrema();
-        return staticNormalize( min, max, first_time, matrix );
-    }
-
-    CUDAMatrix<T>& staticAngle( bool first_time = false, PHOENIX::Type::uint32 matrix = 0 ) {
-        if ( first_time )
-            toFull( matrix );
-        thrust::transform( device_data_full[total_size_host].begin(), device_data_full[total_size_host].end(), device_data_full[total_size_host].begin(), [] PHOENIX_DEVICE( T x ) { return CUDA::arg( x ); } );
-        return *this;
     }
 };
 

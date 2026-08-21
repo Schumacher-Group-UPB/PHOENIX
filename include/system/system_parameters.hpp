@@ -8,6 +8,7 @@
 #include <memory>
 #include <bit>
 #include "cuda/typedef.cuh"
+#include "dsl/kernel_format.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
 #include "system/change_timeline.hpp"
@@ -91,6 +92,16 @@ class SystemParameters {
     // BackendRegistry::all(); validated by the ParameterRegistry setter.
     // "cuda" is the only backend compiled in today (Vulkan lands in a later phase).
     std::string backend = "cuda";
+
+    // Device precision ceiling: the MAX element precision the run's DSL kernels
+    // and device matrices may use (the host side is always fp64 and converts at
+    // the matrix boundary). Each kernel binding resolves to the highest declared
+    // type <= this ceiling; the declaration is the FLOOR — an "always fp64"
+    // buffer keeps fp64 under any ceiling. fp16 demotes only real buffers that
+    // declare it; complex has no fp16 in the catalog, so it stays complex32.
+    // CLI --precision; requires a restart. Default fp32 (fastest); a single
+    // binary runs any ceiling at runtime.
+    DSL::PrecisionCeiling precision = DSL::PrecisionCeiling::FP32;
 
     // Initialize the system randomly
     bool randomly_initialize_system;

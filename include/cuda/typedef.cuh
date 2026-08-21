@@ -52,12 +52,12 @@
 
 namespace PHOENIX::Type {
 
-// Real Numbers
-#ifdef USE_32_BIT_PRECISION
-using real = float;
-#else
+// Real Numbers. The HOST side is always fp64 (single source of truth) — the
+// build's -DPRECISION no longer selects a host scalar type. The DEVICE
+// precision is a runtime choice: each matrix carries its own device element
+// type (DSL::VectorType) and the JIT kernels compile at the run's precision
+// ceiling (--precision). Host->device syncs convert (demote/widen) as needed.
 using real = double;
-#endif
 
 // Complex numbers (host and device)
 using complex = thrust::complex<real>;

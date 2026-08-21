@@ -40,11 +40,10 @@ std::string type_char() {
         return "u8";
     if constexpr ( std::is_same<T, bool>::value )
         return "b1";
-    // Complex: NumPy stores as pairs (real, imag)
-    if constexpr ( std::is_same<T, Type::complex>::value ) {
-        if constexpr ( std::is_same<Type::real, float>::value ) return "c8";   // Complex float
-        if constexpr ( std::is_same<Type::real, double>::value ) return "c16"; // Complex double
-    }
+    // Complex: NumPy stores as pairs (real, imag). The host is always fp64
+    // (the file I/O source of truth), so complex files are always c16.
+    if constexpr ( std::is_same<T, Type::complex>::value )
+        return "c16";
     return "?"; // Unknown type
 }
 

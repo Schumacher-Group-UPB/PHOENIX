@@ -5,8 +5,8 @@
 # matrices: pump / potential / fft mask display). Keep the two in sync.
 
 -- Input --
-full_grid : float64 | float32 & matrix
-subgrids : float64 | float32 & matrix*
+full_grid : float64 | float32 | float16 & matrix
+subgrids : float64 | float32 | float16 & matrix*
 -- Kernel --
     var r = i / row_stride;
     var c = i % row_stride;

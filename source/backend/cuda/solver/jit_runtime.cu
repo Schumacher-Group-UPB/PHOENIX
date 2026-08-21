@@ -4,6 +4,8 @@
 
 #include "backend/cuda/jit_runtime.hpp"
 
+#include <cstdlib>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -217,6 +219,12 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     : solver_( solver ), dispatcher_( dispatcher ) {
     toolchain_.slangc = unquote( PHOENIX_SLANGC );
     toolchain_.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    // The half path needs the CUDA toolkit headers (cuda_fp16.h) on NVRTC's
+    // include path (JitCompiler adds --include-path <cuda_include> for kernels
+    // that resolve to float16). Derive the toolkit root from CUDA_PATH, which
+    // the CUDA installer always sets on Windows.
+    if ( const char* cuda_path = std::getenv( "CUDA_PATH" ); cuda_path && *cuda_path )
+        toolchain_.cuda_include = std::string( cuda_path ) + "/include";
     // Every compiler gets its own scratch directory under one run-unique base:
     // slangc's input file is named after the kernel ENTRY name, which does not
     // include the emitted-source hash, so two baked variants of the same key
@@ -293,7 +301,10 @@ void JitRuntime::beginCapture() { capturing_ = true; }
 void JitRuntime::endCapture()   { capturing_ = false; }
 
 DSL::PrecisionCeiling JitRuntime::ceiling() const {
-    return sizeof( Type::real ) == 8 ? DSL::PrecisionCeiling::FP64 : DSL::PrecisionCeiling::FP32;
+    // Runtime device-precision ceiling (--precision); the DSL kernels compile
+    // for it. Host-side values are always fp64 and are packed down by the
+    // DeviceArguments / scalar-buffer path.
+    return solver_.system.precision;
 }
 
 // ------------------------------------------------------------------------ //
@@ -912,9 +923,9 @@ JitRuntime::ScalarValue JitRuntime::scalarValue( const std::string& name ) const
     if ( name == "minus_i_over_h_bar_s" ) return cx( p.minus_i_over_h_bar_s );
     if ( name == "imag_unit" ) return cx( p.i );
 
-    if ( name == "n_pumps" ) return re( double( solver_.dev_pump_oscillation.amp.size() ) );
-    if ( name == "n_pulses" ) return re( double( solver_.dev_pulse_oscillation.amp.size() ) );
-    if ( name == "n_potentials" ) return re( double( solver_.dev_potential_oscillation.amp.size() ) );
+    if ( name == "n_pumps" ) return re( double( solver_.dev_pump_oscillation.amp.count() ) );
+    if ( name == "n_pulses" ) return re( double( solver_.dev_pulse_oscillation.amp.count() ) );
+    if ( name == "n_potentials" ) return re( double( solver_.dev_potential_oscillation.amp.count() ) );
 
     // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;
     // also provided here so the -bake path and the explicit bake agree. A real

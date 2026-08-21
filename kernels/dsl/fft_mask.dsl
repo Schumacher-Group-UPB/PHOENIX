@@ -7,7 +7,7 @@
 
 -- Input --
 data : complex64 | complex32 & matrix
-mask : float64 | float32 & matrix
+mask : float64 | float32 | float16 & matrix
 -- Output --
 data : complex64 | complex32 & matrix
 -- Kernel --

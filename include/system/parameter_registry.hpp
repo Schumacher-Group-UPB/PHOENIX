@@ -13,7 +13,6 @@
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
 #include "backend/backend.hpp"
-
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -716,6 +715,25 @@ inline const std::vector<ParameterDescriptor>& all() {
           .requires_restart = true,
           .gpu_only = true,
           .min = Type::real( 0 ) },
+
+        { .cli_key = "--precision",
+          .display_name = "Device precision ceiling",
+          .tooltip = "Maximum element precision the JIT kernels and device matrices may use. The host side is always fp64 and converts at the matrix boundary; each DSL binding uses the highest declared type <= this ceiling (an 'always fp64' declaration stays fp64 regardless). fp16 demotes only real buffers that declare it; complex has no fp16 and stays complex32. Higher precision costs memory and speed.",
+          .category = ParamCategory::Solver,
+          .type = ParamType::String,
+          .get = []( S& s ) { return ParamValue{ std::string( DSL::precisionCeilingName( s.precision ) ) }; },
+          .set = []( S& s, const ParamValue& v ) {
+              const std::string e = std::get<std::string>( v );
+              if ( e == "fp16" ) s.precision = DSL::PrecisionCeiling::FP16;
+              else if ( e == "fp32" ) s.precision = DSL::PrecisionCeiling::FP32;
+              else if ( e == "fp64" ) s.precision = DSL::PrecisionCeiling::FP64;
+              else {
+                  std::cout << CLIO::prettyPrint( "Unknown precision '" + e + "' (expected 'fp16', 'fp32' or 'fp64'); falling back to 'fp32'.", CLIO::Control::Error ) << std::endl;
+                  s.precision = DSL::PrecisionCeiling::FP32;
+              }
+          },
+          .requires_restart = true,
+          .choices = "fp16 fp32 fp64" },
 
         { .cli_key = "--backend",
           .display_name = "Backend",

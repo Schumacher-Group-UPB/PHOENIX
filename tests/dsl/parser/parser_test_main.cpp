@@ -277,9 +277,17 @@ static void unitPrecision() {
            "ints ignore the fp ceiling, pick highest" );
     CHECK( resolveType( { VectorType::Complex64, VectorType::Complex32 }, PrecisionCeiling::FP32 )
                == VectorType::Complex32, "complex follows the ceiling" );
-    // Demotion-floor refusal: the variable cannot be demoted below its spec.
-    CHECK_THROWS( resolveType( { VectorType::Float64 }, PrecisionCeiling::FP32 ), "fp64-only refused on fp32" );
-    CHECK_THROWS( resolveType( { VectorType::Float32 }, PrecisionCeiling::FP16 ), "fp32-only refused on fp16" );
+    // Demotion floor: the ceiling is a MAX, the declaration is a FLOOR. When
+    // every declared type exceeds the ceiling, the lowest declared type wins
+    // (an "always fp64" buffer stays fp64 even under an fp32 ceiling).
+    CHECK( resolveType( { VectorType::Float64 }, PrecisionCeiling::FP32 ) == VectorType::Float64,
+           "fp64-only clamps to fp64 (declaration floor)" );
+    CHECK( resolveType( { VectorType::Float32 }, PrecisionCeiling::FP16 ) == VectorType::Float32,
+           "fp32-only clamps to fp32 (declaration floor)" );
+    CHECK( resolveType( f64f32, PrecisionCeiling::FP16 ) == VectorType::Float32,
+           "fp16 ceiling + float32 floor -> float32" );
+    CHECK( resolveType( { VectorType::Complex64, VectorType::Complex32 }, PrecisionCeiling::FP16 )
+               == VectorType::Complex32, "complex has no fp16 -> complex32 floor" );
 }
 
 static void unitBakeLiterals() {
@@ -1477,6 +1485,47 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     conv.flag_defines = { { "PHOENIX_CONVOLVE_AXIS", "1" } };
     check( "noise_convolve", conv );
     check( "noise_scale", { .kernel_name = "noise_scale", .ceiling = fp32, .geometry = linear } );
+
+    // fp16 matrix buffer: a real buffer declared float64|float32|float16 resolves
+    // to float16 under an fp16 ceiling (host fp64 -> fp16 demotion path) and the
+    // StructuredBuffer<half> body emits + NVRTC-compiles (the scalar-level half
+    // path is proven by datatype_smoke; this covers the matrix-buffer element).
+    {
+        std::string label = "s18 fp16 matrix buffer";
+        const std::string src = readFile( std::string( PHOENIX_FIXTURES_DIR ) + "/fp16_matrix.dsl" );
+        try {
+            PHOENIX::DSL::EmitConfig cfg = { .kernel_name = "fp16_matrix",
+                                             .ceiling = PHOENIX::DSL::PrecisionCeiling::FP16,
+                                             .geometry = full };
+            const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, "fp16_matrix", cfg );
+            CHECK( k.source.find( "StructuredBuffer<half>" ) != std::string::npos,
+                   ( label + ": matrix resolves to half" ).c_str() );
+            (void)compileKernel( dev, k, "s18_fp16_matrix" );
+            CHECK( true, ( label + " emits + compiles" ).c_str() );
+        } catch ( const std::exception& e ) {
+            CHECK( false, ( label + ": " + e.what() ).c_str() );
+        }
+    }
+
+    // fp16 full physics body: the real gp_scalar (reservoir + pump) with a half
+    // pump/potential buffer must emit + compile through the real pipeline.
+    {
+        std::string label = "s18 gp_scalar fp16";
+        const std::string src = readFile( std::string( PHOENIX_KERNELS_DIR ) + "/gp_scalar.dsl" );
+        try {
+            PHOENIX::DSL::EmitConfig cfg = { .kernel_name = "gp_scalar_fp16",
+                                             .ceiling = PHOENIX::DSL::PrecisionCeiling::FP16,
+                                             .geometry = { 96, 96, 1, 0, 98 } };
+            cfg.flag_defines = { { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" } };
+            const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, "gp_scalar_fp16", cfg );
+            CHECK( k.source.find( "StructuredBuffer<half>" ) != std::string::npos,
+                   ( label + ": pump resolves to half" ).c_str() );
+            (void)compileKernel( dev, k, "s18_gp_scalar_fp16" );
+            CHECK( true, ( label + " emits + compiles" ).c_str() );
+        } catch ( const std::exception& e ) {
+            CHECK( false, ( label + ": " + e.what() ).c_str() );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

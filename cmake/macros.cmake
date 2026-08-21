@@ -8,12 +8,6 @@ macro(add_prettycmd_definitions tgt)
     endif()
 endmacro()
 
-macro(add_precision_definitions tgt)
-    if(PRECISION STREQUAL "fp32")
-        target_compile_definitions(${tgt} PRIVATE USE_32_BIT_PRECISION)
-    endif()
-endmacro()
-
 macro(enable_sfml tgt)
     if(SFML)
         # Link SFML (fetched via FetchContent) and imgui-sfml

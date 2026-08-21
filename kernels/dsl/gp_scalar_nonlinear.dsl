@@ -12,11 +12,11 @@ in_wf_plus : complex64 | complex32 & matrix
 in_wf_minus : complex64 | complex32 & matrix
 in_rv_plus : complex64 | complex32 & matrix
 in_rv_minus : complex64 | complex32 & matrix
-potential_plus : float64 | float32 & matrix
-potential_minus : float64 | float32 & matrix
+potential_plus : float64 | float32 | float16 & matrix
+potential_minus : float64 | float32 | float16 & matrix
 potential_amp : complex64 | complex32 & matrix
-pump_plus : float64 | float32 & matrix
-pump_minus : float64 | float32 & matrix
+pump_plus : float64 | float32 | float16 & matrix
+pump_minus : float64 | float32 | float16 & matrix
 pump_amp : complex64 | complex32 & matrix
 random_number : complex64 | complex32 & matrix
 dt : float64 | float32

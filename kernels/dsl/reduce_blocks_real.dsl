@@ -11,9 +11,9 @@
 # identify the thread within its block.
 
 -- Input --
-data : float64 | float32 & matrix
+data : float64 | float32 | float16 & matrix
 -- Output --
-partials : float64 | float32 & matrix
+partials : float64 | float32 | float16 & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --

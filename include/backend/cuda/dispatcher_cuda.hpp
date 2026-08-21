@@ -45,16 +45,16 @@ class DispatcherCUDA final : public Dispatcher {
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
     // Reduction verbs: two-pass block reduction over the buffer's device side
-    // (DSL kernels). Element type selected by `element_size` (Type::real vs
-    // Type::complex). Implemented in dispatcher.cu.
-    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
-    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
-    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) override;
+    // (DSL kernels). Element type selected by `elem` (the authoritative device
+    // VectorType). Implemented in dispatcher.cu.
+    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
+    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
+    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
 
     // Full-grid <-> subgrid halo gather/scatter (DSL kernels).
-    void haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
+    void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                          const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
-    void fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
+    void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                           const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) override;
 
     // RK step verbs, called from the solverSequence content. Index carries the
@@ -81,9 +81,9 @@ class DispatcherCUDA final : public Dispatcher {
     }
 
     // Standalone halo synchronization on an explicit stream (also used during
-    // initialization, outside any recorded plan).
-    template <typename T>
-    void synchronizeHalos( Type::stream_t stream, T** subgrids );
+    // initialization, outside any recorded plan). `elem` is the DEVICE element
+    // type of the subgrid buffers (family selects the DSL kernel source).
+    void synchronizeHalos( Type::stream_t stream, void** subgrids, DSL::VectorType elem );
 
    private:
     Solver& solver_;
@@ -122,10 +122,10 @@ class DispatcherCUDA final : public Dispatcher {
     std::pair<Type::real, Type::real> runReduceExtrema( const void* base, Type::uint32 count );
 
     // Full-grid <-> subgrid halo transfer (shared by haloToFullGrid /
-    // fullGridToHalos): picks the DSL kernel by element size and launches it on
+    // fullGridToHalos): picks the DSL kernel by element type and launches it on
     // the MATRIX's own geometry (HaloTransferGeometry).
     void launchHaloGridTransfer( JitRuntime::Family family, void* full_grid, void* subgrid_ptrs,
-                                 size_t element_size, const HaloTransferGeometry& geometry, Type::stream_t stream );
+                                 DSL::VectorType elem, const HaloTransferGeometry& geometry, Type::stream_t stream );
 
     CUDAMatrix<Type::complex>& select( KInput in, bool minus );
 };
@@ -164,9 +164,9 @@ void DispatcherCUDA::calculateK( Type::real w, KInput wf_input, KInput rv_input 
     // JIT path: gp_scalar DSL kernel, compiled once per
     // (stage -> ch/w, feature flags). Matrix bindings follow the AOT io layout.
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    const size_t n_pumps = solver_.dev_pump_oscillation.amp.size();
-    const size_t n_pulses = solver_.dev_pulse_oscillation.amp.size();
-    const size_t n_potentials = solver_.dev_potential_oscillation.amp.size();
+    const size_t n_pumps = solver_.dev_pump_oscillation.amp.count();
+    const size_t n_pulses = solver_.dev_pulse_oscillation.amp.count();
+    const size_t n_potentials = solver_.dev_potential_oscillation.amp.count();
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     JitRuntime::Key key;
@@ -182,26 +182,26 @@ void DispatcherCUDA::calculateK( Type::real w, KInput wf_input, KInput rv_input 
     key.stochastic = system.use_stochastic;
 
     JitRuntime::MatrixBindings m;
-    m.emplace( "in_wf_plus", DSL::SlangBuffer{ select( wf_input, false ).getDevicePtr( subgrid ), stage_stride } );
-    m.emplace( "in_wf_minus", DSL::SlangBuffer{ select( wf_input, true ).getDevicePtr( subgrid ), stage_stride } );
-    m.emplace( "in_rv_plus", DSL::SlangBuffer{ select( rv_input, false ).getDevicePtr( subgrid ), stage_stride } );
-    m.emplace( "in_rv_minus", DSL::SlangBuffer{ select( rv_input, true ).getDevicePtr( subgrid ), stage_stride } );
-    m.emplace( "out_wf_plus", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
-    m.emplace( "out_wf_minus", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
-    m.emplace( "out_rv_plus", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
-    m.emplace( "out_rv_minus", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride } );
-    m.emplace( "pump_plus", DSL::SlangBuffer{ dp.pump_plus, n_pumps * stage_stride } );
-    m.emplace( "pump_minus", DSL::SlangBuffer{ dp.pump_minus, n_pumps * stage_stride } );
-    m.emplace( "pulse_plus", DSL::SlangBuffer{ dp.pulse_plus, n_pulses * stage_stride } );
-    m.emplace( "pulse_minus", DSL::SlangBuffer{ dp.pulse_minus, n_pulses * stage_stride } );
-    m.emplace( "potential_plus", DSL::SlangBuffer{ dp.potential_plus, n_potentials * stage_stride } );
-    m.emplace( "potential_minus", DSL::SlangBuffer{ dp.potential_minus, n_potentials * stage_stride } );
-    m.emplace( "pump_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pump_oscillation.amp ), n_pumps } );
-    m.emplace( "pump_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pump_oscillation.amp_next ), n_pumps } );
-    m.emplace( "pulse_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pulse_oscillation.amp ), n_pulses } );
-    m.emplace( "pulse_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_pulse_oscillation.amp_next ), n_pulses } );
-    m.emplace( "potential_amp", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_potential_oscillation.amp ), n_potentials } );
-    m.emplace( "potential_amp_next", DSL::SlangBuffer{ GET_RAW_PTR( solver_.dev_potential_oscillation.amp_next ), n_potentials } );
+    m.emplace( "in_wf_plus", select( wf_input, false ).binding( select( wf_input, false ).getDevicePtr( subgrid ), stage_stride ) );
+    m.emplace( "in_wf_minus", select( wf_input, true ).binding( select( wf_input, true ).getDevicePtr( subgrid ), stage_stride ) );
+    m.emplace( "in_rv_plus", select( rv_input, false ).binding( select( rv_input, false ).getDevicePtr( subgrid ), stage_stride ) );
+    m.emplace( "in_rv_minus", select( rv_input, true ).binding( select( rv_input, true ).getDevicePtr( subgrid ), stage_stride ) );
+    m.emplace( "out_wf_plus", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+    m.emplace( "out_wf_minus", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+    m.emplace( "out_rv_plus", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+    m.emplace( "out_rv_minus", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+    m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
+    m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * stage_stride ) );
+    m.emplace( "pulse_plus", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
+    m.emplace( "pulse_minus", matrix.pulse_minus.binding( dp.pulse_minus, n_pulses * stage_stride ) );
+    m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
+    m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * stage_stride ) );
+    m.emplace( "pump_amp", DSL::SlangBuffer{ solver_.dev_pump_oscillation.amp.devicePtr(), n_pumps, solver_.dev_pump_oscillation.amp.elemSize() } );
+    m.emplace( "pump_amp_next", DSL::SlangBuffer{ solver_.dev_pump_oscillation.amp_next.devicePtr(), n_pumps, solver_.dev_pump_oscillation.amp_next.elemSize() } );
+    m.emplace( "pulse_amp", DSL::SlangBuffer{ solver_.dev_pulse_oscillation.amp.devicePtr(), n_pulses, solver_.dev_pulse_oscillation.amp.elemSize() } );
+    m.emplace( "pulse_amp_next", DSL::SlangBuffer{ solver_.dev_pulse_oscillation.amp_next.devicePtr(), n_pulses, solver_.dev_pulse_oscillation.amp_next.elemSize() } );
+    m.emplace( "potential_amp", DSL::SlangBuffer{ solver_.dev_potential_oscillation.amp.devicePtr(), n_potentials, solver_.dev_potential_oscillation.amp.elemSize() } );
+    m.emplace( "potential_amp_next", DSL::SlangBuffer{ solver_.dev_potential_oscillation.amp_next.devicePtr(), n_potentials, solver_.dev_potential_oscillation.amp_next.elemSize() } );
     m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
 
     jit_->launch( key, m, subgrid, grid, block, "K", Index, stream_ );
@@ -244,35 +244,35 @@ void DispatcherCUDA::intermediateSumK() {
         key.weights = weights;
         if ( use_stoch ) {
             m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
-            m.emplace( "reservoir_plus", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+            m.emplace( "reservoir_plus", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
         }
         jit_->launch( key, m, subgrid, grid, block, "Sum for K", Index, stream_ );
     };
 
     JitRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "in", DSL::SlangBuffer{ matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
-    m_plus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
-    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
+    m_plus.emplace( "in", matrix.wavefunction_plus.binding( matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
+    m_plus.emplace( "out", matrix.buffer_wavefunction_plus.binding( matrix.buffer_wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
+    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
     sum( std::move( m_plus ), system.use_stochastic, system.use_reservoir );
 
     if ( system.use_reservoir ) {
         JitRuntime::MatrixBindings m_rv;
-        m_rv.emplace( "in", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
-        m_rv.emplace( "out", DSL::SlangBuffer{ matrix.buffer_reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
-        m_rv.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count } );
+        m_rv.emplace( "in", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
+        m_rv.emplace( "out", matrix.buffer_reservoir_plus.binding( matrix.buffer_reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
+        m_rv.emplace( "k", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count ) );
         sum( std::move( m_rv ), false, true );
     }
     if ( system.use_twin_mode ) {
         JitRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "in", DSL::SlangBuffer{ matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
-        m_minus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
-        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
+        m_minus.emplace( "in", matrix.wavefunction_minus.binding( matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
+        m_minus.emplace( "out", matrix.buffer_wavefunction_minus.binding( matrix.buffer_wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
+        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
         sum( std::move( m_minus ), system.use_stochastic, system.use_reservoir );
         if ( system.use_reservoir ) {
             JitRuntime::MatrixBindings m_rv_minus;
-            m_rv_minus.emplace( "in", DSL::SlangBuffer{ matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
-            m_rv_minus.emplace( "out", DSL::SlangBuffer{ matrix.buffer_reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
-            m_rv_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count } );
+            m_rv_minus.emplace( "in", matrix.reservoir_minus.binding( matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
+            m_rv_minus.emplace( "out", matrix.buffer_reservoir_minus.binding( matrix.buffer_reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
+            m_rv_minus.emplace( "k", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count ) );
             sum( std::move( m_rv_minus ), false, true );
         }
     }
@@ -308,31 +308,31 @@ void DispatcherCUDA::finalSumK() {
         key.weights = weights;
         if ( use_stoch ) {
             m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
-            m.emplace( "reservoir_plus", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
+            m.emplace( "reservoir_plus", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
         }
         jit_->launch( key, m, subgrid, grid, block, "Sum for K", Index, stream_ );
     };
 
     JitRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "io", DSL::SlangBuffer{ matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride } );
-    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
+    m_plus.emplace( "io", matrix.wavefunction_plus.binding( matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
+    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
     add( std::move( m_plus ), system.use_stochastic, system.use_reservoir );
 
     if ( system.use_reservoir ) {
         JitRuntime::MatrixBindings m_rv;
-        m_rv.emplace( "io", DSL::SlangBuffer{ matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride } );
-        m_rv.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count } );
+        m_rv.emplace( "io", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
+        m_rv.emplace( "k", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count ) );
         add( std::move( m_rv ), false, true );
     }
     if ( system.use_twin_mode ) {
         JitRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "io", DSL::SlangBuffer{ matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride } );
-        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
+        m_minus.emplace( "io", matrix.wavefunction_minus.binding( matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
+        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
         add( std::move( m_minus ), system.use_stochastic, system.use_reservoir );
         if ( system.use_reservoir ) {
             JitRuntime::MatrixBindings m_rv_minus;
-            m_rv_minus.emplace( "io", DSL::SlangBuffer{ matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride } );
-            m_rv_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count } );
+            m_rv_minus.emplace( "io", matrix.reservoir_minus.binding( matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
+            m_rv_minus.emplace( "k", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count ) );
             add( std::move( m_rv_minus ), false, true );
         }
     }
@@ -364,20 +364,19 @@ void DispatcherCUDA::errorK() {
     };
 
     JitRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count } );
-    m_plus.emplace( "rk_error", DSL::SlangBuffer{ matrix.rk_error.getDevicePtr( subgrid ), stage_stride } );
+    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
+    m_plus.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
     error( std::move( m_plus ), true );
 
     if ( system.use_twin_mode ) {
         JitRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "k", DSL::SlangBuffer{ matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count } );
-        m_minus.emplace( "rk_error", DSL::SlangBuffer{ matrix.rk_error.getDevicePtr( subgrid ), stage_stride } );
+        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
+        m_minus.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
         error( std::move( m_minus ), false );
     }
 }
 
-template <typename T>
-void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, T** subgrids ) {
+inline void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, void** subgrids, DSL::VectorType elem ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
@@ -395,7 +394,7 @@ void DispatcherCUDA::synchronizeHalos( Type::stream_t stream, T** subgrids ) {
     // JIT path: the DSL halo_sync kernel, one launch per matrix.
     JitRuntime::Key key;
     key.family = JitRuntime::Family::HaloSync;
-    key.elem = std::is_same_v<T, Type::complex> ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
+    key.elem = ( elem == DSL::VectorType::Complex32 || elem == DSL::VectorType::Complex64 ) ? JitRuntime::Elem::Complex : JitRuntime::Elem::Real;
 
     JitRuntime::MatrixBindings m;
     m.emplace( "subgrids", DSL::SlangBuffer{ subgrids, S } );

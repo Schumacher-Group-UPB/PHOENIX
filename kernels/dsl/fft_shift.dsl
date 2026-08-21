@@ -7,9 +7,9 @@
 # = N_c*N_r, so N_r = stage_stride / row_stride.
 
 -- Input --
-data : float64 | float32 & matrix
+data : float64 | float32 | float16 & matrix
 -- Output --
-data : float64 | float32 & matrix
+data : float64 | float32 | float16 & matrix
 -- Kernel --
     var k = i / row_stride;
     var l = i % row_stride;

@@ -61,12 +61,7 @@ std::string makeRunId() {
 Metadata collectMetadata( const SystemParameters& system ) {
     Metadata m;
     m.git_commit       = GIT_COMMIT;
-    m.precision        =
-#ifdef USE_32_BIT_PRECISION
-        "fp32";
-#else
-        "fp64";
-#endif
+    m.precision        = DSL::precisionCeilingName( system.precision );
     m.iterator         = system.iterator;
     m.timestamp        = iso8601Timestamp();
     m.phoenix_version  = PHOENIX_VERSION;

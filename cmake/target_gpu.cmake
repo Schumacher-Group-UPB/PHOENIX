@@ -72,7 +72,6 @@ if(NOT FFTW_FOUND)
     add_dependencies(${EXE_NAME} fftw3-build fftw3f-build)
 endif()
 
-add_precision_definitions (${EXE_NAME})
 add_prettycmd_definitions (${EXE_NAME})
 target_link_libraries     (${EXE_NAME} PRIVATE nlohmann_json::nlohmann_json)
 enable_sfml               (${EXE_NAME})

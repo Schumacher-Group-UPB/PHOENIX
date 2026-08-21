@@ -17,6 +17,7 @@
 
 #include "compute/device/rng.hpp"
 #include "cuda/typedef.cuh"
+#include "solver/tagged_device_buffer.hpp"
 
 #include <thrust/device_vector.h>
 
@@ -28,12 +29,13 @@ class RngCUDA final : public Compute::Device::RNG {
    public:
     enum class Engine { Philox, Curand };
 
-    // `jit` is the solver's DSL kernel runtime (Philox path); `block_size` is
-    // the solver's launch block size (system.block_size).
-    RngCUDA( JitRuntime& jit, Engine engine, Type::uint32 block_size );
+    // `jit` is the solver's DSL kernel runtime (Philox path); `dispatcher` backs
+    // the scratch buffer allocation; `block_size` is the solver's launch block
+    // size (system.block_size).
+    RngCUDA( JitRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size );
 
     void reseed( Type::uint32 seed ) override;
-    void generateNoise( Type::complex* buffer, Type::uint32 count,
+    void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
                         Type::real real_amp, Type::real imag_amp,
                         const Compute::Device::NoiseRequest& req ) override;
 
@@ -43,6 +45,7 @@ class RngCUDA final : public Compute::Device::RNG {
 
    private:
     JitRuntime& jit_;
+    Dispatcher& dispatcher_;
     Engine       engine_;
     Type::uint32 block_size_;
     Type::uint32 seed_ = 0;
@@ -54,24 +57,34 @@ class RngCUDA final : public Compute::Device::RNG {
     bool curand_need_init_ = true;
 
     // Correlated-noise pipeline: scratch for the horizontal convolution pass.
-    thrust::device_vector<Type::complex> scratch_;
+    // The element type follows the run's complex ceiling (TaggedDeviceBuffer).
+    PHOENIX::TaggedDeviceBuffer scratch_;
 
     // Launch the DSL Philox fill kernel (gaussian or uniform) on the default
     // stream. Per-call values (seed/step/amplitudes) ride the scalar overrides.
-    void launchPhiloxFill( Type::complex* buffer, Type::uint32 count, Type::real real_amp,
+    void launchPhiloxFill( void* buffer, Type::uint32 count, Type::real real_amp,
                            Type::real imag_amp, const std::string& prefix, bool gaussian );
-    void launchNoiseConvolve( Type::complex* in, Type::complex* out, const Compute::Device::NoiseRequest& req,
+    void launchNoiseConvolve( void* in, void* out, const Compute::Device::NoiseRequest& req,
                               Type::real sigma, int axis, const char* prefix );
-    void launchNoiseScale( Type::complex* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale );
+    void launchNoiseScale( void* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale );
 
-    void generatePhilox( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
-    void generateCurand( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
+    void generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem,
+                         Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
+    void generateCurand( void* buffer, Type::uint32 count, DSL::VectorType elem,
+                         Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
+
+    // One templated cuRAND fill kernel launch, dispatched on `elem` (Complex32
+    // vs Complex64): the AOT kernels must write the buffer's actual element
+    // size or a complex32 buffer would overflow on complex64 writes.
+    void fillCurandFill( DSL::VectorType elem, curandState* state, void* buffer,
+                         Type::uint32 count, Type::real real_amp, Type::real imag_amp, bool gaussian );
 
     // Correlated noise: white field -> separable Gaussian convolution ->
     // rescale to the white-noise amplitude. `white` fills `dst` with unit
     // normals (engine-specific).
     template <typename WhiteFn>
-    void generateCorrelated( Type::complex* buffer, Type::uint32 count, Type::real real_amp, Type::real imag_amp,
+    void generateCorrelated( void* buffer, Type::uint32 count, DSL::VectorType elem,
+                             Type::real real_amp, Type::real imag_amp,
                              const Compute::Device::NoiseRequest& req, WhiteFn&& white );
 };
 

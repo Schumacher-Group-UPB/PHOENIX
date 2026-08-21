@@ -217,12 +217,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
             rec.timeline.meta.L_y             = sys.p.L_y;
             rec.timeline.meta.iterator_name   = sys.iterator;
             rec.timeline.meta.phoenix_version = "v0.4.0-pre";
-            rec.timeline.meta.precision       =
-#ifdef USE_32_BIT_PRECISION
-                "fp32";
-#else
-                "fp64";
-#endif
+            rec.timeline.meta.precision       = DSL::precisionCeilingName( sys.precision );
             if ( rec.timeline.saveToFile( export_path_buf_ ) )
                 ImGui::CloseCurrentPopup();
             else

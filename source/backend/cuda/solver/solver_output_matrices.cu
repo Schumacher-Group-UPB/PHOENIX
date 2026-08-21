@@ -39,7 +39,8 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             //filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, prefix + key + suffix );
         }
         if ( system.fft_every < system.t_max and key == "fft_plus" and system.doOutput( "fft_mask", "fft", "fft_plus", "plus", "mat", "all" ) ) {
-            Type::host_vector<Type::complex> buffer = matrix.fft_plus;
+            Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
+            matrix.fft_plus.toHost( buffer.data() );
             filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, prefix + key + suffix );
             //auto future = std::async( std::launch::async, [buffer, fft_header_information, start_x, end_x, start_y, end_y, increment, this, key, suffix, prefix]() { this->system.filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, this->system.p.N_c, this->system.p.N_r, increment, fft_header_information, prefix + key + suffix ); } );
             //filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, prefix + key + suffix );
@@ -60,7 +61,8 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             //filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, prefix + key + suffix );
         }
         if ( system.fft_every < system.t_max and key == "fft_minus" and system.doOutput( "fft_mask", "fft", "fft_minus", "plus", "mat", "all" ) ) {
-            Type::host_vector<Type::complex> buffer = matrix.fft_minus;
+            Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
+            matrix.fft_minus.toHost( buffer.data() );
             filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, prefix + key + suffix );
             //auto future = std::async( std::launch::async, [buffer, fft_header_information, start_x, end_x, start_y, end_y, increment, this, key, suffix, prefix]() { this->system.filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, this->system.p.N_c, this->system.p.N_r, increment, fft_header_information, prefix + key + suffix ); } );
             //filehandler.outputMatrixToFile( buffer.data(), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, prefix + key + suffix );
@@ -109,7 +111,8 @@ void PHOENIX::Solver::outputInitialMatrices() {
             //system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, osc_header_information, "potential_plus" + suffix );
         }
     if ( system.fft_every < system.t_max and system.fft_mask.size() > 0 and system.doOutput( "all", "mat", "fft_plus", "fft" ) ) {
-        Type::host_vector<Type::real> buffer = matrix.fft_mask_plus;
+        Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
+        matrix.fft_mask_plus.toHost( buffer.data() );
         system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, "fft_mask_plus" );
     }
 
@@ -156,7 +159,8 @@ void PHOENIX::Solver::outputInitialMatrices() {
             //system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, osc_header_information, "potential_minus" + suffix );
         }
     if ( system.fft_every < system.t_max and system.doOutput( "all", "mat", "fft_minus", "fft" ) ) {
-        Type::host_vector<Type::real> buffer = matrix.fft_mask_minus;
+        Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
+        matrix.fft_mask_minus.toHost( buffer.data() );
         system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, "fft_mask_minus" );
     }
 }

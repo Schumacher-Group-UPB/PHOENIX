@@ -28,6 +28,7 @@ void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters& syste
     double complete_duration = 0.0;
     PHOENIX::Type::uint32 out_every_iterations = 1;
 
+    try {
     while ( system.p.t < system.t_max && !st.stop.load() ) {
         {
             std::unique_lock<std::mutex> lk( st.pause_mutex );
@@ -97,6 +98,13 @@ void solverThreadFunc( PHOENIX::Solver& solver, PHOENIX::SystemParameters& syste
                 system.printCMD( complete_duration, system.iteration );
             }
             , "Main-Loop" );
+    }
+    } catch ( const std::exception& e ) {
+        std::cerr << PHOENIX::CLIO::prettyPrint( std::string( "Solver thread exception: " ) + e.what(), PHOENIX::CLIO::Control::FullError ) << std::endl;
+        st.stop.store( true );
+    } catch ( ... ) {
+        std::cerr << PHOENIX::CLIO::prettyPrint( "Solver thread exception: unknown (non-std::exception)", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        st.stop.store( true );
     }
 }
 

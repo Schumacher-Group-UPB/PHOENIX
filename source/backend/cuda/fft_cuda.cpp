@@ -42,15 +42,10 @@ bool checkCufft( cufftResult result, const char* what ) {
     return true;
 }
 
-#ifdef USE_32_BIT_PRECISION
-cufftType fftPlanType() {
-    return CUFFT_C2C;
+cufftType fftPlanType( DSL::PrecisionCeiling ceiling ) {
+    // Complex has no fp16 in the DSL catalog, so a fp16 ceiling still runs C2C.
+    return ceiling == DSL::PrecisionCeiling::FP64 ? CUFFT_Z2Z : CUFFT_C2C;
 }
-#else
-cufftType fftPlanType() {
-    return CUFFT_Z2Z;
-}
-#endif
 
 int cufftSign( Compute::Device::FFT::Direction dir ) {
     return dir == Compute::Device::FFT::Direction::inverse ? CUFFT_INVERSE : CUFFT_FORWARD;
@@ -71,14 +66,14 @@ cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, 
 }
 
 // Precision-dispatched transform execution; in == out for an in-place transform.
-void execute( cufftHandle plan, Type::complex* in, Type::complex* out, int sign ) {
+void execute( cufftHandle plan, void* in, void* out, int sign,
+              DSL::PrecisionCeiling ceiling ) {
     if ( plan == 0 ) // plan creation already reported
         return;
-#ifdef USE_32_BIT_PRECISION
-    checkCufft( cufftExecC2C( plan, reinterpret_cast<cufftComplex*>( in ), reinterpret_cast<cufftComplex*>( out ), sign ), "FFT Exec" );
-#else
-    checkCufft( cufftExecZ2Z( plan, reinterpret_cast<cufftDoubleComplex*>( in ), reinterpret_cast<cufftDoubleComplex*>( out ), sign ), "FFT Exec" );
-#endif
+    if ( ceiling == DSL::PrecisionCeiling::FP64 )
+        checkCufft( cufftExecZ2Z( plan, reinterpret_cast<cufftDoubleComplex*>( in ), reinterpret_cast<cufftDoubleComplex*>( out ), sign ), "FFT Exec" );
+    else
+        checkCufft( cufftExecC2C( plan, reinterpret_cast<cufftComplex*>( in ), reinterpret_cast<cufftComplex*>( out ), sign ), "FFT Exec" );
 }
 
 } // namespace
@@ -90,26 +85,26 @@ FFTCUDA::~FFTCUDA() {
         cufftDestroy( plan );
 }
 
-void FFTCUDA::transform_1d( Type::complex* data, Type::uint32 n, Direction dir ) {
+void FFTCUDA::transform_1d( void* data, Type::uint32 n, Direction dir ) {
     const int size = static_cast<int>( n );
     const cufftHandle plan = getPlan1D( size );
-    execute( plan, data, data, cufftSign( dir ) );
+    execute( plan, data, data, cufftSign( dir ), ceiling_ );
 }
 
-void FFTCUDA::transform_2d( Type::complex* in, Type::complex* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) {
+void FFTCUDA::transform_2d( void* in, void* out, Type::uint32 n0, Type::uint32 n1, Direction dir ) {
     const int size0 = static_cast<int>( n0 );
     const int size1 = static_cast<int>( n1 );
     const cufftHandle plan = getPlan2D( size0, size1 );
-    execute( plan, in, out, cufftSign( dir ) );
+    execute( plan, in, out, cufftSign( dir ), ceiling_ );
 }
 
 cufftHandle FFTCUDA::getPlan1D( int n ) {
-    return getOrCreatePlan( plans_1d_, n, [ n ]( cufftHandle* plan ) { return cufftPlan1d( plan, n, fftPlanType(), 1 ); } );
+    return getOrCreatePlan( plans_1d_, n, [ this, n ]( cufftHandle* plan ) { return cufftPlan1d( plan, n, fftPlanType( ceiling_ ), 1 ); } );
 }
 
 cufftHandle FFTCUDA::getPlan2D( int n0, int n1 ) {
     const auto key = std::make_pair( n0, n1 );
-    return getOrCreatePlan( plans_2d_, key, [ n0, n1 ]( cufftHandle* plan ) { return cufftPlan2d( plan, n0, n1, fftPlanType() ); } );
+    return getOrCreatePlan( plans_2d_, key, [ this, n0, n1 ]( cufftHandle* plan ) { return cufftPlan2d( plan, n0, n1, fftPlanType( ceiling_ ) ); } );
 }
 
 } // namespace PHOENIX

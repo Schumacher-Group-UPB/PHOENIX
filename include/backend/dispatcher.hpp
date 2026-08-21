@@ -62,25 +62,28 @@ class Dispatcher {
     void setParameter( const std::string& name, double value );
     double getParameter( const std::string& name ) const;
 
-    // Reduction verbs. Reduce `count` elements of `element_size` bytes,
-    // starting `offset` elements into the buffer's device side. Runs on the
-    // backend's default stream; deterministic (two-pass block reduction).
+    // Reduction verbs. Reduce `count` elements of the given device element type
+    // `elem`, starting `offset` elements into the buffer's device side. The type
+    // is authoritative (the size and complex/real family are derived from it via
+    // DSL::vectorTypeSize / vectorRank) — a bare byte size would be ambiguous
+    // (8 bytes is both Complex32 and Float64). Runs on the backend's default
+    // stream; deterministic (two-pass block reduction).
     // Semantics: norm = sum of |element|^2 (real), extrema = min/max of
     // |element|^2 (real pair), sum = plain element sum (complex).
-    virtual Type::real reduceNorm( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
-    virtual std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
-    virtual Type::complex reduceSum( Buffer& buffer, Type::uint32 count, size_t element_size, Type::uint32 offset = 0 ) = 0;
+    virtual Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
+    virtual std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
+    virtual Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
 
     // Full-grid <-> subgrid halo gather/scatter. `full_grid` is the whole-grid
     // buffer, `subgrid_ptrs` the device array of per-subgrid base pointers
-    // (T**); the element type is selected by `element_size`. The geometry is the
-    // MATRIX's own layout (HaloTransferGeometry) — it may differ from the
-    // solver's (e.g. the 1x1 / halo-0 fft display matrices) — and must match
-    // the retired AOT kernels' per-matrix behavior exactly. `stream` may be the
-    // default (0) or the recorded-plan stream.
-    virtual void haloToFullGrid( void* full_grid, void* subgrid_ptrs, size_t element_size,
+    // (void**); the element type `elem` selects the kernel and element size.
+    // The geometry is the MATRIX's own layout (HaloTransferGeometry) — it may
+    // differ from the solver's (e.g. the 1x1 / halo-0 fft display matrices) —
+    // and must match the retired AOT kernels' per-matrix behavior exactly.
+    // `stream` may be the default (0) or the recorded-plan stream.
+    virtual void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                  const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) = 0;
-    virtual void fullGridToHalos( void* full_grid, void* subgrid_ptrs, size_t element_size,
+    virtual void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                   const HaloTransferGeometry& geometry, Type::stream_t stream = 0 ) = 0;
 
    protected:

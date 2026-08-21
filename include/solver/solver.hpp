@@ -34,8 +34,12 @@ class Solver : public PHOENIX::Bench::Sink {
     PHOENIX::FileHandler& filehandler;
 
     struct TemporalEvelope {
-        Type::device_vector<Type::complex> amp;
-        Type::device_vector<Type::complex> amp_next;
+        // Temporal-envelope amplitude vectors, bound by the RK/SSFM kernels as
+        // `*_amp` / `*_amp_next`. The DEVICE element type follows the run's
+        // complex ceiling (Complex32/Complex64); the host upload converts from
+        // the fp64 source of truth.
+        PHOENIX::TaggedDeviceBuffer amp;
+        PHOENIX::TaggedDeviceBuffer amp_next;
     } dev_pulse_oscillation, dev_pump_oscillation, dev_potential_oscillation;
 
     // Host/Device Matrices

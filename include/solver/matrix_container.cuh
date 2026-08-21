@@ -2,17 +2,23 @@
 #include "cuda/typedef.cuh"
 #include "cuda/cuda_matrix.cuh"
 #include "backend/dispatcher.hpp"
+#include "solver/tagged_device_buffer.hpp"
 
 namespace PHOENIX {
 
-// #define MATRIX_LIST \ // <--- Backslash at the end of every but the last line!
-// DEFINE_MATRIX(Type::complex, custom_matrix ) // \  <--- Backslash at the end of every but the last line!
-/////////////////////////////
-// Add your matrices here. //
-// Make sure to end each   //
-// but the last line with  //
-// a backslash!            //
-/////////////////////////////
+// Maps the family + runtime precision ceiling to the device element type the
+// CUDAMatrix device buffers are allocated at (complex family: Complex64 under
+// FP64, else Complex32; real family: Float64/Float32/Float16 by the ceiling).
+inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling ceiling ) {
+    if ( complex_family )
+        return ceiling == DSL::PrecisionCeiling::FP64 ? DSL::VectorType::Complex64 : DSL::VectorType::Complex32;
+    switch ( ceiling ) {
+        case DSL::PrecisionCeiling::FP64: return DSL::VectorType::Float64;
+        case DSL::PrecisionCeiling::FP32: return DSL::VectorType::Float32;
+        case DSL::PrecisionCeiling::FP16: return DSL::VectorType::Float16;
+    }
+    return DSL::VectorType::Float64;
+}
 
 struct MatrixContainer {
     // Cache triggers
@@ -29,17 +35,18 @@ struct MatrixContainer {
     PHOENIX::CUDAMatrix<Type::complex> pulse_plus, pulse_minus;
     PHOENIX::CUDAMatrix<Type::real> pump_plus, pump_minus, potential_plus, potential_minus;
 
-    // FFT Matrices. These are simple device vectors, not CUDAMatrices.
-    PHOENIX::Type::device_vector<Type::complex> fft_plus, fft_minus;
-    PHOENIX::Type::device_vector<Type::real> fft_mask_plus, fft_mask_minus;
+    // FFT Matrices. These are tagged device buffers (runtime element type),
+    // not CUDAMatrices.
+    PHOENIX::TaggedDeviceBuffer fft_plus, fft_minus;
+    PHOENIX::TaggedDeviceBuffer fft_mask_plus, fft_mask_minus;
     // Display mirrors for FFT matrices (host+device, used only for GUI sync).
     PHOENIX::CUDAMatrix<Type::complex> fft_display_plus, fft_display_minus;
     PHOENIX::CUDAMatrix<Type::real> fft_mask_display_plus, fft_mask_display_minus;
 
     // Random Number generator and buffer. We only need a single random number matrix of size subgrid_x*subgrid_y
-    // These can also be simple device vectors, as subgridding is not required here
+    // These can also be simple device buffers, as subgridding is not required here
     // (the RNG engine state lives on the backend RNG object, not here).
-    PHOENIX::Type::device_vector<Type::complex> random_number;
+    PHOENIX::TaggedDeviceBuffer random_number;
 
     // RK45 Style Error Matrix.
     PHOENIX::CUDAMatrix<Type::real> rk_error;
@@ -74,7 +81,9 @@ struct MatrixContainer {
     // while rendering is active (render_active); headless runs keep only the
     // device side (host mirror transient, freed after sync). The K (stage)
     // matrices are pure compute scratch: device-only.
-    void constructAll( Dispatcher& dispatcher, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active ) {
+    // `precision` is the runtime device-precision ceiling: it selects the
+    // device element type of every buffer (see deviceElemFor).
+    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active ) {
         // Cache triggers
         this->use_twin_mode = use_twin_mode;
         this->use_fft = use_fft;
@@ -84,37 +93,40 @@ struct MatrixContainer {
         const BufferPersistence display = render_active ? BufferPersistence::PersistentBoth : BufferPersistence::PersistentDevice;
         const BufferPersistence compute = BufferPersistence::PersistentDevice;
 
+        const DSL::VectorType complex_elem = deviceElemFor( true, precision );
+        const DSL::VectorType real_elem = deviceElemFor( false, precision );
+
         // MARK: Plus Components
         // ======================================================================================================== //
         // =------------------------- Construct Plus Components of the matrices ----------------------------------= //
         // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
-        wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_plus", 1, display );
-        buffer_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_plus", 1, display );
+        wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_plus", 1, display );
+        buffer_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_wavefunction_plus", 1, display );
 
         initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         if ( use_reservoir ) {
-            reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_plus", 1, display );
-            buffer_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_plus", 1, display );
+            reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "reservoir_plus", 1, display );
+            buffer_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_reservoir_plus", 1, display );
             initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         }
 
         // Pump, Pulse and Potential Matrices
-        pump_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_plus", n_pumps_plus, display );
-        pulse_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_plus", n_pulses_plus, display );
-        potential_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_plus", n_potentials_plus, display );
+        pump_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "pump_plus", n_pumps_plus, display );
+        pulse_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "pulse_plus", n_pulses_plus, display );
+        potential_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "potential_plus", n_potentials_plus, display );
 
-        k_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_plus_" + std::to_string( k_max ), k_max, compute );
+        k_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_wavefunction_plus_" + std::to_string( k_max ), k_max, compute );
         if ( use_reservoir )
-            k_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_plus_" + std::to_string( k_max ), k_max, compute );
+            k_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_reservoir_plus_" + std::to_string( k_max ), k_max, compute );
 
         // FFT Matrices
         if ( use_fft ) {
-            fft_plus = PHOENIX::Type::device_vector<Type::complex>( N_c * N_r );
-            fft_mask_plus = PHOENIX::Type::device_vector<Type::real>( N_c * N_r );
-            fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_display_plus", 1, display );
-            fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_mask_display_plus", 1, display );
+            fft_plus.construct( dispatcher, complex_elem, N_c * N_r, "fft_plus", compute );
+            fft_mask_plus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_plus", compute );
+            fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_plus", 1, display );
+            fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_plus", 1, display );
         }
 
         // MARK: Independent Components
@@ -125,13 +137,13 @@ struct MatrixContainer {
         // Random Number generator and buffer
         if ( use_stochastic ) {
             const Type::uint32 subgrid_N = ( N_c / subgrids_columns + 2 * halo_size ) * ( N_r / subgrids_rows + 2 * halo_size );
-            random_number = PHOENIX::Type::device_vector<Type::complex>( subgrid_N );
+            random_number.construct( dispatcher, complex_elem, subgrid_N, "random_number", compute );
         }
 
         // RK Error Matrix. For now, use k_max > 4 as a construction condition.
         // TODO: we removed RK45, so we dont need this any more.
         //if ( k_max > 4 )
-            rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "rk_error", 1, display );
+            rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "rk_error", 1, display );
 
         // Construct the halo map. 6*total halo points because we have 6 coordinates for each point
         const Type::uint32 total_halo_points = ( N_c + 2 * halo_size ) * ( N_r + 2 * halo_size ) - N_c * N_r;
@@ -139,7 +151,7 @@ struct MatrixContainer {
 
         // User defined matrices
 #ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, name ) name.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, #name, 1, compute );
+    #define DEFINE_MATRIX( type, name ) name.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, deviceElemFor( std::is_same_v<type, Type::complex>, precision ), #name, 1, compute );
         MATRIX_LIST
     #undef X
 #endif
@@ -153,78 +165,78 @@ struct MatrixContainer {
         // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
-        wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "wavefunction_minus", 1, display );
-        buffer_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_wavefunction_minus", 1, display );
+        wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_minus", 1, display );
+        buffer_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_wavefunction_minus", 1, display );
         initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         if ( use_reservoir ) {
-            reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "reservoir_minus", 1, display );
-            buffer_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "buffer_reservoir_minus", 1, display );
+            reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "reservoir_minus", 1, display );
+            buffer_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_reservoir_minus", 1, display );
             initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
         }
 
         // Pump, Pulse and Potential Matrices
-        pump_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pump_minus", n_pumps_minus, display );
-        pulse_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "pulse_minus", n_pulses_minus, display );
-        potential_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "potential_minus", n_potentials_minus, display );
+        pump_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "pump_minus", n_pumps_minus, display );
+        pulse_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "pulse_minus", n_pulses_minus, display );
+        potential_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "potential_minus", n_potentials_minus, display );
 
         // K Matrices
-        k_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_wavefunction_minus_" + std::to_string( k_max ), k_max, compute );
+        k_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_wavefunction_minus_" + std::to_string( k_max ), k_max, compute );
         if ( use_reservoir )
-            k_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, "k_reservoir_minus_" + std::to_string( k_max ), k_max, compute );
+            k_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_reservoir_minus_" + std::to_string( k_max ), k_max, compute );
 
         // FFT Matrices
         if ( use_fft ) {
-            fft_minus = PHOENIX::Type::device_vector<Type::complex>( N_c * N_r );
-            fft_mask_minus = PHOENIX::Type::device_vector<Type::real>( N_c * N_r );
-            fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_display_minus", 1, display );
-            fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, "fft_mask_display_minus", 1, display );
+            fft_minus.construct( dispatcher, complex_elem, N_c * N_r, "fft_minus", compute );
+            fft_mask_minus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_minus", compute );
+            fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_minus", 1, display );
+            fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_minus", 1, display );
         }
     }
 
     struct Pointers {
         // Wavefunction and Reservoir Matrices
-        Type::complex* wavefunction_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* wavefunction_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* reservoir_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* reservoir_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
+        void* wavefunction_plus = nullptr;
+        void* wavefunction_minus = nullptr;
+        void* reservoir_plus = nullptr;
+        void* reservoir_minus = nullptr;
         // Corresponding Buffer Matrices
-        Type::complex* buffer_wavefunction_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* buffer_wavefunction_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* buffer_reservoir_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* buffer_reservoir_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
+        void* buffer_wavefunction_plus = nullptr;
+        void* buffer_wavefunction_minus = nullptr;
+        void* buffer_reservoir_plus = nullptr;
+        void* buffer_reservoir_minus = nullptr;
 
         // Pump, Pulse and Potential Matrices
-        Type::real* pump_plus PHOENIX_ALIGNED( Type::real ) = nullptr;
-        Type::real* pump_minus PHOENIX_ALIGNED( Type::real ) = nullptr;
-        Type::complex* pulse_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* pulse_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::real* potential_plus PHOENIX_ALIGNED( Type::real ) = nullptr;
-        Type::real* potential_minus PHOENIX_ALIGNED( Type::real ) = nullptr;
+        void* pump_plus = nullptr;
+        void* pump_minus = nullptr;
+        void* pulse_plus = nullptr;
+        void* pulse_minus = nullptr;
+        void* potential_plus = nullptr;
+        void* potential_minus = nullptr;
 
         // K Matrices
-        Type::complex* k_wavefunction_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* k_wavefunction_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* k_reservoir_plus PHOENIX_ALIGNED( Type::complex ) = nullptr;
-        Type::complex* k_reservoir_minus PHOENIX_ALIGNED( Type::complex ) = nullptr;
+        void* k_wavefunction_plus = nullptr;
+        void* k_wavefunction_minus = nullptr;
+        void* k_reservoir_plus = nullptr;
+        void* k_reservoir_minus = nullptr;
 
         // FFT Matrices
-        Type::complex* fft_plus = nullptr;
-        Type::complex* fft_minus = nullptr;
-        Type::real* fft_mask_plus = nullptr;
-        Type::real* fft_mask_minus = nullptr;
+        void* fft_plus = nullptr;
+        void* fft_minus = nullptr;
+        void* fft_mask_plus = nullptr;
+        void* fft_mask_minus = nullptr;
 
         // Random Number generator and buffer
-        Type::complex* random_number = nullptr;
+        void* random_number = nullptr;
 
         // RK Error
-        Type::real* rk_error = nullptr;
+        void* rk_error = nullptr;
 
         // Halo Map
         int* halo_map = nullptr;
 
         // Custom Components
 #ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, ptrstruct, name, size_scaling, condition_for_construction ) type* name = nullptr;
+    #define DEFINE_MATRIX( type, ptrstruct, name, size_scaling, condition_for_construction ) void* name = nullptr;
         MATRIX_LIST
     #undef X
 #endif
@@ -255,14 +267,14 @@ struct MatrixContainer {
         ptrs.k_reservoir_plus = k_reservoir_plus.getDevicePtr( subgrid );
 
         // FFT Matrices
-        ptrs.fft_plus = GET_RAW_PTR( fft_plus );
+        ptrs.fft_plus = fft_plus.devicePtr();
         if ( use_fft ) {
-            ptrs.fft_mask_plus = GET_RAW_PTR( fft_mask_plus );
+            ptrs.fft_mask_plus = fft_mask_plus.devicePtr();
         }
 
         // MARK: Independent Components
         if ( use_stochastic ) {
-            ptrs.random_number = GET_RAW_PTR( random_number );
+            ptrs.random_number = random_number.devicePtr();
         }
 
         ptrs.rk_error = rk_error.getDevicePtr( subgrid );
@@ -297,9 +309,9 @@ struct MatrixContainer {
         ptrs.k_reservoir_minus = k_reservoir_minus.getDevicePtr( subgrid );
 
         // FFT Matrices
-        ptrs.fft_minus = GET_RAW_PTR( fft_minus );
+        ptrs.fft_minus = fft_minus.devicePtr();
         if ( use_fft ) {
-            ptrs.fft_mask_minus = GET_RAW_PTR( fft_mask_minus );
+            ptrs.fft_mask_minus = fft_mask_minus.devicePtr();
         }
 
         return ptrs;

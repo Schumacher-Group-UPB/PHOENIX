@@ -233,11 +233,8 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     print_name();
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << "\n";
 
-#ifndef USE_32_BIT_PRECISION
-    std::cout << "This program is compiled with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "double precision" << EscapeSequence::RESET << " numbers.\n";
-#else
-    std::cout << "This program is compiled with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW << "single precision" << EscapeSequence::RESET << " numbers.\n";
-#endif
+    std::cout << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW
+              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision (--precision).\n";
     if ( !verbose )
         std::cout << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET << " (or -hv) for the long descriptions, "
                   << EscapeSequence::BOLD << "--markdown" << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
@@ -425,11 +422,8 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << "RNG Engine: " << rng_engine << std::endl;
 
     // Precision and Device Info
-#ifdef USE_32_BIT_PRECISION
-    std::cout << "This program is compiled using " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE << "single precision" << EscapeSequence::RESET << " numbers.\n";
-#else
-    std::cout << "This program is compiled using " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE << "double precision" << EscapeSequence::RESET << " numbers.\n";
-#endif
+    std::cout << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
+              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision (--precision).\n";
 
     int nDevices;
     cudaGetDeviceCount( &nDevices );

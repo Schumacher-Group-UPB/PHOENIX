@@ -143,8 +143,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
         // The noise buffer is a single shared device allocation (one padded
         // subgrid's worth of elements, regenerated each step); subgrid 0's
-        // pointer is the shared buffer.
-        rng_->generateNoise( matrix.pointers( 0 ).random_number, system.p.subgrid_N2_with_halo, amp, amp, req );
+        // pointer is the shared buffer. The buffer's device element type (the
+        // run's complex ceiling type) tells the engine the on-device stride.
+        rng_->generateNoise( matrix.random_number.devicePtr(), system.p.subgrid_N2_with_halo,
+                             matrix.random_number.elem(), amp, amp, req );
     }
 
     updateKernelTime();
@@ -242,7 +244,7 @@ void Solver::drainMatricesToHost() {
 void Solver::restoreMatricesFromHost() {
     auto restore = [&]( auto& m ) {
         m.hostToDeviceSync( 0, /*keep_host=*/false );
-        dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs() );
+        dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs(), m.deviceElemType() );
     };
     restore( matrix.wavefunction_plus );
     restore( matrix.buffer_wavefunction_plus );

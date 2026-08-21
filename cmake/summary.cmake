@@ -12,7 +12,7 @@ add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo "==  Built At       : ${BUILD_TIME}"
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
     COMMAND ${CMAKE_COMMAND} -E echo ">> Summary:"
-    COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : ${PRECISION}"
+    COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : host fp64, device runtime --precision"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI (SFML+ImGui): ${SFML} $<$<BOOL:${SFML_STATIC}>:[static]>"
     COMMAND ${CMAKE_COMMAND} -E echo "Phoenix is now ready!"
     COMMENT "Final build summary"
@@ -26,7 +26,7 @@ endif()
 
 if(NOT PRECISION STREQUAL "fp64")
     add_custom_command(TARGET FinalMessage PRE_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo "     ℹ  To enable fp64, use: -DPRECISION=fp64")
+        COMMAND ${CMAKE_COMMAND} -E echo "     i  Device precision is runtime: pass --precision fp16|fp32|fp64 (default fp32; host is always fp64)")
 endif()
 
 if(NOT PHOENIX_DSL)

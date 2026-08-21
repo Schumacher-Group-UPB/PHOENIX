@@ -7,9 +7,9 @@
 # num_partials.
 
 -- Input --
-partials : float64 | float32 & matrix
+partials : float64 | float32 | float16 & matrix
 -- Output --
-out : float64 | float32 & matrix
+out : float64 | float32 | float16 & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --

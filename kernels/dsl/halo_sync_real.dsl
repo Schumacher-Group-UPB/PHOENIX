@@ -4,7 +4,7 @@
 # (real matrices: pump / potential envelopes). Keep the two in sync.
 
 -- Input --
-subgrids : float64 | float32 & matrix*
+subgrids : float64 | float32 | float16 & matrix*
 halo_map : int32 & matrix
 -- Kernel --
     var halo_num = row_stride / (PHOENIX_GEOM_SUBGRIDS_COLUMNS * PHOENIX_GEOM_SUBGRIDS_ROWS);

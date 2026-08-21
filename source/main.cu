@@ -26,11 +26,28 @@
 #include "bench_harness.hpp"
 #include "harness.hpp"
 
+#include <cstdio>
+#include <exception>
+
+// Temporary diagnostic: surface the exception that drives std::terminate (an
+// uncaught exception in any thread) before abort.
+static void phoenixTerminate() {
+    try {
+        std::rethrow_exception( std::current_exception() );
+    } catch ( const std::exception& e ) {
+        std::fprintf( stderr, "TERMINATE: %s\n", e.what() );
+    } catch ( ... ) {
+        std::fprintf( stderr, "TERMINATE: unknown (non-std::exception)\n" );
+    }
+    std::abort();
+}
+
 // Entry point: parse the command line and dispatch to a run mode. Everything
 // else lives in the mode modules:
 //   - PHOENIX::Harness::runSimulation (source/harness.cu)   — regular run
 //   - PHOENIX::BenchHarness::run (source/bench_harness.cu)  — --harness matrix
 int main( int argc, char* argv[] ) {
+    std::set_terminate( phoenixTerminate );
     auto config = PHOENIX::readConfigFromFile( argc, argv );
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
 

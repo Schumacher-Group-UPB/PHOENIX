@@ -52,6 +52,10 @@ std::string runSlangc( const std::string& slang_path, const std::string& cu_out,
 bool usesHalf( const DslKernel& kernel ) {
     for ( VectorType t : kernel.used_vectors )
         if ( t == VectorType::Float16 ) return true;
+    // Matrix / shared bindings can also resolve to float16 (a demoted pump or
+    // potential buffer); NVRTC then needs the half support flag too.
+    for ( const Binding& b : kernel.bindings )
+        if ( b.selected == VectorType::Float16 ) return true;
     return false;
 }
 

@@ -111,11 +111,20 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
             best = t;
         }
     }
-    if ( best_rank < 0 )
-        throw std::runtime_error( ( name.empty() ? std::string( "<dsl>" ) : name )
-                                  + ": declared precision " + vectorTypeName( declared.front() )
-                                  + " exceeds the run's " + precisionCeilingName( ceiling )
-                                  + " ceiling (the variable cannot be demoted; raise the ceiling or lower the declaration)" );
+    if ( best_rank >= 0 )
+        return best;
+    // The ceiling is a MAX, the declaration is a FLOOR. When every declared type
+    // sits above the ceiling the binding keeps its LOWEST declared type rather
+    // than being refused: an "always fp64" declaration must not be silently
+    // demoted, and a fp32-min declaration under an fp16 ceiling runs at fp32
+    // (the author's minimum contract wins over the run's ceiling). The binding
+    // cross-check (JitRuntime) then requires the actual buffer type to match.
+    best_rank = 1 << 30;
+    for ( VectorType t : declared )
+        if ( vectorRank( t ) < best_rank ) {
+            best_rank = vectorRank( t );
+            best = t;
+        }
     return best;
 }
 

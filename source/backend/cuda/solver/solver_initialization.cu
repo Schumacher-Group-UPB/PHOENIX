@@ -54,7 +54,7 @@ void Solver::initializeMatricesFromSystem() {
     Type::uint32 pulse_size     = std::max( min_slots, (Type::uint32)system.pulse.groupSize() );
     Type::uint32 pump_size      = std::max( min_slots, (Type::uint32)system.pump.groupSize() );
     Type::uint32 potential_size = std::max( min_slots, (Type::uint32)system.potential.groupSize() );
-    matrix.constructAll( dispatcher(), system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender );
+    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender );
 
     // ==================================================
     // =................... Halo Map ...................=
@@ -87,21 +87,21 @@ void Solver::initializeMatricesFromSystem() {
     // Copy the initial state to the device wavefunction, synchronize it to the device and synchronize the halos
     matrix.wavefunction_plus.setTo( matrix.initial_state_plus );
     matrix.wavefunction_plus.hostToDeviceSync();
-    dispatcher().synchronizeHalos( 0, matrix.wavefunction_plus.getSubgridDevicePtrs() );
+    dispatcher().synchronizeHalos( 0, matrix.wavefunction_plus.getSubgridDevicePtrs(), matrix.wavefunction_plus.deviceElemType() );
     if ( system.use_reservoir ) {
         matrix.reservoir_plus.setTo( matrix.initial_reservoir_plus );
         matrix.reservoir_plus.hostToDeviceSync();
-        dispatcher().synchronizeHalos( 0, matrix.reservoir_plus.getSubgridDevicePtrs() );
+        dispatcher().synchronizeHalos( 0, matrix.reservoir_plus.getSubgridDevicePtrs(), matrix.reservoir_plus.deviceElemType() );
     }
 
     if ( system.use_twin_mode ) {
         matrix.wavefunction_minus.setTo( matrix.initial_state_minus );
         matrix.wavefunction_minus.hostToDeviceSync();
-        dispatcher().synchronizeHalos( 0, matrix.wavefunction_minus.getSubgridDevicePtrs() );
+        dispatcher().synchronizeHalos( 0, matrix.wavefunction_minus.getSubgridDevicePtrs(), matrix.wavefunction_minus.deviceElemType() );
         if ( system.use_reservoir ) {
             matrix.reservoir_minus.setTo( matrix.initial_reservoir_minus );
             matrix.reservoir_minus.hostToDeviceSync();
-            dispatcher().synchronizeHalos( 0, matrix.reservoir_minus.getSubgridDevicePtrs() );
+            dispatcher().synchronizeHalos( 0, matrix.reservoir_minus.getSubgridDevicePtrs(), matrix.reservoir_minus.deviceElemType() );
         }
     }
 
@@ -112,11 +112,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
         system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
         matrix.pump_plus.hostToDeviceSync( pump );
-        dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ) );
+        dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ), matrix.pump_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.pump.calculate( system.filehandler, matrix.pump_minus.getHostPtr( pump ), pump, Envelope::Polarization::Minus, dim );
             matrix.pump_minus.hostToDeviceSync( pump );
-            dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ) );
+            dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ), matrix.pump_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -128,11 +128,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
         system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
         matrix.potential_plus.hostToDeviceSync( potential );
-        dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ) );
+        dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ), matrix.potential_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.potential.calculate( system.filehandler, matrix.potential_minus.getHostPtr( potential ), potential, Envelope::Polarization::Minus, dim );
             matrix.potential_minus.hostToDeviceSync( potential );
-            dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ) );
+            dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ), matrix.potential_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -144,11 +144,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
         system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
         matrix.pulse_plus.hostToDeviceSync( pulse );
-        dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ) );
+        dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ), matrix.pulse_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.pulse.calculate( system.filehandler, matrix.pulse_minus.getHostPtr( pulse ), pulse, Envelope::Polarization::Minus, dim );
             matrix.pulse_minus.hostToDeviceSync( pulse );
-            dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ) );
+            dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ), matrix.pulse_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -162,7 +162,7 @@ void Solver::initializeMatricesFromSystem() {
         std::cout << CLIO::prettyPrint( "No fft mask provided.", CLIO::Control::Secondary | CLIO::Control::Warning ) << std::endl;
     } else {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
-        matrix.fft_mask_plus = buffer;
+        matrix.fft_mask_plus.fromHost( buffer.data() );
         // Shift the filter (JIT path: the DSL fft_shift kernel).
         auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
         auto shift = [&]( const char* name, void* data ) {
@@ -172,12 +172,12 @@ void Solver::initializeMatricesFromSystem() {
             m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
             dispatcher().jit().launch( key, m, 0, grid_size, block_size, name, 0, 0 );
         };
-        shift( "FFT Shift Plus", GET_RAW_PTR( matrix.fft_mask_plus ) );
+        shift( "FFT Shift Plus", matrix.fft_mask_plus.devicePtr() );
         if ( system.use_twin_mode ) {
             system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim, 1.0 /* Default if no mask is applied */ );
-            matrix.fft_mask_minus = buffer;
+            matrix.fft_mask_minus.fromHost( buffer.data() );
             // Shift the filter
-            shift( "FFT Shift Minus", GET_RAW_PTR( matrix.fft_mask_minus ) );
+            shift( "FFT Shift Minus", matrix.fft_mask_minus.devicePtr() );
         }
     }
 

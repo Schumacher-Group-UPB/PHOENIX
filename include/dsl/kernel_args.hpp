@@ -31,6 +31,13 @@ namespace PHOENIX::DSL {
 struct SlangBuffer {
     const void* data = nullptr;
     size_t count = 0;
+    // Optional actual element size in bytes of the buffer's device data. 0 =
+    // "unknown, skip the cross-check". When nonzero, KernelArgList::make
+    // verifies it matches the kernel binding's resolved DSL type — a runtime
+    // guard against precision mismatches (e.g. a complex32 kernel binding
+    // handed a complex64 buffer, or an "always fp64" kernel binding a demoted
+    // matrix). Populated by the CUDAMatrix / TaggedDeviceBuffer binding sites.
+    size_t actual_elem_bytes = 0;
 };
 
 class KernelArgList {
@@ -63,11 +70,28 @@ class KernelArgList {
         // Matrix slots first (in params order) so their addresses stay stable;
         // the ptrs array points into matrix_slots_ / pointer_slots_ /
         // args_members_.
+        std::map<std::string, VectorType> binding_type; // name -> resolved DSL element type
+        for ( const Binding& b : kernel.bindings )
+            if ( b.is_matrix ) binding_type[b.name] = b.selected;
+
         for ( const ParamSpec& p : kernel.params ) {
             if ( p.is_arguments || p.is_pointer ) continue;
             SlangBuffer b;
             if ( !matrices( p.name, b ) )
                 throw std::runtime_error( "KernelArgList: no buffer supplied for matrix '" + p.name + "'" );
+            // Cross-check the buffer's actual element size against the kernel's
+            // resolved binding type when the caller knew it (actual_elem_bytes
+            // != 0). A mismatch means the buffer's device precision does not
+            // match the kernel's resolution — e.g. an "always fp64" kernel
+            // binding handed a demoted fp32 matrix, or a fp64 staging buffer
+            // bound to a fp32 kernel.
+            if ( b.actual_elem_bytes != 0 ) {
+                const auto bt = binding_type.find( p.name );
+                if ( bt != binding_type.end() && b.actual_elem_bytes != vectorTypeSize( bt->second ) )
+                    throw std::runtime_error( "KernelArgList: binding '" + p.name + "' element size "
+                                              + std::to_string( b.actual_elem_bytes ) + " != kernel-expected "
+                                              + std::to_string( vectorTypeSize( bt->second ) ) );
+            }
             list.matrix_slots_.push_back( b );
         }
 
@@ -87,7 +111,12 @@ class KernelArgList {
             if ( !vectors( t, b ) )
                 throw std::runtime_error( std::string( "KernelArgList: no buffer supplied for arguments vector '" )
                                           + vectorTypeName( t ) + "'" );
-            list.args_members_.push_back( b );
+            // The Arguments vector block is a contiguous run of 16-byte
+            // {data, count} ABI pairs (the emitted `struct Arguments`); the
+            // caller-supplied SlangBuffer's `actual_elem_bytes` tag is metadata
+            // for the matrix cross-check and must NOT be copied into the block
+            // (it would misalign every pair after the first).
+            list.args_members_.push_back( AbiBuffer{ b.data, b.count } );
         }
 
         list.ptrs_.reserve( kernel.params.size() );
@@ -113,9 +142,18 @@ class KernelArgList {
     }
 
    private:
+    // The 16-byte ABI mirror of slangc's StructuredBuffer param ({data, count}),
+    // used for the matrix slots AND the Arguments vector block. SlangBuffer
+    // carries extra cross-check metadata (actual_elem_bytes) and is therefore 24
+    // bytes — only the leading ABI pair is ever handed to the kernel, so the
+    // vector block must be stored as AbiBuffer to keep its 16-byte stride.
+    struct AbiBuffer {
+        const void* data;
+        size_t count;
+    };
     std::vector<SlangBuffer> matrix_slots_;
     std::vector<void*> pointer_slots_;
-    std::vector<SlangBuffer> args_members_;
+    std::vector<AbiBuffer> args_members_;
     std::vector<void*> ptrs_;
 };
 
