@@ -42,7 +42,14 @@ class JitCache {
     // tag. Any codegen-affecting change yields a new key.
     static std::string keyFor( const std::string& source, const std::string& toolchain_tag );
 
-    // Load a previously stored PTX; false on miss / missing file / empty entry.
+    // `-forceRecompileKernel` / `-frc`: make every load() report a miss, so the
+    // run compiles its kernels from source instead of reusing stored PTX.
+    // store() still runs, refreshing the entries this run rebuilt. Set once,
+    // before the async worker starts.
+    void setBypassLoad( bool bypass ) { bypass_load_ = bypass; }
+
+    // Load a previously stored PTX; false on miss / missing file / empty entry /
+    // bypass (see setBypassLoad).
     bool load( const std::string& key, std::string& out_ptx ) const;
 
     // Store the PTX atomically (tmp file + rename). Best-effort, never throws.
@@ -52,6 +59,7 @@ class JitCache {
 
    private:
     std::string dir_;
+    bool bypass_load_ = false;
     mutable std::mutex mutex_;
 };
 

@@ -237,6 +237,10 @@ class JitRuntime {
         std::string full_key;
         std::string family_geo;
         std::unique_ptr<CompiledKernel> kernel;
+        // The "JIT compiled ..." line, printed by the SOLVER thread when the
+        // result is installed. The worker must not touch std::cout: it would
+        // interleave with the progress bar the solver thread is drawing.
+        std::string note;
     };
     // Emitted kernel + its identity, produced by emitKernel() and shared by
     // kernel() and prewarm() (DRY: one emission path).
@@ -258,7 +262,7 @@ class JitRuntime {
     // one keeps running (stale but never stalling).
     CompiledKernel* currentVariant( const std::string& family_geo );
     // Insert a compiled kernel as the live variant of its family+geometry,
-    // evicting the previous one. Called from the solver thread only.
+    // retiring the previous one. Called from the solver thread only.
     void install( const std::string& full_key, const std::string& family_geo,
                   std::unique_ptr<CompiledKernel> ck );
     // Drop arglists whose kernel is no longer installed (replaced variants).
@@ -293,6 +297,12 @@ class JitRuntime {
     DispatcherCUDA& dispatcher_;
     DSL::JitToolchain toolchain_;
     std::map<std::string, std::unique_ptr<CompiledKernel>> kernels_;
+    // Variants replaced by a newer build of the same family+geometry. Destroying
+    // a CompiledKernel unloads its CUmodule, which invalidates the CUfunctions a
+    // recorded graph still holds — and install() can run inside a stream capture
+    // (the launch-path compile). So replaced kernels are parked here and freed by
+    // installReadyKernels(), which runs outside any capture, one re-record later.
+    std::vector<std::unique_ptr<CompiledKernel>> retired_;
     std::map<std::string, std::unique_ptr<ArgSlot>> arglists_;
     bool preparing_ = false;
     bool capturing_ = false;

@@ -235,6 +235,9 @@ JitRuntime::JitRuntime( Solver& solver, DispatcherCUDA& dispatcher )
     toolchain_.driver_version = std::to_string( driver_version );
 
     cache_ = std::make_unique<DSL::JitCache>();
+    // `-forceRecompileKernel` / `-frc`: compile from source instead of loading
+    // stored PTX. Set before the worker starts, so both compile paths see it.
+    cache_->setBypassLoad( solver_.system.force_recompile_kernels );
     worker_ = std::thread( [this] { workerMain(); } );
 }
 
@@ -277,9 +280,11 @@ DSL::PrecisionCeiling JitRuntime::ceiling() const {
 // emitted source) + a hash of the emitted source. The source hash is what makes
 // a baked-value edit (same flags/geometry, new immediates) a NEW kernel:
 // without it the old variant would be served with stale baked constants and the
-// disk cache would collide. It is also what keeps the old variant alive as the
-// async-compile fallback. The arglist identity is the kernel's identity +
-// bindings + subgrid — see arglist().
+// disk cache would collide. The identity MINUS that hash is the variant group
+// (`family_geo`) that keeps the old variant alive as the async-compile fallback:
+// two kernels may replace each other only if they differ in baked values alone.
+// The arglist identity is the kernel's identity + bindings + subgrid — see
+// arglist().
 JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& kstr ) {
     auto& system = solver_.system;
 
@@ -452,8 +457,16 @@ JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& k
     geo += std::to_string( cfg.geometry.subgrids_rows ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrid_halo );
 
-    const std::string full_key = kstr + geo + "|src" + DSL::hex64( DSL::fnv1a64( meta.source ) );
-    return Emitted{ std::move( meta ), full_key, std::string( familyName( key.family ) ) + geo };
+    // The variant group ("family_geo") is the FULL codegen identity minus the
+    // baked immediates: kstr (every codegen selector — family, stage, w, flags,
+    // elem, map, axis, n, weights) plus the geometry. Only kernels that differ
+    // solely in their baked values may replace each other; grouping any coarser
+    // (e.g. on the family name alone) lets genuinely different kernels — the
+    // complex and real halo transfers, the reduce maps, the per-stage summations
+    // — evict one another and be served as each other's fallback.
+    const std::string family_geo = kstr + geo;
+    const std::string full_key = family_geo + "|src" + DSL::hex64( DSL::fnv1a64( meta.source ) );
+    return Emitted{ std::move( meta ), full_key, family_geo };
 }
 
 // The sync-ish entry point: installed hit returns immediately; otherwise dump
@@ -482,8 +495,16 @@ JitRuntime::CompiledKernel* JitRuntime::currentVariant( const std::string& famil
 void JitRuntime::install( const std::string& full_key, const std::string& family_geo,
                           std::unique_ptr<CompiledKernel> ck ) {
     auto it = variant_key_.find( family_geo );
-    if ( it != variant_key_.end() && it->second != full_key )
-        kernels_.erase( it->second ); // replaced variant is dead; its arglists are purged at the next safe point
+    if ( it != variant_key_.end() && it->second != full_key ) {
+        // Retire, do not destroy: a recorded graph may still hold this module's
+        // CUfunctions, and install() can run inside a capture. installReadyKernels
+        // frees the retired set at a safe point. The arglists that reference it
+        // are dropped by purgeArgLists at the same point.
+        if ( auto dead = kernels_.find( it->second ); dead != kernels_.end() ) {
+            retired_.push_back( std::move( dead->second ) );
+            kernels_.erase( dead );
+        }
+    }
     variant_key_[family_geo] = full_key;
     kernels_[full_key] = std::move( ck );
 }
@@ -556,9 +577,11 @@ JitRuntime::CompiledKernel& JitRuntime::takeReadyResult( std::unique_lock<std::m
                                                          const std::string& full_key,
                                                          const std::string& family_geo ) {
     auto ck = std::move( async_results_[full_key].kernel );
+    std::string note = std::move( async_results_[full_key].note );
     async_results_.erase( full_key );
     lk.unlock();
     install( full_key, family_geo, std::move( ck ) );
+    if ( !note.empty() ) printNote( note ); // the worker never prints; we are the solver thread
     return *kernels_[full_key];
 }
 
@@ -581,6 +604,11 @@ std::unique_ptr<JitRuntime::CompiledKernel> JitRuntime::makeCompiledKernel(
 // calls this at the top of solverSequence, outside any stream capture, so the
 // arglist purge below cannot dangle a recorded graph.
 void JitRuntime::installReadyKernels() {
+    // Free the variants retired by the previous install round. We are outside any
+    // capture here and a full re-record has happened since, so no live graph can
+    // still reference their modules.
+    retired_.clear();
+
     std::vector<AsyncResult> ready;
     {
         std::lock_guard<std::mutex> lk( async_mutex_ );
@@ -588,15 +616,24 @@ void JitRuntime::installReadyKernels() {
         for ( auto& [key, res] : async_results_ ) ready.push_back( std::move( res ) );
         async_results_.clear();
     }
-    for ( auto& res : ready )
+    for ( auto& res : ready ) {
         install( res.full_key, res.family_geo, std::move( res.kernel ) );
+        // The worker deliberately does not print; the note is emitted here, on
+        // the solver thread, so it cannot interleave with the progress bar.
+        if ( !res.note.empty() ) printNote( res.note );
+    }
     purgeArgLists();
     solver_.parameters_are_dirty.store( true );
     printNote( "JIT kernel ready — re-recording execution plan" );
 }
 
 // Eagerly queue the standard GPE variant (stage 1 with the solver's feature
-// flags) so the first graph capture finds it compiled or compiling.
+// flags) so the first graph capture finds it compiled or compiling. This is a
+// WARM-UP, not a promise: the stage abscissa `w` is not known here (it comes
+// from the iterator's tableau), so for an iterator whose first stage has w != 0
+// the queued variant is not the one the first launch asks for — it then costs
+// one extra compile and nothing more. It can never be served in place of the
+// real kernel: `w` is part of the variant group (see emitKernel).
 void JitRuntime::prewarm() {
     const auto& sys = solver_.system;
 
@@ -647,13 +684,14 @@ void JitRuntime::workerMain() {
             DSL::JitCompiler::Result res = compiler.compile( req.meta, toolchain_ );
             if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.cuda );
             auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.module ) );
+            std::string note = compileNote( req.key, req.baked )
+                               + ( res.from_cache ? " [loaded from cache]" : "" );
             {
                 std::lock_guard<std::mutex> lk( async_mutex_ );
                 async_inflight_.erase( req.full_key );
-                async_results_[req.full_key] = AsyncResult{ req.full_key, req.family_geo, std::move( ck ) };
+                async_results_[req.full_key] = AsyncResult{ req.full_key, req.family_geo,
+                                                            std::move( ck ), std::move( note ) };
             }
-            printNote( compileNote( req.key, req.baked )
-                       + ( res.from_cache ? " [loaded from cache]" : "" ) );
             async_cv_.notify_all();
         } catch ( const std::exception& e ) {
             std::lock_guard<std::mutex> lk( async_mutex_ );

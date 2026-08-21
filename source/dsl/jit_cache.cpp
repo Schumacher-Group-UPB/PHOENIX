@@ -34,6 +34,7 @@ std::string JitCache::keyFor( const std::string& source, const std::string& tool
 }
 
 bool JitCache::load( const std::string& key, std::string& out_ptx ) const {
+    if ( bypass_load_ ) return false; // -forceRecompileKernel: always compile from source
     std::lock_guard<std::mutex> lk( mutex_ );
     std::ifstream f( std::filesystem::path( dir_ ) / ( key + ".ptx" ), std::ios::binary );
     if ( !f ) return false;

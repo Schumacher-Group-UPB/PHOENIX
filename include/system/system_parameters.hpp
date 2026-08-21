@@ -114,6 +114,13 @@ class SystemParameters {
     // vector-loaded and edits need no recompile.
     bool bake_parameters = false;
 
+    // Bypass the JIT disk cache (`-forceRecompileKernel` / `-frc`): every kernel
+    // this run needs is compiled from source instead of loaded as stored PTX,
+    // and the freshly built PTX replaces the cache entry. Use it after editing a
+    // .dsl kernel or the emitters, when a stale cache entry would otherwise be
+    // served. In-run reuse of an already compiled kernel is unaffected.
+    bool force_recompile_kernels = false;
+
     // Stochastic noise distribution: "gauss" (default) | "random" (uniform) |
     // "perlin" (spatially correlated Gaussian). Consumed by the RNG backend.
     std::string noise_type = "gauss";

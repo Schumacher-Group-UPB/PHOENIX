@@ -758,6 +758,19 @@ inline const std::vector<ParameterDescriptor>& all() {
           .set = setB( &S::bake_parameters ),
           .is_flag = true },
 
+        { .cli_key = "-forceRecompileKernel",
+          .display_name = "Force kernel recompile",
+          .tooltip = "Ignore the JIT disk cache and compile every kernel from source this run (the rebuilt PTX refreshes the cache).",
+          .category = ParamCategory::Solver,
+          .type = ParamType::Bool,
+          .get = getB( &S::force_recompile_kernels ),
+          .set = setB( &S::force_recompile_kernels ),
+          .requires_restart = true, // consumed once, when the JitRuntime is constructed
+          .is_flag = true,
+          .aliases = "frc",
+          .details = "Bypasses the stored PTX under ~/.cache/phoenix/ (PHOENIX_CACHE_DIR). Use after editing a .dsl kernel, the emitters or the prelude, when a stale cache entry would otherwise be served.",
+          .examples = "-forceRecompileKernel\n-frc" },
+
         // ---- Output ----
         { .cli_key = "--output",
           .display_name = "Output keys",
