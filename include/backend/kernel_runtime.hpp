@@ -1,12 +1,19 @@
 #pragma once
 
-// The solver's JIT kernel runtime (include/backend/cuda/jit_runtime.hpp +
-// source/backend/cuda/solver/jit_runtime.cu).
+// The solver's JIT kernel runtime (include/backend/kernel_runtime.hpp +
+// source/backend/kernel_runtime.cpp).
+//
+// Backend-NEUTRAL: everything here is expressed in DSL sources, LaunchShape /
+// StreamHandle and the two small backend seams at the bottom of this header
+// (KernelProgram + the three virtuals on KernelRuntime). The CUDA realization
+// is include/backend/cuda/kernel_runtime_cuda.hpp; a second backend supplies
+// its own KernelProgram and compileProgram() and reuses the rest verbatim.
 //
 // Owns the DSL kernel lifecycle for the RK physics + summation + SSFM kernels:
-//   - emit + compile on cache miss (JitCompiler: slangc -> CUDA C++ -> NVRTC),
-//     backed by the disk cache (JitCache: PTX under ~/.cache/phoenix/, keyed by
-//     emitted-source hash + toolchain identity)
+//   - emit + compile on cache miss (the backend's compileProgram; on CUDA:
+//     JitCompiler, slangc -> CUDA C++ -> NVRTC), backed by the disk cache
+//     (JitCache: PTX under ~/.cache/phoenix/, keyed by emitted-source hash +
+//     toolchain identity)
 //   - per-kernel scalar buffers: the unbaked scalars each kernel declares are
 //     materialized into per-kernel device vectors (vector-loads) in the kernel's
 //     own declaration order. Values come from a single name -> value provider
@@ -41,6 +48,7 @@
 // and configures the disk cache.
 
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -52,18 +60,28 @@
 #include "backend/halo_types.hpp"
 #include "cuda/typedef.cuh"
 #include "backend/buffer.hpp"
+#include "backend/launch_types.hpp"
 #include "dsl/jit_cache.hpp"
-#include "dsl/jit_compiler.hpp"
+#include "dsl/jit_toolchain.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/kernel_format.hpp"
-#include "dsl/nvrtc/nvrtc.hpp"
 
 namespace PHOENIX {
 
 class Solver;
-class DispatcherCUDA;
+class Dispatcher;
 
-class JitRuntime {
+// One compiled, launchable kernel. The backend seam for the module/launch tail:
+// on CUDA this wraps {CudaModule, CUfunction} and calls cuLaunchKernel, on
+// Vulkan a {VkPipeline, descriptor set} and vkCmdDispatch. `args` is the
+// KernelArgList's void** array; `stream` the backend's submission context.
+class KernelProgram {
+   public:
+    virtual ~KernelProgram() = default;
+    virtual void launch( const LaunchShape& shape, void** args, StreamHandle stream ) = 0;
+};
+
+class KernelRuntime {
    public:
     enum class Family {
         Physics,        // gp_scalar (RK RHS, scalar + TE/TM, all features)
@@ -128,11 +146,11 @@ class JitRuntime {
     // oscillation vectors + k-slot offsets).
     using MatrixBindings = std::map<std::string, DSL::SlangBuffer>;
 
-    JitRuntime( Solver& solver, DispatcherCUDA& dispatcher );
-    ~JitRuntime();
+    KernelRuntime( Solver& solver, Dispatcher& dispatcher );
+    virtual ~KernelRuntime();
 
-    JitRuntime( const JitRuntime& ) = delete;
-    JitRuntime& operator=( const JitRuntime& ) = delete;
+    KernelRuntime( const KernelRuntime& ) = delete;
+    KernelRuntime& operator=( const KernelRuntime& ) = delete;
 
     // Drop the cached arglists (per-subgrid pointer layouts change on geometry
     // changes). Compiled kernels are NOT dropped: the compiled
@@ -212,16 +230,63 @@ class JitRuntime {
     // scalars reading their solver values. Values only refresh the device
     // scalar buffers when they actually change (the last_scalar_bytes cache).
     void launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
-                 dim3 grid, dim3 block, const char* prefix, Type::uint32 label_index, CUstream stream,
+                 LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                  const std::map<std::string, ScalarValue>* overrides = nullptr );
+
+   protected:
+    // ---- backend seam ---------------------------------------------------- //
+
+    // Fill in the device-dependent half of the toolchain identity: the arch
+    // flag, the device name and driver version that key the disk cache, and any
+    // toolkit include path the compiler needs. Also where a backend records the
+    // device its compile workers must bind to.
+    virtual void probeToolchain( DSL::JitToolchain& tool ) = 0;
+
+    // Called once at the top of every compile worker thread, before the first
+    // compile: CUDA makes the primary context current there. Default no-op.
+    virtual void bindWorkerThread() {}
+
+    // What a backend compile produces. `aux_source` is the intermediate the
+    // toolchain went through (slangc's CUDA C++ on CUDA) — kept only so
+    // `--debug kernels cuda` can show what the low-level compiler saw; empty on
+    // a disk-cache hit and for backends that have no such stage. `from_cache`
+    // reports a disk-cache hit (it suppresses the dump and annotates the note).
+    struct CompileOutcome {
+        std::unique_ptr<KernelProgram> program;
+        std::string aux_source;
+        bool from_cache = false;
+    };
+
+    // Compile one emitted kernel into a launchable program. Runs on the solver
+    // thread (compileInline / kernelSync) AND on the compile workers, so it must
+    // be thread-safe; `tool` is the CALLER's toolchain (each worker has its own
+    // scratch directory), never toolchain_.
+    virtual CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool ) = 0;
+
+    // Second construction phase. probeToolchain() is virtual, so it cannot run
+    // from this class's constructor; the concrete backend calls startWorkers()
+    // at the END of its own constructor, once its vtable is in place. Probes the
+    // toolchain, opens the disk cache and spawns the --jit workers <n> threads.
+    void startWorkers();
+
+    // First teardown phase, the mirror of startWorkers(): stops and joins the
+    // compile workers. The concrete backend calls this at the TOP of its
+    // destructor — a worker may be inside compileProgram()/bindWorkerThread(),
+    // which are gone once the derived part is destroyed. Idempotent; ~KernelRuntime
+    // calls it again as a safety net.
+    void stopWorkers();
+
+    // The solver the runtime serves. Only reachable through solver_access.hpp
+    // from neutral code (solver.hpp is nvcc-only); a backend subclass compiled
+    // by nvcc may use it directly.
+    Solver& solver_;
 
    private:
     struct CompiledKernel {
-        CompiledKernel( DSL::DslKernel m, DSL::NVRTC::CudaModule mod, CUfunction f )
-            : meta( std::move( m ) ), module( std::move( mod ) ), fn( f ) {}
+        CompiledKernel( DSL::DslKernel m, std::unique_ptr<KernelProgram> p )
+            : meta( std::move( m ) ), program( std::move( p ) ) {}
         DSL::DslKernel meta;
-        DSL::NVRTC::CudaModule module;
-        CUfunction fn = nullptr;
+        std::unique_ptr<KernelProgram> program;
         // The compiled kernel's identity (cacheKey + geometry + emitted-source
         // hash, see kernel()). Distinct baked variants share an entry name but
         // NOT an identity, and the arglist cache is keyed on it: an arglist
@@ -290,7 +355,7 @@ class JitRuntime {
 
     Emitted emitKernel( const Key& key, const std::string& kstr );
     std::unique_ptr<CompiledKernel> makeCompiledKernel( const std::string& full_key,
-                                                        DSL::DslKernel meta, DSL::NVRTC::CudaModule module );
+                                                        DSL::DslKernel meta, std::unique_ptr<KernelProgram> program );
     // The currently installed variant for a family+geometry, or nullptr. This
     // is the async-compile fallback: while the new variant compiles, the last
     // one keeps running (stale but never stalling).
@@ -325,11 +390,13 @@ class JitRuntime {
     std::string debugDumpDir() const;
     bool debugSelects( const Key& key, const DSL::DslKernel& meta ) const;
     void dumpKernelSource( const Key& key, const std::string& key_str, const DSL::DslKernel& meta ) const;
-    void dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, const std::string& cuda ) const;
+    void dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, const std::string& aux_source ) const;
 
-    Solver& solver_;
-    DispatcherCUDA& dispatcher_;
+    Dispatcher& dispatcher_;
     DSL::JitToolchain toolchain_;
+    // Run-unique base of the per-compiler scratch directories; startWorkers()
+    // hands each worker `work_base_/w<i>` (see the constructor).
+    std::string work_base_;
     std::map<std::string, std::unique_ptr<CompiledKernel>> kernels_;
     // Variants replaced by a newer build of the same family+geometry. Destroying
     // a CompiledKernel unloads its CUmodule, which invalidates the CUfunctions a
@@ -343,7 +410,6 @@ class JitRuntime {
 
     // ---- async compile state -------------------------------------------- //
     std::unique_ptr<DSL::JitCache> cache_; // null = --jit nocache
-    int device_ = 0; // the workers' cudaSetDevice target (primary context)
     std::vector<std::thread> workers_; // --jit workers <n>, at least one
     std::mutex async_mutex_;
     std::condition_variable async_cv_;

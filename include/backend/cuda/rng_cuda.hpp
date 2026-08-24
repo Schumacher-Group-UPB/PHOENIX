@@ -23,7 +23,7 @@
 
 namespace PHOENIX {
 
-class JitRuntime;
+class KernelRuntime;
 
 class RngCUDA final : public Compute::Device::RNG {
    public:
@@ -32,7 +32,7 @@ class RngCUDA final : public Compute::Device::RNG {
     // `jit` is the solver's DSL kernel runtime (Philox path); `dispatcher` backs
     // the scratch buffer allocation; `block_size` is the solver's launch block
     // size (system.block_size).
-    RngCUDA( JitRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size );
+    RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size );
 
     void reseed( Type::uint32 seed ) override;
     void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
@@ -44,7 +44,7 @@ class RngCUDA final : public Compute::Device::RNG {
     Type::uint32 step() const { return step_; }
 
    private:
-    JitRuntime& jit_;
+    KernelRuntime& jit_;
     Dispatcher& dispatcher_;
     Engine       engine_;
     Type::uint32 block_size_;

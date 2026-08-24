@@ -1,53 +1,17 @@
 // JitCompiler implementation (include/dsl/jit_compiler.hpp).
-// Promotes the parser-test's runSlangc + compileCu into the library so the
-// main solver and the DSL tests share one compile path.
+// The CUDA half of the JIT pipeline: CUDA C++ -> NVRTC -> PTX -> CUmodule. The
+// Slang -> CUDA C++ step it used to own lives in dsl/slang_frontend.hpp, which
+// the Vulkan backend shares.
 
 #include "dsl/jit_compiler.hpp"
 
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
+#include "dsl/slang_frontend.hpp"
+
+#include <vector>
 
 namespace PHOENIX::DSL {
 
 namespace {
-
-bool fileExists( const std::string& path ) {
-    std::ifstream f( path, std::ios::binary );
-    return f.good();
-}
-
-void writeFile( const std::string& path, const std::string& text ) {
-    std::ofstream f( path, std::ios::binary );
-    if ( !f )
-        throw std::runtime_error( "JitCompiler: cannot write " + path );
-    f << text;
-}
-
-std::string readFile( const std::string& path ) {
-    std::ifstream f( path, std::ios::binary );
-    if ( !f ) return {};
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
-
-// Slang -> CUDA C++ via slangc. Returns the emitted CUDA source.
-std::string runSlangc( const std::string& slang_path, const std::string& cu_out,
-                       const JitToolchain& tool ) {
-    std::string cmd = tool.slangc;
-    if ( cmd.empty() )
-        throw std::runtime_error( "JitCompiler: slangc path is empty (PHOENIX_SLANGC not defined?)" );
-    cmd += " -target cuda -line-directive-mode none -I " + tool.prelude_dir;
-    cmd += " -o \"" + cu_out + "\" \"" + slang_path + "\"";
-    if ( !tool.quiet ) std::printf( "  slangc: %s\n", cmd.c_str() );
-    const int rc = std::system( cmd.c_str() );
-    if ( rc != 0 || !fileExists( cu_out ) )
-        throw std::runtime_error( "JitCompiler: slangc failed (rc=" + std::to_string( rc ) + ") for " + slang_path );
-    return readFile( cu_out );
-}
 
 bool usesHalf( const DslKernel& kernel ) {
     for ( VectorType t : kernel.used_vectors )
@@ -64,7 +28,7 @@ bool usesHalf( const DslKernel& kernel ) {
 JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitToolchain& tool ) {
     if ( cache_ ) {
         const std::string key = JitCache::keyFor( kernel.source,
-            jitToolchainTag( tool.arch_flag, tool.device_name, tool.driver_version ) );
+            jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version ) );
         std::string cached_ptx;
         if ( cache_->load( key, cached_ptx ) ) {
             Result res{ NVRTC::CudaModule( cached_ptx ), cached_ptx, "JIT disk cache hit" };
@@ -79,10 +43,7 @@ JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitTool
 }
 
 JitCompiler::Result JitCompiler::compileSlow( const DslKernel& kernel, const JitToolchain& tool ) {
-    const std::string slang_path = tool.work_dir + "/" + kernel.entry_name + ".slang";
-    const std::string cu_path = tool.work_dir + "/" + kernel.entry_name + "_generated.cu";
-    writeFile( slang_path, kernel.source );
-    const std::string cu = runSlangc( slang_path, cu_path, tool );
+    const std::string cu = runSlang( kernel, tool, SlangTarget::Cuda ).text;
     Result res = compileCu( cu, kernel.entry_name, usesHalf( kernel ), tool );
     res.cuda = cu;
     return res;

@@ -13,23 +13,11 @@
 #include <vector>
 
 #include "dsl/jit_cache.hpp"
+#include "dsl/jit_toolchain.hpp"
 #include "dsl/kernel_format.hpp"
 #include "dsl/nvrtc/nvrtc.hpp"
 
 namespace PHOENIX::DSL {
-
-struct JitToolchain {
-    std::string slangc;        // path to slangc (PHOENIX_SLANGC)
-    std::string prelude_dir;   // -I include path to the complex prelude
-    std::string work_dir;      // scratch directory for slangc outputs
-    std::string arch_flag;     // e.g. "-arch=sm_86" (matches the runtime device)
-    std::string cuda_include;  // CUDA toolkit include dir (needed for the half path)
-    // Disk-cache identity: the running device + driver, filled by the
-    // JitRuntime constructor. Empty in test toolchains (no caching there).
-    std::string device_name;
-    std::string driver_version;
-    bool quiet = true;         // suppress the slangc command echo
-};
 
 // Moves the Slang -> CUDA C++ -> PTX pipeline into one unit. `compile`
 // (slangc + NVRTC) is the runtime kernel path; `compileCu` (NVRTC only) serves

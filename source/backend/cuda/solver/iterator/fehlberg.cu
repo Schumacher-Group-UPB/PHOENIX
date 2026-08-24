@@ -2,7 +2,7 @@
 #include "cuda/typedef.cuh"
 #include "system/system_parameters.hpp"
 #include "cuda/cuda_matrix.cuh"
-#include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/dispatcher_steps.hpp"
 #include "solver/iterator/fehlberg.cuh"
 #include "solver/solver_factory.hpp"
 

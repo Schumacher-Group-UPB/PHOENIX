@@ -44,6 +44,7 @@
 #include "dsl/jit_compiler.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
+#include "dsl/slang_frontend.hpp"
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "dsl/nvrtc/nvrtc.hpp"
@@ -467,6 +468,14 @@ class FakeBuffer : public PHOENIX::Buffer {
     void* hostPtr() override { return host_.data(); }
     void get() override { host_ = dev_; }
     void set() override { dev_ = host_; }
+    PHOENIX::DeviceAddress deviceAddress() override { return reinterpret_cast<PHOENIX::DeviceAddress>( dev_.data() ); }
+    void copyIn( size_t offset, size_t bytes, const void* src ) override {
+        std::memcpy( dev_.data() + offset, src, bytes );
+    }
+    void copyOut( size_t offset, size_t bytes, void* dst ) override {
+        std::memcpy( dst, dev_.data() + offset, bytes );
+    }
+    void zeroDevice() override { dev_.assign( bytes_, 0 ); }
     bool persistentHost() const override { return flags_ == PHOENIX::BufferPersistence::PersistentHost || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
     bool persistentDevice() const override { return flags_ == PHOENIX::BufferPersistence::PersistentDevice || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
     size_t sizeBytes() const override { return bytes_; }
@@ -549,15 +558,15 @@ static void unitJitCache() {
                               / ( "phoenix_cache_test_" + std::to_string( g_checks ) ) ).string();
 
     // Deterministic key: identical source+toolchain, differs on either.
-    const std::string tag = jitToolchainTag( "-arch=sm_86", "RTX 3070 Ti", "12040" );
+    const std::string tag = jitToolchainTag( "cuda", "-arch=sm_86", "RTX 3070 Ti", "12040" );
     const std::string k1 = JitCache::keyFor( "some emitted source", tag );
     CHECK( k1 == JitCache::keyFor( "some emitted source", tag ), "cache key deterministic" );
     CHECK( JitCache::keyFor( "other source", tag ) != k1, "source is part of the key" );
-    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_80", "RTX 3070 Ti", "12040" ) ) != k1,
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "cuda", "-arch=sm_80", "RTX 3070 Ti", "12040" ) ) != k1,
            "arch is part of the key" );
-    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_86", "RTX 4090", "12040" ) ) != k1,
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "cuda", "-arch=sm_86", "RTX 4090", "12040" ) ) != k1,
            "device is part of the key" );
-    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "-arch=sm_86", "RTX 3070 Ti", "11000" ) ) != k1,
+    CHECK( JitCache::keyFor( "some emitted source", jitToolchainTag( "cuda", "-arch=sm_86", "RTX 3070 Ti", "11000" ) ) != k1,
            "driver is part of the key" );
 
     // miss -> store -> hit round-trip, plus a corrupt (empty) entry == miss.
@@ -599,6 +608,25 @@ static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslK
     }
     PHOENIX::DSL::JitCompiler::Result res = compiler.compile( k, tool );
     return CompiledKernel{ std::move( res.ptx ), std::move( res.module ), k.entry_name, k };
+}
+
+// Subplan 21 regression gate: the emitted source must also compile to SPIR-V.
+//
+// The Vulkan backend reuses the DSL bodies and the skeleton verbatim — measured
+// to work for every kernel family, with slangc mapping StructuredBuffer params
+// onto descriptor slots in declaration order and the `Ptr<Ptr<T>>` halo param
+// onto a buffer-device-address uniform. This check exists so a future edit to a
+// body or to the skeleton cannot silently break that sharing and fork the two
+// backends. It only compiles — there is no Vulkan device involved.
+static void checkSpirV( const Device& dev, const PHOENIX::DSL::DslKernel& k, const std::string& label ) {
+    try {
+        const PHOENIX::DSL::SlangOutput out =
+            PHOENIX::DSL::runSlang( k, makeToolchain( dev ), PHOENIX::DSL::SlangTarget::SpirV );
+        CHECK( !out.spirv.empty(), ( label + " emits SPIR-V" ).c_str() );
+    } catch ( const std::exception& e ) {
+        const std::string m = label + " SPIR-V: " + e.what();
+        CHECK( false, m.c_str() );
+    }
 }
 
 static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel& k_unbaked,
@@ -1254,6 +1282,22 @@ class CudaTestBuffer : public PHOENIX::Buffer {
         if ( !bytes_ || !host_ ) return;
         cudaCheck( cudaMemcpy( devicePtr(), host_, bytes_, cudaMemcpyHostToDevice ), "cudaMemcpy H2D (DeviceArguments buffer)" );
     }
+    // On CUDA the device address is the device pointer value.
+    PHOENIX::DeviceAddress deviceAddress() override { return reinterpret_cast<PHOENIX::DeviceAddress>( devicePtr() ); }
+    void copyIn( size_t offset, size_t bytes, const void* src ) override {
+        if ( !bytes ) return;
+        cudaCheck( cudaMemcpy( static_cast<unsigned char*>( devicePtr() ) + offset, src, bytes, cudaMemcpyHostToDevice ),
+                   "cudaMemcpy H2D (Buffer::copyIn)" );
+    }
+    void copyOut( size_t offset, size_t bytes, void* dst ) override {
+        if ( !bytes || !dev_ ) return;
+        cudaCheck( cudaMemcpy( dst, static_cast<const unsigned char*>( dev_ ) + offset, bytes, cudaMemcpyDeviceToHost ),
+                   "cudaMemcpy D2H (Buffer::copyOut)" );
+    }
+    void zeroDevice() override {
+        if ( !bytes_ || !dev_ ) return;
+        cudaCheck( cudaMemset( dev_, 0, bytes_ ), "cudaMemset (Buffer::zeroDevice)" );
+    }
     bool persistentHost() const override { return flags_ == PHOENIX::BufferPersistence::PersistentHost || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
     bool persistentDevice() const override { return flags_ == PHOENIX::BufferPersistence::PersistentDevice || flags_ == PHOENIX::BufferPersistence::PersistentBoth; }
     size_t sizeBytes() const override { return bytes_; }
@@ -1424,6 +1468,11 @@ static void emitCompileUtilityKernels( const Device& dev ) {
             const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, name, cfg );
             (void)compileKernel( dev, k, "s16_" + name );
             CHECK( true, ( label + " emits + compiles" ).c_str() );
+            // Subplan 21: the SAME emitted source must also reach SPIR-V — that
+            // is what lets the Vulkan backend share the DSL bodies and the
+            // skeleton with CUDA instead of forking them. Measured to hold for
+            // every family today, so this is a regression gate, not a target.
+            checkSpirV( dev, k, label );
         } catch ( const std::exception& e ) {
             std::string m = label + ": " + e.what();
             CHECK( false, m.c_str() );

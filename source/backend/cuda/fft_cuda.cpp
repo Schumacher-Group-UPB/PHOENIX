@@ -11,6 +11,14 @@ namespace {
 
 // cuFFT errors are a distinct result channel — CHECK_CUDA_ERROR (cudaGetLastError)
 // does not report them, so translate the result here.
+//
+// cuFFT 12 (CUDA 13) DELETED three long-deprecated enumerators —
+// CUFFT_INCOMPLETE_PARAMETER_LIST, CUFFT_PARSE_ERROR and CUFFT_LICENSE_ERROR —
+// so naming them unconditionally makes this file fail to compile against a
+// CUDA 13 toolkit. They are guarded rather than dropped so the strings stay
+// available on the 11.x/12.x toolchains that still return them; their `default`
+// fallback on cuFFT 12+ is unreachable, because a result that no longer exists
+// can never be returned.
 const char* cufftErrorString( cufftResult result ) {
     switch ( result ) {
         case CUFFT_SUCCESS: return "CUFFT_SUCCESS";
@@ -23,13 +31,15 @@ const char* cufftErrorString( cufftResult result ) {
         case CUFFT_SETUP_FAILED: return "CUFFT_SETUP_FAILED";
         case CUFFT_INVALID_SIZE: return "CUFFT_INVALID_SIZE";
         case CUFFT_UNALIGNED_DATA: return "CUFFT_UNALIGNED_DATA";
-        case CUFFT_INCOMPLETE_PARAMETER_LIST: return "CUFFT_INCOMPLETE_PARAMETER_LIST";
         case CUFFT_INVALID_DEVICE: return "CUFFT_INVALID_DEVICE";
-        case CUFFT_PARSE_ERROR: return "CUFFT_PARSE_ERROR";
         case CUFFT_NO_WORKSPACE: return "CUFFT_NO_WORKSPACE";
         case CUFFT_NOT_IMPLEMENTED: return "CUFFT_NOT_IMPLEMENTED";
-        case CUFFT_LICENSE_ERROR: return "CUFFT_LICENSE_ERROR";
         case CUFFT_NOT_SUPPORTED: return "CUFFT_NOT_SUPPORTED";
+#if CUFFT_VER_MAJOR < 12
+        case CUFFT_INCOMPLETE_PARAMETER_LIST: return "CUFFT_INCOMPLETE_PARAMETER_LIST";
+        case CUFFT_PARSE_ERROR: return "CUFFT_PARSE_ERROR";
+        case CUFFT_LICENSE_ERROR: return "CUFFT_LICENSE_ERROR";
+#endif
         default: return "unknown cuFFT error";
     }
 }

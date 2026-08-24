@@ -20,11 +20,19 @@ class BufferCUDA final : public Buffer {
 
     // Raw device pointer; lazily allocates the device side on first access.
     void* devicePtr() override;
+    // On CUDA the device address IS the device pointer.
+    DeviceAddress deviceAddress() override {
+        return reinterpret_cast<DeviceAddress>( devicePtr() );
+    }
     // Raw host pointer; lazily allocates the host side on first access.
     void* hostPtr() override;
 
     void get() override;
     void set() override;
+
+    void copyIn( size_t offset, size_t bytes, const void* src ) override;
+    void copyOut( size_t offset, size_t bytes, void* dst ) override;
+    void zeroDevice() override;
 
     bool persistentHost() const override { return ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth ); }
     bool persistentDevice() const override { return ( persistence_ == BufferPersistence::PersistentDevice || persistence_ == BufferPersistence::PersistentBoth ); }

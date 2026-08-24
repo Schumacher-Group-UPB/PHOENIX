@@ -7,17 +7,40 @@
 #include "solver/solver.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/backend.hpp"
+#include "backend/dispatcher_factory.hpp"
 #include "misc/commandline_io.hpp"
+#include "solver/solver_access.hpp"
 
 namespace PHOENIX {
 
+// Host-safe Solver accessors for the backend-neutral KernelRuntime; see
+// include/solver/solver_access.hpp for why they exist.
+SystemParameters& solverSystem( Solver& solver ) {
+    return solver.system;
+}
+std::size_t solverHaloMapSize( const Solver& solver ) {
+    return solver.matrix.halo_map.size();
+}
+std::size_t solverPumpCount( const Solver& solver ) {
+    return solver.dev_pump_oscillation.amp.count();
+}
+std::size_t solverPulseCount( const Solver& solver ) {
+    return solver.dev_pulse_oscillation.amp.count();
+}
+std::size_t solverPotentialCount( const Solver& solver ) {
+    return solver.dev_potential_oscillation.amp.count();
+}
+void solverMarkParametersDirty( Solver& solver ) {
+    solver.parameters_are_dirty.store( true );
+}
+
 Solver::Solver( SystemParameters& system )
-    : system( system ), filehandler( system.filehandler ), dispatcher_( std::make_unique<DispatcherCUDA>( *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
+    : system( system ), filehandler( system.filehandler ), dispatcher_( makeDispatcher( system.backend, *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
     rng_->reseed( system.random_seed );
 }
 
-DispatcherCUDA& Solver::dispatcher() {
-    return static_cast<DispatcherCUDA&>( *dispatcher_ );
+Dispatcher& Solver::dispatcher() {
+    return *dispatcher_;
 }
 
 // CUDA event lifetime management for the benchmark event pool. Declarations are

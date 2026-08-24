@@ -35,12 +35,12 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
 
     // Apply the FFT Mask Filter (JIT path: the DSL fft_mask kernel).
     auto mask = [&]( const char* name, void* data, void* mask_data ) {
-        JitRuntime::Key key;
-        key.family = JitRuntime::Family::FftMask;
-        JitRuntime::MatrixBindings m;
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::FftMask;
+        KernelRuntime::MatrixBindings m;
         m.emplace( "data", DSL::SlangBuffer{ data, full } );
         m.emplace( "mask", DSL::SlangBuffer{ mask_data, full } );
-        dispatcher().jit().launch( key, m, 0, grid_size, block_size, name, 0, 0 );
+        dispatcher().jit().launch( key, m, 0, toShape( grid_size, block_size ), name, 0, 0 );
     };
     mask( "FFT Mask Plus", matrix.fft_plus.devicePtr(), matrix.fft_mask_plus.devicePtr() );
     if ( system.use_twin_mode )

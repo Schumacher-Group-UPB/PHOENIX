@@ -20,9 +20,7 @@
 
 namespace PHOENIX {
 
-class DispatcherCUDA; // Concrete dispatcher (see backend/cuda/dispatcher_cuda.hpp).
-
-/** 
+/**
  * @brief GPU Solver class providing the interface for the GPU solver.
  * Implements RK4, RK45, FFT calculations.
  *
@@ -64,8 +62,10 @@ class Solver : public PHOENIX::Bench::Sink {
 
     using FFTDirection = Compute::Device::FFT::Direction;
 
-    // Concrete dispatcher for the RK step verbs (templated, CUDA-only).
-    DispatcherCUDA& dispatcher();
+    // The execution dispatcher: plan verbs, RK step verbs, kernel runtime. The
+    // step verbs are backend-neutral members of Dispatcher itself (defined in
+    // backend/dispatcher_steps.hpp), so no downcast is needed here.
+    Dispatcher& dispatcher();
 
     // Set to true from the GUI (or any other code) when KernelParameters change
     // at runtime. The dispatcher's solver_sequence tears down and re-records the
@@ -184,10 +184,12 @@ class Solver : public PHOENIX::Bench::Sink {
 
     // The block size is specified by the user in the system.block_size variable.
     // This solver function the calculates the appropriate grid size for the given execution range.
+    // The formula itself lives in defaultLaunchShape (backend/launch_types.hpp)
+    // so the backend-neutral dispatcher verbs derive the identical geometry
+    // without naming dim3.
     std::pair<dim3, dim3> getLaunchParameters( const Type::uint32 N_c, const Type::uint32 N_r = 1 ) {
-        dim3 block_size = { system.block_size, 1, 1 };
-        dim3 grid_size = { ( N_c * N_r + block_size.x ) / block_size.x, 1, 1 };
-        return { block_size, grid_size };
+        const LaunchShape shape = defaultLaunchShape( system.block_size, N_c, N_r );
+        return { dim3{ shape.bx, shape.by, shape.bz }, dim3{ shape.gx, shape.gy, shape.gz } };
     }
 
    public:

@@ -59,6 +59,24 @@ void BufferCUDA::set() {
     if ( not persistentDevice() ) freeDevice();
 }
 
+void BufferCUDA::copyIn( size_t offset, size_t bytes, const void* src ) {
+    if ( bytes == 0 ) return;
+    void* d = devicePtr();
+    if ( not d ) return;
+    cudaMemcpy( static_cast<unsigned char*>( d ) + offset, src, bytes, cudaMemcpyHostToDevice );
+}
+
+void BufferCUDA::copyOut( size_t offset, size_t bytes, void* dst ) {
+    if ( bytes == 0 ) return;
+    if ( not device_ ) return; // nothing on the device yet
+    cudaMemcpy( dst, static_cast<const unsigned char*>( device_ ) + offset, bytes, cudaMemcpyDeviceToHost );
+}
+
+void BufferCUDA::zeroDevice() {
+    if ( bytes_ == 0 or not device_ ) return;
+    cudaMemset( device_, 0, bytes_ );
+}
+
 void BufferCUDA::freeDevice() {
     if ( device_ ) {
         cudaFree( device_ );

@@ -14,6 +14,9 @@
 #include "misc/timeit.hpp"
 #include "solver/iterator_info.hpp"
 #include "backend/backend.hpp"
+#ifdef PHOENIX_BACKEND_VULKAN
+    #include "backend/vulkan/vk_capabilities.hpp"
+#endif
 #include "compute/device.hpp"
 #include <cuda_runtime.h>
 #include "omp.h"
@@ -335,6 +338,32 @@ void PHOENIX::SystemParameters::printCapabilities() {
     } else {
         std::cout << "CUDA devices: none available" << std::endl;
     }
+
+#ifdef PHOENIX_BACKEND_VULKAN
+    // Compiled in only with the Vulkan backend, so a CUDA-only build's report
+    // stays byte-identical. Unlike the CUDA block above, the per-device line
+    // carries precision support: the registry entry for Vulkan claims fp64
+    // because the Slang -> SPIR-V path emits it, while whether THIS device can
+    // run it is a per-device fact (D-5/D-39) that only this probe knows.
+    {
+        const auto& vk_devices = PHOENIX::VK::enumerateDevices();
+        if ( vk_devices.empty() ) {
+            std::cout << "Vulkan devices: none available" << std::endl;
+        } else {
+            const int selected = PHOENIX::VK::selectDevice();
+            std::cout << "Vulkan devices:" << std::endl;
+            for ( const auto& d : vk_devices ) {
+                std::string precisions = "fp32";
+                if ( d.shader_float64 ) precisions += " + fp64";
+                if ( d.shader_float16 ) precisions += " + fp16";
+                std::cout << "  " << d.index << " - " << d.name << " (" << d.type << ", Vulkan " << d.api_version << ", driver " << d.driver_version << ")" << std::endl;
+                std::cout << "      precision: " << precisions << ", max workgroup invocations: " << d.max_workgroup_invocations
+                          << ( d.buffer_device_address ? "" : ", NO bufferDeviceAddress (unusable)" )
+                          << ( (int)d.index == selected ? "  [selected]" : "" ) << std::endl;
+            }
+        }
+    }
+#endif
 
     std::cout << "RNG engines: philox (default, cross-backend), curand (native CUDA)" << std::endl;
     std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;

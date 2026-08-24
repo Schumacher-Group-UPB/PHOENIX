@@ -5,7 +5,10 @@
 #include "cuda/cuda_matrix.cuh"
 #include "solver/iterator/ssfm.cuh"
 #include "solver/solver_factory.hpp"
-#include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/dispatcher_steps.hpp"
+// SSFM launches the full-grid DSL kernels itself, so it needs the dim3 ->
+// LaunchShape convertor the neutral step verbs no longer use.
+#include "backend/cuda/launch_shape_cuda.hpp"
 
 namespace PHOENIX {
 
@@ -36,27 +39,27 @@ void SSFM::step( bool variable_time_step ) {
     const size_t n_pumps = dev_pump_oscillation.amp.count();
 
     auto linearKey = [&]() {
-        JitRuntime::Key key;
-        key.family = JitRuntime::Family::LinearFourier;
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::LinearFourier;
         key.tetm = system.use_twin_mode;
         return key;
     };
     auto nonlinearKey = [&]() {
-        JitRuntime::Key key;
-        key.family = JitRuntime::Family::Nonlinear;
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::Nonlinear;
         key.tetm = system.use_twin_mode;
         key.reservoir = system.use_reservoir;
         return key;
     };
     auto independentKey = [&]() {
-        JitRuntime::Key key;
-        key.family = JitRuntime::Family::Independent;
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::Independent;
         key.tetm = system.use_twin_mode;
         key.reservoir = system.use_reservoir;
         return key;
     };
     auto linearBindings = [&]() {
-        JitRuntime::MatrixBindings m;
+        KernelRuntime::MatrixBindings m;
         m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
         m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
         m.emplace( "out_wf_plus", matrix.wavefunction_plus.binding( dp.wavefunction_plus, full ) );
@@ -64,7 +67,7 @@ void SSFM::step( bool variable_time_step ) {
         return m;
     };
     auto nonlinearBindings = [&]() {
-        JitRuntime::MatrixBindings m;
+        KernelRuntime::MatrixBindings m;
         m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
         m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
         m.emplace( "in_rv_plus", matrix.reservoir_plus.binding( dp.reservoir_plus, full ) );
@@ -83,7 +86,7 @@ void SSFM::step( bool variable_time_step ) {
         return m;
     };
     auto independentBindings = [&]() {
-        JitRuntime::MatrixBindings m;
+        KernelRuntime::MatrixBindings m;
         m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
         m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
         m.emplace( "in_rv_plus", matrix.buffer_reservoir_plus.binding( dp.buffer_reservoir_plus, full ) );
@@ -103,28 +106,28 @@ void SSFM::step( bool variable_time_step ) {
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, grid_size, block_size, "linear_half_step", 0, 0 );
+    jit.launch( linearKey(), linearBindings(), 0, toShape( grid_size, block_size ), "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
 
     // Nonlinear Full Step
-    jit.launch( nonlinearKey(), nonlinearBindings(), 0, grid_size, block_size, "nonlinear_full_step", 0, 0 );
+    jit.launch( nonlinearKey(), nonlinearBindings(), 0, toShape( grid_size, block_size ), "nonlinear_full_step", 0, 0 );
     // WF now holds the nonlinearly evolved wavefunction.
 
     // Linear Half Step
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, grid_size, block_size, "linear_half_step", 0, 0 );
+    jit.launch( linearKey(), linearBindings(), 0, toShape( grid_size, block_size ), "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
 
     // Independent pulse / stochastic step (and reservoir swap)
-    jit.launch( independentKey(), independentBindings(), 0, grid_size, block_size, "independent", 0, 0 );
+    jit.launch( independentKey(), independentBindings(), 0, toShape( grid_size, block_size ), "independent", 0, 0 );
     // WF now holds the new result
 }
 

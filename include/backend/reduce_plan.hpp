@@ -1,0 +1,88 @@
+#pragma once
+
+// Backend-neutral half of the deterministic two-pass block reduction.
+//
+// The reduction verbs are structurally identical across backends: pick the
+// pass-1/pass-2 kernel families from the device element type, derive the block
+// count and the two launch shapes, size the partials buffer. Only the readback
+// (a typed device -> host copy) is backend-specific. This header owns the
+// neutral half so a second backend's dispatcher reuses it verbatim.
+//
+// HOST-COMPILER SAFE (KernelRuntime::Key + LaunchShape only).
+
+#include "backend/kernel_runtime.hpp"
+#include "backend/launch_types.hpp"
+#include "backend/reduce_types.hpp"
+#include "cuda/typedef.cuh"
+#include "dsl/kernel_format.hpp"
+
+namespace PHOENIX::Reduce {
+
+// What the reduction computes. Norm = sum of |x|^2, Sum = plain element sum,
+// Extrema = {min, max} of |x|^2.
+enum class Kind { Norm, Sum, Extrema };
+
+// Number of pass-1 blocks for `count` elements at the fixed reduce block size.
+inline Type::uint32 blockCount( Type::uint32 count ) {
+    return ( count + kBlockSize - 1 ) / kBlockSize;
+}
+
+// Element family (Complex vs Real) of a device element type. Type-based, not
+// size-based: a bare byte size would be ambiguous (8 bytes is both Complex32
+// and Float64), which silently selects the wrong reduce/halo kernel.
+inline KernelRuntime::Elem elemFamily( DSL::VectorType t ) {
+    return ( t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32 )
+               ? KernelRuntime::Elem::Complex
+               : KernelRuntime::Elem::Real;
+}
+
+// Everything the two launches need, derived from (element type, count, kind).
+struct Plan {
+    Type::uint32 num_blocks = 0;
+    // Elements in the partials scratch buffer (2 reals per block for extrema).
+    Type::uint32 partial_count = 0;
+    LaunchShape pass1;
+    LaunchShape pass2;
+    KernelRuntime::Key blocks; // pass 1: per-block partials
+    KernelRuntime::Key finish; // pass 2: single-block fold, out aliases partials
+};
+
+inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind ) {
+    Plan plan;
+    plan.num_blocks = blockCount( count );
+    plan.partial_count = kind == Kind::Extrema ? plan.num_blocks * 2 : plan.num_blocks;
+
+    plan.pass1 = LaunchShape{ plan.num_blocks, 1, 1, kBlockSize, 1, 1 };
+    plan.pass2 = LaunchShape{ 1, 1, 1, kBlockSize, 1, 1 };
+
+    if ( kind == Kind::Extrema ) {
+        plan.blocks.family = KernelRuntime::Family::ReduceExtremaBlocks;
+        plan.blocks.elem = elemFamily( elem );
+        plan.blocks.n = int( count );
+        // The extrema finish kernel is element-type agnostic (it folds reals);
+        // its key keeps the default elem, exactly as before the hoist.
+        plan.finish.family = KernelRuntime::Family::ReduceExtremaFinish;
+        plan.finish.n = int( plan.num_blocks );
+        return plan;
+    }
+
+    plan.blocks.family = KernelRuntime::Family::ReduceBlocks;
+    plan.blocks.elem = elemFamily( elem );
+    plan.blocks.map = kind == Kind::Norm ? KernelRuntime::ReduceMap::Abs2 : KernelRuntime::ReduceMap::Sum;
+    plan.blocks.n = int( count );
+
+    plan.finish.family = KernelRuntime::Family::ReduceFinish;
+    // The accumulator family: |x|^2 partials are always real, a plain sum keeps
+    // the element's own family.
+    plan.finish.elem = kind == Kind::Norm ? KernelRuntime::Elem::Real : elemFamily( elem );
+    plan.finish.n = int( plan.num_blocks );
+    return plan;
+}
+
+// Scratch bytes the partials need. Sized with the widest partial type
+// (MinMax == 2 reals) so one buffer serves every reduction kind.
+inline size_t scratchBytes( Type::uint32 count ) {
+    return blockCount( count ) * sizeof( MinMax );
+}
+
+} // namespace PHOENIX::Reduce

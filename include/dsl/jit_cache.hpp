@@ -26,10 +26,15 @@ inline constexpr const char* kDslGeneratorVersion = "2026-08-21.1";
 
 // The toolchain half of the cache identity: backend + arch + device + driver +
 // generator version. Centralized here so the compiler (JitCompiler) and the
-// solver (JitRuntime) build the exact same tag.
-inline std::string jitToolchainTag( const std::string& arch_flag, const std::string& device_name,
-                                    const std::string& driver_version ) {
-    return "cuda|" + arch_flag + "|" + device_name + "|" + driver_version + "|" + kDslGeneratorVersion;
+// solver (KernelRuntime) build the exact same tag.
+//
+// `backend` must be the compiled artifact's kind ("cuda" for PTX, "spirv" for a
+// SPIR-V module — see DSL::slangTargetName). It is the first field precisely so
+// that two backends compiling the SAME emitted source on the same machine can
+// never be served each other's artifact.
+inline std::string jitToolchainTag( const std::string& backend, const std::string& arch_flag,
+                                    const std::string& device_name, const std::string& driver_version ) {
+    return backend + "|" + arch_flag + "|" + device_name + "|" + driver_version + "|" + kDslGeneratorVersion;
 }
 
 class JitCache {

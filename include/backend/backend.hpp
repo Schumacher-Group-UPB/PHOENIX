@@ -20,12 +20,22 @@ struct BackendCapabilities {
 
 namespace BackendRegistry {
 
-// Compile-time-activated backends. CUDA is always compiled in today; the Vulkan
-// backend appends its entry behind its own macro.
+// Compile-time-activated backends. Every entry here needs a matching branch in
+// makeDispatcher() (include/backend/dispatcher_factory.hpp) — the factory
+// reports a clear error if the two lists drift apart.
+//
+// The flags are what the BACKEND can express, not what the running device
+// supports: `supports_fp64` is true for Vulkan because the Slang -> SPIR-V path
+// emits fp64 fine, while an individual device may still lack `shaderFloat64`.
+// That per-device refusal (D-5/D-39) happens when the Vulkan context is created,
+// where the real answer is known.
 inline const std::vector<BackendCapabilities>& all() {
     static const std::vector<BackendCapabilities> registry = {
 #ifdef PHOENIX_BACKEND_CUDA
         { "cuda", "CUDA", /*fp32*/ true, /*fp64*/ true },
+#endif
+#ifdef PHOENIX_BACKEND_VULKAN
+        { "vulkan", "Vulkan", /*fp32*/ true, /*fp64*/ true },
 #endif
     };
     return registry;

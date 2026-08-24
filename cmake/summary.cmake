@@ -14,6 +14,7 @@ add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo ">> Summary:"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : host fp64, device runtime --precision"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI (SFML+ImGui): ${SFML} $<$<BOOL:${SFML_STATIC}>:[static]>"
+    COMMAND ${CMAKE_COMMAND} -E echo "   -  Backends        : cuda$<$<BOOL:${PHOENIX_BACKEND_VULKAN}>:, vulkan>"
     COMMAND ${CMAKE_COMMAND} -E echo "Phoenix is now ready!"
     COMMENT "Final build summary"
 )
@@ -27,6 +28,11 @@ endif()
 if(NOT PRECISION STREQUAL "fp64")
     add_custom_command(TARGET FinalMessage PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "     i  Device precision is runtime: pass --precision fp16|fp32|fp64 (default fp32; host is always fp64)")
+endif()
+
+if(NOT PHOENIX_BACKEND_VULKAN)
+    add_custom_command(TARGET FinalMessage PRE_BUILD
+        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the headless Vulkan compute backend, use: -DPHOENIX_BACKEND_VULKAN=ON")
 endif()
 
 if(NOT PHOENIX_DSL)

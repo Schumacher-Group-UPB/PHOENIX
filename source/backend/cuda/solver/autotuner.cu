@@ -21,7 +21,8 @@
 
 #include "backend/buffer.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
-#include "backend/cuda/jit_runtime.hpp"
+#include "backend/kernel_runtime.hpp"
+#include "backend/cuda/launch_shape_cuda.hpp"
 #include "cuda/cuda_macro.cuh"
 #include "dsl/hash.hpp"
 #include "dsl/jit_cache.hpp"
@@ -189,10 +190,10 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     // envelopes, not the (not-yet-constructed) oscillation device buffers, so
     // the timed kernel sees the real loop bounds. Only relevant for unbaked
     // (default) runs; -bake emits them as immediates at scalarValue().
-    JitRuntime::ScalarValue v_pump( double( sys.pump.groupSize() ), 0.0 );
-    JitRuntime::ScalarValue v_pulse( double( sys.pulse.groupSize() ), 0.0 );
-    JitRuntime::ScalarValue v_potential( double( sys.potential.groupSize() ), 0.0 );
-    std::map<std::string, JitRuntime::ScalarValue> overrides = {
+    KernelRuntime::ScalarValue v_pump( double( sys.pump.groupSize() ), 0.0 );
+    KernelRuntime::ScalarValue v_pulse( double( sys.pulse.groupSize() ), 0.0 );
+    KernelRuntime::ScalarValue v_potential( double( sys.potential.groupSize() ), 0.0 );
+    std::map<std::string, KernelRuntime::ScalarValue> overrides = {
         { "n_pumps", v_pump }, { "n_pulses", v_pulse }, { "n_potentials", v_potential },
     };
 
@@ -210,13 +211,13 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         const size_t n_pot = std::max<size_t>( 1, sys.potential.groupSize() );
         const size_t n_pump = std::max<size_t>( 1, sys.pump.groupSize() );
 
-        JitRuntime::Key key;
-        key.family = JitRuntime::Family::Nonlinear;
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::Nonlinear;
         key.tetm = sys.use_twin_mode;
         key.reservoir = sys.use_reservoir;
         jit.kernelSync( key );
 
-        JitRuntime::MatrixBindings m;
+        KernelRuntime::MatrixBindings m;
         m.emplace( "in_wf_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
         m.emplace( "in_wf_minus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
         m.emplace( "in_rv_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
@@ -234,7 +235,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         m.emplace( "random_number", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
 
         auto [block, grid] = solver_.getLaunchParameters( sys.p.N_c, sys.p.N_r );
-        return timeKernel( [&] { jit.launch( key, m, 0, grid, block, "autotune", 0, 0, &overrides ); } );
+        return timeKernel( [&] { jit.launch( key, m, 0, toShape( grid, block ), "autotune", 0, 0, &overrides ); } );
     }
 
     // ---- RK: physics (stage 1) + summation + halo sync ---- //
@@ -258,8 +259,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const void* rbase = rbuf->devicePtr();
 
     // ---- physics kernel (gp_scalar stage 1, the dominant cost) ---- //
-    JitRuntime::Key phys;
-    phys.family = JitRuntime::Family::Physics;
+    KernelRuntime::Key phys;
+    phys.family = KernelRuntime::Family::Physics;
     phys.stage = 1;
     phys.ch = int( ch );
     phys.w = 0.0;
@@ -275,7 +276,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const size_t npulses = size_t( sys.pulse.groupSize() );
     const size_t npotentials = size_t( sys.potential.groupSize() );
 
-    JitRuntime::MatrixBindings pm;
+    KernelRuntime::MatrixBindings pm;
     pm.emplace( "in_wf_plus", DSL::SlangBuffer{ cbase, stage_stride } );
     pm.emplace( "in_wf_minus", DSL::SlangBuffer{ cbase, stage_stride } );
     pm.emplace( "in_rv_plus", DSL::SlangBuffer{ cbase, stage_stride } );
@@ -299,11 +300,11 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     pm.emplace( "random_number", DSL::SlangBuffer{ cbase, stage_stride } );
 
     auto [pblock, pgrid] = solver_.getLaunchParameters( sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
-    const double physics_us = timeKernel( [&] { jit.launch( phys, pm, 0, pgrid, pblock, "autotune", 0, 0, &overrides ); } );
+    const double physics_us = timeKernel( [&] { jit.launch( phys, pm, 0, toShape( pgrid, pblock ), "autotune", 0, 0, &overrides ); } );
 
     // ---- summation kernel (SumToInput, one representative weight) ---- //
-    JitRuntime::Key sum;
-    sum.family = JitRuntime::Family::SumToInput;
+    KernelRuntime::Key sum;
+    sum.family = KernelRuntime::Family::SumToInput;
     sum.stage = 1;
     sum.ch = int( ch );
     sum.complex_dt = sys.imag_time_amplitude != 0.0;
@@ -312,7 +313,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     sum.weights = { 1.0 };
     jit.kernelSync( sum );
 
-    JitRuntime::MatrixBindings sm;
+    KernelRuntime::MatrixBindings sm;
     sm.emplace( "in", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "out", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "k", DSL::SlangBuffer{ cbase, stage_stride } );
@@ -320,7 +321,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         sm.emplace( "random_number", DSL::SlangBuffer{ rbase, stage_stride } );
         sm.emplace( "reservoir_plus", DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    const double sum_us = timeKernel( [&] { jit.launch( sum, sm, 0, pgrid, pblock, "autotune", 0, 0 ); } );
+    const double sum_us = timeKernel( [&] { jit.launch( sum, sm, 0, toShape( pgrid, pblock ), "autotune", 0, 0 ); } );
 
     // ---- halo sync (whole grid, once per step) ---- //
     // The halo_sync kernel bakes the map length into its source (emitKernel
@@ -332,9 +333,9 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     if ( !halo_map.empty() ) {
         solver_.matrix.halo_map.assign( halo_map.begin(), halo_map.end() );
 
-        JitRuntime::Key halo_key;
-        halo_key.family = JitRuntime::Family::HaloSync;
-        halo_key.elem = JitRuntime::Elem::Complex;
+        KernelRuntime::Key halo_key;
+        halo_key.family = KernelRuntime::Family::HaloSync;
+        halo_key.elem = KernelRuntime::Elem::Complex;
         jit.kernelSync( halo_key );
 
         auto sbuf = disp.getBuffer( S * sizeof( void* ),
@@ -343,13 +344,13 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         for ( Type::uint32 i = 0; i < S; ++i ) ptrs[i] = const_cast<void*>( cbase );
         sbuf->set();
 
-        JitRuntime::MatrixBindings hm;
+        KernelRuntime::MatrixBindings hm;
         hm.emplace( "subgrids", DSL::SlangBuffer{ sbuf->devicePtr(), S } );
         hm.emplace( "halo_map", DSL::SlangBuffer{ GET_RAW_PTR( solver_.matrix.halo_map ), halo_map.size() } );
 
         const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
         auto [hblock, hgrid] = solver_.getLaunchParameters( halo_entries * S );
-        halo_us = timeKernel( [&] { jit.launch( halo_key, hm, 0, hgrid, hblock, "autotune", 0, 0 ); } );
+        halo_us = timeKernel( [&] { jit.launch( halo_key, hm, 0, toShape( hgrid, hblock ), "autotune", 0, 0 ); } );
     }
 
     // Full per-step proxy: halo sync once, then per subgrid k_max physics +
@@ -371,7 +372,7 @@ std::string Autotuner::cacheKey() const {
     const auto& sys = solver_.system;
     const auto& tool = solver_.dispatcher().jit().toolchain();
 
-    std::string s = DSL::jitToolchainTag( tool.arch_flag, tool.device_name, tool.driver_version );
+    std::string s = DSL::jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version );
     s += "|" + std::string( DSL::precisionCeilingName( sys.precision ) );
     s += "|" + std::to_string( sys.p.N_c ) + "x" + std::to_string( sys.p.N_r );
     s += "|halo" + std::to_string( sys.p.halo_size );

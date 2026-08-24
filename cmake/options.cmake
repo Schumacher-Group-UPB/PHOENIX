@@ -59,6 +59,13 @@ if(NOT PHOENIX_DSL)
         "JIT-compiled DSL kernels. Configure with -DPHOENIX_DSL=ON.\n")
 endif()
 
+# B234 subplan 21: the headless Vulkan compute backend. OFF by default, because
+# ON pulls four extra FetchContent dependencies (Vulkan-Headers, volk, VMA,
+# VMA-Hpp) that an ordinary CUDA-only build has no use for. No Vulkan SDK
+# install is required either way — the loader ships with the driver and volk
+# resolves it at runtime.
+option(PHOENIX_BACKEND_VULKAN "Build the headless Vulkan compute backend" OFF)
+
 if(SFML_STATIC AND NOT SFML)
     message(WARNING "SFML_STATIC=ON has no effect when SFML=OFF")
 endif()

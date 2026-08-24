@@ -27,6 +27,9 @@ endif()
 include(FetchContent)
 include(cmake/options.cmake)
 include(cmake/dependencies.cmake)
+# B234 subplan 21: Vulkan backend dependencies. Must precede sources.cmake,
+# which decides whether source/backend/vulkan/ takes part in the build.
+include(cmake/vulkan.cmake)
 include(cmake/sources.cmake)
 include(cmake/macros.cmake)
 
@@ -56,3 +59,11 @@ include(cmake/target_dsl_nvrtc_spike.cmake)
 # See cmake/dsl_parser.cmake and cmake/target_dsl_parser_test.cmake.
 include(cmake/dsl_parser.cmake)
 include(cmake/target_dsl_parser_test.cmake)
+
+# B234 subplan 21: the Vulkan context/buffer smoke test (PHOENIX_vulkan_test),
+# built only when PHOENIX_BACKEND_VULKAN=ON. See cmake/target_vulkan_test.cmake.
+include(cmake/target_vulkan_test.cmake)
+
+# B234 subplan 21: the Vulkan device-FFT verification (PHOENIX_vulkan_fft_test),
+# built only when PHOENIX_BACKEND_VULKAN=ON. See cmake/target_vulkan_fft_test.cmake.
+include(cmake/target_vulkan_fft_test.cmake)

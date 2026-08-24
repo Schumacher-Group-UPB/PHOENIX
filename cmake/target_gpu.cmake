@@ -125,6 +125,15 @@ target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_VERSION="${PHOENIX_VERSIO
 # adds PHOENIX_BACKEND_VULKAN when it is configured in.
 target_compile_definitions(${EXE_NAME} PRIVATE PHOENIX_BACKEND_CUDA)
 
+# PHOENIX::vulkan_deps carries PHOENIX_BACKEND_VULKAN plus the VULKAN_HPP_*/VMA_*
+# configuration macros (cmake/vulkan.cmake). nvcc-side sources see the macros
+# too, which is harmless — no .cu includes a Vulkan header — and necessary, since
+# source/backend/dispatcher_factory.cu is nvcc-compiled and must see
+# PHOENIX_BACKEND_VULKAN to construct DispatcherVulkan.
+if(PHOENIX_BACKEND_VULKAN)
+    target_link_libraries(${EXE_NAME} PRIVATE PHOENIX::vulkan_deps)
+endif()
+
 if(PHOENIX_DEV_BUILD)
     add_custom_command(TARGET ${EXE_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

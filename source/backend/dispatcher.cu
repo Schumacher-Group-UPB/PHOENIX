@@ -1,0 +1,109 @@
+// Backend-neutral Dispatcher implementation: the solverSequence template method
+// and the named-parameter verbs.
+//
+// Compiled by nvcc rather than the host compiler for one reason only: the
+// twin/reservoir halo-sync block reaches into MatrixContainer (CUDAMatrix,
+// thrust). There is nothing CUDA-specific in the LOGIC — every backend-specific
+// step goes through the plan primitives (beginPlanRecord / endPlanRecord /
+// replayPlan / teardownPlan / planStream), so a Vulkan dispatcher reuses this
+// file as-is.
+
+#include <stdexcept>
+
+#include "backend/dispatcher_steps.hpp"
+
+namespace PHOENIX {
+
+void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content ) {
+    auto& system = solver_.system;
+    const bool eff_with_graph = with_graph && !system.benchmarkingActive();
+
+    // Install any finished async compiles and (via the dirty flag set there)
+    // re-record with them. Runs before the record/replay decision — outside any
+    // stream capture — so the arglist purge it performs is safe.
+    kernels_->installReadyKernels();
+
+    // Record when: first call, benchmarking bypass (run kernels directly), or
+    // runtime parameter changes. Otherwise replay the recorded plan.
+    if ( not planRecorded() or not eff_with_graph or solver_.parameters_are_dirty.load() ) {
+        if ( planRecorded() and solver_.parameters_are_dirty.load() )
+            teardownPlan();
+
+        const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
+
+        // JIT compile warm-up: run the verb sequence once in prepare mode BEFORE
+        // the plan recording so every DSL kernel is
+        // compiled and its scalar buffers + argument lists allocated outside
+        // the recording (a cudaMalloc / cudaMemcpy inside stream capture is
+        // illegal). Prepare mode performs no GPU work. In non-graph mode
+        // (adaptive/benchmarking) there is no recording, so the real run below
+        // compiles on the fly.
+        if ( eff_with_graph ) {
+            kernels_->beginPrepare();
+            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+                current_subgrid_ = subgrid;
+                content();
+            }
+            kernels_->endPrepare();
+        }
+
+        if ( eff_with_graph )
+            beginPlanRecord();
+
+        if ( system.use_twin_mode ) {
+            synchronizeHalos( planStream(), solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
+            synchronizeHalos( planStream(), solver_.matrix.wavefunction_minus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_minus.deviceElemType() );
+            if ( system.use_reservoir ) {
+                synchronizeHalos( planStream(), solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
+                synchronizeHalos( planStream(), solver_.matrix.reservoir_minus.getSubgridDevicePtrs(), solver_.matrix.reservoir_minus.deviceElemType() );
+            }
+        } else {
+            synchronizeHalos( planStream(), solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
+            if ( system.use_reservoir )
+                synchronizeHalos( planStream(), solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
+        }
+
+        for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+            current_subgrid_ = subgrid;
+            content();
+        }
+
+        if ( eff_with_graph )
+            endPlanRecord();
+    } else {
+        replayPlan();
+    }
+}
+
+// ------------------------------------------------------------------------ //
+// ---- Named-parameter verbs --------------------------------------------- //
+// ------------------------------------------------------------------------ //
+// Backend-neutral (DeviceArguments is Buffer-based); the param Buffers are
+// created through the backend's getBuffer (PersistentDevice). Created lazily on
+// first use (e.g. Solver::updateKernelTime) — never inside a recorded CUDA-graph
+// capture (cudaMalloc is illegal there).
+
+DeviceArguments& Dispatcher::parameters() {
+    if ( !params_ )
+        params_ = std::make_unique<DeviceArguments>(
+            [this]( size_t bytes, BufferPersistence flags, const std::string& name ) {
+                return getBuffer( bytes, flags, name );
+            } );
+    return *params_;
+}
+
+DeviceArguments::Index Dispatcher::createParameter( const std::string& name, DSL::VectorType type, double value ) {
+    return parameters().createParameter( name, type, value );
+}
+
+void Dispatcher::setParameter( const std::string& name, double value ) {
+    parameters().setParameter( name, value );
+}
+
+double Dispatcher::getParameter( const std::string& name ) const {
+    if ( !params_ )
+        throw std::out_of_range( "Dispatcher::getParameter: no parameters created yet ('" + name + "')" );
+    return params_->getParameter( name );
+}
+
+} // namespace PHOENIX

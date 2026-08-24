@@ -13,6 +13,9 @@
 #include "system/envelope.hpp"
 #include "solver/iterator_config.hpp" // TODO: weg
 #include "backend/backend.hpp"
+#ifdef PHOENIX_BACKEND_VULKAN
+    #include "backend/vulkan/vk_capabilities.hpp"
+#endif
 #include "omp.h"
 
 namespace {
@@ -76,6 +79,18 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             std::cout << PHOENIX::CLIO::prettyPrint( "Re-run with --precision fp32 (or lower) to use this backend.", PHOENIX::CLIO::Control::FullError ) << std::endl;
             exit( 1 );
         }
+#ifdef PHOENIX_BACKEND_VULKAN
+        // Second stage of the same refusal, one level down: the registry says
+        // what the BACKEND can express, this says what the DEVICE can execute.
+        // Only Vulkan needs it — every CUDA device PHOENIX supports has fp64.
+        if ( backend == "vulkan" ) {
+            if ( const std::string reason = PHOENIX::VK::refuseFp64Message(); !reason.empty() ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( reason, PHOENIX::CLIO::Control::FullError ) << std::endl;
+                std::cout << PHOENIX::CLIO::prettyPrint( "Re-run with --precision fp32 (or lower) to use this device.", PHOENIX::CLIO::Control::FullError ) << std::endl;
+                exit( 1 );
+            }
+        }
+#endif
     }
 
     // -ssfm is a convenience alias for --iterator SSFM; --iterator wins if both given.

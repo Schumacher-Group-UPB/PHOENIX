@@ -181,11 +181,11 @@ void Solver::initializeMatricesFromSystem() {
         // Shift the filter (JIT path: the DSL fft_shift kernel).
         auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
         auto shift = [&]( const char* name, void* data ) {
-            JitRuntime::Key key;
-            key.family = JitRuntime::Family::FftShift;
-            JitRuntime::MatrixBindings m;
+            KernelRuntime::Key key;
+            key.family = KernelRuntime::Family::FftShift;
+            KernelRuntime::MatrixBindings m;
             m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
-            dispatcher().jit().launch( key, m, 0, grid_size, block_size, name, 0, 0 );
+            dispatcher().jit().launch( key, m, 0, toShape( grid_size, block_size ), name, 0, 0 );
         };
         shift( "FFT Shift Plus", matrix.fft_mask_plus.devicePtr() );
         if ( system.use_twin_mode ) {

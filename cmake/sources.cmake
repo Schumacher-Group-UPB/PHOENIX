@@ -15,6 +15,13 @@ list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/gui/.*")
 # -DPHOENIX_DSL=ON, see cmake/dsl_parser.cmake); it is never part of the main
 # solver binary.
 list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/dsl/.*")
+# source/backend/vulkan/ is host-compiler territory (.cpp only, so the glob
+# already routes it to HOST_SOURCES and never to nvcc) and it only compiles
+# against the fetched Vulkan headers, so it drops out of a build configured
+# without the backend.
+if(NOT PHOENIX_BACKEND_VULKAN)
+    list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/backend/vulkan/.*")
+endif()
 file(GLOB_RECURSE GUI_CU CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/gui/*.cu")
 list(APPEND CUDA_SOURCES ${GUI_CU})
 

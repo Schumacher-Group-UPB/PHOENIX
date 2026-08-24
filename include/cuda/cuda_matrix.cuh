@@ -163,8 +163,8 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( not is_constructed or device_buffers_.empty() ) return;
         for ( auto& b : device_buffers_ ) {
             if ( not b ) continue;
-            void* d = b->devicePtr();
-            if ( d and b->sizeBytes() > 0 ) cudaMemset( d, 0, b->sizeBytes() );
+            b->devicePtr(); // allocate the device side, then zero it
+            b->zeroDevice();
         }
         global_total_device_mb += size_in_mb_device * num_matrices;
         global_total_device_mb_max = std::max( global_total_device_mb, global_total_device_mb_max );
@@ -357,7 +357,7 @@ class CUDAMatrix : CUDAMatrixBase {
                 thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
-                cudaMemcpy( staging.data(), static_cast<unsigned char*>( device_base_[0] ) + byte_off, staging.size(), cudaMemcpyDeviceToHost );
+                device_buffers_[0]->copyOut( byte_off, staging.size(), staging.data() );
                 convertDeviceToHost( staging.data(), host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host );
             }
         } else {
@@ -388,7 +388,7 @@ class CUDAMatrix : CUDAMatrixBase {
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
-                cudaMemcpy( static_cast<unsigned char*>( device_base_[0] ) + byte_off, staging.data(), staging.size(), cudaMemcpyHostToDevice );
+                device_buffers_[0]->copyIn( byte_off, staging.size(), staging.data() );
             }
         } else {
             TaggedDeviceBuffer& fb = fullGridBuffer();
@@ -679,7 +679,7 @@ class CUDAMatrix : CUDAMatrixBase {
         for ( int r = 0; r < (int)subgrids_rows; r++ ) {
             for ( int c = 0; c < (int)subgrids_columns; c++ ) {
                 const int sg = r * subgrids_columns + c;
-                cudaMemcpy( staging.data(), device_buffers_[sg]->devicePtr(), staging.size(), cudaMemcpyDeviceToHost );
+                device_buffers_[sg]->copyOut( 0, staging.size(), staging.data() );
                 convertDeviceToHost( staging.data(), tmp.data(), n );
                 std::ofstream file;
                 file.open( path + std::to_string( r ) + std::string( "_" ) + std::to_string( c ) + std::string( "_" ) + fp + std::string( ".txt" ) );

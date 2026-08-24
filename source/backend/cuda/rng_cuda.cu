@@ -1,6 +1,7 @@
 #include "backend/cuda/rng_cuda.hpp"
 
-#include "backend/cuda/jit_runtime.hpp"
+#include "backend/kernel_runtime.hpp"
+#include "backend/cuda/launch_shape_cuda.hpp"
 #include "cuda/cuda_macro.cuh"
 #include "kernel/philox.cuh"
 
@@ -72,7 +73,7 @@ void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* bu
 // RngCUDA
 // ============================================================
 
-RngCUDA::RngCUDA( JitRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size )
+RngCUDA::RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size )
     : jit_( jit ), dispatcher_( dispatcher ), engine_( engine ), block_size_( block_size ) {}
 
 void RngCUDA::reseed( Type::uint32 seed ) {
@@ -99,19 +100,19 @@ void RngCUDA::launchPhiloxFill( void* buffer, Type::uint32 count, Type::real rea
     const dim3 block( block_size_, 1, 1 );
     const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
 
-    JitRuntime::Key key;
-    key.family = gaussian ? JitRuntime::Family::RngGaussian : JitRuntime::Family::RngUniform;
+    KernelRuntime::Key key;
+    key.family = gaussian ? KernelRuntime::Family::RngGaussian : KernelRuntime::Family::RngUniform;
     key.n = int( count );
 
-    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    std::map<std::string, KernelRuntime::ScalarValue> overrides;
     overrides["seed"] = { double( seed_ ), 0.0 };
     overrides["step"] = { double( step_ ), 0.0 };
     overrides["real_amp"] = { double( real_amp ), 0.0 };
     overrides["imag_amp"] = { double( imag_amp ), 0.0 };
 
-    JitRuntime::MatrixBindings m;
+    KernelRuntime::MatrixBindings m;
     m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
-    jit_.launch( key, m, 0, grid, block, prefix.c_str(), 0, 0, &overrides );
+    jit_.launch( key, m, 0, toShape( grid, block ), prefix.c_str(), 0, 0, &overrides );
 }
 
 void RngCUDA::launchNoiseConvolve( void* in, void* out, const Compute::Device::NoiseRequest& req,
@@ -120,37 +121,37 @@ void RngCUDA::launchNoiseConvolve( void* in, void* out, const Compute::Device::N
     const dim3 block( block_size_, 1, 1 );
     const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
 
-    JitRuntime::Key key;
-    key.family = JitRuntime::Family::NoiseConvolve;
+    KernelRuntime::Key key;
+    key.family = KernelRuntime::Family::NoiseConvolve;
     key.axis = axis;
     key.n = int( count );
 
-    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    std::map<std::string, KernelRuntime::ScalarValue> overrides;
     overrides["width"] = { double( req.width ), 0.0 };
     overrides["height"] = { double( req.height ), 0.0 };
     overrides["sigma"] = { double( sigma ), 0.0 };
 
-    JitRuntime::MatrixBindings m;
+    KernelRuntime::MatrixBindings m;
     m.emplace( "in", DSL::SlangBuffer{ in, count } );
     m.emplace( "out", DSL::SlangBuffer{ out, count } );
-    jit_.launch( key, m, 0, grid, block, prefix, 0, 0, &overrides );
+    jit_.launch( key, m, 0, toShape( grid, block ), prefix, 0, 0, &overrides );
 }
 
 void RngCUDA::launchNoiseScale( void* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale ) {
     const dim3 block( block_size_, 1, 1 );
     const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
 
-    JitRuntime::Key key;
-    key.family = JitRuntime::Family::NoiseScale;
+    KernelRuntime::Key key;
+    key.family = KernelRuntime::Family::NoiseScale;
     key.n = int( count );
 
-    std::map<std::string, JitRuntime::ScalarValue> overrides;
+    std::map<std::string, KernelRuntime::ScalarValue> overrides;
     overrides["real_scale"] = { double( real_scale ), 0.0 };
     overrides["imag_scale"] = { double( imag_scale ), 0.0 };
 
-    JitRuntime::MatrixBindings m;
+    KernelRuntime::MatrixBindings m;
     m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
-    jit_.launch( key, m, 0, grid, block, "noise_scale", 0, 0, &overrides );
+    jit_.launch( key, m, 0, toShape( grid, block ), "noise_scale", 0, 0, &overrides );
 }
 
 void RngCUDA::generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
