@@ -45,12 +45,10 @@ if(SFML)
         GIT_TAG        v1.91.9-docking
         GIT_SHALLOW    TRUE
     )
-    FetchContent_GetProperties(imgui)
-    if(NOT imgui_POPULATED)
-        FetchContent_Populate(imgui)
-    endif()
+    FetchContent_MakeAvailable(imgui)
 
     # Architecture Override: Enable 32-bit indices for high-density plotting
+    # Note: This must be done after FetchContent_MakeAvailable
     file(READ "${imgui_SOURCE_DIR}/imconfig.h" _imconfig)
     string(REPLACE "//#define ImDrawIdx unsigned int"
                    "#define ImDrawIdx unsigned int"
@@ -73,10 +71,7 @@ if(SFML)
         GIT_TAG        v0.4
         GIT_SHALLOW    TRUE
     )
-    FetchContent_GetProperties(implot3d)
-    if(NOT implot3d_POPULATED)
-        FetchContent_Populate(implot3d)
-    endif()
+    FetchContent_MakeAvailable(implot3d)
     include_directories("${implot3d_SOURCE_DIR}")
 
     # Visualization Layer: ImPlot v1.0
@@ -85,10 +80,7 @@ if(SFML)
         GIT_TAG        v1.0
         GIT_SHALLOW    TRUE
     )
-    FetchContent_GetProperties(implot)
-    if(NOT implot_POPULATED)
-        FetchContent_Populate(implot)
-    endif()
+    FetchContent_MakeAvailable(implot)
     include_directories("${implot_SOURCE_DIR}")
 
     # --- Additional GUI dependencies ---
@@ -104,8 +96,7 @@ if(SFML)
     # Timeline node-graph widget (C++17, minimal deps, RelWithDebInfo-friendly)
     FetchContent_Declare(ImNodeFlow
         GIT_REPOSITORY https://github.com/Fattorino/ImNodeFlow.git
-        GIT_TAG        master
-        GIT_SHALLOW    TRUE
+        GIT_TAG        e4cb0989c302e0ae324ff03ed1b3f0d2851ee630
     )
     FetchContent_MakeAvailable(ImNodeFlow)
     include_directories("${imnodeflow_SOURCE_DIR}/include")
@@ -115,11 +106,7 @@ if(SFML)
     FetchContent_Declare(imspinner
         GIT_REPOSITORY https://github.com/dalerank/imspinner.git
         GIT_TAG        ffe57a9cf741a92bdb6042cd4f8eb152b9c95b1d
-        GIT_SHALLOW    TRUE
     )
-    FetchContent_GetProperties(imspinner)
-    if(NOT imspinner_POPULATED)
-        FetchContent_Populate(imspinner)
-    endif()
+    FetchContent_MakeAvailable(imspinner)
     include_directories("${imspinner_SOURCE_DIR}")
 endif()

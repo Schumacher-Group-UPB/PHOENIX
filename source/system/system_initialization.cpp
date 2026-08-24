@@ -108,6 +108,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( { "subgrids", "sg" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.subgrids_columns = (int)PHOENIX::CLIO::getNextInput( argv, argc, "subgrids_columns", ++index );
         p.subgrids_rows = (int)PHOENIX::CLIO::getNextInput( argv, argc, "subgrids_rows", index );
+        subgrids_explicit = true; // manual override: the autotuner must not change the layout
     }
 
     // We can also disable to SFML renderer by using the --nosfml flag.
@@ -448,6 +449,85 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                  ( jit.prewarm ? "" : "  noprewarm" ) +
                                  ( jit.workers > 1 ? "  workers=" + std::to_string( jit.workers ) : "" ) +
                                  ( jit.verbose ? "  verbose" : "" ),
+                             PHOENIX::CLIO::Control::Info )
+                      << std::endl;
+        }
+    }
+
+    // --autotune [off | on] [blocks <b> <b> ...] [warmup <n>] [reps <n>]
+    // Launch-shape autotuning: tuning is off unless this
+    // flag is given; the mere presence of --autotune enables it, and `off`
+    // disables it again. The first run per {device, driver, precision, grid,
+    // feature flags} sweeps block sizes + subgrid layouts and caches the winner
+    // in the JIT disk cache. Keyword grammar matches the --jit block; keywords
+    // stop at the next dash-prefixed flag. `blocks` consumes every following
+    // token until the next flag/keyword.
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-autotune", "--autotune" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            autotune.enabled = true; // flag present -> tuning on (default is off)
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            bool kw = false;
+            bool saw_keyword = false;
+            for ( int i = flag_idx + 1; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "off", kw ) ) {
+                    autotune.enabled = false;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "on", kw ) ) {
+                    autotune.enabled = true;
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", autotune.warmup, "autotune" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reps", autotune.reps, "autotune" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( std::string( argv[i] ) == "blocks" ) {
+                    saw_keyword = true;
+                    autotune.block_sizes.clear();
+                    for ( ++i; i < block_end && argv[i][0] != '-'; ++i ) {
+                        try {
+                            const int b = std::stoi( argv[i] );
+                            if ( b > 0 ) autotune.block_sizes.push_back( (Type::uint32)b );
+                        } catch ( const std::exception& ) {
+                            std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --autotune block size '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        }
+                    }
+                    continue;
+                }
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --autotune keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
+            }
+            if ( autotune.block_sizes.empty() )
+                autotune.block_sizes = { 128, 256, 512, 1024 };
+            if ( autotune.warmup < 0 ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--autotune warmup must be >= 0 — using 10", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                autotune.warmup = 10;
+            }
+            if ( autotune.reps < 1 ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--autotune reps must be >= 1 — using 30", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                autotune.reps = 30;
+            }
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                             std::string( "Autotuning: " ) + ( autotune.enabled ? "enabled" : "disabled" ) +
+                                 "  blocks=" + [&] {
+                                     std::string s;
+                                     for ( size_t i = 0; i < autotune.block_sizes.size(); ++i ) {
+                                         if ( i ) s += ",";
+                                         s += std::to_string( autotune.block_sizes[i] );
+                                     }
+                                     return s;
+                                 }() +
+                                 "  warmup=" + std::to_string( autotune.warmup ) + "  reps=" + std::to_string( autotune.reps ),
                              PHOENIX::CLIO::Control::Info )
                       << std::endl;
         }

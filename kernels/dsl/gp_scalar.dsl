@@ -105,6 +105,7 @@ out_rv_minus : complex64 | complex32 & matrix
     // MARK: Wavefunction Plus
     var result = cmul_scalar(hamilton_regular_plus, one_over_h_bar_s * m_eff_scaled);
     #if PHOENIX_USE_POTENTIAL
+        [unroll]
         for (int k = 0; k < n_potentials; ++k) {
             var potential = potential_plus[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
             result = cadd(result, cmul(cmul_scalar(potential, one_over_h_bar_s), p_wf_mi));
@@ -117,6 +118,7 @@ out_rv_minus : complex64 | complex32 & matrix
     result = cadd(result, cmul_scalar(p_wf_mi, one_over_h_bar_s * g_pm * nm));
     result = cadd(result, cmul_scalar(hamilton_cross_plus, one_over_h_bar_s * delta_LT));
     #if PHOENIX_USE_PULSE
+        [unroll]
         for (int k = 0; k < n_pulses; ++k) {
             var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
             result = cadd(result, cmul(cmul_scalar(pulse_plus[i + k * stage_stride], one_over_h_bar_s), gauss));
@@ -131,6 +133,7 @@ out_rv_minus : complex64 | complex32 & matrix
     #if PHOENIX_USE_RESERVOIR
         result = cmul_scalar(p_rv, -(gamma_r + R * np));
         #if PHOENIX_USE_PUMP
+            [unroll]
             for (int k = 0; k < n_pumps; ++k) {
                 var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
                 result = cadd(result, cmul_scalar(gauss, pump_plus[i + k * stage_stride]));
@@ -145,6 +148,7 @@ out_rv_minus : complex64 | complex32 & matrix
     // MARK: Wavefunction Minus
     result = cmul_scalar(hamilton_regular_minus, one_over_h_bar_s * m_eff_scaled);
     #if PHOENIX_USE_POTENTIAL
+        [unroll]
         for (int k = 0; k < n_potentials; ++k) {
             var potential = potential_minus[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
             result = cadd(result, cmul(cmul_scalar(potential, one_over_h_bar_s), m_wf_mi));
@@ -157,6 +161,7 @@ out_rv_minus : complex64 | complex32 & matrix
     result = cadd(result, cmul_scalar(m_wf_mi, one_over_h_bar_s * g_pm * np));
     result = cadd(result, cmul_scalar(hamilton_cross_minus, one_over_h_bar_s * delta_LT));
     #if PHOENIX_USE_PULSE
+        [unroll]
         for (int k = 0; k < n_pulses; ++k) {
             var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
             result = cadd(result, cmul(cmul_scalar(pulse_minus[i + k * stage_stride], one_over_h_bar_s), gauss));
@@ -171,6 +176,7 @@ out_rv_minus : complex64 | complex32 & matrix
     #if PHOENIX_USE_RESERVOIR
         result = cmul_scalar(m_rv, -(gamma_r + R * nm));
         #if PHOENIX_USE_PUMP
+            [unroll]
             for (int k = 0; k < n_pumps; ++k) {
                 var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
                 result = cadd(result, cmul_scalar(gauss, pump_minus[i + k * stage_stride]));
@@ -204,6 +210,7 @@ out_rv_minus : complex64 | complex32 & matrix
         wf_plus = cadd(wf_plus, cmul(cmul_scalar(rv, 0.5 * R), wf));
         var rv_plus = cmul_scalar(rv, -(gamma_r + R * norm));
         #if PHOENIX_USE_PUMP
+            [unroll]
             for (int k = 0; k < n_pumps; ++k) {
                 var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
                 rv_plus = cadd(rv_plus, cmul_scalar(gauss, pump_plus[i + k * stage_stride]));
@@ -216,6 +223,7 @@ out_rv_minus : complex64 | complex32 & matrix
     #endif
 
     #if PHOENIX_USE_POTENTIAL
+        [unroll]
         for (int k = 0; k < n_potentials; ++k) {
             var potential = potential_plus[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
             wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential, one_over_h_bar_s), wf_mi));
@@ -223,6 +231,7 @@ out_rv_minus : complex64 | complex32 & matrix
     #endif
 
     #if PHOENIX_USE_PULSE
+        [unroll]
         for (int k = 0; k < n_pulses; ++k) {
             var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
             wf_plus = cadd(wf_plus, cmul(cmul_scalar(pulse_plus[i + k * stage_stride], one_over_h_bar_s), gauss));

@@ -682,7 +682,10 @@ inline const std::vector<ParameterDescriptor>& all() {
           .type = ParamType::Int,
           .runtime_updatable = true,
           .get = getU( &S::block_size ),
-          .set = setU( &S::block_size ),
+          .set = []( S& s, const ParamValue& v ) {
+              setU( &S::block_size )( s, v );
+              s.block_size_explicit = true; // manual override: the autotuner must not change it
+          },
           .gpu_only = true,
           .min = Type::real( 1 ),
           .max = Type::real( 1024 ),
@@ -989,6 +992,16 @@ inline const std::vector<ParameterDescriptor>& all() {
           .details = "Controls the runtime kernel compiler. Recompiles during a run only happen with -bake (a baked value edit changes the emitted source), and this decides what the solver does while the rebuild is in flight: by default it keeps stepping on the PREVIOUS variant of that kernel — never a stall, but a window of steps computed with the old constants — while 'stall' trades that window for a pause and 'stallfor' bounds it. The first compile of a kernel has no previous variant and always blocks, in every mode. Keywords stop at the next dash-prefixed flag.",
           .examples = "--jit stall (never step on stale baked constants)\n--jit stallfor 1 (allow at most 1 ps of simulation time on the old kernel)\n--jit alwaysrecompile verbose (ignore stored PTX, report compile timings)\n--jit workers 4 cache D:/ptx_cache",
           .sub_rows = "nostall	Default: keep stepping on the old variant, swap in when ready\nstall	Block until the new kernel is ready; no step ever runs stale constants\nstallfor <ps>	Run the old variant for at most <ps> of SIMULATION time, then block (0 = stall)\nalwaysrecompile	Ignore stored PTX on load; the fresh build still refreshes the cache\ncache <dir>	PTX cache directory (overrides PHOENIX_CACHE_DIR and ~/.cache/phoenix)\nnocache	No disk cache at all — neither load nor store\nnoprewarm	Skip the eager stage-1 compile queued at solver init\nworkers <n>	Compile worker threads (default 1)\nverbose	Per-compile wall-clock timing, cache hit/miss, and stall reporting" },
+
+        { .cli_key = "--autotune",
+          .display_name = "Launch-shape autotuning",
+          .tooltip = "Sweep block size + subgrid layout once per device and cache the winner",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .arg_signature = "[off | on] [blocks <b> <b> ...] [warmup <n>] [reps <n>]",
+          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
+          .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)",
+          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)" },
 
         // ---- Structural (runtime_updatable = false) ----
         { .cli_key = "--N",

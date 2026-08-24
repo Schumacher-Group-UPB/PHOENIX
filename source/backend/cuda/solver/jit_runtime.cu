@@ -496,14 +496,21 @@ JitRuntime::Emitted JitRuntime::emitKernel( const Key& key, const std::string& k
     geo += std::to_string( cfg.geometry.subgrids_columns ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrids_rows ); geo += ',';
     geo += std::to_string( cfg.geometry.subgrid_halo );
+    // The baked block size (PHOENIX_BLOCK_SIZE / numthreads) is part of codegen
+    // too. It must be in the variant GROUP (not only the emitted-source hash):
+    // a kernel baked for block size X is never a valid fallback for a launch
+    // shape requesting Y (occupancy/launch-bounds differ), so two block sizes of
+    // the same family+geometry are distinct variants, not interchangeable ones.
+    geo += "|bs" + std::to_string( cfg.block_size );
 
     // The variant group ("family_geo") is the FULL codegen identity minus the
     // baked immediates: kstr (every codegen selector — family, stage, w, flags,
-    // elem, map, axis, n, weights) plus the geometry. Only kernels that differ
-    // solely in their baked values may replace each other; grouping any coarser
-    // (e.g. on the family name alone) lets genuinely different kernels — the
-    // complex and real halo transfers, the reduce maps, the per-stage summations
-    // — evict one another and be served as each other's fallback.
+    // elem, map, axis, n, weights) plus the geometry and block size. Only
+    // kernels that differ solely in their baked values may replace each other;
+    // grouping any coarser (e.g. on the family name alone) lets genuinely
+    // different kernels — the complex and real halo transfers, the reduce maps,
+    // the per-stage summations — evict one another and be served as each
+    // other's fallback.
     const std::string family_geo = kstr + geo;
     const std::string full_key = family_geo + "|src" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     return Emitted{ std::move( meta ), full_key, family_geo };
@@ -757,6 +764,18 @@ void JitRuntime::prewarm() {
         async_inflight_[em.full_key] = sys.p.t;
     }
     async_cv_.notify_one();
+}
+
+// Synchronously compile (or load from disk cache) the exact kernel variant for
+// `key` and install it. The autotuner calls this per candidate launch shape so
+// it times the precise variant: `kernel()` would go through compileKernel's
+// async path and could hand back a different baked variant as a fallback.
+void JitRuntime::kernelSync( const Key& key ) {
+    Emitted em = emitKernel( key, key.cacheKey() );
+    if ( kernels_.count( em.full_key ) ) return;
+    // dump BEFORE it reaches the compiler (same as the kernel() miss path).
+    dumpKernelSource( key, em.full_key, em.meta );
+    compileInline( key, std::move( em ) );
 }
 
 // A JIT worker: compiles queued variants one at a time on its own thread (slangc

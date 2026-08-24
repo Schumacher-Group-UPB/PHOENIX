@@ -56,9 +56,21 @@ class JitCache {
     // Store the PTX atomically (tmp file + rename). Best-effort, never throws.
     void store( const std::string& key, const std::string& ptx );
 
+    // Generic text-blob store/load in the same cache directory (subplan 19's
+    // autotuning result, A2 metadata, ...). Same atomic tmp+rename write and
+    // best-effort semantics as store/load, but a distinct file extension so a
+    // tuning record can never be mistaken for (or overwrite) a PTX entry. Not
+    // affected by setBypassLoad (that flag is about recompiling kernels).
+    bool loadText( const std::string& key, std::string& out ) const;
+    void storeText( const std::string& key, const std::string& text );
+
     const std::string& dir() const { return dir_; }
 
    private:
+    // Atomic write / read for the given file extension (".ptx" / ".tune").
+    void storeFile( const std::string& key, const std::string& content, const char* ext );
+    bool loadFile( const std::string& key, std::string& out, const char* ext ) const;
+
     std::string dir_;
     bool bypass_load_ = false;
     mutable std::mutex mutex_;

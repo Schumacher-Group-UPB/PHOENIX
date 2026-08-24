@@ -3,6 +3,8 @@
 #include <vector>
 #include "cuda/typedef.cuh"
 #include "solver/solver.hpp"
+#include "solver/subgrid_geometry.hpp"
+#include "backend/cuda/autotuner.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
@@ -16,12 +18,25 @@ void Solver::initialize() {
     // TODO: make this better, double definition
     system.p.halo_size = halo_size_;
 
-    system.p.subgrid_N_c = system.p.N_c / system.p.subgrids_columns;
-    system.p.subgrid_N_r = system.p.N_r / system.p.subgrids_rows;
-    system.p.subgrid_N2 = system.p.subgrid_N_c * system.p.subgrid_N_r;
-    system.p.subgrid_N2_with_halo = ( system.p.subgrid_N_c + 2 * system.p.halo_size ) * ( system.p.subgrid_N_r + 2 * system.p.halo_size );
-    // Row offset for a subgrid- i +/- row offset is the row above/below
-    system.p.subgrid_row_offset = system.p.subgrid_N_c + 2 * system.p.halo_size;
+    // Launch-shape autotuning (subplan 19): sweep block size + subgrid layout
+    // once per {device, driver, precision, grid, feature flags}, cache the
+    // winner. Runs BEFORE the geometry derivation below so the tuned layout
+    // flows into the matrix construction and halo map. Manual overrides
+    // (--blocksize / --sg) always win; the tuner is best-effort and never
+    // breaks a run on failure.
+    {
+        Autotuner autotuner( *this );
+        const Type::uint32 block_before = system.block_size;
+        autotuner.apply();
+        // The CUDA RNG captures the block size at construction (Solver ctor).
+        // If tuning changed it, rebuild the RNG so its launch shape matches.
+        if ( system.block_size != block_before ) {
+            rng_ = dispatcher_->getRNG();
+            rng_->reseed( system.random_seed );
+        }
+    }
+
+    deriveSubgridGeometry( system.p );
 
     std::cout << CLIO::prettyPrint( "Building Solver '" + name_ + ": " + description_ + "'", CLIO::Control::Info ) << std::endl;
     std::cout << CLIO::prettyPrint( "Butcher Tableau:\n" + EscapeSequence::GRAY + butcher_tableau_, CLIO::Control::Info ) << std::endl;
@@ -187,48 +202,14 @@ void Solver::initializeMatricesFromSystem() {
     //////////////////////////////////////////////////
 }
 
-template <typename T>
-T delta( T a, T b ) {
-    return a == b ? (T)1 : (T)0;
-}
-
 void Solver::initializeHaloMap() {
     std::cout << CLIO::prettyPrint( "Initializing Halo Map...", CLIO::Control::Info ) << std::endl;
 
-    Type::host_vector<int> halo_map;
-
-    // Create subgrid map
-    for ( int dr = -1; dr <= 1; dr++ ) {
-        for ( int dc = -1; dc <= 1; dc++ ) {
-            if ( dc == 0 and dr == 0 )
-                continue;
-
-            const Type::uint32 fr0 = delta( -1, dr ) * system.p.subgrid_N_r + ( 1 - delta( -1, dr ) ) * system.p.halo_size;
-            const Type::uint32 fr1 = ( delta( 0, dr ) + delta( -1, dr ) ) * system.p.subgrid_N_r + system.p.halo_size + delta( dr, 1 ) * system.p.halo_size;
-            const Type::uint32 fc0 = delta( -1, dc ) * system.p.subgrid_N_c + ( 1 - delta( -1, dc ) ) * system.p.halo_size;
-            const Type::uint32 fc1 = ( delta( 0, dc ) + delta( -1, dc ) ) * system.p.subgrid_N_c + system.p.halo_size + delta( dc, 1 ) * system.p.halo_size;
-
-            const Type::uint32 tr0 = delta( 1, dr ) * system.p.subgrid_N_r + ( 1 - delta( -1, dr ) ) * system.p.halo_size;
-            const Type::uint32 tr1 = ( 1 - delta( -1, dr ) ) * system.p.subgrid_N_r + system.p.halo_size + delta( 1, dr ) * system.p.halo_size;
-            const Type::uint32 tc0 = delta( 1, dc ) * system.p.subgrid_N_c + ( 1 - delta( -1, dc ) ) * system.p.halo_size;
-            const Type::uint32 tc1 = ( 1 - delta( -1, dc ) ) * system.p.subgrid_N_c + system.p.halo_size + delta( 1, dc ) * system.p.halo_size;
-
-            for ( int i = 0; i < fr1 - fr0; i++ ) {
-                for ( int j = 0; j < fc1 - fc0; j++ ) {
-                    const int from_row = fr0 + i;
-                    const int from_col = fc0 + j;
-                    const int to_row = tr0 + i;
-                    const int to_col = tc0 + j;
-                    halo_map.push_back( dr );
-                    halo_map.push_back( dc );
-                    halo_map.push_back( from_row );
-                    halo_map.push_back( from_col );
-                    halo_map.push_back( to_row );
-                    halo_map.push_back( to_col );
-                }
-            }
-        }
-    }
+    // The cross-subgrid copy map (6 ints per halo cell) is pure geometry —
+    // built by the shared helper so the autotuner can rebuild it per candidate
+    // layout (see solver/subgrid_geometry.hpp).
+    const std::vector<int> halo_map =
+        buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
     std::cout << CLIO::prettyPrint( "Designated number of halo cells: " + std::to_string( halo_map.size() / 6 ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
     matrix.halo_map = halo_map;
 }

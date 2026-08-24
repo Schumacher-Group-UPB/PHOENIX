@@ -35,27 +35,43 @@ std::string JitCache::keyFor( const std::string& source, const std::string& tool
 
 bool JitCache::load( const std::string& key, std::string& out_ptx ) const {
     if ( bypass_load_ ) return false; // --jit alwaysrecompile: always compile from source
+    return loadFile( key, out_ptx, ".ptx" );
+}
+
+void JitCache::store( const std::string& key, const std::string& ptx ) {
+    storeFile( key, ptx, ".ptx" );
+}
+
+bool JitCache::loadText( const std::string& key, std::string& out ) const {
+    return loadFile( key, out, ".tune" );
+}
+
+void JitCache::storeText( const std::string& key, const std::string& text ) {
+    storeFile( key, text, ".tune" );
+}
+
+bool JitCache::loadFile( const std::string& key, std::string& out, const char* ext ) const {
     std::lock_guard<std::mutex> lk( mutex_ );
-    std::ifstream f( std::filesystem::path( dir_ ) / ( key + ".ptx" ), std::ios::binary );
+    std::ifstream f( std::filesystem::path( dir_ ) / ( key + ext ), std::ios::binary );
     if ( !f ) return false;
     std::ostringstream ss;
     ss << f.rdbuf();
     if ( ss.str().empty() ) return false; // corrupt entry == miss
-    out_ptx = ss.str();
+    out = ss.str();
     return true;
 }
 
-void JitCache::store( const std::string& key, const std::string& ptx ) {
+void JitCache::storeFile( const std::string& key, const std::string& content, const char* ext ) {
     std::lock_guard<std::mutex> lk( mutex_ );
     std::error_code ec;
     std::filesystem::create_directories( dir_, ec );
     if ( ec ) return;
-    const auto tmp = std::filesystem::path( dir_ ) / ( key + ".ptx.tmp" );
-    const auto dst = std::filesystem::path( dir_ ) / ( key + ".ptx" );
+    const auto tmp = std::filesystem::path( dir_ ) / ( key + ext + ".tmp" );
+    const auto dst = std::filesystem::path( dir_ ) / ( key + ext );
     {
         std::ofstream f( tmp, std::ios::binary | std::ios::trunc );
         if ( !f ) return;
-        f << ptx;
+        f << content;
     }
     std::filesystem::rename( tmp, dst, ec ); // atomic on the same volume
     (void)ec;

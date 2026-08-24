@@ -232,6 +232,33 @@ class SystemParameters {
         bool        verbose = false;      // per-compile timings + stall reporting
     } jit;
 
+    // --autotune [off | on] [blocks <b> <b> ...] [warmup <n>] [reps <n>]
+    //
+    // Launch-shape autotuning (D-41): OPT-IN — the default is OFF. Passing
+    // --autotune (bare or with keywords) enables it: the first run for a given
+    // {device, driver, precision, grid, feature flags} sweeps candidate block
+    // sizes and subgrid layouts, times the dominant kernel families (full
+    // per-step proxy, warm-up + steady-state median), and caches the winner in
+    // the JIT disk cache (subplan 19). Later runs load the cached config and
+    // skip the sweep — tuning must not slow startup beyond the cache check.
+    //
+    // Manual overrides always win: an explicit --blocksize or --sg/--subgrids
+    // freezes that axis (the tuner never overrides a user-chosen value). The
+    // tuner is skipped entirely when both axes are explicit, when --autotune
+    // off is given, or when the JIT disk cache is disabled (--jit nocache).
+    struct AutotuneConfig {
+        bool enabled = false;
+        std::vector<Type::uint32> block_sizes = { 128, 256, 512, 1024 };
+        int warmup = 10; // launches discarded before timing (steady-state ramp)
+        int reps = 30;   // timed launches per candidate; median of these wins
+    } autotune;
+
+    // True when the user passed --blocksize / --sg/--subgrids on the command
+    // line (or via config/timeline setters). The autotuner treats an explicit
+    // value as an override: that axis is not swept and never changed.
+    bool block_size_explicit = false;
+    bool subgrids_explicit = false;
+
     // Informal benchmark harness: runs a matrix of full runstrings (one per line
     // in `spec`) back-to-back, times each steady-state, and emits a comparison
     // report into `out` (default "baselines/"). No acceptance gates.

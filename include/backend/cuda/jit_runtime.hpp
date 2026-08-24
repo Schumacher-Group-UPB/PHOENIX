@@ -154,6 +154,26 @@ class JitRuntime {
     // (the subgrid geometry only exists after that point).
     void prewarm();
 
+    // Synchronously compile (or load from the disk cache) the exact kernel
+    // variant for `key` and install it, bypassing the async-compile fallback
+    // machinery. The autotuner (subplan 19) uses this to time the PRECISE
+    // variant of each candidate launch shape — the async path could serve a
+    // different baked variant as a stand-in, which would make the timing
+    // meaningless. Installs like a normal compile (see install()).
+    void kernelSync( const Key& key );
+
+    // The toolchain identity (device name / driver / arch flag), for the
+    // autotuner's cache key. Same object the compile workers use.
+    const DSL::JitToolchain& toolchain() const {
+        return toolchain_;
+    }
+
+    // The shared disk cache (null when --jit nocache). The autotuner stores its
+    // tuning result here (storeText/loadText) so a device/grid only tunes once.
+    DSL::JitCache* cache() {
+        return cache_.get();
+    }
+
     // Prepare pass brackets: with `preparing_` set, launch() compiles, fills
     // scalar buffers and builds arglists WITHOUT launching. The dispatcher runs
     // one such pass before cudaStreamBeginCapture so no device allocation or
