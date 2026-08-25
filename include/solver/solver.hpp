@@ -110,30 +110,36 @@ class Solver : public PHOENIX::Bench::Sink {
     void drainMatricesToHost();
     void restoreMatricesFromHost();
 
-    struct BenchEvent {
-        cudaEvent_t start = nullptr;
-        cudaEvent_t stop  = nullptr;
-        std::string label; // named 'label' to avoid conflict with the 'name' macro parameter in CALL_SUBGRID_KERNEL
+    // Benchmark bookkeeping. The TIMESTAMPS live in the Dispatcher (recorded
+    // into the execution plan itself); the Solver only owns the mapping from
+    // timestamp-pair index to kernel label, and the sampling cadence.
+    //
+    // The labels are assigned while the plan RECORDS, and the plan is recorded
+    // once and replayed thereafter — so they must survive across steps in which
+    // the sink is never invoked at all.
+    // Two INDEPENDENT slot ranges, because the two kinds of launch have
+    // completely different lifetimes. Plan kernels are captured once and keep
+    // their slots for as long as the plan lives; kernels launched outside it
+    // (the output path's halo gather, the FFT) are eager and re-labelled every
+    // time they run. Sharing one range let the eager ones overwrite the plan's
+    // slots, so the plan's timings were reported under the eager kernel's name.
+    static constexpr size_t kPlanSlotPairs = 2048; // pairs [0, kPlanSlotPairs)
+    std::vector<std::string> bench_plan_labels_;   // frozen at plan record time
+    std::vector<std::string> bench_extra_labels_;  // refilled every step
 
-        BenchEvent() = default;
+    // Cursors, both reset at the start of every step.
+    size_t bench_plan_idx_ = 0;
+    size_t bench_extra_idx_ = 0;
 
-        // BenchEvent OWNS its cudaEvent_t handles, so it must be move-only:
-        // copying would leave two objects referencing the same events and the
-        // source would double-destroy them (vector reallocation + push_back of
-        // a temporary used to do exactly that). Move transfers the handles and
-        // nulls the source so its destructor is a no-op.
-        // Defined out-of-line in solver.cu (CUDA API call is not host-safe in a header).
-        BenchEvent( const BenchEvent& ) = delete;
-        BenchEvent& operator=( const BenchEvent& ) = delete;
-        BenchEvent( BenchEvent&& ) noexcept;
-        BenchEvent& operator=( BenchEvent&& ) noexcept;
-        ~BenchEvent();
-    };
-    std::vector<BenchEvent> bench_events_;
+    // Pairs captured by the last plan RECORDING. A replayed step invokes no sink
+    // at all, so this is what the readback uses on every step thereafter.
+    size_t bench_plan_pairs_ = 0;
 
-    // Benchmark event-pool cursor: benchStart/benchStop advance it, benchFlush
-    // resets it to 0. The pool only grows to the max number of kernels per step.
-    size_t bench_idx_ = 0;
+    // Steps since the last timestamp readback (see --benchmark every).
+    size_t bench_since_read_ = 0;
+
+    // Scratch for resolveTimestampPairs, reused to keep the readback allocation-free.
+    std::vector<double> bench_us_;
 
     // Benchmarking event plumbing (CUDA). benchStart/benchStop wrap a single
     // kernel launch with CUDA events; benchFlush syncs once per step and drains

@@ -177,6 +177,11 @@ class SystemParameters {
         // STREAM probe at startup, which is the honest default; set it to
         // compare against a vendor datasheet figure instead.
         double      peak_gbs = 0.0;
+        // Read the plan's timestamps back every nth step. Each readback costs a
+        // device sync; every other step is an untouched plan replay. A long run
+        // still yields plenty of samples, so this trades sample count (which was
+        // never scarce) for the overhead that made benchmarking unusable.
+        int         every   = 10;
 
         // Effective cache cap: explicit value or the default 1 GB.
         size_t maxSpaceBytes() const {

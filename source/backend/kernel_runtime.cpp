@@ -1073,7 +1073,7 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
 // This is COMPULSORY traffic — one pass over each bound array. A stencil that
 // reads five neighbours still moves the array once from DRAM if the cache does
 // its job, so this is the floor on traffic and therefore the ceiling on speed.
-void KernelRuntime::recordLaunchCost( const std::string& name, const CompiledKernel& ck,
+void KernelRuntime::recordLaunchCost( const std::string& name, CompiledKernel& ck,
                                       const DSL::KernelArgList& al, const LaunchShape& shape ) const {
     KernelCostStore::Cost cost = ck.cost; // static op counts from the compile
 
@@ -1100,6 +1100,12 @@ void KernelRuntime::recordLaunchCost( const std::string& name, const CompiledKer
             }
         if ( !decl ) continue;
 
+        // Declared and bound, but the baked feature flags compiled its only uses
+        // out of the body -- the *_minus matrices in a scalar run. The kernel
+        // signature still carries them, so this is the ONLY way to tell; without
+        // it a scalar gp_scalar was charged for four output arrays instead of two.
+        if ( !decl->used ) continue;
+
         // The buffer's real element size when the binding site supplied it
         // (DeviceMatrix::binding does), else the type the kernel resolved to.
         const std::size_t elem = nb.buffer.actual_elem_bytes ? nb.buffer.actual_elem_bytes
@@ -1117,6 +1123,7 @@ void KernelRuntime::recordLaunchCost( const std::string& name, const CompiledKer
     }
 
     KernelCostStore::record( name, cost );
+    ck.cost_published = true;
 }
 
 void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
@@ -1137,7 +1144,11 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     if ( PHOENIX::Bench::active() ) {
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
-        recordLaunchCost( name, ck, al, shape );
+        // Once per compiled variant, not once per launch: the answer cannot
+        // change while the variant lives, and a re-compile makes a new one.
+        // This was an O(bindings^2) name match plus a mutex-guarded map insert
+        // on every launch, hundreds of times per step.
+        if ( !ck.cost_published ) recordLaunchCost( name, ck, al, shape );
         PHOENIX::Bench::current()->begin( name );
         ck.program->launch( shape, al, stream );
         PHOENIX::Bench::current()->end();

@@ -6,6 +6,7 @@
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
+#include "misc/kernel_cost.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/backend.hpp"
 #include "backend/dispatcher_factory.hpp"
@@ -61,67 +62,91 @@ Dispatcher& Solver::dispatcher() {
 // in solver.hpp; definitions live here because the CUDA API calls are not
 // host-safe in a plain host-compiled translation unit.
 
-Solver::BenchEvent::BenchEvent( BenchEvent&& other ) noexcept
-    : start( other.start ), stop( other.stop ), label( std::move( other.label ) ) {
-    other.start = nullptr;
-    other.stop  = nullptr;
-}
-
-Solver::BenchEvent& Solver::BenchEvent::operator=( BenchEvent&& other ) noexcept {
-    if ( this != &other ) {
-        if ( start ) cudaEventDestroy( start );
-        if ( stop )  cudaEventDestroy( stop );
-        start = other.start;
-        stop  = other.stop;
-        label = std::move( other.label );
-        other.start = nullptr;
-        other.stop  = nullptr;
-    }
-    return *this;
-}
-
-Solver::BenchEvent::~BenchEvent() {
-    if ( start ) cudaEventDestroy( start );
-    if ( stop )  cudaEventDestroy( stop );
-}
 
 // ---- Benchmarking event plumbing (see solver.hpp) ----
 
 void Solver::benchStart( const std::string& name ) {
     if ( !system.benchmarkingActive() ) return;
-    while ( bench_events_.size() <= bench_idx_ ) {
-        bench_events_.emplace_back();
-        cudaEventCreateWithFlags( &bench_events_.back().start, cudaEventDefault );
-        cudaEventCreateWithFlags( &bench_events_.back().stop,  cudaEventDefault );
-    }
-    bench_events_[bench_idx_].label = name;
-    cudaEventRecord( bench_events_[bench_idx_].start, 0 );
+
+    // Which range this launch belongs to (see solver.hpp).
+    const bool in_plan = dispatcher_->planRecording();
+    std::vector<std::string>& labels = in_plan ? bench_plan_labels_ : bench_extra_labels_;
+    size_t& idx = in_plan ? bench_plan_idx_ : bench_extra_idx_;
+    const size_t base = in_plan ? 0 : kPlanSlotPairs;
+
+    const size_t cap = dispatcher_->timestampCapacity() / 2;
+    if ( base + idx >= cap ) return;
+    if ( labels.size() <= idx ) labels.resize( idx + 1 );
+    labels[idx] = name;
+    dispatcher_->recordTimestamp( unsigned( 2 * ( base + idx ) ) );
 }
 
 void Solver::benchStop() {
     if ( !system.benchmarkingActive() ) return;
-    cudaEventRecord( bench_events_[bench_idx_].stop, 0 );
-    bench_idx_++;
+    const bool in_plan = dispatcher_->planRecording();
+    size_t& idx = in_plan ? bench_plan_idx_ : bench_extra_idx_;
+    const size_t base = in_plan ? 0 : kPlanSlotPairs;
+
+    const size_t cap = dispatcher_->timestampCapacity() / 2;
+    if ( base + idx >= cap ) return;
+    dispatcher_->recordTimestamp( unsigned( 2 * ( base + idx ) + 1 ) );
+    idx++;
 }
 
 void Solver::benchFlush() {
-    // Always reset the cursor (and the thread-local sink) so a later re-enable
-    // starts from slot 0.
-    const size_t count = bench_idx_;
-    bench_idx_ = 0;
+    const size_t plan_recorded = bench_plan_idx_;
+    const size_t extra_recorded = bench_extra_idx_;
+    bench_plan_idx_ = 0;
+    bench_extra_idx_ = 0;
     PHOENIX::Bench::current() = nullptr;
     if ( !system.benchmarkingActive() ) return;
+    if ( !dispatcher_->supportsTimestamps() ) return;
 
-    cudaDeviceSynchronize();
-    std::map<std::string, double> sums;
-    for ( size_t i = 0; i < count && i < bench_events_.size(); ++i ) {
-        auto& be = bench_events_[i];
-        float ms = 0.f;
-        cudaEventElapsedTime( &ms, be.start, be.stop );
-        sums[be.label] += ms / 1000.0;
+    // Drains `count` pairs starting at `base` into TimeIt, summing per label so a
+    // kernel launched once per subgrid reports one number per step.
+    const auto drain = [&]( size_t base, size_t count, const std::vector<std::string>& labels ) {
+        if ( count == 0 ) return;
+        dispatcher_->resolveTimestampPairs( unsigned( base ), unsigned( count ), bench_us_ );
+        std::map<std::string, double> sums;
+        std::map<std::string, int> hits;
+        for ( size_t i = 0; i < count && i < labels.size(); ++i ) {
+            if ( i >= bench_us_.size() ) break; // out_us is indexed from 0, not from base
+            sums[labels[i]] += bench_us_[i] * 1e-6; // TimeIt stores seconds
+            hits[labels[i]]++;
+        }
+        for ( auto& [n, d] : sums ) {
+            TimeIt::addTime( n, d );
+            // Launches per step, which the roofline needs to turn a per-call byte
+            // count into a per-step one. Sample counts cannot stand in for this:
+            // the two ranges are read at different cadences, so their call counts
+            // are not comparable.
+            KernelCostStore::recordLaunchesPerStep( n, std::uint32_t( hits[n] ) );
+        }
+    };
+
+    // A step that recorded the plan refills the labels; every later step replays
+    // and records nothing, so the recording's mapping still stands.
+    if ( plan_recorded > 0 ) bench_plan_pairs_ = plan_recorded;
+
+    // Eager launches happen on output steps only and are re-labelled each time,
+    // so they are drained on the step they occur rather than on the sampling
+    // cadence -- otherwise their slots would be stale by the time we looked.
+    if ( extra_recorded > 0 ) {
+        dispatcher_->synchronizeDevice();
+        drain( kPlanSlotPairs, extra_recorded, bench_extra_labels_ );
     }
-    for ( auto& [n, d] : sums )
-        TimeIt::addTime( n, d );
+
+    // The plan's timestamps are overwritten by every replay and reading them
+    // needs a device sync, so the readback cadence IS the sampling rate. Every
+    // other step is an untouched replay -- which is why benchmarking no longer
+    // costs an order of magnitude.
+    if ( bench_plan_pairs_ == 0 ) return;
+    const int every = std::max( 1, system.benchmark.every );
+    if ( ++bench_since_read_ < (size_t)every ) return;
+    bench_since_read_ = 0;
+
+    dispatcher_->synchronizeDevice();
+    drain( 0, bench_plan_pairs_, bench_plan_labels_ );
 }
 
 // PHOENIX::Bench::Sink implementation.
@@ -164,6 +189,11 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // Install the benchmark sink for the kernel launches of this step (solver
     // thread). Cleared by benchFlush (GPU) or explicitly below (CPU).
     PHOENIX::Bench::current() = system.benchmarkingActive() ? this : nullptr;
+    // Fresh cursor each step. A step that records the plan refills the labels; a
+    // step that only replays leaves it at 0, which is how benchFlush knows the
+    // previous recording's mapping still applies.
+    bench_plan_idx_ = 0;
+    bench_extra_idx_ = 0;
 
     // If required, calculate new set of random numbers.
     // TODO: move this back into subgrids, because for large number of subgrids this will look very correlated!
@@ -207,8 +237,9 @@ bool Solver::iterate( bool force_fixed_time_step ) {
         applyFFTFilter( system.fft_mask.size() > 0 );
     }
 
-    // One cudaDeviceSynchronize + drain of all benchmark events per step
-    // (covers RNG, solver kernels, normalization, and FFT). No-op when idle.
+    // Drains the plan's timestamps into TimeIt, but only every --benchmark every
+    // steps: the readback needs a device sync, and paying that per step is what
+    // used to make benchmarking cost an order of magnitude. No-op when idle.
     benchFlush();
 
     return true;
@@ -275,7 +306,9 @@ void Solver::drainMatricesToHost() {
             drain( matrix.buffer_reservoir_minus );
         }
     }
-    cudaDeviceSynchronize();
+    // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
+    // MIGRATION path, so it must work on whichever backend is currently live.
+    dispatcher().synchronizeDevice();
 }
 
 void Solver::restoreMatricesFromHost() {
@@ -297,7 +330,9 @@ void Solver::restoreMatricesFromHost() {
             restore( matrix.buffer_reservoir_minus );
         }
     }
-    cudaDeviceSynchronize();
+    // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
+    // MIGRATION path, so it must work on whichever backend is currently live.
+    dispatcher().synchronizeDevice();
 }
 
 bool Solver::migrateBackend( const std::string& target_backend ) {

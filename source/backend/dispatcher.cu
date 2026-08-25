@@ -17,7 +17,12 @@ namespace PHOENIX {
 
 void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content ) {
     auto& system = solver_.system;
-    const bool eff_with_graph = with_graph && !system.benchmarkingActive();
+    // Benchmarking no longer forces the graph off. The timestamps are recorded
+    // INTO the plan (Dispatcher::recordTimestamp on planStream()), so a captured
+    // graph re-timestamps itself on every replay. Bypassing the graph used to
+    // cost ~13x and, worse, starved the GPU so the event windows measured idle
+    // time rather than kernel time.
+    const bool eff_with_graph = with_graph;
 
     // Install any finished async compiles and (via the dirty flag set there)
     // re-record with them. Runs before the record/replay decision — outside any
@@ -50,6 +55,11 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
 
         if ( eff_with_graph )
             beginPlanRecord();
+
+        // Vulkan query pools must be reset from a command buffer before they are
+        // written; doing it here means once per re-record, not once per submit.
+        if ( system.benchmarkingActive() )
+            resetTimestamps();
 
         if ( system.use_twin_mode ) {
             synchronizeHalos( planStream(), solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );

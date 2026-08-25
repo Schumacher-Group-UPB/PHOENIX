@@ -7,6 +7,8 @@
 
 #include "backend/vulkan/dispatcher_vulkan.hpp"
 
+#include <cstdint>
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -54,6 +56,36 @@ struct DispatcherVulkan::Impl {
     vk::raii::CommandPool pool = nullptr;
     vk::raii::CommandBuffer command = nullptr;
     vk::raii::Fence fence = nullptr;
+
+    // Timestamp queries, written into the plan command buffer. Vulkan's
+    // counterpart of CUDA's captured event nodes: the recorded buffer
+    // re-timestamps itself on every submit.
+    vk::raii::QueryPool timestamps = nullptr;
+    // Nanoseconds per timestamp tick, from VkPhysicalDeviceLimits. 0 when the
+    // compute queue cannot timestamp at all, which disables the feature rather
+    // than reporting nonsense.
+    double timestamp_period_ns = 0.0;
+
+    void ensureTimestampPool( unsigned capacity ) {
+        if ( *timestamps ) return;
+        const auto props = context.physicalDevice().getProperties();
+        timestamp_period_ns = double( props.limits.timestampPeriod );
+
+        // timestampValidBits == 0 on the compute family means the queue cannot
+        // write timestamps at all; the pool would be created but every result
+        // meaningless.
+        const auto families = context.physicalDevice().getQueueFamilyProperties();
+        const uint32_t f = context.computeQueueFamily();
+        if ( f >= families.size() || families[f].timestampValidBits == 0 ) {
+            timestamp_period_ns = 0.0;
+            return;
+        }
+
+        timestamps = vk::raii::QueryPool(
+            context.device(), vk::QueryPoolCreateInfo{ .queryType = vk::QueryType::eTimestamp,
+                                                       .queryCount = capacity } );
+    }
+
     bool recorded = false;
     bool recording = false;
 
@@ -326,6 +358,70 @@ StreamHandle DispatcherVulkan::planStream() {
     // back to its own immediate submission (the non-graph / benchmark path),
     // which a stale command-buffer handle would silently break.
     return impl_->recording ? static_cast<StreamHandle>( static_cast<VkCommandBuffer>( *impl_->command ) ) : nullptr;
+}
+
+// ---- per-kernel timing (see Dispatcher for the design) ------------------- //
+
+namespace {
+// Matches the CUDA ceiling; two slots per timed launch.
+constexpr unsigned kMaxTimestamps = 8192;
+} // namespace
+
+bool DispatcherVulkan::supportsTimestamps() const {
+    impl_->ensureTimestampPool( kMaxTimestamps );
+    return impl_->timestamp_period_ns > 0.0;
+}
+
+unsigned DispatcherVulkan::timestampCapacity() const {
+    return supportsTimestamps() ? kMaxTimestamps : 0u;
+}
+
+bool DispatcherVulkan::planRecording() const {
+    return impl_->recording;
+}
+
+void DispatcherVulkan::resetTimestamps() {
+    const StreamHandle stream = planStream();
+    if ( !stream || !supportsTimestamps() ) return;
+    // Vulkan queries MUST be reset before they are written, and the reset is
+    // itself a command. Doing it at the head of the recording means one reset
+    // per re-record rather than one per submit.
+    const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
+    cmd.resetQueryPool( *impl_->timestamps, 0, kMaxTimestamps );
+}
+
+void DispatcherVulkan::recordTimestamp( unsigned index ) {
+    const StreamHandle stream = planStream();
+    if ( !stream || index >= kMaxTimestamps || !supportsTimestamps() ) return;
+    const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
+    // eAllCommands: the timestamp is written once everything previously
+    // submitted has completed, which is what brackets a kernel rather than just
+    // its dispatch call.
+    cmd.writeTimestamp2( vk::PipelineStageFlagBits2::eAllCommands, *impl_->timestamps, index );
+}
+
+void DispatcherVulkan::resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) {
+    out_us.assign( pair_count, 0.0 );
+    if ( pair_count == 0 || !supportsTimestamps() ) return;
+
+    const unsigned begin = 2u * first;
+    if ( begin >= kMaxTimestamps ) return;
+    const unsigned needed = std::min( 2u * pair_count, kMaxTimestamps - begin );
+    // Returns a ResultValue: the vector is allocated by vulkan-hpp, not written
+    // into one we supply. No eWait flag — the caller has already synchronized,
+    // so eNotReady here means a query was never written and the sample is
+    // dropped rather than blocking the solver thread on it.
+    const auto results = impl_->timestamps.getResults<std::uint64_t>(
+        begin, needed, needed * sizeof( std::uint64_t ), sizeof( std::uint64_t ),
+        vk::QueryResultFlagBits::e64 );
+    if ( results.result != vk::Result::eSuccess ) return;
+    const std::vector<std::uint64_t>& ticks = results.value;
+
+    for ( unsigned i = 0; i < pair_count; ++i ) {
+        const unsigned a = 2 * i, b = 2 * i + 1;
+        if ( b >= ticks.size() || ticks[b] < ticks[a] ) continue;
+        out_us[i] = double( ticks[b] - ticks[a] ) * impl_->timestamp_period_ns / 1000.0;
+    }
 }
 
 void DispatcherVulkan::synchronizeDevice() {

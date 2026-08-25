@@ -12,7 +12,17 @@ std::mutex costs_mutex;
 
 void PHOENIX::KernelCostStore::record( const std::string& name, const Cost& cost ) {
     std::lock_guard lock( costs_mutex );
+    // launches_per_step is measured elsewhere (by the timing drain, which is the
+    // only place that sees a whole step), so a re-compile publishing fresh byte
+    // and op counts must not blank it.
+    const std::uint32_t launches = costs[name].launches_per_step;
     costs[name] = cost;
+    costs[name].launches_per_step = launches;
+}
+
+void PHOENIX::KernelCostStore::recordLaunchesPerStep( const std::string& name, std::uint32_t launches ) {
+    std::lock_guard lock( costs_mutex );
+    costs[name].launches_per_step = launches;
 }
 
 std::map<std::string, PHOENIX::KernelCostStore::Cost> PHOENIX::KernelCostStore::snapshot() {

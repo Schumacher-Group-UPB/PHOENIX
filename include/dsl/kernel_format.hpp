@@ -226,6 +226,14 @@ struct Binding {
     bool is_shared = false;           // -- Shared -- groupshared storage
     bool readwrite = false;           // matrix emitted as RWStructuredBuffer
     int index = -1;                   // arguments vector index (-1 when baked/matrix)
+    // False when the baked feature flags compiled this binding's only uses out
+    // of the body (a *_minus matrix outside twin mode, say). Such a binding is
+    // still DECLARED and still BOUND -- the kernel signature does not change --
+    // so it can only be recognised by looking at the body with the flags
+    // resolved. Consumers that reason about what the kernel actually touches
+    // (the benchmark traffic model) must skip these; defaults to true so
+    // anything not analysed is counted rather than silently dropped.
+    bool used = true;
     std::string baked_value;          // non-empty when baked (literal text, already cast)
 };
 

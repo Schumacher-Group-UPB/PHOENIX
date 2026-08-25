@@ -52,6 +52,7 @@ struct KernelStats {
     std::uint64_t stores      = 0;
     std::uint64_t fp_ops      = 0;   // PER THREAD
     std::uint64_t elements    = 0;   // threads dispatched
+    std::uint32_t launches_per_step = 0;
 
     std::uint64_t bytes() const { return read_bytes + write_bytes; }
 

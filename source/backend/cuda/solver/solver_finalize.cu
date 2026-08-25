@@ -3,9 +3,10 @@
 #include "misc/commandline_io.hpp"
 
 void PHOENIX::Solver::finalize() {
-    // BenchEvent owns its CUDA events; clear() destroys each element (and thus
-    // its events) via the destructor. No manual cudaEventDestroy here.
-    bench_events_.clear();
+    // The timestamp objects belong to the Dispatcher now (they live inside the
+    // execution plan); the Solver only held the labels.
+    bench_plan_labels_.clear();
+    bench_extra_labels_.clear();
     // Wait for any asynchronous I/O to complete
     std::cout << PHOENIX::CLIO::prettyPrint( "Outputting asynchronously... ", PHOENIX::CLIO::Control::Info ) << std::endl;
     filehandler.waitForCompletion();

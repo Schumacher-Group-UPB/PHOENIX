@@ -320,6 +320,11 @@ class KernelRuntime {
         // The compile's static op counts, carried so every launch can report
         // them alongside the traffic it computes from the bindings.
         KernelCostStore::Cost cost;
+        // Set once the traffic has been computed and published. The cost of a
+        // kernel is fixed by its bindings and its compiled code, so doing this
+        // per launch was pure overhead in the benchmark hot path -- an
+        // O(bindings^2) name match plus a mutex, hundreds of times per step.
+        bool cost_published = false;
     };
 
     struct ArgSlot {
@@ -373,7 +378,7 @@ class KernelRuntime {
     // Computes the bytes one launch moves from the bound arglist and publishes
     // it, with the compile's static op counts, to the KernelCostStore. Only
     // called while benchmarking is active.
-    void recordLaunchCost( const std::string& name, const CompiledKernel& ck,
+    void recordLaunchCost( const std::string& name, CompiledKernel& ck,
                            const DSL::KernelArgList& al, const LaunchShape& shape ) const;
 
     // `cost` is the compile's static op mix; the byte fields are ignored.

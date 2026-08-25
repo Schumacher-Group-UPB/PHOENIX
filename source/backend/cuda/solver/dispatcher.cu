@@ -24,6 +24,11 @@ DispatcherCUDA::DispatcherCUDA( Solver& solver ) : Dispatcher( solver ) {
 
 DispatcherCUDA::~DispatcherCUDA() {
     teardownPlan();
+    // The timing events outlive individual plans (a re-record reuses them), so
+    // they are released here rather than in teardownPlan.
+    for ( cudaEvent_t ev : timestamps_ )
+        if ( ev ) cudaEventDestroy( ev );
+    timestamps_.clear();
 }
 
 // ------------------------------------------------------------------------ //
@@ -34,10 +39,12 @@ void DispatcherCUDA::beginPlanRecord() {
     cudaStreamCreate( &stream_ );
     kernels_->beginCapture();
     cudaStreamBeginCapture( stream_, cudaStreamCaptureModeGlobal );
+    plan_recording_ = true;
     std::cout << PHOENIX::CLIO::prettyPrint( "Capturing CUDA Graph", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
 }
 
 void DispatcherCUDA::endPlanRecord() {
+    plan_recording_ = false;
     cudaStreamEndCapture( stream_, &graph_ );
     kernels_->endCapture();
     cudaGraphInstantiate( &instance_, graph_, NULL, NULL, 0 );
@@ -52,6 +59,58 @@ void DispatcherCUDA::endPlanRecord() {
 
 void DispatcherCUDA::synchronizeDevice() {
     cudaDeviceSynchronize();
+}
+
+// ---- per-kernel timing (see Dispatcher for the design) ------------------- //
+
+// A generous ceiling on timed launches per step. Exceeding it drops the extra
+// timings rather than growing without bound during a runaway recording.
+static constexpr unsigned kMaxTimestamps = 8192;
+
+unsigned DispatcherCUDA::timestampCapacity() const {
+    return kMaxTimestamps;
+}
+
+void DispatcherCUDA::ensureTimestamps( unsigned index ) {
+    while ( timestamps_.size() <= index ) {
+        cudaEvent_t ev = nullptr;
+        // Timing enabled (the default): cudaEventDisableTiming would make these
+        // usable as dependencies only, which is the opposite of the point.
+        cudaEventCreateWithFlags( &ev, cudaEventDefault );
+        timestamps_.push_back( ev );
+    }
+}
+
+void DispatcherCUDA::recordTimestamp( unsigned index ) {
+    if ( index >= kMaxTimestamps ) return;
+    ensureTimestamps( index );
+    // On the PLAN stream, not the default one. Recording on stream 0 while a
+    // capture is in progress on another stream is what made the old code
+    // impossible to capture, and forced the whole graph bypass.
+    //
+    // cudaEventRecordExternal is REQUIRED while capturing: without it the event
+    // becomes internal to the graph, usable only as a dependency between its
+    // nodes, and cudaEventElapsedTime from outside reports 0. That is exactly
+    // what the first attempt did -- every captured kernel timed as 0.0 us while
+    // the one kernel launched outside the plan timed correctly.
+    if ( plan_recording_ )
+        cudaEventRecordWithFlags( timestamps_[index], static_cast<cudaStream_t>( planStream() ),
+                                  cudaEventRecordExternal );
+    else
+        cudaEventRecord( timestamps_[index], static_cast<cudaStream_t>( planStream() ) );
+}
+
+void DispatcherCUDA::resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) {
+    out_us.assign( pair_count, 0.0 );
+    for ( unsigned i = 0; i < pair_count; ++i ) {
+        const unsigned a = 2 * ( first + i ), b = a + 1;
+        if ( b >= timestamps_.size() ) break;
+        float ms = 0.f;
+        // A pair that was never recorded returns an error rather than a time;
+        // leaving the slot at 0 is right, it simply did not run this step.
+        if ( cudaEventElapsedTime( &ms, timestamps_[a], timestamps_[b] ) == cudaSuccess )
+            out_us[i] = double( ms ) * 1000.0;
+    }
 }
 
 void DispatcherCUDA::replayPlan() {

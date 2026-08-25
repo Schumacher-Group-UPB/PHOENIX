@@ -51,6 +51,13 @@ class DispatcherVulkan final : public Dispatcher {
     bool planRecorded() const override;
     void synchronizeDevice() override;
 
+    bool supportsTimestamps() const override;
+    unsigned timestampCapacity() const override;
+    void recordTimestamp( unsigned index ) override;
+    bool planRecording() const override;
+    void resetTimestamps() override;
+    void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
+
    private:
     // The two reduction passes: shared by all three reduce verbs, which differ
     // only in the plan they build and in how they decode the result.

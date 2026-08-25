@@ -12,6 +12,7 @@
 //   - the typed device -> host readback tail of the reductions,
 //   - the full-grid <-> subgrid halo transfer launches.
 
+#include <vector>
 #include "backend/dispatcher.hpp"
 #include "backend/dispatcher_steps.hpp"
 #include "backend/kernel_runtime.hpp"
@@ -80,7 +81,25 @@ class DispatcherCUDA final : public Dispatcher {
 
     void synchronizeDevice() override;
 
+    bool supportsTimestamps() const override {
+        return true;
+    }
+    unsigned timestampCapacity() const override;
+    void recordTimestamp( unsigned index ) override;
+    bool planRecording() const override {
+        return plan_recording_;
+    }
+    void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
+
    private:
+    // Timing events, grown on demand and reused. Recorded on the PLAN stream so
+    // stream capture turns them into event-record nodes: the graph then
+    // re-timestamps itself on every replay, which is what lets benchmarking keep
+    // the graph instead of bypassing it.
+    std::vector<cudaEvent_t> timestamps_;
+    bool plan_recording_ = false;
+    void ensureTimestamps( unsigned index );
+
     // CUDA-graph state (moved from Solver).
     bool             graph_created_ = false;
     cudaGraph_t      graph_         = nullptr;

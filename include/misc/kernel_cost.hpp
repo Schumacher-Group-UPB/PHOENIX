@@ -46,6 +46,13 @@ struct Cost {
     // meaningless.
     std::uint64_t elements = 0;
 
+    // How many times this kernel runs in one solver step (once per subgrid, say).
+    // Recorded by the timing drain, not by the launch: only the drain sees a
+    // whole step. The roofline needs it to turn per-call bytes into per-step
+    // bytes -- sample counts cannot stand in, because the plan and the eager
+    // kernels are read back at different cadences.
+    std::uint32_t launches_per_step = 0;
+
     std::uint64_t bytes() const {
         return read_bytes + write_bytes;
     }
@@ -57,6 +64,10 @@ struct Cost {
 // is as good as the first. (A re-record after a parameter change is exactly
 // what should replace the old figure.)
 void record( const std::string& name, const Cost& cost );
+
+// Merges just the launches-per-step field, leaving the rest of the entry alone
+// (it is measured by a different part of the system, at a different time).
+void recordLaunchesPerStep( const std::string& name, std::uint32_t launches );
 
 // Thread-safe copy, for the GUI and the exporter.
 std::map<std::string, Cost> snapshot();

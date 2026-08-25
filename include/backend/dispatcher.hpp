@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "backend/buffer.hpp"
 #include "backend/device_arguments.hpp"
@@ -231,6 +232,65 @@ class Dispatcher {
     // wall-clock reading around them, which only means anything once the device
     // is known to be idle. On CUDA a device sync; on Vulkan a queue wait.
     virtual void synchronizeDevice() = 0;
+
+    // ---- per-kernel timing ------------------------------------------------ //
+    //
+    // Timestamps are written INTO the execution plan, not around it. That is the
+    // whole point: on CUDA a `cudaEventRecord` issued during stream capture
+    // becomes an event-record node, so every graph replay re-timestamps itself
+    // for free and benchmarking no longer has to bypass the graph. Vulkan does
+    // the same with `vkCmdWriteTimestamp2` into a query pool recorded in the
+    // plan command buffer.
+    //
+    // Each replay OVERWRITES the timestamps, and reading them requires a device
+    // sync, so the readback cadence is also the sampling rate (--benchmark every).
+
+    // Whether this backend can timestamp inside the plan. False disables
+    // per-kernel timing entirely rather than reporting zeros.
+    virtual bool supportsTimestamps() const {
+        return false;
+    }
+
+    // Slots available. A kernel launch uses two (start and stop), so this bounds
+    // the launches per step that can be timed.
+    virtual unsigned timestampCapacity() const {
+        return 0;
+    }
+
+    // Write timestamp `index` into the plan's submission context. Called while
+    // the plan records. The stream is deliberately NOT a parameter: it is
+    // planStream(), which belongs to the recording protocol and stays protected
+    // — callers should not have to know the plan exists to ask for a timing.
+    virtual void recordTimestamp( unsigned index ) {
+        (void)index;
+    }
+
+    // Prepare the timestamp storage for a fresh recording. Vulkan needs its
+    // query pool reset from a command buffer; CUDA needs nothing.
+    virtual void resetTimestamps() {}
+
+    // True between beginPlanRecord() and endPlanRecord().
+    //
+    // The timing needs this to keep two slot ranges apart: kernels captured into
+    // the plan keep their slots for the plan's whole lifetime, while kernels
+    // launched OUTSIDE it (the output path's halo gather, the FFT) are eager and
+    // transient. Sharing one range let an eager launch overwrite the plan's
+    // slots, which silently relabelled the plan's timings as the eager kernel's.
+    virtual bool planRecording() const {
+        return false;
+    }
+
+    // Microseconds for `pair_count` pairs starting at pair `first`; out_us is
+    // indexed from 0, not from `first`. The caller must have synchronized.
+    //
+    // `first` exists so the eager range can be read without walking the plan's
+    // 2048 reserved pairs, which would be thousands of failed elapsed-time
+    // queries on every output step.
+    virtual void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) {
+        (void)first;
+        (void)pair_count;
+        out_us.clear();
+    }
 
    protected:
     // The solver this dispatcher serves. Reachable directly from the nvcc-side

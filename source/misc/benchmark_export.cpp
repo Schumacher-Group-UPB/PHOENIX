@@ -145,6 +145,7 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         k.stores = it->second.stores;
         k.fp_ops = it->second.fp_ops;
         k.elements = it->second.elements;
+        k.launches_per_step = it->second.launches_per_step;
     }
     return stats;
 }
@@ -154,21 +155,39 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats ) {
     r.peak_gbs = KernelCostStore::peakBandwidthGBs();
     if ( stats.empty() ) return r;
 
-    // Calls are per-kernel sample counts over the same window, so the ratio of a
-    // kernel's calls to the maximum is how many times per step it runs. Using
-    // the max rather than a step counter keeps this independent of where the
-    // benchmark window started.
-    long long max_calls = 0;
-    for ( const auto& k : stats ) max_calls = std::max( max_calls, k.calls );
-    if ( max_calls <= 0 ) return r;
-
+    // launches_per_step comes from the timing drain, which is the only place
+    // that sees a whole step. It replaced a calls/max_calls ratio, which was
+    // wrong as soon as two kernels were sampled at different cadences: the
+    // plan's kernels are read every --benchmark every steps while the eager
+    // ones are read on the steps they run, so their call counts are not
+    // comparable and the ratio collapsed the traffic estimate to near zero
+    // (1.3 MB/step, hence an "ideal" of 370k it/s).
     for ( const auto& k : stats ) {
-        const double per_step = double( k.calls ) / double( max_calls );
-        r.bytes_per_step += std::uint64_t( double( k.bytes() ) * per_step + 0.5 );
-        r.step_us += k.mean_us * per_step;
+        if ( k.launches_per_step == 0 ) continue; // never drained; no per-step meaning
+        r.bytes_per_step += std::uint64_t( k.bytes() ) * k.launches_per_step;
+        r.step_us += k.mean_us; // already the per-step sum for this label
     }
 
-    if ( r.step_us > 0.0 ) r.measured_it_s = 1.0e6 / r.step_us;
+    // Summed kernel means are an UPPER bound on the step: kernels can overlap,
+    // and the sum counts each one's full duration. "Main-Loop" is the solver's
+    // own per-iteration wall time (harness.cu), i.e. the rate the user actually
+    // sees, so that is what the roofline compares against. It is also unaffected
+    // by the timestamp sampling cadence, which the kernel means are not.
+    double wall_it_s = 0.0;
+    {
+        const auto all = TimeIt::snapshot();
+        const auto it = all.find( "Main-Loop" );
+        if ( it != all.end() && !it->second.empty() ) {
+            std::vector<double> v = it->second;
+            const auto mid = v.begin() + v.size() / 2;
+            std::nth_element( v.begin(), mid, v.end() );
+            if ( *mid > 0.0 ) wall_it_s = 1.0 / *mid; // samples are seconds
+        }
+    }
+    if ( wall_it_s > 0.0 )
+        r.measured_it_s = wall_it_s;
+    else if ( r.step_us > 0.0 )
+        r.measured_it_s = 1.0e6 / r.step_us;
     if ( r.peak_gbs > 0.0 && r.bytes_per_step > 0 )
         r.theoretical_it_s = r.peak_gbs * 1.0e9 / double( r.bytes_per_step );
     if ( r.theoretical_it_s > 0.0 ) r.efficiency = r.measured_it_s / r.theoretical_it_s;
