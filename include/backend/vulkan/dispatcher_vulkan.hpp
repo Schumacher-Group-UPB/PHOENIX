@@ -1,18 +1,18 @@
 #pragma once
 
-// DispatcherVulkan — placeholder.
+// DispatcherVulkan — partially implemented.
 //
-// B234 subplan 21 phase B lands the Vulkan backend in pieces: the context
-// (VK::Context) and the memory handle (BufferVulkan) exist and are exercised by
-// PHOENIX_vulkan_test, but the kernel runtime (SPIR-V JIT, pipelines,
-// descriptor sets) and the compute verbs do not. This class exists so that
-// makeDispatcher()'s PHOENIX_BACKEND_VULKAN branch compiles and links, and
-// so that `--backend vulkan` fails with a sentence instead of a link error.
+// B234 subplan 21 phase B lands the Vulkan backend in pieces. Working today:
+// the device context (VK::Context), the memory handle (BufferVulkan, so
+// `getBuffer`) and the device FFT (FFTVulkan on VkFFT, so `getFFT`) — all three
+// exercised by PHOENIX_vulkan_test / PHOENIX_vulkan_fft_test. NOT yet present:
+// the kernel runtime (SPIR-V JIT, pipelines, descriptor sets) and therefore the
+// plan verbs, the reductions and the halo transfers, which still throw a
+// sentence naming themselves rather than crashing or silently producing zeros.
 //
 // HOST-COMPILER SAFE and deliberately Vulkan-header free: it is included by
-// source/backend/dispatcher_factory.cu, which nvcc compiles. When the real
-// implementation arrives, its Vulkan state goes behind a pimpl for the same
-// reason.
+// source/backend/dispatcher_factory.cu, which nvcc compiles. The Vulkan state
+// (the context) therefore lives behind a pimpl.
 
 #include <memory>
 #include <string>
@@ -24,12 +24,14 @@ namespace PHOENIX {
 
 class DispatcherVulkan final : public Dispatcher {
    public:
-    explicit DispatcherVulkan( Solver& solver ) : Dispatcher( solver ) {}
+    explicit DispatcherVulkan( Solver& solver );
+    ~DispatcherVulkan() override;
 
     void invalidate() override;
 
     std::unique_ptr<Buffer> getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) override;
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
+    std::unique_ptr<Autotuner> makeAutotuner() override;
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
     Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
@@ -46,6 +48,13 @@ class DispatcherVulkan final : public Dispatcher {
     void teardownPlan() override;
     StreamHandle planStream() override;
     bool planRecorded() const override;
+
+   private:
+    // Holds VK::Context (and, later, the kernel runtime + plan command buffer).
+    // Pimpl because this header must not pull vulkan.hpp into the nvcc-compiled
+    // dispatcher factory — see the file comment.
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace PHOENIX

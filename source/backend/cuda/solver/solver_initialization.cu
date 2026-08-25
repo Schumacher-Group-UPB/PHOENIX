@@ -4,7 +4,7 @@
 #include "cuda/typedef.cuh"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
-#include "backend/cuda/autotuner.hpp"
+#include "backend/autotuner.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
@@ -25,9 +25,11 @@ void Solver::initialize() {
     // (--blocksize / --sg) always win; the tuner is best-effort and never
     // breaks a run on failure.
     {
-        Autotuner autotuner( *this );
+        std::unique_ptr<Autotuner> autotuner = dispatcher_->makeAutotuner();
         const Type::uint32 block_before = system.block_size;
-        autotuner.apply();
+        // Null when the active backend has no autotuner yet — tuning is
+        // best-effort, so that is a skip, not an error.
+        if ( autotuner ) autotuner->apply();
         // The CUDA RNG captures the block size at construction (Solver ctor).
         // If tuning changed it, rebuild the RNG so its launch shape matches.
         if ( system.block_size != block_before ) {

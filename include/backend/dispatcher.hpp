@@ -26,6 +26,8 @@
 
 namespace PHOENIX {
 
+class Autotuner;
+
 class Solver;
 template <typename T>
 class CUDAMatrix;
@@ -94,6 +96,16 @@ class Dispatcher {
     // Create a backend device-FFT handle. The concrete backend owns the plan
     // cache; cuFFT today, VkFFT with the Vulkan backend.
     virtual std::unique_ptr<Compute::Device::FFT> getFFT() = 0;
+
+    // Create the backend's launch-shape autotuner (subplan 19/21). The sweep is
+    // backend-neutral; the backend supplies its device limit, its timer and its
+    // cache tag. May return null ("this backend cannot tune yet"), which the
+    // caller treats as a skip — tuning is best-effort throughout.
+    //
+    // Pure rather than defaulted-inline on purpose: a default body would need
+    // `std::unique_ptr<Autotuner>` to destroy an incomplete type right here, and
+    // every backend should state its answer explicitly anyway.
+    virtual std::unique_ptr<Autotuner> makeAutotuner() = 0;
 
     // Create a backend device-RNG handle. The default engine is counter-based
     // Philox (cross-backend reproducible); the concrete backend may additionally

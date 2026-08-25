@@ -1,13 +1,19 @@
-// Autotuner implementation (include/backend/cuda/autotuner.hpp).
+// Autotuner implementation (include/backend/autotuner.hpp) — the BACKEND-AGNOSTIC
+// half.
 //
 // Sweeps candidate {block size, subgrid layout} pairs for the current
 // {device, driver, precision, grid, feature flags}, times a full per-step
-// proxy per candidate on scratch buffers (warm-up + steady-state median via
-// CUDA events), and persists the winner in the JIT disk cache. Runs inside
+// proxy per candidate on scratch buffers (warm-up + steady-state median via the
+// backend's timer), and persists the winner in the JIT disk cache. Runs inside
 // Solver::initialize BEFORE the subgrid geometry derivation so the winning
 // layout flows into the real matrix allocation and halo map.
+//
+// nvcc-compiled, not because anything here is CUDA, but because it drives the
+// Solver and MatrixContainer (thrust) — the same reason source/backend/
+// dispatcher.cu is. The backend-specific parts are the three virtuals declared
+// in the header; see backend/cuda/autotuner_cuda.hpp for the CUDA ones.
 
-#include "backend/cuda/autotuner.hpp"
+#include "backend/autotuner.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,12 +23,9 @@
 #include <stdexcept>
 #include <thread>
 
-#include <cuda_runtime.h>
-
 #include "backend/buffer.hpp"
-#include "backend/cuda/dispatcher_cuda.hpp"
+#include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
-#include "backend/cuda/launch_shape_cuda.hpp"
 #include "cuda/cuda_macro.cuh"
 #include "dsl/hash.hpp"
 #include "dsl/jit_cache.hpp"
@@ -33,17 +36,17 @@
 
 namespace PHOENIX {
 
-namespace {
-
-// Median of a sample (the steady-state timing protocol's summary statistic:
-// robust to one-off clock/boost outliers).
-double medianOf( std::vector<double> v ) {
+// Declared in the header so every backend's timeKernel() reduces samples the
+// same way.
+double Autotuner::medianOf( std::vector<double> v ) {
     if ( v.empty() ) return 0.0;
     const auto mid = v.begin() + v.size() / 2;
     std::nth_element( v.begin(), mid, v.end() );
     if ( v.size() % 2 == 1 ) return *mid;
     return ( *std::max_element( v.begin(), mid ) + *mid ) / 2.0;
 }
+
+namespace {
 
 Type::uint32 gcd( Type::uint32 a, Type::uint32 b ) {
     while ( b != 0 ) {
@@ -67,11 +70,10 @@ std::vector<Type::uint32> Autotuner::blockCandidates() const {
     std::vector<Type::uint32> out;
 
     // Device max threads per block bounds the sweep (a block > max is invalid).
-    int max_threads = 1024;
-    cudaDeviceGetAttribute( &max_threads, cudaDevAttrMaxThreadsPerBlock, solver_.system.cuda_device );
+    const Type::uint32 max_threads = maxThreadsPerBlock();
 
     for ( Type::uint32 b : cfg.block_sizes ) {
-        if ( b >= 32 && b <= Type::uint32( max_threads ) ) out.push_back( b );
+        if ( b >= 32 && b <= max_threads ) out.push_back( b );
     }
     if ( out.empty() ) out.push_back( solver_.system.block_size );
     std::sort( out.begin(), out.end() );
@@ -133,37 +135,6 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
 // Timing
 // ------------------------------------------------------------------------ //
 
-// One representative kernel launch timed with a warm-up + steady-state median.
-// `launch` runs the full jit().launch() path (compile-on-first-use is handled
-// by the caller via kernelSync, so this measures the launch itself).
-double Autotuner::timeKernel( const std::function<void()>& launch ) {
-    const auto& cfg = solver_.system.autotune;
-    const int warmup = std::max( 0, cfg.warmup );
-    const int reps = std::max( 1, cfg.reps );
-
-    cudaEvent_t ev_start = nullptr, ev_stop = nullptr;
-    cudaEventCreateWithFlags( &ev_start, cudaEventDefault );
-    cudaEventCreateWithFlags( &ev_stop, cudaEventDefault );
-
-    for ( int i = 0; i < warmup; ++i ) launch();
-    cudaDeviceSynchronize();
-
-    std::vector<double> us;
-    us.reserve( reps );
-    for ( int i = 0; i < reps; ++i ) {
-        cudaEventRecord( ev_start, 0 );
-        launch();
-        cudaEventRecord( ev_stop, 0 );
-        cudaEventSynchronize( ev_stop );
-        float ms = 0.0f;
-        cudaEventElapsedTime( &ms, ev_start, ev_stop );
-        us.push_back( double( ms ) * 1000.0 );
-    }
-    cudaEventDestroy( ev_start );
-    cudaEventDestroy( ev_stop );
-
-    return medianOf( std::move( us ) );
-}
 
 // Set the candidate config on the solver and time the full per-step proxy:
 //   t_step = t_halo + S * k_max * (t_physics + t_sum)      (RK, S = subgrids)
@@ -234,8 +205,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         m.emplace( "pump_amp", DSL::SlangBuffer{ cbuf->devicePtr(), n_pump } );
         m.emplace( "random_number", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
 
-        auto [block, grid] = solver_.getLaunchParameters( sys.p.N_c, sys.p.N_r );
-        return timeKernel( [&] { jit.launch( key, m, 0, toShape( grid, block ), "autotune", 0, 0, &overrides ); } );
+        const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
+        return timeKernel( [&] { jit.launch( key, m, 0, shape, "autotune", 0, 0, &overrides ); } );
     }
 
     // ---- RK: physics (stage 1) + summation + halo sync ---- //
@@ -299,8 +270,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     pm.emplace( "potential_amp_next", DSL::SlangBuffer{ cbase, npotentials } );
     pm.emplace( "random_number", DSL::SlangBuffer{ cbase, stage_stride } );
 
-    auto [pblock, pgrid] = solver_.getLaunchParameters( sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
-    const double physics_us = timeKernel( [&] { jit.launch( phys, pm, 0, toShape( pgrid, pblock ), "autotune", 0, 0, &overrides ); } );
+    const LaunchShape pshape = defaultLaunchShape( sys.block_size, sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
+    const double physics_us = timeKernel( [&] { jit.launch( phys, pm, 0, pshape, "autotune", 0, 0, &overrides ); } );
 
     // ---- summation kernel (SumToInput, one representative weight) ---- //
     KernelRuntime::Key sum;
@@ -321,7 +292,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         sm.emplace( "random_number", DSL::SlangBuffer{ rbase, stage_stride } );
         sm.emplace( "reservoir_plus", DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    const double sum_us = timeKernel( [&] { jit.launch( sum, sm, 0, toShape( pgrid, pblock ), "autotune", 0, 0 ); } );
+    const double sum_us = timeKernel( [&] { jit.launch( sum, sm, 0, pshape, "autotune", 0, 0 ); } );
 
     // ---- halo sync (whole grid, once per step) ---- //
     // The halo_sync kernel bakes the map length into its source (emitKernel
@@ -349,8 +320,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         hm.emplace( "halo_map", DSL::SlangBuffer{ GET_RAW_PTR( solver_.matrix.halo_map ), halo_map.size() } );
 
         const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
-        auto [hblock, hgrid] = solver_.getLaunchParameters( halo_entries * S );
-        halo_us = timeKernel( [&] { jit.launch( halo_key, hm, 0, toShape( hgrid, hblock ), "autotune", 0, 0 ); } );
+        const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries * S );
+        halo_us = timeKernel( [&] { jit.launch( halo_key, hm, 0, hshape, "autotune", 0, 0 ); } );
     }
 
     // Full per-step proxy: halo sync once, then per subgrid k_max physics +
@@ -372,7 +343,7 @@ std::string Autotuner::cacheKey() const {
     const auto& sys = solver_.system;
     const auto& tool = solver_.dispatcher().jit().toolchain();
 
-    std::string s = DSL::jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version );
+    std::string s = DSL::jitToolchainTag( backendTag(), tool.arch_flag, tool.device_name, tool.driver_version );
     s += "|" + std::string( DSL::precisionCeilingName( sys.precision ) );
     s += "|" + std::to_string( sys.p.N_c ) + "x" + std::to_string( sys.p.N_r );
     s += "|halo" + std::to_string( sys.p.halo_size );

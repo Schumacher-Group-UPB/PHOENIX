@@ -1,6 +1,7 @@
-// DispatcherVulkan — placeholder bodies (see the header for why this exists).
+// DispatcherVulkan (see the header for what is and is not implemented).
 //
-// Every verb throws the same sentence, naming itself, so a premature
+// The verbs that have a real implementation behind them — getBuffer, getFFT —
+// are wired; the rest throw one sentence naming themselves, so a premature
 // `--backend vulkan` run reports which capability is missing rather than
 // crashing or silently producing zeros.
 
@@ -8,28 +9,56 @@
 
 #include <stdexcept>
 
+#include "backend/autotuner.hpp"
+#include "backend/vulkan/buffer_vulkan.hpp"
+#include "backend/vulkan/fft_vulkan.hpp"
+#include "backend/vulkan/vk_context.hpp"
+#include "solver/solver_access.hpp"
+
 namespace PHOENIX {
 
 namespace {
 
 [[noreturn]] void notImplemented( const char* verb ) {
     throw std::runtime_error( std::string( "DispatcherVulkan::" ) + verb +
-                              ": the Vulkan compute backend is not implemented yet (B234 subplan 21 phase B is in progress; "
-                              "only the device context and buffers exist). Run with --backend cuda." );
+                              ": this Vulkan verb is not implemented yet (B234 subplan 21 phase B is in progress; "
+                              "the device context, buffers and the VkFFT device FFT exist, the kernel runtime does "
+                              "not). Run with --backend cuda." );
 }
 
 } // namespace
+
+// The context is created with the dispatcher: it is the Vulkan equivalent of
+// "select the CUDA device", and every other Vulkan object needs it. Constructing
+// it here (rather than lazily) means an unusable device is reported during
+// solver construction instead of midway through the first step.
+struct DispatcherVulkan::Impl {
+    VK::Context context;
+};
+
+DispatcherVulkan::DispatcherVulkan( Solver& solver )
+    : Dispatcher( solver ), impl_( std::make_unique<Impl>() ) {}
+
+DispatcherVulkan::~DispatcherVulkan() = default;
 
 void DispatcherVulkan::invalidate() {
     notImplemented( "invalidate" );
 }
 
-std::unique_ptr<Buffer> DispatcherVulkan::getBuffer( size_t, BufferPersistence, const std::string& ) {
-    notImplemented( "getBuffer" );
+std::unique_ptr<Buffer> DispatcherVulkan::getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) {
+    return std::make_unique<BufferVulkan>( impl_->context, bytes, flags, name );
+}
+
+std::unique_ptr<Autotuner> DispatcherVulkan::makeAutotuner() {
+    // No Vulkan autotuner yet: the sweep times real kernel launches, which needs
+    // the kernel runtime this backend still lacks. Null = skip tuning, which is
+    // the same best-effort path a failed sweep takes — not an error.
+    return nullptr;
 }
 
 std::unique_ptr<Compute::Device::FFT> DispatcherVulkan::getFFT() {
-    notImplemented( "getFFT" );
+    // Same precision source as FFTCUDA: the run's device-precision ceiling.
+    return std::make_unique<FFTVulkan>( impl_->context, solverSystem( solver_ ).precision );
 }
 
 std::unique_ptr<Compute::Device::RNG> DispatcherVulkan::getRNG() {

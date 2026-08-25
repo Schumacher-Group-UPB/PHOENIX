@@ -44,6 +44,9 @@ class DispatcherCUDA final : public Dispatcher {
     // Create the cuFFT backend of the device-FFT abstraction.
     std::unique_ptr<Compute::Device::FFT> getFFT() override;
 
+    // Create the CUDA autotuner (CUDA-event timing, device block-size limit).
+    std::unique_ptr<Autotuner> makeAutotuner() override;
+
     // Create the CUDA RNG backend of the device-RNG abstraction; engine
     // selection follows system.rng_engine (philox default, curand opt-in).
     std::unique_ptr<Compute::Device::RNG> getRNG() override;

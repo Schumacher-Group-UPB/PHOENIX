@@ -249,8 +249,9 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
 void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.solver.system;
 
-    // Compile-time-activated backends. A single item today (cuda); any
-    // change requires a restart (matching --iterator/--gpu).
+    // Compile-time-activated backends, straight from BackendRegistry::all() --
+    // so a build with -DPHOENIX_BACKEND_VULKAN=ON lists Vulkan here with no GUI
+    // change at all. Any change requires a restart (matching --iterator/--gpu).
     const auto& backends = BackendRegistry::all();
     std::vector<std::string> labels;
     for ( const auto& b : backends )
