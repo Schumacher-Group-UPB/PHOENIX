@@ -226,22 +226,6 @@ Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, DSL
 // ---- Full-grid <-> subgrid halo transfers ------------------------------ //
 // ------------------------------------------------------------------------ //
 
-void DispatcherCUDA::launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
-                                             DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream ) {
-    auto [block, grid] = solver_.getLaunchParameters( geometry.full_cols, geometry.full_rows );
-
-    KernelRuntime::Key key;
-    key.family = family;
-    key.elem = Reduce::elemFamily( elem );
-    key.grid = geometry; // the matrix's own layout -> baked into the kernel
-
-    KernelRuntime::MatrixBindings m;
-    m.emplace( "full_grid", DSL::SlangBuffer{ full_grid, size_t( geometry.full_cols ) * geometry.full_rows } );
-    m.emplace( "subgrids", DSL::SlangBuffer{ subgrid_ptrs,
-                                             size_t( geometry.subgrids_columns ) * geometry.subgrids_rows } );
-    kernels_->launch( key, m, 0, toShape( grid, block ),
-                      family == KernelRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
-}
 
 void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                      const HaloTransferGeometry& geometry, StreamHandle stream ) {

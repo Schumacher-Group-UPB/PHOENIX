@@ -237,7 +237,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << "\n";
 
     std::cout << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW
-              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision (--precision).\n";
+              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
     if ( !verbose )
         std::cout << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET << " (or -hv) for the long descriptions, "
                   << EscapeSequence::BOLD << "--markdown" << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
@@ -452,7 +452,7 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     // Precision and Device Info
     std::cout << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
-              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision (--precision).\n";
+              << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
 
     int nDevices;
     cudaGetDeviceCount( &nDevices );

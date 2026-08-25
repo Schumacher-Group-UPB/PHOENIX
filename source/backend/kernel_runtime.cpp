@@ -1035,8 +1035,13 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
     };
     const auto vector_resolver = [&]( DSL::VectorType t, DSL::SlangBuffer& out ) -> bool {
         auto b = ck.scalar_buffers.find( t );
-        if ( b == ck.scalar_buffers.end() || !b->second->devicePtr() ) return false;
-        out = { b->second->devicePtr(), b->second->sizeBytes() / DSL::vectorTypeSize( t ) };
+        // deviceAddress(), not devicePtr(): kernel bindings name allocations by
+        // address, and a backend without a flat address space returns null from
+        // devicePtr() — which would make every scalar vector look unresolvable.
+        if ( b == ck.scalar_buffers.end() ) return false;
+        const DeviceAddress address = b->second->deviceAddress();
+        if ( address == 0 ) return false;
+        out = { reinterpret_cast<const void*>( address ), b->second->sizeBytes() / DSL::vectorTypeSize( t ) };
         return true;
     };
 

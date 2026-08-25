@@ -189,6 +189,13 @@ class Dispatcher {
     void synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem );
 
    protected:
+    // Full-grid <-> subgrid transfer, shared by both backends: it is one DSL
+    // kernel launch whose geometry is the MATRIX's own layout, with nothing
+    // backend-specific in it. haloToFullGrid / fullGridToHalos are thin wrappers
+    // that pick the family.
+    void launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
+                                 DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream );
+
     // ---- Plan primitives: the backend seam of solverSequence -------------- //
 
     // Open a recording context and start capturing kernel submissions into it.

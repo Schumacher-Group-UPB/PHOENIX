@@ -36,5 +36,8 @@ std::size_t solverPotentialCount( const Solver& solver );
 // parameters_are_dirty: makes the dispatcher re-record the execution plan at
 // the next step boundary (set when a newly compiled variant is installed).
 void solverMarkParametersDirty( Solver& solver );
+// Clears the flag after a successful plan re-record — the mirror of the above,
+// needed by every backend's endPlanRecord().
+void solverMarkParametersClean( Solver& solver );
 
 } // namespace PHOENIX

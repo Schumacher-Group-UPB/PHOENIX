@@ -15,6 +15,7 @@
 // Engine state (the curandState buffer) is owned here, not by the matrix
 // container. Noise generation runs outside the recorded execution plan.
 
+#include "backend/rng_philox.hpp"
 #include "compute/device/rng.hpp"
 #include "cuda/typedef.cuh"
 #include "solver/tagged_device_buffer.hpp"
@@ -25,7 +26,7 @@ namespace PHOENIX {
 
 class KernelRuntime;
 
-class RngCUDA final : public Compute::Device::RNG {
+class RngCUDA final : public RngPhilox {
    public:
     enum class Engine { Philox, Curand };
 
@@ -39,37 +40,17 @@ class RngCUDA final : public Compute::Device::RNG {
                         Type::real real_amp, Type::real imag_amp,
                         const Compute::Device::NoiseRequest& req ) override;
 
-    Engine      engine() const { return engine_; }
-    Type::uint32 seed() const { return seed_; }
-    Type::uint32 step() const { return step_; }
+    Engine engine() const { return engine_; }
 
    private:
-    KernelRuntime& jit_;
-    Dispatcher& dispatcher_;
-    Engine       engine_;
-    Type::uint32 block_size_;
-    Type::uint32 seed_ = 0;
-    Type::uint32 step_ = 0;
+    Engine engine_;
 
     // cuRAND engine: per-element device state, lazily (re-)initialized on the
     // first generateNoise after construction/reseed.
     thrust::device_vector<curandState> curand_state_;
     bool curand_need_init_ = true;
 
-    // Correlated-noise pipeline: scratch for the horizontal convolution pass.
-    // The element type follows the run's complex ceiling (TaggedDeviceBuffer).
-    PHOENIX::TaggedDeviceBuffer scratch_;
 
-    // Launch the DSL Philox fill kernel (gaussian or uniform) on the default
-    // stream. Per-call values (seed/step/amplitudes) ride the scalar overrides.
-    void launchPhiloxFill( void* buffer, Type::uint32 count, Type::real real_amp,
-                           Type::real imag_amp, const std::string& prefix, bool gaussian );
-    void launchNoiseConvolve( void* in, void* out, const Compute::Device::NoiseRequest& req,
-                              Type::real sigma, int axis, const char* prefix );
-    void launchNoiseScale( void* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale );
-
-    void generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem,
-                         Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
     void generateCurand( void* buffer, Type::uint32 count, DSL::VectorType elem,
                          Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req );
 
@@ -79,13 +60,6 @@ class RngCUDA final : public Compute::Device::RNG {
     void fillCurandFill( DSL::VectorType elem, curandState* state, void* buffer,
                          Type::uint32 count, Type::real real_amp, Type::real imag_amp, bool gaussian );
 
-    // Correlated noise: white field -> separable Gaussian convolution ->
-    // rescale to the white-noise amplitude. `white` fills `dst` with unit
-    // normals (engine-specific).
-    template <typename WhiteFn>
-    void generateCorrelated( void* buffer, Type::uint32 count, DSL::VectorType elem,
-                             Type::real real_amp, Type::real imag_amp,
-                             const Compute::Device::NoiseRequest& req, WhiteFn&& white );
 };
 
 } // namespace PHOENIX

@@ -252,7 +252,7 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 halo_map_size = matrix.halo_map.size() / 6;
+    const Type::uint32 halo_map_size = Type::uint32( matrix.halo_map_host.size() ) / 6;
     // Nothing to exchange: an iterator with halo_size 0 (SSFM) builds an empty
     // halo map. Returning here is not just an optimization — the halo_sync
     // kernel bakes the map length and the padded subgrid width into its source,
@@ -270,7 +270,7 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
 
     KernelRuntime::MatrixBindings m;
     m.emplace( "subgrids", DSL::SlangBuffer{ subgrids, S } );
-    m.emplace( "halo_map", DSL::SlangBuffer{ GET_RAW_PTR( matrix.halo_map ), matrix.halo_map.size() } );
+    m.emplace( "halo_map", DSL::SlangBuffer{ matrix.halo_map.devicePtr(), matrix.halo_map_host.size() } );
     kernels_->launch( key, m, 0, shape, "Synchronization", 0, stream );
 }
 

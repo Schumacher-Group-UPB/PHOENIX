@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 #include "backend/dispatcher_steps.hpp"
+#include "backend/reduce_plan.hpp"
 
 namespace PHOENIX {
 
@@ -104,6 +105,24 @@ double Dispatcher::getParameter( const std::string& name ) const {
     if ( !params_ )
         throw std::out_of_range( "Dispatcher::getParameter: no parameters created yet ('" + name + "')" );
     return params_->getParameter( name );
+}
+
+void Dispatcher::launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
+                                             DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream ) {
+    const LaunchShape shape =
+        defaultLaunchShape( solver_.system.block_size, geometry.full_cols, geometry.full_rows );
+
+    KernelRuntime::Key key;
+    key.family = family;
+    key.elem = Reduce::elemFamily( elem );
+    key.grid = geometry; // the matrix's own layout -> baked into the kernel
+
+    KernelRuntime::MatrixBindings m;
+    m.emplace( "full_grid", DSL::SlangBuffer{ full_grid, size_t( geometry.full_cols ) * geometry.full_rows } );
+    m.emplace( "subgrids", DSL::SlangBuffer{ subgrid_ptrs,
+                                             size_t( geometry.subgrids_columns ) * geometry.subgrids_rows } );
+    kernels_->launch( key, m, 0, shape,
+                      family == KernelRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
 }
 
 } // namespace PHOENIX

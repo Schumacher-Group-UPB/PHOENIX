@@ -213,7 +213,9 @@ void Solver::initializeHaloMap() {
     const std::vector<int> halo_map =
         buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
     std::cout << CLIO::prettyPrint( "Designated number of halo cells: " + std::to_string( halo_map.size() / 6 ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
-    matrix.halo_map = halo_map;
+    // Host copy first (its size drives the launch geometry), then upload.
+    matrix.halo_map_host = halo_map;
+    matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );
 }
 
 } // namespace PHOENIX

@@ -36,6 +36,15 @@ class TaggedDeviceBuffer {
         elem_ = elem;
         count_ = count;
         buffer_ = dispatcher.getBuffer( count * DSL::vectorTypeSize( elem ), flags, name );
+        // Force the device allocation NOW for a persistent-device buffer, rather
+        // than leaving it to the first devicePtr(). Buffers allocate lazily, and
+        // for a buffer the solver only ever touches while building a plan that
+        // first touch lands INSIDE the recording — where an allocation is
+        // illegal (a cudaMalloc during stream capture crashes the process).
+        // CUDAMatrix eagerly allocates its persistent device side for exactly
+        // this reason; TaggedDeviceBuffer must match it.
+        if ( flags == BufferPersistence::PersistentDevice || flags == BufferPersistence::PersistentBoth )
+            buffer_->devicePtr();
     }
 
     DSL::VectorType elem() const {
@@ -48,8 +57,11 @@ class TaggedDeviceBuffer {
         return DSL::vectorTypeSize( elem_ );
     }
 
+    // The device ADDRESS as a void*, for kernel bindings. On CUDA this is the
+    // device pointer; on Vulkan the buffer device address (devicePtr() is null
+    // there). Same reasoning as CUDAMatrix::rebuildSubgridPointers.
     void* devicePtr() {
-        return buffer_ ? buffer_->devicePtr() : nullptr;
+        return buffer_ ? reinterpret_cast<void*>( buffer_->deviceAddress() ) : nullptr;
     }
     void* hostPtr() {
         return buffer_ ? buffer_->hostPtr() : nullptr;

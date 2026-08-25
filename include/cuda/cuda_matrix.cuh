@@ -92,8 +92,14 @@ class CUDAMatrix : CUDAMatrixBase {
     // nulled by freeDevice). Used by getDevicePtr — no virtual dispatch in the
     // hot path. Invalidated when the device side is freed.
     std::vector<void*> device_base_;
-    // Host vector of device vectors of pointers to the subgrids. this way we can access a pointer to the respective subgrids of each submatrix.
-    std::vector<Type::device_vector<void*>> subgrid_pointers_device;
+    // Per-matrix device array of the per-subgrid base ADDRESSES, which the halo
+    // kernels take as their `& matrix*` pointer-array parameter.
+    //
+    // Backend Buffers rather than thrust device_vectors: this array is bound to a
+    // kernel, so it has to be allocated by the ACTIVE backend. A thrust vector is
+    // always a CUDA allocation, and handing its address to a Vulkan shader names
+    // memory that backend knows nothing about.
+    std::vector<std::unique_ptr<Buffer>> subgrid_pointers_device;
     // Host Vector. When using nvcc, this is a thrust::host_vector. When using gcc, this is a std::vector
     // Allocated on demand: persistent_host matrices keep it, transient matrices
     // allocate it for a transfer and free it afterwards.
@@ -188,15 +194,28 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( !is_constructed || num_matrices == 0 || device_buffers_.size() != total_num_subgrids )
             return;
         subgrid_pointers_device.resize( num_matrices );
-        for ( int nm = 0; nm < (int)num_matrices; nm++ )
-            subgrid_pointers_device[nm] = Type::device_vector<void*>( total_num_subgrids );
         device_base_.resize( total_num_subgrids );
+        // Staged on the host, then uploaded once per matrix below: a device
+        // buffer cannot be written element-by-element on every backend.
+        std::vector<std::vector<void*>> staged( num_matrices, std::vector<void*>( total_num_subgrids, nullptr ) );
         const size_t matrix_bytes = (size_t)subgrid_size_with_halo * deviceElemSize();
         for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
-            void* base = device_buffers_[i] ? device_buffers_[i]->devicePtr() : nullptr;
+            // The ADDRESS, not devicePtr(): on CUDA the two are the same value,
+            // but on a backend without a flat address space devicePtr() is null
+            // while the address is what identifies the allocation to a kernel.
+            // Binding sites hand these to kernels, so taking the address here is
+            // what lets one matrix layer serve both backends.
+            void* base = device_buffers_[i] ? reinterpret_cast<void*>( device_buffers_[i]->deviceAddress() ) : nullptr;
             device_base_[i] = base;
             for ( int nm = 0; nm < (int)num_matrices; nm++ )
-                subgrid_pointers_device[nm][i] = static_cast<unsigned char*>( base ) + nm * matrix_bytes;
+                staged[nm][i] = static_cast<unsigned char*>( base ) + nm * matrix_bytes;
+        }
+        for ( int nm = 0; nm < (int)num_matrices; nm++ ) {
+            if ( !subgrid_pointers_device[nm] )
+                subgrid_pointers_device[nm] = dispatcher_->getBuffer( size_t( total_num_subgrids ) * sizeof( void* ),
+                                                                      BufferPersistence::PersistentDevice,
+                                                                      name + "_subgrid_ptrs" );
+            subgrid_pointers_device[nm]->copyIn( 0, staged[nm].size() * sizeof( void* ), staged[nm].data() );
         }
     }
 
@@ -826,11 +845,25 @@ class CUDAMatrix : CUDAMatrixBase {
      * @return void** - Pointer to the device pointers (one per subgrid, base of
      * `matrix` inside each subgrid buffer)
      */
+    // Releases the shared full-grid staging buffers.
+    //
+    // `device_data_full` is STATIC, so without this it is destroyed at program
+    // exit — long after the backend device it was allocated from. On CUDA that
+    // merely leaked until teardown; on Vulkan the buffers are freed against a
+    // destroyed VMA allocator, which asserts. The solver calls this before it
+    // releases the dispatcher.
+    static void releaseSharedStaging() {
+        device_data_full.clear();
+    }
+
     inline void** getSubgridDevicePtrs( Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
             return nullptr;
         ensureDevice();
-        return GET_RAW_PTR( subgrid_pointers_device[matrix] );
+        if ( matrix >= subgrid_pointers_device.size() || !subgrid_pointers_device[matrix] ) return nullptr;
+        // The ADDRESS of the pointer array, for the same reason the entries
+        // themselves are addresses (see rebuildSubgridPointers).
+        return reinterpret_cast<void**>( subgrid_pointers_device[matrix]->deviceAddress() );
     }
 
     /**

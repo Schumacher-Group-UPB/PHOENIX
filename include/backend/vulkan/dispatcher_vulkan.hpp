@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "backend/dispatcher.hpp"
+#include "backend/reduce_plan.hpp"
 
 namespace PHOENIX {
 
@@ -50,6 +51,10 @@ class DispatcherVulkan final : public Dispatcher {
     bool planRecorded() const override;
 
    private:
+    // The two reduction passes: shared by all three reduce verbs, which differ
+    // only in the plan they build and in how they decode the result.
+    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count );
+
     // Holds VK::Context (and, later, the kernel runtime + plan command buffer).
     // Pimpl because this header must not pull vulkan.hpp into the nvcc-compiled
     // dispatcher factory — see the file comment.

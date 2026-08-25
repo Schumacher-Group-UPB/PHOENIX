@@ -114,11 +114,28 @@ class VulkanKernelProgram final : public KernelProgram {
 
         if ( stream != nullptr ) {
             // Recording into the dispatcher's plan command buffer (StreamHandle
-            // carries the raw VkCommandBuffer). The barrier between consecutive
-            // dispatches is the DISPATCHER's job: only it knows where one plan
-            // step ends, and emitting one here would also barrier between
-            // kernels that are genuinely independent.
-            record( vk::CommandBuffer( static_cast<VkCommandBuffer>( stream ) ) );
+            // carries the raw VkCommandBuffer).
+            //
+            // A compute->compute barrier goes BEFORE every dispatch, which makes
+            // the recorded plan a strictly serial chain. That is not
+            // over-caution: it reproduces CUDA's semantics exactly. The CUDA plan
+            // is captured on a SINGLE stream, so its graph is already a linear
+            // dependency chain — every kernel sees the previous one's writes.
+            // Vulkan gives no such ordering between dispatches in one command
+            // buffer, so without this the RK stages race and the physics is
+            // subtly wrong rather than obviously broken.
+            //
+            // Recovering the parallelism CUDA also forgoes (independent subgrids,
+            // say) would mean modelling the real dependency graph — worth doing
+            // only against a measurement, and never before the results are right.
+            const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
+            const vk::MemoryBarrier2 barrier{
+                .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+                .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .dstAccessMask = vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite };
+            cmd.pipelineBarrier2( vk::DependencyInfo{ .memoryBarrierCount = 1, .pMemoryBarriers = &barrier } );
+            record( cmd );
             return;
         }
 
@@ -198,11 +215,22 @@ class VulkanKernelProgram final : public KernelProgram {
                 throw std::runtime_error( "KernelRuntimeVulkan: kernel '" + entry_ + "' declares binding '" +
                                           b.name + "' but no buffer was supplied for it" );
             const auto address = static_cast<vk::DeviceAddress>( reinterpret_cast<std::uintptr_t>( nb->buffer.data ) );
-            const VK::BufferSlice slice =
-                VK::AllocationRegistry::instance().resolve( address, ( entry_ + " binding " + b.name ).c_str() );
-            infos.push_back( vk::DescriptorBufferInfo{ .buffer = slice.buffer,
-                                                       .offset = slice.offset,
-                                                       .range = slice.remaining } );
+            if ( address == 0 ) {
+                // A binding the kernel declares but does not read: the matrix is
+                // absent for this feature combination (a *_minus matrix outside
+                // twin mode, say), and the code that would touch it is compiled
+                // out by the baked flags. The set still has to be complete, so
+                // bind the placeholder. See Context::placeholderBuffer().
+                infos.push_back( vk::DescriptorBufferInfo{ .buffer = context_.placeholderBuffer(),
+                                                           .offset = 0,
+                                                           .range = VK_WHOLE_SIZE } );
+            } else {
+                const VK::BufferSlice slice =
+                    VK::AllocationRegistry::instance().resolve( address, ( entry_ + " binding " + b.name ).c_str() );
+                infos.push_back( vk::DescriptorBufferInfo{ .buffer = slice.buffer,
+                                                           .offset = slice.offset,
+                                                           .range = slice.remaining } );
+            }
             writes.push_back( vk::WriteDescriptorSet{ .dstSet = set,
                                                       .dstBinding = b.binding,
                                                       .descriptorCount = 1,

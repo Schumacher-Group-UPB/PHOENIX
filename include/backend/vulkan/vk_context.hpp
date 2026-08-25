@@ -62,6 +62,19 @@ class Context {
     // submission belongs to the dispatcher's plan, not here.
     void oneTimeSubmit( const std::function<void( const vk::raii::CommandBuffer& )>& record );
 
+    // A small device-local buffer used as the descriptor for bindings the kernel
+    // declares but never reads.
+    //
+    // The DSL kernels declare every matrix their family might use and switch on
+    // baked feature flags, so a scalar (non-TE/TM) run legitimately has null
+    // `*_minus` matrices. CUDA binds a null pointer and the kernel never touches
+    // it. Vulkan has no such freedom: a descriptor set must be complete, and a
+    // VK_NULL_HANDLE descriptor needs VK_EXT_robustness2's nullDescriptor, which
+    // is not universally available. Binding this placeholder instead is portable
+    // and equally safe — the shader cannot read it, because the code that would
+    // is compiled out.
+    vk::Buffer placeholderBuffer();
+
    private:
     vk::raii::Instance createInstance( const ContextCreateInfo& create_info );
     // Runs from the constructor BODY: debug_messenger_ is declared after
@@ -85,6 +98,10 @@ class Context {
     vk::raii::Device device_;
     vk::raii::Queue compute_queue_;
     vk::raii::CommandPool command_pool_;
+
+    // Lazily created; see placeholderBuffer().
+    vk::Buffer placeholder_buffer_ = nullptr;
+    vma::Allocation placeholder_allocation_ = nullptr;
 
     // VMA is not RAII-wrapped by VMA-Hpp; destroyed explicitly in ~Context, and
     // therefore the LAST member so it outlives nothing that allocates from it.

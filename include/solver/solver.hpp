@@ -31,6 +31,19 @@ class Solver : public PHOENIX::Bench::Sink {
     PHOENIX::SystemParameters& system;
     PHOENIX::FileHandler& filehandler;
 
+    // Backend execution-plan dispatcher. Owns the plan state and the RK step
+    // verbs; constructed by the Solver constructor.
+    //
+    // DECLARED FIRST among the device-owning members ON PURPOSE. Members are
+    // destroyed in reverse declaration order, and the dispatcher owns the
+    // backend device itself (on Vulkan: the VkDevice and the VMA allocator).
+    // Everything below allocates FROM it — the matrices, the envelope amplitude
+    // buffers, the FFT, the RNG — so all of them must be destroyed before it.
+    // With the dispatcher declared later, Vulkan runs ended in a VMA assertion
+    // ("Some allocations were not freed before destruction of this memory
+    // block") as buffers were released against an already-dead allocator.
+    std::unique_ptr<Dispatcher> dispatcher_;
+
     struct TemporalEvelope {
         // Temporal-envelope amplitude vectors, bound by the RK/SSFM kernels as
         // `*_amp` / `*_amp_next`. The DEVICE element type follows the run's
@@ -42,10 +55,6 @@ class Solver : public PHOENIX::Bench::Sink {
 
     // Host/Device Matrices
     MatrixContainer matrix;
-
-    // Backend execution-plan dispatcher. Owns the CUDA-graph state and the RK
-    // step verbs; constructed by the Solver constructor (source/backend/cuda).
-    std::unique_ptr<Dispatcher> dispatcher_;
 
     // Backend device FFT (cuFFT today), created by the dispatcher. All
     // device FFT work (SSFM, FFT filter) goes through this interface.
@@ -195,7 +204,11 @@ class Solver : public PHOENIX::Bench::Sink {
    public:
     // Virtual functions for the solvers
     virtual void step( bool variable_time_step ) = 0;
-    virtual ~Solver() = default; // The dispatcher (owned via unique_ptr) tears down the CUDA graph.
+    // Releases the device-owning members in dependency order. Not defaulted:
+    // the shared full-grid staging buffers live in a STATIC cache that would
+    // otherwise be destroyed at program exit, after the dispatcher has taken the
+    // backend device with it (see CUDAMatrix::releaseSharedStaging).
+    virtual ~Solver();
 
     bool iterate( bool force_fixed_time_step = false);
 

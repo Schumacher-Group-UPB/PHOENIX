@@ -104,11 +104,6 @@ class DispatcherCUDA final : public Dispatcher {
     template <typename T>
     std::pair<Type::real, Type::real> runReduceExtrema( const Reduce::Plan& plan, const void* base, Type::uint32 count );
 
-    // Full-grid <-> subgrid halo transfer (shared by haloToFullGrid /
-    // fullGridToHalos): picks the DSL kernel by element type and launches it on
-    // the MATRIX's own geometry (HaloTransferGeometry).
-    void launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
-                                 DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream );
 };
 
 } // namespace PHOENIX

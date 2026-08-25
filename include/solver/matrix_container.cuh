@@ -55,7 +55,14 @@ struct MatrixContainer {
     PHOENIX::CUDAMatrix<Type::complex> k_wavefunction_plus, k_wavefunction_minus, k_reservoir_plus, k_reservoir_minus;
 
     // Halo Map
-    PHOENIX::Type::device_vector<int> halo_map;
+    // The halo map lives in a backend Buffer, not a thrust device_vector: it is
+    // handed to a DSL kernel as a binding, so it must be allocated by the ACTIVE
+    // backend. A thrust vector is always a CUDA allocation, which a Vulkan run
+    // would pass to a shader as an address belonging to no Vulkan buffer.
+    // `halo_map_host` keeps the host copy (the size is needed on the host, and
+    // it is written once at initialization).
+    TaggedDeviceBuffer halo_map;
+    std::vector<int> halo_map_host;
 
 // User Defined Matrices
 #ifdef MATRIX_LIST
@@ -147,7 +154,9 @@ struct MatrixContainer {
 
         // Construct the halo map. 6*total halo points because we have 6 coordinates for each point
         const Type::uint32 total_halo_points = ( N_c + 2 * halo_size ) * ( N_r + 2 * halo_size ) - N_c * N_r;
-        halo_map = PHOENIX::Type::device_vector<int>( total_halo_points * 6 );
+        halo_map_host.assign( size_t( total_halo_points ) * 6, 0 );
+        halo_map.construct( dispatcher, DSL::VectorType::Int32, halo_map_host.size(), "halo_map",
+                            BufferPersistence::PersistentDevice );
 
         // User defined matrices
 #ifdef MATRIX_LIST
@@ -280,7 +289,7 @@ struct MatrixContainer {
         ptrs.rk_error = rk_error.getDevicePtr( subgrid );
 
         // Halo Map
-        ptrs.halo_map = GET_RAW_PTR( halo_map );
+        ptrs.halo_map = static_cast<int*>( halo_map.devicePtr() );
 
         // User Defined Matrices
 #ifdef MATRIX_LIST

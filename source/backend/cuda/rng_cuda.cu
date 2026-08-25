@@ -74,11 +74,10 @@ void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* bu
 // ============================================================
 
 RngCUDA::RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size )
-    : jit_( jit ), dispatcher_( dispatcher ), engine_( engine ), block_size_( block_size ) {}
+    : RngPhilox( jit, dispatcher, block_size ), engine_( engine ) {}
 
 void RngCUDA::reseed( Type::uint32 seed ) {
-    seed_             = seed;
-    step_             = 0;
+    RngPhilox::reseed( seed );
     curand_need_init_ = true;
 }
 
@@ -89,92 +88,6 @@ void RngCUDA::generateNoise( void* buffer, Type::uint32 count, DSL::VectorType e
         generateCurand( buffer, count, elem, real_amp, imag_amp, req );
 }
 
-// ------------------------------------------------------------------------ //
-// Philox path: DSL-generated kernels. The (seed, step) counters and the
-// amplitudes ride the JIT's per-launch scalar overrides; the noise buffer is a
-// full-grid binding (geometry {count, 1, 0, 0, count}).
-// ------------------------------------------------------------------------ //
-
-void RngCUDA::launchPhiloxFill( void* buffer, Type::uint32 count, Type::real real_amp,
-                                Type::real imag_amp, const std::string& prefix, bool gaussian ) {
-    const dim3 block( block_size_, 1, 1 );
-    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
-
-    KernelRuntime::Key key;
-    key.family = gaussian ? KernelRuntime::Family::RngGaussian : KernelRuntime::Family::RngUniform;
-    key.n = int( count );
-
-    std::map<std::string, KernelRuntime::ScalarValue> overrides;
-    overrides["seed"] = { double( seed_ ), 0.0 };
-    overrides["step"] = { double( step_ ), 0.0 };
-    overrides["real_amp"] = { double( real_amp ), 0.0 };
-    overrides["imag_amp"] = { double( imag_amp ), 0.0 };
-
-    KernelRuntime::MatrixBindings m;
-    m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
-    jit_.launch( key, m, 0, toShape( grid, block ), prefix.c_str(), 0, 0, &overrides );
-}
-
-void RngCUDA::launchNoiseConvolve( void* in, void* out, const Compute::Device::NoiseRequest& req,
-                                   Type::real sigma, int axis, const char* prefix ) {
-    const Type::uint32 count = req.width * req.height;
-    const dim3 block( block_size_, 1, 1 );
-    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
-
-    KernelRuntime::Key key;
-    key.family = KernelRuntime::Family::NoiseConvolve;
-    key.axis = axis;
-    key.n = int( count );
-
-    std::map<std::string, KernelRuntime::ScalarValue> overrides;
-    overrides["width"] = { double( req.width ), 0.0 };
-    overrides["height"] = { double( req.height ), 0.0 };
-    overrides["sigma"] = { double( sigma ), 0.0 };
-
-    KernelRuntime::MatrixBindings m;
-    m.emplace( "in", DSL::SlangBuffer{ in, count } );
-    m.emplace( "out", DSL::SlangBuffer{ out, count } );
-    jit_.launch( key, m, 0, toShape( grid, block ), prefix, 0, 0, &overrides );
-}
-
-void RngCUDA::launchNoiseScale( void* buffer, Type::uint32 count, Type::real real_scale, Type::real imag_scale ) {
-    const dim3 block( block_size_, 1, 1 );
-    const dim3 grid( ( count + block.x - 1 ) / block.x, 1, 1 );
-
-    KernelRuntime::Key key;
-    key.family = KernelRuntime::Family::NoiseScale;
-    key.n = int( count );
-
-    std::map<std::string, KernelRuntime::ScalarValue> overrides;
-    overrides["real_scale"] = { double( real_scale ), 0.0 };
-    overrides["imag_scale"] = { double( imag_scale ), 0.0 };
-
-    KernelRuntime::MatrixBindings m;
-    m.emplace( "buffer", DSL::SlangBuffer{ buffer, count } );
-    jit_.launch( key, m, 0, toShape( grid, block ), "noise_scale", 0, 0, &overrides );
-}
-
-void RngCUDA::generatePhilox( void* buffer, Type::uint32 count, DSL::VectorType elem, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
-    // The Philox DSL kernels resolve their buffer type at the run's precision
-    // ceiling, which is exactly `elem` (the matrix's device complex type), so
-    // the void* buffer is bound as-is.
-    const auto whiteGaussian = [&]( void* dst, Type::real ra, Type::real ia ) {
-        launchPhiloxFill( dst, count, ra, ia, "random_number_gen", true );
-    };
-
-    switch ( req.type ) {
-        case Compute::Device::NoiseType::Random:
-            launchPhiloxFill( buffer, count, real_amp, imag_amp, "random_number_gen", false );
-            break;
-        case Compute::Device::NoiseType::Correlated:
-            generateCorrelated( buffer, count, elem, real_amp, imag_amp, req, whiteGaussian );
-            break;
-        default:
-            whiteGaussian( buffer, real_amp, imag_amp );
-            break;
-    }
-    step_++;
-}
 
 void RngCUDA::generateCurand( void* buffer, Type::uint32 count, DSL::VectorType elem, Type::real real_amp, Type::real imag_amp, const Compute::Device::NoiseRequest& req ) {
     const dim3 block( block_size_, 1, 1 );
@@ -205,33 +118,5 @@ void RngCUDA::generateCurand( void* buffer, Type::uint32 count, DSL::VectorType 
     step_++;
 }
 
-template <typename WhiteFn>
-void RngCUDA::generateCorrelated( void* buffer, Type::uint32 count, DSL::VectorType elem,
-                                  Type::real real_amp, Type::real imag_amp,
-                                  const Compute::Device::NoiseRequest& req, WhiteFn&& white ) {
-    const Type::real sx = req.correlation_length / req.dx;
-    const Type::real sy = req.correlation_length / req.dy;
-
-    // Sub-pixel correlation: fall back to plain Gaussian (matches the host RNG).
-    if ( sx < Type::real( 0.5 ) && sy < Type::real( 0.5 ) ) {
-        white( buffer, real_amp, imag_amp );
-        return;
-    }
-
-    const Type::real csx = CUDA::max( Type::real( 0.5 ), sx );
-    const Type::real csy = CUDA::max( Type::real( 0.5 ), sy );
-    const Type::real gain = Rng::gaussianKernelGain( csx ) * Rng::gaussianKernelGain( csy );
-
-    // The scratch buffer must match the noise buffer's element type (the DSL
-    // convolve kernels resolve at the run ceiling = elem).
-    if ( !scratch_.devicePtr() || scratch_.count() != count || scratch_.elem() != elem )
-        scratch_.construct( dispatcher_, elem, count, "rng_scratch", BufferPersistence::PersistentDevice );
-
-    // White unit normals -> separable convolution -> rescale to the amplitude.
-    white( buffer, Type::real( 1 ), Type::real( 1 ) );
-    launchNoiseConvolve( buffer, scratch_.devicePtr(), req, csx, 0, "noise_conv_h" );
-    launchNoiseConvolve( scratch_.devicePtr(), buffer, req, csy, 1, "noise_conv_v" );
-    launchNoiseScale( buffer, count, real_amp / gain, imag_amp / gain );
-}
 
 } // namespace PHOENIX

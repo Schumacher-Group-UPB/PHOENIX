@@ -302,7 +302,11 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     double halo_us = 0.0;
     const std::vector<int> halo_map = buildHaloMap( sys.p.subgrid_N_r, sys.p.subgrid_N_c, halo );
     if ( !halo_map.empty() ) {
-        solver_.matrix.halo_map.assign( halo_map.begin(), halo_map.end() );
+        // Upload the candidate's halo map so the timed halo kernel sees the
+        // right geometry; initializeHaloMap overwrites it again later.
+        solver_.matrix.halo_map_host = halo_map;
+        solver_.matrix.halo_map.ensure( solver_.dispatcher(), DSL::VectorType::Int32, halo_map.size(), "halo_map" );
+        solver_.matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );
 
         KernelRuntime::Key halo_key;
         halo_key.family = KernelRuntime::Family::HaloSync;
@@ -317,7 +321,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
         KernelRuntime::MatrixBindings hm;
         hm.emplace( "subgrids", DSL::SlangBuffer{ sbuf->devicePtr(), S } );
-        hm.emplace( "halo_map", DSL::SlangBuffer{ GET_RAW_PTR( solver_.matrix.halo_map ), halo_map.size() } );
+        hm.emplace( "halo_map", DSL::SlangBuffer{ solver_.matrix.halo_map.devicePtr(), halo_map.size() } );
 
         const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
         const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries * S );

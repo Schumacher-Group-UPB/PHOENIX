@@ -252,6 +252,10 @@ Context::Context( const ContextCreateInfo& create_info )
 }
 
 Context::~Context() {
+    if ( placeholder_buffer_ ) {
+        allocator_.destroyBuffer( placeholder_buffer_, placeholder_allocation_ );
+        placeholder_buffer_ = nullptr;
+    }
     // VMA-Hpp hands out a plain handle, so the allocator is the one member that
     // does not clean itself up. It must go before the device (the raii members
     // below it in declaration order) — hence here rather than in a member.
@@ -353,7 +357,16 @@ vk::raii::Device Context::createDevice() {
     features12.bufferDeviceAddress = VK_TRUE;
     features12.shaderFloat16 = capabilities_.shader_float16 ? VK_TRUE : VK_FALSE;
 
+    // synchronization2 is REQUIRED, not opportunistic: the dispatcher separates
+    // consecutive dispatches in its recorded plan with vkCmdPipelineBarrier2,
+    // which is the whole reason those dispatches see each other's writes. The
+    // barrier silently does nothing without this feature (the validation layer
+    // reports it; a release run would just produce wrong physics).
+    vk::PhysicalDeviceVulkan13Features features13{};
+    features13.synchronization2 = VK_TRUE;
+
     features11.pNext = &features12;
+    features12.pNext = &features13;
 
     const vk::DeviceCreateInfo device_info{
         .pNext = &features11,
@@ -396,6 +409,23 @@ vma::Allocator Context::createAllocator() {
         .vulkanApiVersion = VK_API_VERSION_1_3,
     };
     return vma::createAllocator( allocator_info );
+}
+
+vk::Buffer Context::placeholderBuffer() {
+    if ( placeholder_buffer_ ) return placeholder_buffer_;
+
+    // Deliberately tiny and device-local: nothing ever reads or writes it. The
+    // usage flags mirror a real matrix buffer so it satisfies any descriptor a
+    // kernel binding might expect.
+    const vk::BufferCreateInfo info{
+        .size = 256,
+        .usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst |
+                 vk::BufferUsageFlagBits::eShaderDeviceAddress,
+        .sharingMode = vk::SharingMode::eExclusive };
+    const vma::AllocationCreateInfo alloc_info{ .usage = vma::MemoryUsage::eAuto };
+    // VMA-Hpp returns {allocation, buffer} in that order.
+    std::tie( placeholder_allocation_, placeholder_buffer_ ) = allocator_.createBuffer( info, alloc_info );
+    return placeholder_buffer_;
 }
 
 void Context::oneTimeSubmit( const std::function<void( const vk::raii::CommandBuffer& )>& record ) {

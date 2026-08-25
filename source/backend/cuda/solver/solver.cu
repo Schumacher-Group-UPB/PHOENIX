@@ -19,7 +19,7 @@ SystemParameters& solverSystem( Solver& solver ) {
     return solver.system;
 }
 std::size_t solverHaloMapSize( const Solver& solver ) {
-    return solver.matrix.halo_map.size();
+    return solver.matrix.halo_map_host.size();
 }
 std::size_t solverPumpCount( const Solver& solver ) {
     return solver.dev_pump_oscillation.amp.count();
@@ -33,10 +33,23 @@ std::size_t solverPotentialCount( const Solver& solver ) {
 void solverMarkParametersDirty( Solver& solver ) {
     solver.parameters_are_dirty.store( true );
 }
+void solverMarkParametersClean( Solver& solver ) {
+    solver.parameters_are_dirty.store( false );
+}
 
 Solver::Solver( SystemParameters& system )
     : system( system ), filehandler( system.filehandler ), dispatcher_( makeDispatcher( system.backend, *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
     rng_->reseed( system.random_seed );
+}
+
+Solver::~Solver() {
+    // Order matters: everything allocated from the backend device must go before
+    // the dispatcher that owns the device. Members are destroyed after this body
+    // runs, and dispatcher_ is declared first precisely so it is destroyed last
+    // (see solver.hpp) — but the static staging cache belongs to no member at
+    // all, so it has to be released explicitly here.
+    CUDAMatrix<Type::complex>::releaseSharedStaging();
+    CUDAMatrix<Type::real>::releaseSharedStaging();
 }
 
 Dispatcher& Solver::dispatcher() {
