@@ -182,6 +182,37 @@ std::vector<std::string> splitLines( const std::string& s ) {
     return out;
 }
 
+// The compiled-in backends and the devices each of them can see, one block per
+// backend, in that backend's accent colour (CUDA green, Vulkan red — declared
+// once in BackendRegistry, not switched on here).
+//
+// Shared by --help and the startup capability report: "which devices can this
+// binary actually use" is the same question in both places, and answering it
+// twice is how the two drift apart. `device_hint` is the run's --gpu index, so
+// the [selected] marker names the device the run would really pick — which for
+// Vulkan is not always the requested index (see VK::selectDevice).
+void printBackendDevices( int device_hint ) {
+    for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
+        const std::string& accent = *b.accent_color;
+        const int n_devices = PHOENIX::Compute::Device::count( b.name );
+
+        std::cout << accent << EscapeSequence::BOLD << b.display_name << EscapeSequence::RESET;
+        if ( n_devices <= 0 ) {
+            std::cout << " devices: none available" << std::endl;
+            continue;
+        }
+        std::cout << " devices:" << std::endl;
+
+        const int selected = PHOENIX::Compute::Device::selected( b.name, device_hint );
+        for ( int i = 0; i < n_devices; i++ ) {
+            const auto info = PHOENIX::Compute::Device::info( b.name, i );
+            std::cout << "  " << accent << i << " - " << info.name << EscapeSequence::RESET
+                      << " (" << info.description << ")"
+                      << ( i == selected ? "  [selected]" : "" ) << std::endl;
+        }
+    }
+}
+
 } // namespace
 
 void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
@@ -309,6 +340,17 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
     }
 
+    // What this binary can actually run on. The parameter table documents
+    // --backend and --gpu as "a name" and "an index"; without this the reader has
+    // no way to learn which names and indices are valid on THIS machine, which is
+    // exactly what they came to --help for.
+    if ( !markdown ) {
+        std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
+        std::cout << EscapeSequence::BOLD << "Available compute devices" << EscapeSequence::RESET
+                  << "  (select with --backend <name> --gpu <index>)" << std::endl;
+        printBackendDevices( cuda_device );
+    }
+
     std::cout << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << std::endl;
 }
 
@@ -326,26 +368,7 @@ void PHOENIX::SystemParameters::printCapabilities() {
                                                  L1, L2, L3 ) << std::endl;
     }
 
-    // One loop over the compiled-in backends, each enumerating its OWN devices
-    // through the Compute::Device seam. This was previously a hardcoded CUDA
-    // block plus an #ifdef'd Vulkan block that duplicated its structure; a third
-    // backend would have needed a third copy.
-    for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
-        const int n_devices = PHOENIX::Compute::Device::count( b.name );
-        if ( n_devices <= 0 ) {
-            std::cout << b.display_name << " devices: none available" << std::endl;
-            continue;
-        }
-        // Which device this backend would ACTUALLY use, which is not necessarily
-        // `cuda_device`: Vulkan overrides an index naming an unusable device.
-        const int selected = PHOENIX::Compute::Device::selected( b.name, cuda_device );
-        std::cout << b.display_name << " devices:" << std::endl;
-        for ( int i = 0; i < n_devices; i++ ) {
-            const auto info = PHOENIX::Compute::Device::info( b.name, i );
-            std::cout << "  " << i << " - " << info.name << " (" << info.description << ")"
-                      << ( i == selected ? "  [selected]" : "" ) << std::endl;
-        }
-    }
+    printBackendDevices( cuda_device );
 
     // Per backend, because the answer differs: cuRAND is a CUDA library with no
     // Vulkan equivalent, so offering it under Vulkan would be a dead end.

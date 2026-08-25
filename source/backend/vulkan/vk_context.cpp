@@ -212,12 +212,21 @@ int selectDevice( int index_hint, const std::string& name_hint ) {
     return selectDevice( name_hint );
 }
 
-std::string refuseFp64Message( const std::string& hint ) {
-    const int index = selectDevice( hint );
+std::string refuseFp64Message( int index_hint, const std::string& name_hint ) {
+    // Resolved the SAME way the run resolves it, index included. Checking the
+    // preferred device while the run uses `--gpu 1` would let an fp64 request
+    // through on a device that cannot execute it, turning a clear startup
+    // refusal into an obscure failure later — and picking an integrated GPU by
+    // index is exactly when the two answers differ.
+    const int index = selectDevice( index_hint, name_hint );
     if ( index < 0 ) return {}; // no device at all — a different error path's job
     const auto& device = enumerateDevices()[index];
     if ( device.shader_float64 ) return {};
     return "Vulkan device '" + device.name + "' does not support double precision (shaderFloat64).";
+}
+
+std::string refuseFp64Message( const std::string& hint ) {
+    return refuseFp64Message( -1, hint );
 }
 
 // ---------------------------------------------------------------------------

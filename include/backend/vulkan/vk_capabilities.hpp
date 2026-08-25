@@ -85,4 +85,10 @@ int selectDevice( int index_hint, const std::string& name_hint );
 // message instead of printing it keeps this free of the CLI output layer.
 std::string refuseFp64Message( const std::string& hint = {} );
 
+// Same refusal, resolved with `--gpu N` honoured (see the selectDevice overload
+// above). Startup uses THIS one: the device the refusal inspects has to be the
+// device the run will create, or an fp64 request on an index-selected device
+// without shaderFloat64 slips past the clear error and fails later instead.
+std::string refuseFp64Message( int index_hint, const std::string& name_hint );
+
 } // namespace PHOENIX::VK

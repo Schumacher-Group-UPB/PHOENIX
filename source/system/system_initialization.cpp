@@ -84,7 +84,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         // what the BACKEND can express, this says what the DEVICE can execute.
         // Only Vulkan needs it — every CUDA device PHOENIX supports has fp64.
         if ( backend == "vulkan" ) {
-            if ( const std::string reason = PHOENIX::VK::refuseFp64Message(); !reason.empty() ) {
+            // cuda_device is the --gpu index, which selects the Vulkan device too.
+            if ( const std::string reason = PHOENIX::VK::refuseFp64Message( cuda_device, {} ); !reason.empty() ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( reason, PHOENIX::CLIO::Control::FullError ) << std::endl;
                 std::cout << PHOENIX::CLIO::prettyPrint( "Re-run with --precision fp32 (or lower) to use this device.", PHOENIX::CLIO::Control::FullError ) << std::endl;
                 exit( 1 );
