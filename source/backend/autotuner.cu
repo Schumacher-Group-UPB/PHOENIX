@@ -17,7 +17,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iomanip>
 #include <memory>
 #include <numeric>
 #include <sstream>
@@ -421,6 +424,92 @@ void Autotuner::applyResult( const Result& r ) {
               << std::endl;
 }
 
+void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& rows, bool from_cache ) const {
+    const auto& sys = solver_.system;
+    const auto& tool = solver_.dispatcher().jit().toolchain();
+
+    // Same default as --debug path / --harness path: the run's own --path, so the
+    // report sits next to the data it describes. A given value is used as-is.
+    const std::string dir = sys.autotune.path.empty() ? sys.filehandler.outputPath : sys.autotune.path;
+
+    try {
+        if ( !dir.empty() ) std::filesystem::create_directories( dir );
+        const std::string file = ( std::filesystem::path( dir ) / "autotune.txt" ).string();
+        std::ofstream out( file );
+        if ( !out ) {
+            std::cout << CLIO::prettyPrint( "Autotune: could not write the report to " + file,
+                                            CLIO::Control::Warning )
+                      << std::endl;
+            return;
+        }
+
+        out << "PHOENIX autotune report\n";
+        out << "=======================\n\n";
+
+        // The conditions the result is valid FOR. Without these the file is just
+        // three numbers: a block size tuned for another grid or another device is
+        // not merely suboptimal, it is meaningless. These are exactly the fields
+        // that make up the cache key.
+        out << "Conditions\n";
+        out << "  backend            : " << backendTag() << "\n";
+        out << "  device             : " << tool.device_name << "\n";
+        out << "  driver / arch      : " << tool.driver_version << " / " << tool.arch_flag << "\n";
+        out << "  precision          : " << DSL::precisionCeilingName( sys.precision ) << "\n";
+        out << "  grid               : " << sys.p.N_c << " x " << sys.p.N_r << "  (halo " << sys.p.halo_size << ")\n";
+        out << "  iterator           : " << sys.iterator << "  (k_max " << solver_.maximum_k_used() << ")\n";
+        out << "  features           : tetm=" << int( sys.use_twin_mode ) << " reservoir=" << int( sys.use_reservoir )
+            << " pulse=" << int( sys.use_pulses ) << " pump=" << int( sys.use_pumps )
+            << " potential=" << int( sys.use_potentials ) << " stochastic=" << int( sys.use_stochastic ) << "\n";
+        out << "  cache key          : " << cacheKey() << "\n\n";
+
+        out << "Result\n";
+        out << "  block size         : " << chosen.block_size
+            << ( sys.block_size_explicit ? "   (frozen by --blocksize, not tuned)" : "" ) << "\n";
+        out << "  subgrids           : " << chosen.subgrid_cols << " x " << chosen.subgrid_rows
+            << ( sys.subgrids_explicit ? "   (frozen by --sg, not tuned)" : "" ) << "\n";
+        out << "  source             : " << ( from_cache ? "cached from an earlier run" : "measured by this run" ) << "\n\n";
+
+        if ( rows.empty() ) {
+            // Not an empty table: there genuinely was no sweep, and saying so is
+            // what stops the file being read as "these were all equally fast".
+            out << "No sweep was run - the configuration above came from the tuning cache.\n";
+            out << "Re-run with `--autotune force` to measure it again and replace the cached value.\n";
+        } else {
+            out << "Sweep (" << sys.autotune.warmup << " warm-up + " << sys.autotune.reps
+                << " timed launches per kernel, median)\n";
+            out << "  the proxy is one full step: t_halo + subgrids * k_max * (t_physics + t_sum)\n\n";
+            out << "    block   subgrids     proxy us/step   vs best\n";
+
+            double best = rows.front().proxy_us;
+            for ( const auto& r : rows ) best = std::min( best, r.proxy_us );
+
+            for ( const auto& r : rows ) {
+                const std::string grid = std::to_string( r.candidate.cols ) + "x" + std::to_string( r.candidate.rows );
+                const bool is_best = ( r.proxy_us <= best );
+                out << "    " << std::setw( 5 ) << r.candidate.block
+                    << "   " << std::setw( 8 ) << grid
+                    << "   " << std::setw( 13 ) << std::fixed << std::setprecision( 2 ) << r.proxy_us
+                    << "   " << std::setw( 6 ) << std::fixed << std::setprecision( 2 )
+                    << ( best > 0.0 ? r.proxy_us / best : 1.0 ) << "x"
+                    << ( is_best ? "   <-- chosen" : "" ) << "\n";
+            }
+        }
+
+        out << "\nThe machine-readable result lives in the JIT disk cache; this file is a record.\n";
+        out.close();
+
+        std::cout << CLIO::prettyPrint( "Autotune report written to " + file,
+                                        CLIO::Control::Secondary | CLIO::Control::Info )
+                  << std::endl;
+    } catch ( const std::exception& e ) {
+        // A report is a courtesy. Failing to write it must not cost the run the
+        // tuning it just paid for.
+        std::cout << CLIO::prettyPrint( std::string( "Autotune: report not written (" ) + e.what() + ")",
+                                        CLIO::Control::Warning )
+                  << std::endl;
+    }
+}
+
 void Autotuner::apply() {
     auto& sys = solver_.system;
 
@@ -451,6 +540,7 @@ void Autotuner::apply() {
                                                 CLIO::Control::Secondary | CLIO::Control::Info )
                           << std::endl;
                 applyResult( cached );
+                writeReport( cached, {}, /*from_cache=*/true );
                 return;
             }
         }
@@ -467,8 +557,11 @@ void Autotuner::apply() {
         // improve (or confirm) the status quo.
         double best_us = -1.0;
         Result best;
+        std::vector<Timing> rows;
+        rows.reserve( cands.size() );
         for ( const auto& c : cands ) {
             const double proxy = timeCandidate( c );
+            rows.push_back( { c, proxy } );
             std::cout << CLIO::prettyPrint( "  autotune: block=" + std::to_string( c.block )
                                                 + "  subgrids=" + std::to_string( c.cols ) + "x" + std::to_string( c.rows )
                                                 + "  proxy=" + CLIO::to_str( proxy ) + " us/step",
@@ -487,6 +580,7 @@ void Autotuner::apply() {
 
         storeCached( best );
         applyResult( best );
+        writeReport( best, rows, /*from_cache=*/false );
     } catch ( const std::exception& e ) {
         // Best-effort: a tuning failure (compile error, toolchain hiccup) must
         // never break the run — the current launch config stays in place.

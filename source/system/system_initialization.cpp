@@ -504,6 +504,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     continue;
                 }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", autotune.path, "autotune" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", autotune.warmup, "autotune" ) ) {
                     saw_keyword = true;
                     continue;
@@ -551,13 +555,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                      return s;
                                  }() +
                                  "  warmup=" + std::to_string( autotune.warmup ) + "  reps=" + std::to_string( autotune.reps ) +
-                                 ( autotune.force ? "  force=yes (ignoring cached result)" : "" ),
+                                 ( autotune.force ? "  force=yes (ignoring cached result)" : "" ) +
+                                 "  report=" + ( autotune.path.empty() ? "<--path>/autotune.txt (default)" : "'" + autotune.path + "'" ),
                              PHOENIX::CLIO::Control::Info )
                       << std::endl;
         }
     }
 
-    // --harness <spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]
+    // --harness <spec-file> [warmup <n>] [reps <n>] [path <dir>] [detail]
     // Informal config-matrix benchmark. Keyword grammar matches the --benchmark
     // block; keywords stop at the next dash-prefixed flag.
     {
@@ -571,7 +576,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 const int before = i;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", harness.warmup, "harness" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reps", harness.reps, "harness" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", harness.out, "harness" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", harness.path, "harness" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "detail", harness.detail ) ) continue;
                 if ( i == before ) {
                     std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
@@ -582,7 +587,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( "--harness needs a spec file as its first argument", PHOENIX::CLIO::Control::Warning ) << std::endl;
             else
                 std::cout << PHOENIX::CLIO::prettyPrint( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
-                                                         "  reps=" + std::to_string( harness.reps ) + "  out=" + ( harness.out.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.out + "'" ) +
+                                                         "  reps=" + std::to_string( harness.reps ) + "  path=" + ( harness.path.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.path + "'" ) +
                                                          ( harness.detail ? "  detail" : "" ),
                                                          PHOENIX::CLIO::Control::Info ) << std::endl;
         }

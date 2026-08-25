@@ -255,6 +255,12 @@ class SystemParameters {
         // `--jit nocache`: that disables the KERNEL cache, so using it to force
         // a re-tune would pay a full recompile for an unrelated reason.
         bool force = false;
+        // Directory for the human-readable tuning report (autotune.txt). Empty =
+        // the run's --path, so the report lands next to the data it describes;
+        // a given value is used as-is. Same shape as DebugConfig::path and
+        // HarnessConfig::path. The report is a record for the reader — the
+        // machine-readable result still lives in the JIT disk cache.
+        std::string path;
         std::vector<Type::uint32> block_sizes = { 128, 256, 512, 1024 };
         int warmup = 10; // launches discarded before timing (steady-state ramp)
         int reps = 30;   // timed launches per candidate; median of these wins
@@ -268,14 +274,15 @@ class SystemParameters {
 
     // Informal benchmark harness: runs a matrix of full runstrings (one per line
     // in `spec`) back-to-back, times each steady-state, and emits a comparison
-    // report into `out` (default "baselines/"). No acceptance gates.
+    // report into `path` (default <--path>/benchmarks/). No acceptance gates.
     struct HarnessConfig {
         std::string spec;   // spec file: one full runstring per line, '#' comments
         int         warmup = 10;  // steps discarded before timing (steady-state ramp)
         int         reps   = 100; // recorded steps per config (median over these)
         // Results dir: empty = <--path>/benchmarks/; a given value is used as an
-        // absolute path (not resolved relative to the data folder).
-        std::string out;
+        // absolute path (not resolved relative to the data folder). Named `path`
+        // to match --debug path and --autotune path; the keyword used to be `out`.
+        std::string path;
         bool        detail = false;     // also write per-config benchmark_*.json/.csv/_series.csv
     } harness;
 

@@ -19,7 +19,7 @@
 namespace PHOENIX::BenchHarness {
 
 // Runs every config in system.harness.spec, one solver run per line, and
-// appends the summary CSV to the resolved results dir (system.harness.out, or
+// appends the summary CSV to the resolved results dir (system.harness.path, or
 // <system.filehandler.outputPath>/benchmarks/ when empty). Returns a process
 // exit code.
 int run( const SystemParameters& system );

@@ -109,6 +109,21 @@ class Autotuner {
     void storeCached( const Result& r );
 
     void applyResult( const Result& r );
+
+    // ---- report ---- //
+    // One timed candidate, kept so the report can show the whole sweep and not
+    // just the winner — the runner-up's margin is what tells you whether the
+    // choice was decisive or a coin flip.
+    struct Timing {
+        Candidate candidate;
+        double proxy_us = 0.0;
+    };
+
+    // Writes autotune.txt to `--autotune path <dir>`, or the run's --path when
+    // that is empty. `rows` is empty on a cache hit, which the report says
+    // explicitly rather than showing an empty table. Best-effort: a report that
+    // cannot be written must never take the run down with it.
+    void writeReport( const Result& chosen, const std::vector<Timing>& rows, bool from_cache ) const;
 };
 
 } // namespace PHOENIX

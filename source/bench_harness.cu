@@ -260,8 +260,8 @@ int run( const SystemParameters& system ) {
 
     // Results dir: explicit `out` is an absolute path; empty defaults to the
     // configured data folder's benchmarks/ subfolder.
-    std::string out_dir = cfg.out.empty() ? system.filehandler.outputPath + "benchmarks/"
-                                          : cfg.out;
+    std::string out_dir = cfg.path.empty() ? system.filehandler.outputPath + "benchmarks/"
+                                           : cfg.path;
     if ( !out_dir.empty() && out_dir.back() != '/' && out_dir.back() != '\\' ) out_dir += '/';
     const std::string work_path = out_dir + "work/";
 

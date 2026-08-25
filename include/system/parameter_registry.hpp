@@ -992,10 +992,10 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Run one full runstring per line of a spec file and compare them",
           .category = ParamCategory::Modes,
           .type = ParamType::String,
-          .arg_signature = "<spec-file> [warmup <n>] [reps <n>] [out <dir>] [detail]",
+          .arg_signature = "<spec-file> [warmup <n>] [reps <n>] [path <dir>] [detail]",
           .details = "Informal config-matrix benchmark: runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.\nSpec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (it is injected automatically).",
-          .examples = "--harness baselines/matrix.sample.txt warmup 10 reps 100 out baselines detail",
-          .sub_rows = "warmup/reps	Steps discarded before timing / recorded steady-state steps per config (default 10/100)\nout	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
+          .examples = "--harness baselines/matrix.sample.txt warmup 10 reps 100 path baselines detail",
+          .sub_rows = "warmup/reps	Steps discarded before timing / recorded steady-state steps per config (default 10/100)\npath	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
 
         { .cli_key = "--debug",
           .display_name = "Debug dumps",
@@ -1022,10 +1022,10 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Sweep block size + subgrid layout once per device and cache the winner",
           .category = ParamCategory::Modes,
           .type = ParamType::String,
-          .arg_signature = "[off | on | force] [blocks <b> <b> ...] [warmup <n>] [reps <n>]",
-          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
-          .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)",
-          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)" },
+          .arg_signature = "[off | on | force] [blocks <b> <b> ...] [warmup <n>] [reps <n>] [path <dir>]",
+          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
+          .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
+          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
         // ---- Structural (runtime_updatable = false) ----
         { .cli_key = "--N",
