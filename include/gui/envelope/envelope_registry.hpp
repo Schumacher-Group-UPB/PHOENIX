@@ -4,8 +4,8 @@
 
 #include <string>
 #include <vector>
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_matrix.cuh"
+#include "core/types.hpp"
+#include "solver/device_matrix.hpp"
 #include "system/envelope.hpp"
 
 namespace PHOENIX {
@@ -18,8 +18,8 @@ namespace PHOENIX::Gui {
 struct EnvelopeDescriptor {
     std::string                label;
     Envelope*                  source_env   = nullptr;
-    CUDAMatrix<Type::real>*    real_target  = nullptr; // pump+/-, potential+/-
-    CUDAMatrix<Type::complex>* cmplx_target = nullptr; // pulse+/-, psi+/-, n+/-
+    DeviceMatrix<Type::real>*    real_target  = nullptr; // pump+/-, potential+/-
+    DeviceMatrix<Type::complex>* cmplx_target = nullptr; // pulse+/-, psi+/-, n+/-
     Type::host_vector<Type::complex>* host_target = nullptr; // initial_state+/- (host only)
     bool                       is_complex   = false;
     Envelope::Polarization     polarization = Envelope::Polarization::Plus;

@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include <nlohmann/json.hpp>
+#include <cstddef>
 
 namespace PHOENIX::VK {
 

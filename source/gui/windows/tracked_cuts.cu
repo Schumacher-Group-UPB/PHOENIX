@@ -46,10 +46,10 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
                 ? ( i * N_c + tc.slice_index )
                 : ( tc.slice_index * N_c + i );
             if ( cdata ) {
-                abs_f[i] = (float)CUDA::sqrt( CUDA::abs2( cdata[didx] ) );
-                re_f[i]  = (float)CUDA::real( cdata[didx] );
-                im_f[i]  = (float)CUDA::imag( cdata[didx] );
-                arg_f[i] = (float)CUDA::arg( cdata[didx] );
+                abs_f[i] = (float)Math::sqrt( Math::abs2( cdata[didx] ) );
+                re_f[i]  = (float)Math::real( cdata[didx] );
+                im_f[i]  = (float)Math::imag( cdata[didx] );
+                arg_f[i] = (float)Math::arg( cdata[didx] );
             } else {
                 abs_f[i] = re_f[i] = (float)rdata[didx];
                 im_f[i]  = 0.f;

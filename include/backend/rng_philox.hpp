@@ -18,13 +18,13 @@
 #include "backend/buffer.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "compute/device/rng.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 #include "solver/tagged_device_buffer.hpp"
 
 #include <algorithm>
 #include "backend/dispatcher.hpp"
-#include "kernel/philox.cuh"
+#include "kernel/philox.hpp"
 
 namespace PHOENIX {
 

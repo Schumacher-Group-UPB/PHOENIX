@@ -24,7 +24,7 @@
 #include <functional>
 
 #include "backend/launch_types.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX {
 

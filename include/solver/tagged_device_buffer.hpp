@@ -2,20 +2,22 @@
 
 // A small move-only, backend-neutral device buffer that carries an element-type
 // tag (DSL::VectorType). Used for the MatrixContainer FFT/RNG staging buffers
-// and for the CUDAMatrix full-grid staging: the byte size is derived from the
+// and for the DeviceMatrix full-grid staging: the byte size is derived from the
 // tag, so a single storage layout serves every device precision.
 //
-// nvcc-compiled only (like cuda_matrix.cuh): it performs cudaMemcpy directly.
-// The device side is allocated via the Dispatcher's getBuffer() verb and the
-// persistence flags follow the usual Buffer protocol.
+// Backend-neutral and CUDA-free: all transfers go through Buffer::copyIn /
+// copyOut, and the device side is allocated via the Dispatcher's getBuffer()
+// verb, with the persistence flags following the usual Buffer protocol.
 
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
 #include "dsl/kernel_format.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
+#include <complex>
 #include <cstddef>
 #include <memory>
+#include <vector>
 #include <string>
 
 namespace PHOENIX {
@@ -41,7 +43,7 @@ class TaggedDeviceBuffer {
         // for a buffer the solver only ever touches while building a plan that
         // first touch lands INSIDE the recording — where an allocation is
         // illegal (a cudaMalloc during stream capture crashes the process).
-        // CUDAMatrix eagerly allocates its persistent device side for exactly
+        // DeviceMatrix eagerly allocates its persistent device side for exactly
         // this reason; TaggedDeviceBuffer must match it.
         if ( flags == BufferPersistence::PersistentDevice || flags == BufferPersistence::PersistentBoth )
             buffer_->devicePtr();
@@ -59,7 +61,7 @@ class TaggedDeviceBuffer {
 
     // The device ADDRESS as a void*, for kernel bindings. On CUDA this is the
     // device pointer; on Vulkan the buffer device address (devicePtr() is null
-    // there). Same reasoning as CUDAMatrix::rebuildSubgridPointers.
+    // there). Same reasoning as DeviceMatrix::rebuildSubgridPointers.
     void* devicePtr() {
         return buffer_ ? reinterpret_cast<void*>( buffer_->deviceAddress() ) : nullptr;
     }
@@ -98,15 +100,15 @@ class TaggedDeviceBuffer {
     // element type (complex64 -> direct copy, complex32 -> demote). The host is
     // always the fp64 source of truth; the temporal-envelope amplitude vectors
     // ride this path.
-    void fromHostComplex( const thrust::complex<double>* src, size_t n ) {
+    void fromHostComplex( const std::complex<double>* src, size_t n ) {
         if ( !buffer_ ) return;
         if ( elem_ == DSL::VectorType::Complex64 ) {
-            buffer_->copyIn( 0, n * sizeof( thrust::complex<double> ), src );
+            buffer_->copyIn( 0, n * sizeof( std::complex<double> ), src );
         } else { // Complex32
-            thrust::host_vector<thrust::complex<float>> staging( n );
+            std::vector<std::complex<float>> staging( n );
             for ( size_t i = 0; i < n; i++ )
-                staging[i] = thrust::complex<float>( float( src[i].real() ), float( src[i].imag() ) );
-            buffer_->copyIn( 0, n * sizeof( thrust::complex<float> ), staging.data() );
+                staging[i] = std::complex<float>( float( src[i].real() ), float( src[i].imag() ) );
+            buffer_->copyIn( 0, n * sizeof( std::complex<float> ), staging.data() );
         }
     }
 

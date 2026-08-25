@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <cstddef>
 
 namespace PHOENIX::DSL {
 

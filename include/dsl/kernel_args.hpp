@@ -10,7 +10,7 @@
 //   - the Arguments ParamSpec -> one SlangBuffer per used vector, stored in
 //     `used_vectors` (canonical) order — the emitted `struct Arguments` is a
 //     contiguous block of these {ptr,count} pairs.
-// Resolvers supply the runtime pointers (matrices from CUDAMatrix /
+// Resolvers supply the runtime pointers (matrices from DeviceMatrix /
 // raw allocations, vectors from DeviceArguments), keeping this header free of
 // any backend dependency. ptrs_ points into this object's stable storage, so
 // the KernelArgList must outlive the launch. Move-only; owns no device memory.
@@ -36,7 +36,7 @@ struct SlangBuffer {
     // verifies it matches the kernel binding's resolved DSL type — a runtime
     // guard against precision mismatches (e.g. a complex32 kernel binding
     // handed a complex64 buffer, or an "always fp64" kernel binding a demoted
-    // matrix). Populated by the CUDAMatrix / TaggedDeviceBuffer binding sites.
+    // matrix). Populated by the DeviceMatrix / TaggedDeviceBuffer binding sites.
     size_t actual_elem_bytes = 0;
 };
 

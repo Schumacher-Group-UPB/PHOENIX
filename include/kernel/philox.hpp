@@ -15,7 +15,7 @@
  * Philox stream.
  */
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Rng {
 
@@ -72,7 +72,7 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE Type::real uniform_signed( Type::uint32 word 
 }
 
 // Box-Muller: two independent standard normals from two uniforms in (0, 1].
-// Uses std:: math on Type::real (the CUDA::sqrt real overload in typedef.cuh is
+// Uses std:: math on Type::real (the Math::sqrt real overload in typedef.cuh is
 // the precedent); thrust's log/cos/sin overloads do not match a plain real
 // type under nvcc.
 PHOENIX_HOST_DEVICE PHOENIX_INLINE void gaussian_pair( Type::real u1, Type::real u2, Type::real& z0, Type::real& z1 ) {

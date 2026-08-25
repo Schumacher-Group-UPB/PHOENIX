@@ -32,7 +32,7 @@ if(TARGET fftw3-build)
     add_dependencies(PHOENIX_vulkan_fft_test fftw3-build fftw3f-build)
 endif()
 
-# include/cuda/typedef.cuh reaches this target through compute/device/fft.hpp.
+# include/core/types.hpp reaches this target through compute/device/fft.hpp.
 # It is host-compiler safe, but it still needs the CUDA headers and the same
 # thrust ABI setting the main binary uses (see target_gpu.cmake).
 find_package(CUDAToolkit REQUIRED)

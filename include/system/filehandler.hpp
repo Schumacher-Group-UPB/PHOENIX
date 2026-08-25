@@ -14,7 +14,7 @@
 #include <iostream>
 #include <complex>
 #include <variant>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX {
 

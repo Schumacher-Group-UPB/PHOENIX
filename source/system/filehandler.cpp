@@ -183,7 +183,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
             }
         else
             while ( inputstring >> im ) {
-                buffer[i - N] = Type::complex( CUDA::real( buffer[i - N] ), Type::real( im ) );
+                buffer[i - N] = Type::complex( Math::real( buffer[i - N] ), Type::real( im ) );
                 i++;
             }
     }
@@ -290,7 +290,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         for ( int i = row_start; i < row_stop; i += increment ) {
             for ( int j = col_start; j < col_stop; j += increment ) {
                 auto index = j + i * N_c;
-                output_buffer << CUDA::real( buffer[index] ) << " ";
+                output_buffer << Math::real( buffer[index] ) << " ";
             }
             output_buffer << "\n";
         }
@@ -298,7 +298,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         for ( int i = row_start; i < row_stop; i += increment ) {
             for ( int j = col_start; j < col_stop; j += increment ) {
                 auto index = j + i * N_c;
-                output_buffer << CUDA::imag( buffer[index] ) << " ";
+                output_buffer << Math::imag( buffer[index] ) << " ";
             }
             output_buffer << "\n";
         }

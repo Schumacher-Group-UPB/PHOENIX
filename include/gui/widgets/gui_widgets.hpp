@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "system/parameter_registry.hpp"
 
 namespace PHOENIX::Gui {

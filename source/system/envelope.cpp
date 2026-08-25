@@ -1,7 +1,7 @@
 #include <iostream>
 #include <sstream>
 #include <limits>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
@@ -133,7 +133,7 @@ int PHOENIX::Envelope::size() const {
 // that are present in the envelope. The return value is at least 1 to ensure at
 // least one matrix is generated. Maybe this will change later.
 int PHOENIX::Envelope::groupSize() const {
-    return CUDA::max<int>( 0, str_to_group_identifier.size() );
+    return Math::max<int>( 0, str_to_group_identifier.size() );
 }
 
 // Returns the size of a specific group. This is the number of spacial components
@@ -351,7 +351,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
 }
 
 /**
- * Hacky way to calculate the envelope as CUDA::real numbers.
+ * Hacky way to calculate the envelope as Math::real numbers.
  * This is only done at the beginning of the program and on the CPU.
  * Temporarily copying the results is probably fine.
  */
@@ -361,7 +361,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group,
 // Transfer tmp_buffer to buffer as complex numbers
 #pragma omp parallel for
     for ( int i = 0; i < dim.N_c * dim.N_r; i++ ) {
-        buffer[i] = CUDA::real( tmp_buffer[i] );
+        buffer[i] = Math::real( tmp_buffer[i] );
     }
 }
 
@@ -401,7 +401,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                     amplitude = cache[c][i] * amp[c];
                 } else {
                     // Calculate Content of Exponential function
-                    exp_factor = 0.5 * ( CUDA::abs2( ( cx - x[c] ) / width_x[c] ) + CUDA::abs2( ( cy - y[c] ) / width_y[c] ) );
+                    exp_factor = 0.5 * ( Math::abs2( ( cx - x[c] ) / width_x[c] ) + Math::abs2( ( cy - y[c] ) / width_y[c] ) );
                     // Calculate the exponential function
                     exp_function = std::exp( -std::pow( exp_factor, exponent[c] ) );
                     // If the type is a gaussian outer, we calculate std::exp(...)^N instead of std::exp((...)^N)
@@ -413,21 +413,21 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                         pre_fractor = exp_factor;
 
                     // Charge is e^(i*m*phi) where phi is the angle or r = [x,y]
-                    charge = CUDA::exp( PHOENIX::Type::complex( 0.0, m[c] * std::atan2( cx - x[c], cy - y[c] ) ) );
+                    charge = Math::exp( PHOENIX::Type::complex( 0.0, m[c] * std::atan2( cx - x[c], cy - y[c] ) ) );
 
                     // Default amplitude is A/sqrt(2pi)/w
                     if ( not( type[c] & PHOENIX::Envelope::EnvType::NoDivide ) )
-                        amplitude = amplitude / CUDA::sqrt<PHOENIX::Type::real>( 2 * 3.1415 * width_x[c] * width_y[c] );
+                        amplitude = amplitude / Math::sqrt<PHOENIX::Type::real>( 2 * 3.1415 * width_x[c] * width_y[c] );
                 }
 
                 // Momentum phase: exp(i*(k0_x*(cx-x0) + k0_y*(cy-y0)))
-                PHOENIX::Type::complex momentum_phase = CUDA::exp( PHOENIX::Type::complex( 0.0, k0_x[c] * ( cx - x[c] ) + k0_y[c] * ( cy - y[c] ) ) );
+                PHOENIX::Type::complex momentum_phase = Math::exp( PHOENIX::Type::complex( 0.0, k0_x[c] * ( cx - x[c] ) + k0_y[c] * ( cy - y[c] ) ) );
 
                 // If the behaviour is adaptive, the amplitude is set to the current value of the buffer instead.
                 if ( behavior[c] & PHOENIX::Envelope::Behavior::Adaptive )
                     amplitude = amp[c] * buffer[i];
                 if ( behavior[c] & PHOENIX::Envelope::Behavior::Complex )
-                    amplitude = PHOENIX::Type::complex( 0.0, CUDA::real( amplitude ) );
+                    amplitude = PHOENIX::Type::complex( 0.0, Math::real( amplitude ) );
 
                 PHOENIX::Type::complex contribution = amplitude * pre_fractor * exp_function * charge * momentum_phase;
                 // Add, multiply or replace the contribution to the buffer.

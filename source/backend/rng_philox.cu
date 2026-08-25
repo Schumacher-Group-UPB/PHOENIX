@@ -11,7 +11,7 @@
 
 #include "backend/dispatcher.hpp"
 #include "backend/launch_types.hpp"
-#include "kernel/philox.cuh"
+#include "kernel/philox.hpp"
 
 namespace PHOENIX {
 

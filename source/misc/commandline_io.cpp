@@ -3,6 +3,7 @@
 #include <vector>
 #include <iostream>
 #include <iomanip>
+#include <stdexcept>
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
 

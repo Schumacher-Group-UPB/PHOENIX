@@ -1,6 +1,9 @@
 #pragma once
 
-#include "cuda/typedef.cuh"
+#include <cuda_runtime.h> // this header IS CUDA; make that dependency explicit
+#include <thrust/device_ptr.h> // thrust::raw_pointer_cast (GET_RAW_PTR)
+
+#include "core/types.hpp"
 
 #include <chrono>
 #include "misc/timeit.hpp"
@@ -83,7 +86,7 @@
     // this thread (Solver::iterate with benchmarking active) the kernel is
     // wrapped in sink begin/end (CUDA events on the launch stream); otherwise it
     // launches directly. Works for both subgrid kernels and full kernels, inside
-    // and outside a recorded plan, and in any class (Solver or CUDAMatrix).
+    // and outside a recorded plan, and in any class (Solver or DeviceMatrix).
     // One cudaDeviceSynchronize + drain happens per step via Solver::benchFlush.
     #define CALL_SUBGRID_KERNEL( func, name, grid, block, stream, ... )                  \
         {                                                                                 \

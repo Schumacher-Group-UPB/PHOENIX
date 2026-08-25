@@ -17,7 +17,7 @@ void EnvelopeRegistry::build( Solver& solver ) {
     // (write host buffer + re-seed the running wavefunction). avail=false marks
     // a not-allocated row with an explanatory reason.
     auto add = [&]( const std::string& label, Envelope* env,
-                    CUDAMatrix<Type::real>* rt, CUDAMatrix<Type::complex>* ct,
+                    DeviceMatrix<Type::real>* rt, DeviceMatrix<Type::complex>* ct,
                     Type::host_vector<Type::complex>* hv,
                     bool is_complex, Envelope::Polarization pol, bool avail = true ) {
         EnvelopeDescriptor d;

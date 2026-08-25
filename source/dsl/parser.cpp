@@ -7,6 +7,7 @@
 #include <cctype>
 #include <map>
 #include <stdexcept>
+#include <cstddef>
 
 namespace PHOENIX::DSL {
 

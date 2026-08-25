@@ -62,7 +62,7 @@ class Buffer {
 
     // Partial host <-> device transfers on the DEVICE side, in bytes, without
     // going through the buffer's own host allocation. These exist so buffer
-    // consumers (CUDAMatrix's precision-converting staging path, the halo
+    // consumers (DeviceMatrix's precision-converting staging path, the halo
     // scratch, ...) never call a backend memcpy directly. Blocking, and
     // ordered with the backend's default submission context.
     virtual void copyIn( size_t offset, size_t bytes, const void* src ) = 0;

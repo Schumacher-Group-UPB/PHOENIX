@@ -1,7 +1,8 @@
 #pragma once
 #include <string>
 #include <iostream>
-#include "cuda/typedef.cuh"
+#include <limits>
+#include "core/types.hpp"
 
 namespace PHOENIX::CLIO {
 

@@ -13,7 +13,7 @@
 #include "backend/kernel_runtime.hpp"
 #include "backend/launch_types.hpp"
 #include "backend/reduce_types.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 
 namespace PHOENIX::Reduce {

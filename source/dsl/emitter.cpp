@@ -4,6 +4,7 @@
 
 #include <stdexcept>
 #include <utility>
+#include <cstddef>
 
 #include "dsl/parser.hpp"
 

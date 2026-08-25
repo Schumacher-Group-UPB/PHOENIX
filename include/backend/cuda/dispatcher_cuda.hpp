@@ -18,8 +18,8 @@
 #include "backend/cuda/launch_shape_cuda.hpp"
 #include "backend/reduce_plan.hpp"
 #include "backend/reduce_types.hpp"
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_macro.cuh"
+#include "core/types.hpp"
+#include "backend/cuda/cuda_macro.cuh"
 #include "solver/solver.hpp"
 
 #include <stdexcept>

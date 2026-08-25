@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "gui/render/pixel_image.hpp"
 #include "gui/render/value_transform.hpp"
 

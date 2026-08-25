@@ -37,7 +37,7 @@ struct complex<T> where T : IFloat
     }
 }
 
-// ---- Component access (parity with CUDA::real/imag) ----
+// ---- Component access (parity with Math::real/imag) ----
 
 T creal<T>(complex<T> z) where T : IFloat
 {
@@ -112,7 +112,7 @@ complex<T> cmi_conjugate<T>(complex<T> z) where T : IFloat
     return complex<T>(z.i, -z.r);
 }
 
-// |z|^2 = r^2 + i^2 (parity with CUDA::abs2).
+// |z|^2 = r^2 + i^2 (parity with Math::abs2).
 T cabs2<T>(complex<T> z) where T : IFloat
 {
     return z.r * z.r + z.i * z.i;
@@ -150,7 +150,7 @@ complex<T> csub_real<T>(complex<T> z, T s) where T : IFloat
 
 // ---- Transcendentals (per-precision; Slang needs concrete scalar builtins) ----
 
-// |z| (parity with CUDA::abs on complex; solver_cache min/max extraction).
+// |z| (parity with Math::abs on complex; solver_cache min/max extraction).
 float cabs(complex<float> z)
 {
     return sqrt(cabs2(z));
@@ -161,7 +161,7 @@ double cabs(complex<double> z)
     return sqrt(cabs2(z));
 }
 
-// arg(z) = atan2(i, r) (parity with CUDA::arg).
+// arg(z) = atan2(i, r) (parity with Math::arg).
 float carg(complex<float> z)
 {
     return atan2(z.i, z.r);

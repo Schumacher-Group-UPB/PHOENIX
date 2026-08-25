@@ -94,10 +94,10 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 ? ( si * N_c + scol )
                 : ( srow * N_c + si );
             if ( cdata ) {
-                abs_v[i] = (float)CUDA::sqrt( CUDA::abs2( cdata[didx] ) );
-                re_v[i]  = (float)CUDA::real( cdata[didx] );
-                im_v[i]  = (float)CUDA::imag( cdata[didx] );
-                arg_v[i] = (float)CUDA::arg( cdata[didx] );
+                abs_v[i] = (float)Math::sqrt( Math::abs2( cdata[didx] ) );
+                re_v[i]  = (float)Math::real( cdata[didx] );
+                im_v[i]  = (float)Math::imag( cdata[didx] );
+                arg_v[i] = (float)Math::arg( cdata[didx] );
             } else {
                 abs_v[i] = (float)rdata[didx];
                 re_v[i]  = (float)rdata[didx];

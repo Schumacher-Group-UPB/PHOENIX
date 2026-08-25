@@ -16,7 +16,7 @@
 // engine state is host-visible where possible (Philox counters) so it can be
 // migrated between backends.
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 
 namespace PHOENIX::Compute::Device {

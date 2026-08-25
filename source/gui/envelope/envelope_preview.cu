@@ -154,9 +154,9 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                     yre[k] = v; yabs[k] = std::abs( v );
                 } else if ( t.type_idx == 2 ) {
                     Type::complex v = gaussian_complex_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
-                    yre[k]  = (float)CUDA::real( v );
-                    yim[k]  = (float)CUDA::imag( v );
-                    yabs[k] = (float)CUDA::sqrt( CUDA::abs2( v ) );
+                    yre[k]  = (float)Math::real( v );
+                    yim[k]  = (float)Math::imag( v );
+                    yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
                 } else if ( t.type_idx == 3 ) {
                     float v = (float)gaussian_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
                     yre[k] = v; yabs[k] = std::abs( v );

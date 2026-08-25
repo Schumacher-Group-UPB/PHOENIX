@@ -1,7 +1,7 @@
 #include <omp.h>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "system/system_parameters.hpp"
-#include "cuda/cuda_matrix.cuh"
+#include "solver/device_matrix.hpp"
 #include "backend/dispatcher_steps.hpp"
 #include "solver/iterator/ralston.cuh"
 #include "solver/solver_factory.hpp"

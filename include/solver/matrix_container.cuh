@@ -1,13 +1,13 @@
 #pragma once
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_matrix.cuh"
+#include "core/types.hpp"
+#include "solver/device_matrix.hpp"
 #include "backend/dispatcher.hpp"
 #include "solver/tagged_device_buffer.hpp"
 
 namespace PHOENIX {
 
 // Maps the family + runtime precision ceiling to the device element type the
-// CUDAMatrix device buffers are allocated at (complex family: Complex64 under
+// DeviceMatrix device buffers are allocated at (complex family: Complex64 under
 // FP64, else Complex32; real family: Float64/Float32/Float16 by the ceiling).
 inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling ceiling ) {
     if ( complex_family )
@@ -25,23 +25,23 @@ struct MatrixContainer {
     bool use_twin_mode, use_fft, use_stochastic, use_reservoir;
 
     // Wavefunction and Reservoir Matrices.
-    PHOENIX::CUDAMatrix<Type::complex> wavefunction_plus, wavefunction_minus, reservoir_plus, reservoir_minus;
+    PHOENIX::DeviceMatrix<Type::complex> wavefunction_plus, wavefunction_minus, reservoir_plus, reservoir_minus;
     // Corresponding Buffer Matrices
-    PHOENIX::CUDAMatrix<Type::complex> buffer_wavefunction_plus, buffer_wavefunction_minus, buffer_reservoir_plus, buffer_reservoir_minus;
+    PHOENIX::DeviceMatrix<Type::complex> buffer_wavefunction_plus, buffer_wavefunction_minus, buffer_reservoir_plus, buffer_reservoir_minus;
     // Corresponding initial States. These are simple host vectors, not CUDAMatrices.
     PHOENIX::Type::host_vector<Type::complex> initial_state_plus, initial_state_minus, initial_reservoir_plus, initial_reservoir_minus;
 
     // Pump, Pulse and Potential Matrices. These are vectors of CUDAMatrices.
-    PHOENIX::CUDAMatrix<Type::complex> pulse_plus, pulse_minus;
-    PHOENIX::CUDAMatrix<Type::real> pump_plus, pump_minus, potential_plus, potential_minus;
+    PHOENIX::DeviceMatrix<Type::complex> pulse_plus, pulse_minus;
+    PHOENIX::DeviceMatrix<Type::real> pump_plus, pump_minus, potential_plus, potential_minus;
 
     // FFT Matrices. These are tagged device buffers (runtime element type),
     // not CUDAMatrices.
     PHOENIX::TaggedDeviceBuffer fft_plus, fft_minus;
     PHOENIX::TaggedDeviceBuffer fft_mask_plus, fft_mask_minus;
     // Display mirrors for FFT matrices (host+device, used only for GUI sync).
-    PHOENIX::CUDAMatrix<Type::complex> fft_display_plus, fft_display_minus;
-    PHOENIX::CUDAMatrix<Type::real> fft_mask_display_plus, fft_mask_display_minus;
+    PHOENIX::DeviceMatrix<Type::complex> fft_display_plus, fft_display_minus;
+    PHOENIX::DeviceMatrix<Type::real> fft_mask_display_plus, fft_mask_display_minus;
 
     // Random Number generator and buffer. We only need a single random number matrix of size subgrid_x*subgrid_y
     // These can also be simple device buffers, as subgridding is not required here
@@ -49,10 +49,10 @@ struct MatrixContainer {
     PHOENIX::TaggedDeviceBuffer random_number;
 
     // RK45 Style Error Matrix.
-    PHOENIX::CUDAMatrix<Type::real> rk_error;
+    PHOENIX::DeviceMatrix<Type::real> rk_error;
 
     // K Matrices. These are vectors of CUDAMatrices.
-    PHOENIX::CUDAMatrix<Type::complex> k_wavefunction_plus, k_wavefunction_minus, k_reservoir_plus, k_reservoir_minus;
+    PHOENIX::DeviceMatrix<Type::complex> k_wavefunction_plus, k_wavefunction_minus, k_reservoir_plus, k_reservoir_minus;
 
     // Halo Map
     // The halo map lives in a backend Buffer, not a thrust device_vector: it is
@@ -66,7 +66,7 @@ struct MatrixContainer {
 
 // User Defined Matrices
 #ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, name ) PHOENIX::CUDAMatrix<type> name;
+    #define DEFINE_MATRIX( type, name ) PHOENIX::DeviceMatrix<type> name;
     MATRIX_LIST
     #undef X
 #endif

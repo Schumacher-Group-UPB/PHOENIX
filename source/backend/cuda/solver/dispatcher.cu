@@ -6,6 +6,7 @@
 #include "backend/cuda/kernel_runtime_cuda.hpp"
 
 #include <cuda_fp16.h>
+#include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
 
 #include <iostream>
 #include <limits>

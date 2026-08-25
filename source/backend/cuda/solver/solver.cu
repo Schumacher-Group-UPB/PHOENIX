@@ -1,9 +1,10 @@
 #include <omp.h>
+#include <limits>
 
 // Include Cuda Kernel headers
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "system/system_parameters.hpp"
-#include "cuda/cuda_matrix.cuh"
+#include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/backend.hpp"
@@ -48,8 +49,8 @@ Solver::~Solver() {
     // runs, and dispatcher_ is declared first precisely so it is destroyed last
     // (see solver.hpp) — but the static staging cache belongs to no member at
     // all, so it has to be released explicitly here.
-    CUDAMatrix<Type::complex>::releaseSharedStaging();
-    CUDAMatrix<Type::real>::releaseSharedStaging();
+    DeviceMatrix<Type::complex>::releaseSharedStaging();
+    DeviceMatrix<Type::real>::releaseSharedStaging();
 }
 
 Dispatcher& Solver::dispatcher() {
@@ -218,7 +219,7 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     Type::real integrated_error = matrix.rk_error.sum();
 
     Type::real final_error = std::abs( integrated_error / normalization_factor );
-    Type::real dh_arg = system.tolerance / 2.0 / CUDA::max( std::numeric_limits<Type::real>::min(), final_error );
+    Type::real dh_arg = system.tolerance / 2.0 / Math::max( std::numeric_limits<Type::real>::min(), final_error );
     Type::real dh = std::pow<Type::real>( dh_arg, Type::real( power ) );
 
     if ( std::isnan( dh ) ) {

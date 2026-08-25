@@ -27,7 +27,7 @@ add_executable(PHOENIX_vulkan_test
 target_include_directories(PHOENIX_vulkan_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(PHOENIX_vulkan_test PRIVATE PHOENIX::vulkan_deps nlohmann_json::nlohmann_json)
 
-# include/cuda/typedef.cuh reaches this target through misc/commandline_io.hpp.
+# include/core/types.hpp reaches this target through misc/commandline_io.hpp.
 # It is host-compiler safe, but it still needs the CUDA headers and the same
 # thrust ABI setting the main binary uses (see target_gpu.cmake).
 find_package(CUDAToolkit REQUIRED)

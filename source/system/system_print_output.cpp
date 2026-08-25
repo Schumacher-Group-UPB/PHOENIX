@@ -8,7 +8,7 @@
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
-#include "cuda/cuda_matrix_base.hpp"
+#include "solver/device_matrix_base.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/timeit.hpp"
@@ -431,8 +431,8 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     if ( fft_mask.size() > 0 )
         std::cout << "Applying FFT every " << fft_every << " ps" << std::endl;
     std::cout << "Output variables and plots every " << output_every << " ps" << std::endl;
-    std::cout << "Total allocated space for Device Matrices: " << CUDAMatrixBase::global_total_device_mb_max << " MB." << std::endl;
-    std::cout << "Total allocated space for Host Matrices: " << CUDAMatrixBase::global_total_host_mb_max << " MB." << std::endl;
+    std::cout << "Total allocated space for Device Matrices: " << DeviceMatrixBase::global_total_device_mb_max << " MB." << std::endl;
+    std::cout << "Total allocated space for Host Matrices: " << DeviceMatrixBase::global_total_host_mb_max << " MB." << std::endl;
     std::cout << "Random Seed: " << random_seed << std::endl;
     std::cout << "RNG Engine: " << rng_engine << std::endl;
 

@@ -103,7 +103,7 @@ if(WIN32)
     # NOMINMAX only: volk pulls in windows.h, and its min/max macros break
     # std::min/max in every TU that also sees a Vulkan header. NOT
     # WIN32_LEAN_AND_MEAN — CUDA's nvtx headers need the parts it strips, and
-    # this define reaches TUs that include cuda/typedef.cuh.
+    # this define reaches TUs that include core/types.hpp.
     target_compile_definitions(phoenix_vulkan_deps INTERFACE NOMINMAX)
 endif()
 

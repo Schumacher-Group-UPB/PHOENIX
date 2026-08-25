@@ -1,7 +1,7 @@
 #include <memory>
 #include <algorithm>
 #include <vector>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "backend/autotuner.hpp"

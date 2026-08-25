@@ -4,8 +4,8 @@
 
 #include <string>
 #include <vector>
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_matrix.cuh"
+#include "core/types.hpp"
+#include "solver/device_matrix.hpp"
 
 namespace PHOENIX {
 class Solver;
@@ -16,8 +16,8 @@ namespace PHOENIX::Gui {
 // One entry for every matrix the GUI can display.
 struct MatrixDescriptor {
     std::string                label;
-    CUDAMatrix<Type::complex>* complex_mat = nullptr;
-    CUDAMatrix<Type::real>*    real_mat    = nullptr;
+    DeviceMatrix<Type::complex>* complex_mat = nullptr;
+    DeviceMatrix<Type::real>*    real_mat    = nullptr;
     bool                       is_phase    = false;
     bool                       available   = true; // false → greyed out / skipped
 

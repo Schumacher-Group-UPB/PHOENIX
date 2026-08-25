@@ -1,9 +1,11 @@
 #include "backend/cuda/rng_cuda.hpp"
 
+#include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
+
 #include "backend/kernel_runtime.hpp"
 #include "backend/cuda/launch_shape_cuda.hpp"
-#include "cuda/cuda_macro.cuh"
-#include "kernel/philox.cuh"
+#include "backend/cuda/cuda_macro.cuh"
+#include "kernel/philox.hpp"
 
 namespace PHOENIX {
 

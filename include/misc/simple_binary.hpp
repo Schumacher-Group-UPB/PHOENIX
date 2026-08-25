@@ -7,7 +7,7 @@
 #include <cassert>
 #include <cstring>
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Output {
 

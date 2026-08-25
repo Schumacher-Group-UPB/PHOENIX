@@ -8,7 +8,7 @@ namespace PHOENIX::Bench {
 //
 // The Solver installs itself as the current sink for the duration of one
 // iteration (solver thread). The CALL_SUBGRID_KERNEL / CALL_FULL_KERNEL macros
-// query this sink so they work in ANY class (Solver AND CUDAMatrix methods),
+// query this sink so they work in ANY class (Solver AND DeviceMatrix methods),
 // and any other thread (e.g. the GUI) sees no sink -> zero benchmarking
 // overhead outside the solver step.
 struct Sink {

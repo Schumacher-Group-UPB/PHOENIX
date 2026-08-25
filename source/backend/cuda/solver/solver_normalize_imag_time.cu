@@ -1,5 +1,5 @@
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include <iostream>
 #include "solver/solver.hpp"
 

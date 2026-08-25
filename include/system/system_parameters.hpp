@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <memory>
 #include <bit>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"

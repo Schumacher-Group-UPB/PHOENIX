@@ -20,7 +20,7 @@
 #include "backend/halo_types.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "backend/launch_types.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
 
@@ -30,7 +30,7 @@ class Autotuner;
 
 class Solver;
 template <typename T>
-class CUDAMatrix;
+class DeviceMatrix;
 
 // Selects the input matrix set for the calculateK step (current state vs the
 // buffer state, wavefunction vs reservoir) without the old token-pasting macro.
@@ -242,7 +242,7 @@ class Dispatcher {
    private:
     // Selects the wavefunction/reservoir matrix a KInput names. Defined in
     // dispatcher_steps.hpp (needs MatrixContainer).
-    CUDAMatrix<Type::complex>& select( KInput in, bool minus );
+    DeviceMatrix<Type::complex>& select( KInput in, bool minus );
 };
 
 } // namespace PHOENIX

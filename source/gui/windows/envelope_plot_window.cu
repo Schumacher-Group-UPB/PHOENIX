@@ -7,7 +7,7 @@
 #include <cstdio>
 #include "imgui.h"
 #include "implot.h"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/solver_control.hpp"
@@ -37,9 +37,9 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
         if ( env.temporal_envelope.empty() ) return;
         float val_abs = 0.0f, val_re = 0.0f, val_im = 0.0f;
         for ( const auto& v : env.temporal_envelope ) {
-            val_abs += (float)std::sqrt( (double)CUDA::abs2( v ) );
-            val_re  += (float)CUDA::real( v );
-            val_im  += (float)CUDA::imag( v );
+            val_abs += (float)std::sqrt( (double)Math::abs2( v ) );
+            val_re  += (float)Math::real( v );
+            val_im  += (float)Math::imag( v );
         }
         h.times.push_back( t );
         h.values.push_back( val_abs );

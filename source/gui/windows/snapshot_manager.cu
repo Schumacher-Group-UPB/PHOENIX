@@ -35,9 +35,9 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
     }
     out << "# SIZE " << N_c << " " << N_r << " LX 0 LY 0 DX 0 DY 0 TIME " << t << " :: PHOENIX_ MATRIX\n";
     std::stringstream ss;
-    for ( size_t i = 0; i < data.size(); i++ ) ss << CUDA::real( data[i] ) << " ";
+    for ( size_t i = 0; i < data.size(); i++ ) ss << Math::real( data[i] ) << " ";
     ss << "\n";
-    for ( size_t i = 0; i < data.size(); i++ ) ss << CUDA::imag( data[i] ) << " ";
+    for ( size_t i = 0; i < data.size(); i++ ) ss << Math::imag( data[i] ) << " ";
     ss << "\n";
     out << ss.str();
     out.flush();

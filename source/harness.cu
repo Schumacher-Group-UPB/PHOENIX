@@ -3,7 +3,9 @@
 #include <iostream>
 #include <thread>
 
-#include "cuda/typedef.cuh"
+#include <cuda_runtime.h> // cudaSetDevice (was reaching this via the old cuda/typedef.cuh)
+
+#include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "misc/benchmark_export.hpp"

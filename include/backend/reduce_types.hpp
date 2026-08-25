@@ -7,7 +7,7 @@
 // source of those facts — the DSL copies live in the .dsl bodies and must stay
 // in sync (the parser test pins the round-trip).
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Reduce {
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 #include <string>
 #include <string_view>

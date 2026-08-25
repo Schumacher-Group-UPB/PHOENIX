@@ -3,7 +3,7 @@
 // Counter-based Philox4x32-10 noise helpers: the single DSL source used by the
 // stochastic solver kernels (rng_gaussian / rng_uniform / noise_convolve /
 // noise_scale). The host + device side reuses the C++ core in
-// include/kernel/philox.cuh — the two are separate-language mirrors (the DSL
+// include/kernel/philox.hpp — the two are separate-language mirrors (the DSL
 // keeps its own copy, exactly like complex.slang). The (key, counter) mapping
 // is defined here and in philox.cuh together, so identical seeds give an
 // identical noise stream on every backend.

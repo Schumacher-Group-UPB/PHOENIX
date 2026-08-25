@@ -1,7 +1,7 @@
 #include <vector>
 #include <string>
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::cacheValues() {
@@ -10,28 +10,28 @@ void PHOENIX::Solver::cacheValues() {
 
     // Min and Max
     auto [min_plus, max_plus] = matrix.wavefunction_plus.extrema();
-    cache_map_scalar["min_plus"].emplace_back( CUDA::abs( min_plus ) );
-    cache_map_scalar["max_plus"].emplace_back( CUDA::abs( max_plus ) );
+    cache_map_scalar["min_plus"].emplace_back( Math::abs( min_plus ) );
+    cache_map_scalar["max_plus"].emplace_back( Math::abs( max_plus ) );
 
     // Output Pulse, Pump and Potential Envelope functions to cache_map_scalar
     for ( int g = 0; g < system.pulse.groupSize(); g++ ) {
         if ( system.pulse.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
             continue;
         Type::complex pulse = system.pulse.temporal_envelope[g];
-        cache_map_scalar["pulse_" + std::to_string( g ) + "_real"].push_back( PHOENIX::CUDA::real( pulse ) );
-        cache_map_scalar["pulse_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::CUDA::imag( pulse ) );
+        cache_map_scalar["pulse_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( pulse ) );
+        cache_map_scalar["pulse_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( pulse ) );
     }
     for ( int g = 0; g < system.pump.groupSize(); g++ ) {
         if ( system.pump.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
             continue;
-        Type::real pump = PHOENIX::CUDA::real( system.pump.temporal_envelope[g] );
-        cache_map_scalar["pump_" + std::to_string( g )].push_back( PHOENIX::CUDA::real( pump ) );
+        Type::real pump = PHOENIX::Math::real( system.pump.temporal_envelope[g] );
+        cache_map_scalar["pump_" + std::to_string( g )].push_back( PHOENIX::Math::real( pump ) );
     }
     for ( int g = 0; g < system.potential.groupSize(); g++ ) {
         if ( system.potential.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
             continue;
-        Type::real potential = PHOENIX::CUDA::real( system.potential.temporal_envelope[g] );
-        cache_map_scalar["potential_" + std::to_string( g )].push_back( PHOENIX::CUDA::real( potential ) );
+        Type::real potential = PHOENIX::Math::real( system.potential.temporal_envelope[g] );
+        cache_map_scalar["potential_" + std::to_string( g )].push_back( PHOENIX::Math::real( potential ) );
     }
 
     // TE/TM Guard
@@ -40,8 +40,8 @@ void PHOENIX::Solver::cacheValues() {
 
     // Same for _minus component if use_twin_mode is true
     const auto [min_minus, max_minus] = matrix.wavefunction_minus.extrema();
-    cache_map_scalar["min_minus"].emplace_back( CUDA::abs( min_minus ) );
-    cache_map_scalar["max_minus"].emplace_back( CUDA::abs( max_minus ) );
+    cache_map_scalar["min_minus"].emplace_back( Math::abs( min_minus ) );
+    cache_map_scalar["max_minus"].emplace_back( Math::abs( max_minus ) );
 }
 
 void PHOENIX::Solver::cacheToFiles() {

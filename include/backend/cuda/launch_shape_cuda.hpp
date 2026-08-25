@@ -8,8 +8,10 @@
 // boundary keeps every call site a one-liner and keeps dim3 out of the neutral
 // runtime.
 
+#include <vector_types.h> // dim3 (was reaching this via the old cuda/typedef.cuh)
+
 #include "backend/launch_types.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX {
 

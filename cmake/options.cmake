@@ -35,7 +35,7 @@ set(ARCH "none" CACHE STRING "CUDA arch: none | all | <smNumber>")
 set_property(CACHE ARCH PROPERTY STRINGS none all 50 52 60 61 70 72 75 80 86 89 90 100 120)
 
 # Legacy option, kept only so existing -DPRECISION=... invocations keep
-# configuring. The host side is ALWAYS fp64 now (include/cuda/typedef.cuh) and
+# configuring. The host side is ALWAYS fp64 now (include/core/types.hpp) and
 # the device precision is chosen at runtime via --precision fp16|fp32|fp64, so
 # PRECISION has no functional effect on the build.
 set(PRECISION "fp32" CACHE STRING "Legacy: no longer affects the build (host is always fp64; device precision is runtime --precision)")

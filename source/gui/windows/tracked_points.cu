@@ -42,10 +42,10 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
             const auto& hd = desc.complex_mat->getHostData();
             if ( idx < (int)hd.size() ) {
                 const auto& cv = hd[idx];
-                v_abs = (float)CUDA::sqrt( CUDA::abs2( cv ) );
-                v_re  = (float)CUDA::real( cv );
-                v_im  = (float)CUDA::imag( cv );
-                v_arg = (float)CUDA::arg( cv );
+                v_abs = (float)Math::sqrt( Math::abs2( cv ) );
+                v_re  = (float)Math::real( cv );
+                v_im  = (float)Math::imag( cv );
+                v_arg = (float)Math::arg( cv );
             } else { continue; }
         } else if ( desc.real_mat ) {
             const auto& hd = desc.real_mat->getHostData();

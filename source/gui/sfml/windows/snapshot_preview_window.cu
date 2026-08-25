@@ -45,9 +45,9 @@ void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
         const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
         const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
         const auto&   z = s.wf_plus[sr * Nc + sc];
-        if      ( preview_mode_ == 1 ) return (double)CUDA::real( z );
-        else if ( preview_mode_ == 2 ) return (double)CUDA::imag( z );
-        else                           return (double)CUDA::abs2( z );
+        if      ( preview_mode_ == 1 ) return (double)Math::real( z );
+        else if ( preview_mode_ == 2 ) return (double)Math::imag( z );
+        else                           return (double)Math::abs2( z );
     };
 
     // Determine value range from the (downsampled) data.

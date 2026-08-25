@@ -3,7 +3,7 @@
 // Definitions of the backend-neutral Dispatcher step verbs.
 //
 // Split out of include/backend/dispatcher.hpp because these bodies need
-// solver/solver.hpp, cuda_matrix.cuh and MatrixContainer (thrust, cuda_fp16.h),
+// solver/solver.hpp, solver/device_matrix.hpp and MatrixContainer,
 // none of which the HOST compiler can parse — and dispatcher.hpp is included by
 // source/backend/kernel_runtime.cpp, which cl.exe/g++ compiles. Include this
 // header only from nvcc-side translation units: the iterators and
@@ -18,8 +18,7 @@
 
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_macro.cuh"
+#include "core/types.hpp"
 #include "solver/solver.hpp"
 
 namespace PHOENIX {
@@ -274,7 +273,7 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
     kernels_->launch( key, m, 0, shape, "Synchronization", 0, stream );
 }
 
-inline CUDAMatrix<Type::complex>& Dispatcher::select( KInput in, bool minus ) {
+inline DeviceMatrix<Type::complex>& Dispatcher::select( KInput in, bool minus ) {
     auto& matrix = solver_.matrix;
     switch ( in ) {
         case KInput::Wavefunction:       return minus ? matrix.wavefunction_minus       : matrix.wavefunction_plus;

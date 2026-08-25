@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <cstddef>
 
 namespace PHOENIX::DSL {
 

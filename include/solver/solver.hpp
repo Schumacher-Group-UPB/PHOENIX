@@ -5,9 +5,9 @@
 #include <functional>
 #include <atomic>
 #include <memory>
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_matrix.cuh"
-#include "cuda/cuda_macro.cuh"
+#include "core/types.hpp"
+#include "solver/device_matrix.hpp"
+#include "backend/cuda/cuda_macro.cuh"
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
@@ -207,7 +207,7 @@ class Solver : public PHOENIX::Bench::Sink {
     // Releases the device-owning members in dependency order. Not defaulted:
     // the shared full-grid staging buffers live in a STATIC cache that would
     // otherwise be destroyed at program exit, after the dispatcher has taken the
-    // backend device with it (see CUDAMatrix::releaseSharedStaging).
+    // backend device with it (see DeviceMatrix::releaseSharedStaging).
     virtual ~Solver();
 
     bool iterate( bool force_fixed_time_step = false);

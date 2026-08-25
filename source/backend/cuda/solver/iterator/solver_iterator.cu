@@ -1,9 +1,9 @@
 #include <omp.h>
 
 // Include Cuda Kernel headers
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "system/system_parameters.hpp"
-#include "cuda/cuda_matrix.cuh"
+#include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
 #include "dsl/kernel_format.hpp"
 #include "misc/commandline_io.hpp"

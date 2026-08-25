@@ -90,9 +90,14 @@ target_compile_definitions(${EXE_NAME} PRIVATE
 # Mixed-compiler ABI fix: nvcc defines __CUDA_ARCH_LIST__ and therefore puts
 # thrust into an arch-tagged inline namespace (thrust::THRUST_200700_520_NS),
 # while the host compiler (cl.exe) does not, producing a different mangled
-# name for the same thrust::complex type. Disabling thrust's ABI namespace
-# uniformly makes both compilers use plain `thrust::` so host (.cpp) and
-# device (.cu) translation units mangle Type::complex identically.
+# name for the same thrust type. Disabling thrust's ABI namespace uniformly
+# makes both compilers use plain `thrust::`.
+#
+# Type::complex is std::complex now (include/core/types.hpp), so the original
+# reason for this — keeping Type::complex mangling identical across the .cpp/.cu
+# boundary — is gone. It is kept because the CUDA backend still uses thrust
+# directly (rng_cuda's device_vector<curandState>, the reduction type tags in
+# backend/cuda/solver/dispatcher.cu). Drop it once those are gone too.
 target_compile_definitions(${EXE_NAME} PRIVATE
     THRUST_DISABLE_ABI_NAMESPACE
     THRUST_IGNORE_ABI_NAMESPACE_ERROR

@@ -1,8 +1,8 @@
 #include <omp.h>
-#include "cuda/typedef.cuh"
-#include "cuda/cuda_macro.cuh"
+#include "core/types.hpp"
+#include "backend/cuda/cuda_macro.cuh"
 #include "system/system_parameters.hpp"
-#include "cuda/cuda_matrix.cuh"
+#include "solver/device_matrix.hpp"
 #include "solver/iterator/ssfm.cuh"
 #include "solver/solver_factory.hpp"
 #include "backend/dispatcher_steps.hpp"

@@ -13,8 +13,8 @@ void MatrixRegistry::build( Solver& solver ) {
     auto& mat = solver.matrix;
 
     auto add = [&]( const char* label,
-                    CUDAMatrix<Type::complex>* cm,
-                    CUDAMatrix<Type::real>*    rm,
+                    DeviceMatrix<Type::complex>* cm,
+                    DeviceMatrix<Type::real>*    rm,
                     bool phase,
                     bool avail = true ) {
         MatrixDescriptor d;
@@ -30,13 +30,13 @@ void MatrixRegistry::build( Solver& solver ) {
     // potential/pulse/fft are only present in some simulations). Plus is always
     // registered; minus only in twin mode.
     const auto addRows = [&]( const char* pol,
-                              CUDAMatrix<Type::complex>& psi,
-                              CUDAMatrix<Type::complex>& reservoir,
-                              CUDAMatrix<Type::complex>& pulse,
-                              CUDAMatrix<Type::complex>& fft_display,
-                              CUDAMatrix<Type::real>&    pump,
-                              CUDAMatrix<Type::real>&    potential,
-                              CUDAMatrix<Type::real>&    fft_mask_display ) {
+                              DeviceMatrix<Type::complex>& psi,
+                              DeviceMatrix<Type::complex>& reservoir,
+                              DeviceMatrix<Type::complex>& pulse,
+                              DeviceMatrix<Type::complex>& fft_display,
+                              DeviceMatrix<Type::real>&    pump,
+                              DeviceMatrix<Type::real>&    potential,
+                              DeviceMatrix<Type::real>&    fft_mask_display ) {
         const std::string p( pol );
         add( ( "Psi" + p ).c_str(),            &psi,       nullptr,   false );
         add( ( "n" + p ).c_str(),              &reservoir, nullptr,   false, sys.use_reservoir  );

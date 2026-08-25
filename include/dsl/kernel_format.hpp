@@ -44,6 +44,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <cstddef>
 
 namespace PHOENIX::DSL {
 

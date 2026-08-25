@@ -7,7 +7,7 @@
 #include <limits>
 #include <numbers>
 #include <utility>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -20,11 +20,11 @@ inline bool isPhase( DisplayMode m ) { return m == DisplayMode::Phase; }
 // Reduce a complex value to the scalar selected by the display mode.
 inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     switch ( mode ) {
-        case DisplayMode::Abs:   return (double)CUDA::sqrt( CUDA::abs2( z ) );
-        case DisplayMode::Real:  return (double)CUDA::real( z );
-        case DisplayMode::Imag:  return (double)CUDA::imag( z );
-        case DisplayMode::Phase: return (double)CUDA::arg( z );
-        default:                 return (double)CUDA::abs2( z );
+        case DisplayMode::Abs:   return (double)Math::sqrt( Math::abs2( z ) );
+        case DisplayMode::Real:  return (double)Math::real( z );
+        case DisplayMode::Imag:  return (double)Math::imag( z );
+        case DisplayMode::Phase: return (double)Math::arg( z );
+        default:                 return (double)Math::abs2( z );
     }
 }
 

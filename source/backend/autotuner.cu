@@ -26,7 +26,6 @@
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
-#include "cuda/cuda_macro.cuh"
 #include "dsl/hash.hpp"
 #include "dsl/jit_cache.hpp"
 #include "dsl/kernel_args.hpp"

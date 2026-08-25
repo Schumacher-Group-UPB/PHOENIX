@@ -58,7 +58,7 @@
 #include <vector>
 
 #include "backend/halo_types.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "backend/buffer.hpp"
 #include "backend/launch_types.hpp"
 #include "dsl/jit_cache.hpp"

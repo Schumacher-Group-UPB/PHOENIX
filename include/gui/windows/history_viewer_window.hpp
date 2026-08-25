@@ -4,7 +4,7 @@
 
 #include <string>
 #include <vector>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "gui/history/history_index.hpp"
 #include "gui/render/pixel_image.hpp"
 #include "gui/render/value_transform.hpp"

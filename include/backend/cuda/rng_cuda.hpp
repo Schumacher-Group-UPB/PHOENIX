@@ -17,9 +17,10 @@
 
 #include "backend/rng_philox.hpp"
 #include "compute/device/rng.hpp"
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "solver/tagged_device_buffer.hpp"
 
+#include <curand_kernel.h> // curandState (was reaching this via the old cuda/typedef.cuh)
 #include <thrust/device_vector.h>
 
 namespace PHOENIX {

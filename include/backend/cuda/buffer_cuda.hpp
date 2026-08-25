@@ -3,13 +3,14 @@
 #include <string>
 
 #include "backend/buffer.hpp"
-#include "cuda/typedef.cuh"
+#include "backend/cuda/cuda_types.hpp" // Type::stream_t (left the neutral type header)
+#include "core/types.hpp"
 
 namespace PHOENIX {
 
 // CUDA implementation of the backend-neutral Buffer. Owns one device
 // allocation (cudaMalloc) and, on demand, one host allocation. Copies use the
-// default stream (matching the current CUDAMatrix sync behavior).
+// default stream (matching the current DeviceMatrix sync behavior).
 class BufferCUDA final : public Buffer {
    public:
     BufferCUDA( size_t bytes, BufferPersistence flags, const std::string& name, Type::stream_t stream = 0 );

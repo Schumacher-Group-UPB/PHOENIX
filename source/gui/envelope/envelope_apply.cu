@@ -97,7 +97,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             tmp.calculate( buf.data(), Envelope::AllGroups, desc.polarization, dim );
         else if ( p.components.empty() && !p.matrix_snapshot.empty()
                   && (int)p.matrix_snapshot.size() == N && !any_noise ) {
-            for ( int i = 0; i < N; i++ ) buf[i] = CUDA::real( p.matrix_snapshot[i] );
+            for ( int i = 0; i < N; i++ ) buf[i] = Math::real( p.matrix_snapshot[i] );
         }
 
         applyAllNoise( buf.data() );

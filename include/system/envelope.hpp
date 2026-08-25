@@ -6,7 +6,7 @@
 #include <memory>
 #include <bit>
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "misc/commandline_io.hpp"
 
 namespace PHOENIX {
@@ -199,7 +199,7 @@ typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Be
 }
 
 static inline Type::complex gaussian_complex_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
-    return CUDA::exp( -Type::complex( ( t - t0 ) * ( t - t0 ) / ( Type::real( 2.0 ) * sigma * sigma ), freq * ( t - t0 ) ) );
+    return Math::exp( -Type::complex( ( t - t0 ) * ( t - t0 ) / ( Type::real( 2.0 ) * sigma * sigma ), freq * ( t - t0 ) ) );
 }
 static inline Type::real gaussian_oscillator( Type::real t, Type::real t0, Type::real sigma, Type::real freq ) {
     const auto p = ( t - t0 ) / sigma;

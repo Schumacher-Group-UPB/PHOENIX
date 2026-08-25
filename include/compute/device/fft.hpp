@@ -10,7 +10,7 @@
 // reinterprets the pointers by its stored precision. Transforms run on the
 // default stream, matching every current device-FFT call site (SSFM, FFT filter).
 
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Compute::Device {
 

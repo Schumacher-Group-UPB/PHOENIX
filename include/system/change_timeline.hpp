@@ -5,7 +5,7 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX {
 

@@ -1,5 +1,5 @@
 #include "compute/host/rng.hpp"
-#include "kernel/philox.cuh"
+#include "kernel/philox.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -164,8 +164,8 @@ void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
 
     std::vector<Type::real> white_re( N ), white_im( N );
     for ( size_t i = 0; i < N; ++i ) {
-        white_re[i] = CUDA::real( white[i] );
-        white_im[i] = CUDA::imag( white[i] );
+        white_re[i] = Math::real( white[i] );
+        white_im[i] = Math::imag( white[i] );
     }
 
     // Convolve each channel

@@ -4,7 +4,7 @@
 //
 // The single generator behind the GUI envelope noise (uniform/gaussian/
 // correlated overlays) and the random initial-state init. It uses the same
-// Philox core as the device RNG (include/kernel/philox.cuh), so "noise" means
+// Philox core as the device RNG (include/kernel/philox.hpp), so "noise" means
 // the same generator everywhere and a seed reproducibly produces the same field
 // on every platform — no std::mt19937 in the GUI anymore.
 //
@@ -13,7 +13,7 @@
 // (buf[i] += noise), matching the old call sites.
 
 #include <cstddef>
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 
 namespace PHOENIX::Compute::Host {
 

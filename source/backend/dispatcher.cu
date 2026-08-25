@@ -2,7 +2,7 @@
 // and the named-parameter verbs.
 //
 // Compiled by nvcc rather than the host compiler for one reason only: the
-// twin/reservoir halo-sync block reaches into MatrixContainer (CUDAMatrix,
+// twin/reservoir halo-sync block reaches into MatrixContainer (DeviceMatrix,
 // thrust). There is nothing CUDA-specific in the LOGIC — every backend-specific
 // step goes through the plan primitives (beginPlanRecord / endPlanRecord /
 // replayPlan / teardownPlan / planStream), so a Vulkan dispatcher reuses this

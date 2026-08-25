@@ -1,4 +1,4 @@
-#include "cuda/typedef.cuh"
+#include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
