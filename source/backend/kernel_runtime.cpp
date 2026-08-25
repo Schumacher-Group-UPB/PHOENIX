@@ -104,6 +104,7 @@ const char* familyName( KernelRuntime::Family f ) {
         case KernelRuntime::Family::RngUniform: return "rng_uniform";
         case KernelRuntime::Family::NoiseConvolve: return "noise_convolve";
         case KernelRuntime::Family::NoiseScale: return "noise_scale";
+        case KernelRuntime::Family::BandwidthProbe: return "bandwidth_probe";
     }
     return "kernel";
 }
@@ -469,6 +470,12 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             }
             break;
         }
+        case Family::BandwidthProbe: {
+            // Pure linear domain: no halo, no subgrids, just key.n elements.
+            cfg.geometry = { key.n, 1, 0, 0, key.n };
+            meta = DSL::emitKernel( kDslSource_bandwidth_probe, cfg.kernel_name, cfg );
+            break;
+        }
         case Family::RngGaussian:
         case Family::RngUniform:
         case Family::NoiseConvolve:
@@ -633,7 +640,7 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emi
                + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
     if ( system.debug.dump_kernels && system.debug.dump_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.aux_source );
-    auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ) );
+    auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), res.cost );
     install( em.full_key, em.family_geo, std::move( ck ) );
     return *kernels_[em.full_key];
 }
@@ -653,9 +660,11 @@ KernelRuntime::CompiledKernel& KernelRuntime::takeReadyResult( std::unique_lock<
 }
 
 std::unique_ptr<KernelRuntime::CompiledKernel> KernelRuntime::makeCompiledKernel(
-    const std::string& full_key, DSL::DslKernel meta, std::unique_ptr<KernelProgram> program ) {
+    const std::string& full_key, DSL::DslKernel meta, std::unique_ptr<KernelProgram> program,
+    const KernelCostStore::Cost& cost ) {
     auto ck = std::make_unique<CompiledKernel>( std::move( meta ), std::move( program ) );
     ck->identity = full_key;
+    ck->cost = cost;
 
     // Scalar layout: the unbaked scalars in declaration order, per vector type.
     // `-- Shared --` groupshared arrays are compile-time storage, not scalars.
@@ -802,7 +811,7 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
             CompileOutcome res = compileProgram( req.meta, tool );
             const auto elapsed_ms = msSince( started );
             if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.aux_source );
-            auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ) );
+            auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), res.cost );
             std::string note = compileNote( req.key, req.baked )
                                + ( res.from_cache ? " [loaded from cache]" : "" )
                                + ( req.verbose ? " " + std::to_string( elapsed_ms ) + " ms" : "" );
@@ -1054,6 +1063,62 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
 // Launch
 // ------------------------------------------------------------------------ //
 
+// Bytes one launch of `ck` must move, from the buffers that were ACTUALLY bound.
+//
+// Reading the arglist rather than the kernel's declared bindings is the point:
+// the arglist is what the compiled variant really takes, so a binding the baked
+// feature flags compiled out (in_wf_minus outside twin mode, say) is absent by
+// construction instead of being guessed at from the flags a second time.
+//
+// This is COMPULSORY traffic — one pass over each bound array. A stencil that
+// reads five neighbours still moves the array once from DRAM if the cache does
+// its job, so this is the floor on traffic and therefore the ceiling on speed.
+void KernelRuntime::recordLaunchCost( const std::string& name, const CompiledKernel& ck,
+                                      const DSL::KernelArgList& al, const LaunchShape& shape ) const {
+    KernelCostStore::Cost cost = ck.cost; // static op counts from the compile
+
+    // Threads dispatched. Padded up to a whole block, so it slightly overstates
+    // the logical element count — by less than one block, which does not move
+    // an arithmetic-intensity figure.
+    cost.elements = std::uint64_t( shape.gx ) * shape.bx * shape.gy * shape.by * shape.gz * shape.bz;
+
+    for ( const auto& nb : al.named() ) {
+        // A raw device address (the Ptr<Ptr<T>> subgrid array): 8 bytes of
+        // pointer, not an array the kernel streams. Counting its `count` as
+        // elements would attribute the whole grid to it.
+        if ( nb.is_pointer ) continue;
+
+        // Find the declared binding to learn the element type and the
+        // direction. The `arguments.*` scalar vectors have no Binding; they are
+        // a handful of bytes per launch and are read once into registers, so
+        // they are deliberately left out of the traffic figure.
+        const DSL::Binding* decl = nullptr;
+        for ( const DSL::Binding& b : ck.meta.bindings )
+            if ( b.name == nb.name ) {
+                decl = &b;
+                break;
+            }
+        if ( !decl ) continue;
+
+        // The buffer's real element size when the binding site supplied it
+        // (DeviceMatrix::binding does), else the type the kernel resolved to.
+        const std::size_t elem = nb.buffer.actual_elem_bytes ? nb.buffer.actual_elem_bytes
+                                                             : DSL::vectorTypeSize( decl->selected );
+        const std::uint64_t bytes = std::uint64_t( nb.buffer.count ) * elem;
+
+        // An RWStructuredBuffer is the write side. Kernels that read AND write
+        // the same buffer through one binding are counted as writes only, which
+        // understates them — flagged rather than silently rounded, because the
+        // in-place families (AddToInput) are exactly that shape.
+        if ( decl->readwrite )
+            cost.write_bytes += bytes;
+        else
+            cost.read_bytes += bytes;
+    }
+
+    KernelCostStore::record( name, cost );
+}
+
 void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                             LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                             const std::map<std::string, ScalarValue>* overrides ) {
@@ -1072,6 +1137,7 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     if ( PHOENIX::Bench::active() ) {
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
+        recordLaunchCost( name, ck, al, shape );
         PHOENIX::Bench::current()->begin( name );
         ck.program->launch( shape, al, stream );
         PHOENIX::Bench::current()->end();

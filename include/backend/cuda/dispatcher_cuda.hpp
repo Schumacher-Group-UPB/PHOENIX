@@ -78,6 +78,8 @@ class DispatcherCUDA final : public Dispatcher {
         return graph_created_;
     }
 
+    void synchronizeDevice() override;
+
    private:
     // CUDA-graph state (moved from Solver).
     bool             graph_created_ = false;

@@ -5,6 +5,8 @@
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "backend/autotuner.hpp"
+#include "backend/bandwidth_probe.hpp"
+#include "misc/kernel_cost.hpp"
 #include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
@@ -36,6 +38,24 @@ void Solver::initialize() {
             rng_ = dispatcher_->getRNG();
             rng_->reseed( system.random_seed );
         }
+    }
+
+    // Achievable memory bandwidth, for the benchmark roofline. Only when
+    // benchmarking is on: it costs a few tens of ms and is useless otherwise.
+    // After tuning, so it runs at the block size the solver will actually use.
+    if ( system.benchmark.enabled ) {
+        // An explicit --benchmark peak wins: it is there precisely so a run can
+        // be scored against a datasheet number instead of this machine's.
+        const bool explicit_peak = system.benchmark.peak_gbs > 0.0;
+        const double gbs = explicit_peak ? system.benchmark.peak_gbs
+                                         : measureBandwidthGBs( *dispatcher_, system.precision, system.block_size );
+        KernelCostStore::setPeakBandwidthGBs( gbs );
+        if ( gbs > 0.0 )
+            std::cout << CLIO::prettyPrint( std::string( explicit_peak ? "Device bandwidth (given): "
+                                                                      : "Measured device bandwidth: " )
+                                                + CLIO::to_str( gbs ) + " GB/s",
+                                            CLIO::Control::Info )
+                      << std::endl;
     }
 
     deriveSubgridGeometry( system.p );

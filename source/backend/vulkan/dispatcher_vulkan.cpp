@@ -328,6 +328,13 @@ StreamHandle DispatcherVulkan::planStream() {
     return impl_->recording ? static_cast<StreamHandle>( static_cast<VkCommandBuffer>( *impl_->command ) ) : nullptr;
 }
 
+void DispatcherVulkan::synchronizeDevice() {
+    // The immediate launch path already submits and waits, so nothing is
+    // normally outstanding — but a recorded plan replay is fenced separately,
+    // and waiting on the queue covers both without tracking which it was.
+    impl_->context.computeQueue().waitIdle();
+}
+
 bool DispatcherVulkan::planRecorded() const {
     return impl_->recorded;
 }

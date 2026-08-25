@@ -50,6 +50,10 @@ void DispatcherCUDA::endPlanRecord() {
     std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes_ ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
 }
 
+void DispatcherCUDA::synchronizeDevice() {
+    cudaDeviceSynchronize();
+}
+
 void DispatcherCUDA::replayPlan() {
     cudaGraphLaunch( instance_, stream_ );
 }

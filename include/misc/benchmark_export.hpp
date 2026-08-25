@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,60 @@ struct KernelStats {
     double      max_us    = 0.0;
     double      std_us    = 0.0;
     double      total_us  = 0.0;
+
+    // ---- cost model (KernelCostStore), per call ----
+    //
+    // Filled from the launch-time traffic accounting and the compile's static
+    // op counts. Zero when the kernel never ran under an active benchmark, so
+    // consumers must treat 0 as "unknown" rather than "free".
+    std::uint64_t read_bytes  = 0;
+    std::uint64_t write_bytes = 0;
+    std::uint64_t loads       = 0;
+    std::uint64_t stores      = 0;
+    std::uint64_t fp_ops      = 0;   // PER THREAD
+    std::uint64_t elements    = 0;   // threads dispatched
+
+    std::uint64_t bytes() const { return read_bytes + write_bytes; }
+
+    // Bandwidth this kernel actually achieved: compulsory bytes over measured
+    // mean time. Since the byte figure is a floor on real traffic, this is a
+    // floor on the real bandwidth too.
+    double achievedGBs() const {
+        return mean_us > 0.0 ? double( bytes() ) / ( mean_us * 1e-6 ) / 1.0e9 : 0.0;
+    }
+
+    // Total float ops for one call: the static per-thread count times the
+    // threads that ran.
+    double flopsPerCall() const {
+        return double( fp_ops ) * double( elements );
+    }
+
+    // Arithmetic intensity in ops per byte — the x axis of a roofline plot.
+    double intensity() const {
+        return bytes() > 0 ? flopsPerCall() / double( bytes() ) : 0.0;
+    }
+
+    // Achieved compute rate in GFLOP/s — the y axis.
+    double achievedGFlops() const {
+        return mean_us > 0.0 ? flopsPerCall() / ( mean_us * 1e-6 ) / 1.0e9 : 0.0;
+    }
 };
+
+// The whole-step roofline, derived from the per-kernel stats plus the measured
+// device bandwidth. Every field is 0 when it could not be determined.
+struct Roofline {
+    double        peak_gbs = 0.0;        // measured achievable bandwidth
+    std::uint64_t bytes_per_step = 0;    // sum over kernels of bytes x calls/step
+    double        step_us = 0.0;         // summed kernel time for one step
+    double        theoretical_it_s = 0.0;// bytes_per_step at peak_gbs
+    double        measured_it_s = 0.0;   // from step_us
+    double        efficiency = 0.0;      // measured / theoretical, 0..1
+};
+
+// Builds the step roofline from an aggregated stats set. `steps` is how many
+// solver steps the samples cover, used to turn per-kernel call counts into
+// per-step counts.
+Roofline computeRoofline( const std::vector<KernelStats>& stats );
 
 // Run metadata written into the JSON header.
 struct Metadata {

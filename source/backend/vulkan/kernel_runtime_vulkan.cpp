@@ -6,6 +6,8 @@
 
 #include "backend/vulkan/kernel_runtime_vulkan.hpp"
 
+#include "backend/vulkan/spirv_opcount.hpp"
+
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -69,7 +71,11 @@ KernelRuntime::CompileOutcome KernelRuntimeVulkan::compileProgram( const DSL::Ds
     }
     out.from_cache = hit;
 
-    out.program = makeVulkanProgram( context_, spirvWords( spirv_bytes.data(), spirv_bytes.size(), meta.entry_name ), meta.entry_name, reflection );
+    const std::vector<std::uint32_t> words = spirvWords( spirv_bytes.data(), spirv_bytes.size(), meta.entry_name );
+    // Static op mix from the SPIR-V. Counted from the same words the pipeline is
+    // built from, cache hit or not.
+    out.cost = VK::countSpirvOps( words.data(), words.size() );
+    out.program = makeVulkanProgram( context_, words, meta.entry_name, reflection );
     return out;
 }
 

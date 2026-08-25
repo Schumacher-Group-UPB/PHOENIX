@@ -14,6 +14,7 @@
 #include "implot.h"
 #include "nfd.h"
 #include "misc/benchmark_export.hpp"
+#include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
@@ -55,6 +56,13 @@ struct Row {
     double total_us = 0.0;
     bool   has_delta = false;
     double delta_pct = 0.0;
+    // ---- cost model ----
+    unsigned long long bytes = 0;
+    double gbs = 0.0;      // achieved bandwidth
+    double pct_peak = 0.0; // vs the measured device bandwidth, 0 = unknown
+    double intensity = 0.0;
+    bool   has_gbs_delta = false;
+    double gbs_delta_pct = 0.0;
 };
 
 } // namespace
@@ -188,6 +196,11 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     double total_mean = 0.0;
     for ( const auto& s : stats ) total_mean += s.mean_us;
 
+    // The measured device bandwidth and the whole-step roofline, from the same
+    // aggregate the table shows — so the header and the rows can never disagree.
+    const double peak_gbs = PHOENIX::KernelCostStore::peakBandwidthGBs();
+    const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats );
+
     std::vector<Row> rows;
     rows.reserve( stats.size() );
     for ( const auto& s : stats ) {
@@ -202,6 +215,14 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         r.cv       = s.mean_us > 0.0 ? s.std_us / s.mean_us * 100.0 : 0.0;
         r.calls    = s.calls;
         r.total_us = s.total_us;
+        r.bytes    = s.bytes();
+        r.gbs      = s.achievedGBs();
+        r.intensity = s.intensity();
+        r.pct_peak = peak_gbs > 0.0 ? r.gbs / peak_gbs * 100.0 : 0.0;
+        if ( const auto it = reference_gbs_.find( s.name ); it != reference_gbs_.end() && it->second > 0.0 ) {
+            r.has_gbs_delta = true;
+            r.gbs_delta_pct = ( r.gbs - it->second ) / it->second * 100.0;
+        }
         auto it = reference_.find( s.name );
         if ( has_reference_ && it != reference_.end() && it->second > 0.0 ) {
             r.has_delta = true;
@@ -228,6 +249,27 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
             std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", sys.benchmark.warmup );
         ImGui::TextUnformatted( kpi );
 
+        // ---- roofline strip ----
+        if ( roofline.bytes_per_step > 0 ) {
+            char rl[384];
+            if ( roofline.peak_gbs > 0.0 ) {
+                std::snprintf( rl, sizeof( rl ),
+                               "traffic: %.1f MB/step   device: %.0f GB/s   ideal: %.0f it/s   actual: %.0f it/s   (%.0f%% of ideal)",
+                               double( roofline.bytes_per_step ) / ( 1024.0 * 1024.0 ), roofline.peak_gbs,
+                               roofline.theoretical_it_s, roofline.measured_it_s, roofline.efficiency * 100.0 );
+            } else {
+                std::snprintf( rl, sizeof( rl ),
+                               "traffic: %.1f MB/step   actual: %.0f it/s   (device bandwidth not measured - run with --benchmark)",
+                               double( roofline.bytes_per_step ) / ( 1024.0 * 1024.0 ), roofline.measured_it_s );
+            }
+            ImGui::TextUnformatted( rl );
+            attachTooltip( "Traffic is COMPULSORY: one pass over each bound buffer.\n"
+                           "Real DRAM traffic can exceed it (cache misses on the halo stencil) or\n"
+                           "undercut it (L2 reuse), so 'ideal' is an upper bound on speed and the\n"
+                           "percentage is the fraction of that ideal reached - not a hardware\n"
+                           "utilisation figure." );
+        }
+
         // Cache budget: how much of the max-space cap is used.
         const double used_mb = PHOENIX::TimeIt::memoryBytes() / ( 1024.0 * 1024.0 );
         const double max_mb  = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
@@ -240,7 +282,10 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     if ( !has_reference_ ) {
         if ( ImGui::Button( "Set reference##bench_ref" ) ) {
             reference_.clear();
-            for ( const auto& s : stats ) reference_[s.name] = s.mean_us;
+            for ( const auto& s : stats ) {
+                reference_[s.name] = s.mean_us;
+                reference_gbs_[s.name] = s.achievedGBs();
+            }
             has_reference_ = true;
         }
         attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
@@ -258,7 +303,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     ImGui::Separator();
 
     // ---- Kernel table (sortable via its own header row, above the data) ----
-    const int ncols = has_reference_ ? 10 : 9;
+    const int ncols = has_reference_ ? 13 : 12;
     if ( ImGui::BeginTable( "##bench_table", ncols,
                             ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
                             ImVec2( 0.f, 0.f ) ) ) {
@@ -271,6 +316,9 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         ImGui::TableSetupColumn( "CV", ImGuiTableColumnFlags_WidthFixed, 50.f, (ImGuiID)SortCol::CV );
         ImGui::TableSetupColumn( "calls", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Calls );
         ImGui::TableSetupColumn( "total", ImGuiTableColumnFlags_WidthFixed, 80.f, (ImGuiID)SortCol::Total );
+        ImGui::TableSetupColumn( "MB/call", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::Bytes );
+        ImGui::TableSetupColumn( "GB/s", ImGuiTableColumnFlags_WidthFixed, 70.f, (ImGuiID)SortCol::GBs );
+        ImGui::TableSetupColumn( "% peak", ImGuiTableColumnFlags_WidthFixed, 115.f, (ImGuiID)SortCol::PctPeak );
         if ( has_reference_ ) ImGui::TableSetupColumn( "delta", ImGuiTableColumnFlags_WidthFixed, 60.f, (ImGuiID)SortCol::Delta );
         ImGui::TableSetupScrollFreeze( 0, 1 );
         ImGui::TableHeadersRow();
@@ -294,6 +342,9 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
                         case SortCol::CV:      return a.cv < b.cv ? -1 : ( a.cv > b.cv ? 1 : 0 );
                         case SortCol::Calls:   return a.calls < b.calls ? -1 : ( a.calls > b.calls ? 1 : 0 );
                         case SortCol::Total:   return a.total_us < b.total_us ? -1 : ( a.total_us > b.total_us ? 1 : 0 );
+                        case SortCol::Bytes:   return a.bytes < b.bytes ? -1 : ( a.bytes > b.bytes ? 1 : 0 );
+                        case SortCol::GBs:     return a.gbs < b.gbs ? -1 : ( a.gbs > b.gbs ? 1 : 0 );
+                        case SortCol::PctPeak: return a.pct_peak < b.pct_peak ? -1 : ( a.pct_peak > b.pct_peak ? 1 : 0 );
                         case SortCol::Delta: {
                             double da = a.has_delta ? a.delta_pct : -1e300;
                             double db = b.has_delta ? b.delta_pct : -1e300;
@@ -360,7 +411,34 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
             if ( ImGui::TableSetColumnIndex( 6 ) ) ImGui::Text( "%.1f", r.cv );
             if ( ImGui::TableSetColumnIndex( 7 ) ) ImGui::Text( "%lld", r.calls );
             if ( ImGui::TableSetColumnIndex( 8 ) ) ImGui::Text( "%.0f", r.total_us );
-            if ( has_reference_ && ImGui::TableSetColumnIndex( 9 ) ) {
+            if ( ImGui::TableSetColumnIndex( 9 ) ) {
+                if ( r.bytes ) ImGui::Text( "%.2f", double( r.bytes ) / ( 1024.0 * 1024.0 ) );
+                else ImGui::TextDisabled( "-" );
+            }
+            if ( ImGui::TableSetColumnIndex( 10 ) ) {
+                if ( r.gbs > 0.0 ) ImGui::Text( "%.1f", r.gbs );
+                else ImGui::TextDisabled( "-" );
+            }
+            if ( ImGui::TableSetColumnIndex( 11 ) ) {
+                // No measured device bandwidth -> no percentage. Showing 0%
+                // would read as "this kernel achieves nothing".
+                if ( peak_gbs <= 0.0 ) {
+                    ImGui::TextDisabled( "-" );
+                } else {
+                    // Green near the roof (bandwidth-bound, nothing to win),
+                    // red far from it (worth a look).
+                    const float frac = (float)std::min( 1.0, r.pct_peak / 100.0 );
+                    const ImVec4 col = frac > 0.7f   ? ImVec4( 0.35f, 0.8f, 0.4f, 1.f )
+                                       : frac > 0.4f ? ImVec4( 0.9f, 0.75f, 0.3f, 1.f )
+                                                     : ImVec4( 0.9f, 0.45f, 0.4f, 1.f );
+                    ImGui::PushStyleColor( ImGuiCol_PlotHistogram, col );
+                    ImGui::ProgressBar( frac, ImVec2( 60.f, 0.f ), "" );
+                    ImGui::PopStyleColor();
+                    ImGui::SameLine();
+                    ImGui::Text( "%.0f%%", r.pct_peak );
+                }
+            }
+            if ( has_reference_ && ImGui::TableSetColumnIndex( 12 ) ) {
                 if ( r.has_delta ) {
                     ImVec4 col = r.delta_pct <= 0.0 ? ImVec4( 0.4f, 0.85f, 0.4f, 1.f ) : ImVec4( 0.9f, 0.4f, 0.4f, 1.f );
                     ImGui::TextColored( col, "%+.1f%%", r.delta_pct );
@@ -450,6 +528,60 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
                     ImPlot::EndPlot();
                 }
             }
+        }
+    }
+
+    // ---- roofline ----------------------------------------------------- //
+    //
+    // Each kernel as a point: arithmetic intensity against the compute rate it
+    // achieved, with the memory-bandwidth roof drawn through it. A point ON the
+    // roof is bandwidth-bound and already finished; a point well BELOW it is
+    // leaving something on the table and is where optimisation effort pays.
+    if ( peak_gbs > 0.0 && ImGui::CollapsingHeader( "Roofline" ) ) {
+        std::vector<double> xs, ys;
+        xs.reserve( rows.size() );
+        ys.reserve( rows.size() );
+        double x_min = 1e30, x_max = 1e-30, y_max = 1e-30;
+        for ( const auto& st : stats ) {
+            const double x = st.intensity();
+            const double y = st.achievedGFlops();
+            // A kernel with no counted float ops (a pure copy, a halo shuffle)
+            // has no place on a log-log compute plot — it would sit at x=0.
+            if ( x <= 0.0 || y <= 0.0 ) continue;
+            xs.push_back( x );
+            ys.push_back( y );
+            x_min = std::min( x_min, x );
+            x_max = std::max( x_max, x );
+            y_max = std::max( y_max, y );
+        }
+
+        if ( xs.empty() ) {
+            ImGui::TextDisabled( "No kernel reports floating-point work — the roofline needs op counts." );
+        } else {
+            // Roof: GFLOP/s = intensity x bandwidth, a straight line through the
+            // origin on linear axes and a slope-1 line on log-log.
+            const double roof_x0 = x_min * 0.5, roof_x1 = x_max * 2.0;
+            const double roof[2] = { roof_x0 * peak_gbs, roof_x1 * peak_gbs };
+            const double roof_x[2] = { roof_x0, roof_x1 };
+
+            if ( ImPlot::BeginPlot( "##bench_roofline", ImVec2( -1.f, 220.f ) ) ) {
+                ImPlot::SetupAxes( "arithmetic intensity [flop/byte]", "achieved [GFLOP/s]" );
+                ImPlot::SetupAxisScale( ImAxis_X1, ImPlotScale_Log10 );
+                ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
+                ImPlot::SetupLegend( ImPlotLocation_NorthWest );
+                ImPlot::PlotLine( "memory roof", roof_x, roof, 2 );
+                // PlotScatter draws markers by default. (SetNextMarkerStyle was
+                // obsoleted in ImPlot v1.0 in favour of ImPlotSpec; the default
+                // is what we wanted anyway.)
+                ImPlot::PlotScatter( "kernels", xs.data(), ys.data(), (int)xs.size() );
+                ImPlot::EndPlot();
+            }
+            attachTooltip( "Roof = measured bandwidth x arithmetic intensity.\n"
+                           "Op counts are STATIC and PRE-OPTIMIZER (counted from PTX / SPIR-V),\n"
+                           "so treat the absolute GFLOP/s as indicative and compare kernels\n"
+                           "against each other rather than against a datasheet." );
+            ImGui::SameLine();
+            ImGui::TextDisabled( "(%zu of %zu kernels have counted float work)", xs.size(), stats.size() );
         }
     }
 

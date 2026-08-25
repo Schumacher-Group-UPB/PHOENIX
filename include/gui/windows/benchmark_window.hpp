@@ -22,7 +22,7 @@ class BenchmarkWindow {
     void render( GuiContext& ctx );
 
    private:
-    enum class SortCol { Name, Percent, Mean, Min, Max, Std, CV, Calls, Total, Delta };
+    enum class SortCol { Name, Percent, Mean, Min, Max, Std, CV, Calls, Total, Bytes, GBs, PctPeak, Delta };
     enum class DetailMode { Histogram, Trend };
 
     int  hist_window_   = 256;
@@ -32,6 +32,11 @@ class BenchmarkWindow {
 
     // Regression reference: name -> mean_us at capture time.
     std::map<std::string, double> reference_;
+    // Achieved GB/s at the moment the reference was captured. Snapshotting this
+    // alongside the times is what turns the existing baseline button into a
+    // cross-BACKEND comparison: capture on CUDA, restart on Vulkan, and the
+    // delta says whether the kernels got slower or only the submits did.
+    std::map<std::string, double> reference_gbs_;
     bool has_reference_ = false;
 
     std::string export_status_; // result message of the last manual export

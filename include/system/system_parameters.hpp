@@ -173,6 +173,10 @@ class SystemParameters {
         int         iter    = 0;    // stop recording after N steps (0 = unlimited)
         int         verbose = 0;    // print a text summary at simulation end
         size_t      max_space = 0;  // bytes cap for the in-memory benchmark cache (0 = 1 GB)
+        // Device bandwidth in GB/s for the roofline. 0 = measure it with the
+        // STREAM probe at startup, which is the honest default; set it to
+        // compare against a vendor datasheet figure instead.
+        double      peak_gbs = 0.0;
 
         // Effective cache cap: explicit value or the default 1 GB.
         size_t maxSpaceBytes() const {

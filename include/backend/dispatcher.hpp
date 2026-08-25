@@ -222,6 +222,17 @@ class Dispatcher {
     // True once a plan has been recorded and is replayable.
     virtual bool planRecorded() const = 0;
 
+   public:
+    // Block until every submission made so far has completed.
+    //
+    // PUBLIC, unlike the plan verbs above: it is not part of the recording
+    // protocol but a general capability any caller that times a BATCH of
+    // launches needs — the bandwidth probe submits many copies and takes one
+    // wall-clock reading around them, which only means anything once the device
+    // is known to be idle. On CUDA a device sync; on Vulkan a queue wait.
+    virtual void synchronizeDevice() = 0;
+
+   protected:
     // The solver this dispatcher serves. Reachable directly from the nvcc-side
     // definitions (dispatcher_steps.hpp, source/backend/dispatcher.cu); neutral
     // host-compiled code goes through solver/solver_access.hpp instead.

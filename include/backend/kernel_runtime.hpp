@@ -64,6 +64,7 @@
 #include "dsl/jit_cache.hpp"
 #include "dsl/jit_toolchain.hpp"
 #include "dsl/kernel_args.hpp"
+#include "misc/kernel_cost.hpp"
 #include "dsl/kernel_format.hpp"
 
 namespace PHOENIX {
@@ -111,6 +112,7 @@ class KernelRuntime {
         RngUniform,     // Philox uniform noise fill
         NoiseConvolve,  // separable Gaussian convolution pass
         NoiseScale,     // in-place per-channel rescale
+        BandwidthProbe, // STREAM-style copy; measures achievable bandwidth
     };
 
     // Element type of the buffer a utility family operates on (the concrete
@@ -261,6 +263,11 @@ class KernelRuntime {
         std::unique_ptr<KernelProgram> program;
         std::string aux_source;
         bool from_cache = false;
+        // Static instruction mix, counted by the backend from whatever IR it
+        // just produced (PTX on CUDA, SPIR-V on Vulkan). Only the op fields are
+        // meaningful here — the byte fields are filled per launch, where the
+        // bindings are known.
+        KernelCostStore::Cost cost;
     };
 
     // Compile one emitted kernel into a launchable program. Runs on the solver
@@ -310,6 +317,9 @@ class KernelRuntime {
         // step; the physics constants do not).
         std::map<DSL::VectorType, std::vector<std::uint8_t>> last_scalar_bytes;
         bool scalars_dirty = true;
+        // The compile's static op counts, carried so every launch can report
+        // them alongside the traffic it computes from the bindings.
+        KernelCostStore::Cost cost;
     };
 
     struct ArgSlot {
@@ -360,8 +370,16 @@ class KernelRuntime {
     // ---- compile + install helpers (all solver-thread safe) ------------ //
 
     Emitted emitKernel( const Key& key, const std::string& kstr );
+    // Computes the bytes one launch moves from the bound arglist and publishes
+    // it, with the compile's static op counts, to the KernelCostStore. Only
+    // called while benchmarking is active.
+    void recordLaunchCost( const std::string& name, const CompiledKernel& ck,
+                           const DSL::KernelArgList& al, const LaunchShape& shape ) const;
+
+    // `cost` is the compile's static op mix; the byte fields are ignored.
     std::unique_ptr<CompiledKernel> makeCompiledKernel( const std::string& full_key,
-                                                        DSL::DslKernel meta, std::unique_ptr<KernelProgram> program );
+                                                        DSL::DslKernel meta, std::unique_ptr<KernelProgram> program,
+                                                        const KernelCostStore::Cost& cost = {} );
     // The currently installed variant for a family+geometry, or nullptr. This
     // is the async-compile fallback: while the new variant compiles, the last
     // one keeps running (stale but never stalling).

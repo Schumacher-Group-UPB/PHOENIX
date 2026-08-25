@@ -120,6 +120,8 @@ phoenix_embed_dsl_sources(
     "${PROJECT_SOURCE_DIR}/kernels/dsl/rng_uniform.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/noise_convolve.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/noise_scale.dsl"
+    # Not physics: the STREAM-style copy the benchmark roofline measures against.
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/bandwidth_probe.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_real.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_sum_complex.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_blocks_abs2_complex.dsl"

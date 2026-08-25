@@ -5,6 +5,8 @@
 
 #include "backend/cuda/kernel_runtime_cuda.hpp"
 
+#include "backend/cuda/ptx_opcount.hpp"
+
 #include <cstdlib>
 #include <string>
 
@@ -75,6 +77,10 @@ auto KernelRuntimeCUDA::compileProgram( const DSL::DslKernel& meta, const DSL::J
     out.program = std::make_unique<CudaKernelProgram>( std::move( res.module ), fn );
     out.aux_source = std::move( res.cuda );
     out.from_cache = res.from_cache;
+    // Static op mix from the PTX. Populated on a disk-cache hit too, because the
+    // cache stores the PTX itself — if it were empty there, every cached kernel
+    // would silently report zero ops.
+    out.cost = countPtxOps( res.ptx );
     return out;
 }
 

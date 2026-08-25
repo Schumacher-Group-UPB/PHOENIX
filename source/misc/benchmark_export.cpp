@@ -13,6 +13,7 @@
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/timeit.hpp"
+#include "misc/kernel_cost.hpp"
 #include <cuda_runtime.h>
 
 #ifndef PHOENIX_VERSION
@@ -130,7 +131,48 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
 
         stats.push_back( k );
     }
+
+    // Attach the cost model. Separate store, same keys — a kernel that ran but
+    // was never costed (or vice versa) simply keeps its zeros rather than
+    // dropping out of the table.
+    const auto costs = KernelCostStore::snapshot();
+    for ( KernelStats& k : stats ) {
+        const auto it = costs.find( k.name );
+        if ( it == costs.end() ) continue;
+        k.read_bytes = it->second.read_bytes;
+        k.write_bytes = it->second.write_bytes;
+        k.loads = it->second.loads;
+        k.stores = it->second.stores;
+        k.fp_ops = it->second.fp_ops;
+        k.elements = it->second.elements;
+    }
     return stats;
+}
+
+Roofline computeRoofline( const std::vector<KernelStats>& stats ) {
+    Roofline r;
+    r.peak_gbs = KernelCostStore::peakBandwidthGBs();
+    if ( stats.empty() ) return r;
+
+    // Calls are per-kernel sample counts over the same window, so the ratio of a
+    // kernel's calls to the maximum is how many times per step it runs. Using
+    // the max rather than a step counter keeps this independent of where the
+    // benchmark window started.
+    long long max_calls = 0;
+    for ( const auto& k : stats ) max_calls = std::max( max_calls, k.calls );
+    if ( max_calls <= 0 ) return r;
+
+    for ( const auto& k : stats ) {
+        const double per_step = double( k.calls ) / double( max_calls );
+        r.bytes_per_step += std::uint64_t( double( k.bytes() ) * per_step + 0.5 );
+        r.step_us += k.mean_us * per_step;
+    }
+
+    if ( r.step_us > 0.0 ) r.measured_it_s = 1.0e6 / r.step_us;
+    if ( r.peak_gbs > 0.0 && r.bytes_per_step > 0 )
+        r.theoretical_it_s = r.peak_gbs * 1.0e9 / double( r.bytes_per_step );
+    if ( r.theoretical_it_s > 0.0 ) r.efficiency = r.measured_it_s / r.theoretical_it_s;
+    return r;
 }
 
 bool exportToJson( const std::string& path, const Metadata& meta, const std::vector<KernelStats>& kernels ) {
@@ -154,7 +196,19 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
             { "median_us", k.median_us },
             { "min_us",   k.min_us },
             { "max_us",   k.max_us },
-            { "total_us", k.total_us }
+            { "total_us", k.total_us },
+            // Cost model. `bytes` is COMPULSORY traffic (see KernelCostStore),
+            // so achieved_gbs is a floor on the real bandwidth, and the op
+            // counts are static/pre-optimizer per-thread figures.
+            { "cost", {
+                { "read_bytes",   k.read_bytes },
+                { "write_bytes",  k.write_bytes },
+                { "achieved_gbs", k.achievedGBs() },
+                { "ops_per_byte", k.intensity() },
+                { "loads",        k.loads },
+                { "stores",       k.stores },
+                { "fp_ops",       k.fp_ops }
+            } }
         } );
     }
 
@@ -162,6 +216,19 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
     for ( const auto& k : kernels ) per_step += k.mean_us;
     doc["totals"]["total_kernel_time_per_step_us"] = per_step;
     doc["totals"]["total_wall_time_s"]             = TimeIt::totalRuntime();
+
+    const Roofline rl = computeRoofline( kernels );
+    doc["totals"]["roofline"] = {
+        { "measured_peak_gbs",  rl.peak_gbs },
+        { "bytes_per_step",     rl.bytes_per_step },
+        { "theoretical_it_s",   rl.theoretical_it_s },
+        { "measured_it_s",      rl.measured_it_s },
+        { "efficiency",         rl.efficiency },
+        // Said in the data, not just in the docs: theoretical_it_s assumes the
+        // compulsory-traffic floor, so it is an upper bound and efficiency is
+        // "fraction of the ideal achieved", not a hardware utilisation figure.
+        { "note", "theoretical_it_s assumes compulsory traffic at measured_peak_gbs; it is an upper bound" }
+    };
 
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
@@ -173,11 +240,21 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
 
-    f << "kernel,calls,mean_us,median_us,min_us,max_us,total_us\n";
+    // Cost columns are APPENDED: the original seven keep their positions so old
+    // diffs, the harness's append-mode CSV and any external script still line up.
+    f << "kernel,calls,mean_us,median_us,min_us,max_us,total_us,"
+         "read_bytes,write_bytes,achieved_gbs,pct_of_peak,loads,stores,fp_ops\n";
     f << std::fixed << std::setprecision( 3 );
-    for ( const auto& k : kernels )
+    const double peak = KernelCostStore::peakBandwidthGBs();
+    for ( const auto& k : kernels ) {
+        const double achieved = k.achievedGBs();
         f << csvEscape( k.name ) << "," << k.calls << "," << k.mean_us << "," << k.median_us << "," << k.min_us << ","
-          << k.max_us << "," << k.total_us << "\n";
+          << k.max_us << "," << k.total_us << "," << k.read_bytes << "," << k.write_bytes << "," << achieved << ",";
+        // Left BLANK when no bandwidth was measured: an unmeasurable
+        // percentage and a genuinely zero one must not read the same.
+        if ( peak > 0.0 ) f << ( achieved / peak * 100.0 );
+        f << "," << k.loads << "," << k.stores << "," << k.fp_ops << "\n";
+    }
     return f.good();
 }
 
@@ -238,8 +315,12 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
        << std::setw( 12 ) << "median_us"
        << std::setw( 12 ) << "min_us"
        << std::setw( 12 ) << "max_us"
-       << std::setw( 14 ) << "total_us" << "\n";
-    ss << std::string( 78, '-' ) << "\n";
+       << std::setw( 14 ) << "total_us"
+       << std::setw( 12 ) << "MB/call"
+       << std::setw( 10 ) << "GB/s"
+       << std::setw( 8 ) << "%peak" << "\n";
+    ss << std::string( 108, '-' ) << "\n";
+    const double peak = KernelCostStore::peakBandwidthGBs();
     for ( const auto& k : kernels ) {
         ss << std::left << std::setw( 20 ) << k.name
            << std::setw( 8 ) << k.calls
@@ -247,13 +328,52 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
            << std::setw( 12 ) << k.median_us
            << std::setw( 12 ) << k.min_us
            << std::setw( 12 ) << k.max_us
-           << std::setw( 14 ) << k.total_us << "\n";
+           << std::setw( 14 ) << k.total_us
+           << std::setw( 12 ) << std::setprecision( 2 ) << ( double( k.bytes() ) / ( 1024.0 * 1024.0 ) )
+           << std::setw( 10 ) << std::setprecision( 1 ) << k.achievedGBs();
+        if ( peak > 0.0 ) ss << std::setw( 8 ) << std::setprecision( 0 ) << ( k.achievedGBs() / peak * 100.0 );
+        else ss << std::setw( 8 ) << "-";
+        ss << "\n";
     }
     double per_step = 0.0;
     for ( const auto& k : kernels ) per_step += k.mean_us;
-    ss << std::string( 78, '-' ) << "\n";
+    ss << std::string( 108, '-' ) << "\n";
     ss << "  total kernel time per step: " << std::fixed << std::setprecision( 3 ) << per_step << " us\n";
     ss << "  total wall time           : " << TimeIt::totalRuntime() << " s\n";
+
+    // ---- roofline ----
+    const Roofline rl = computeRoofline( kernels );
+    if ( rl.bytes_per_step > 0 ) {
+        ss << "  traffic per step          : " << std::setprecision( 2 )
+           << ( double( rl.bytes_per_step ) / ( 1024.0 * 1024.0 ) ) << " MB\n";
+        if ( rl.peak_gbs > 0.0 ) {
+            ss << "  device bandwidth          : " << std::setprecision( 1 ) << rl.peak_gbs << " GB/s\n";
+            ss << "  iterations/s  ideal/actual: " << std::setprecision( 0 ) << rl.theoretical_it_s
+               << " / " << rl.measured_it_s << "   (" << std::setprecision( 1 )
+               << ( rl.efficiency * 100.0 ) << "% of ideal)\n";
+            // The caveat belongs next to the number, not in a manual: the
+            // ideal assumes compulsory traffic, so it is an upper bound and
+            // the percentage is not a hardware-utilisation figure.
+            ss << "  (ideal assumes one pass over each buffer at the measured bandwidth; it is an upper bound)\n";
+        }
+
+        // The kernels furthest from the roof: where optimisation actually pays.
+        if ( rl.peak_gbs > 0.0 ) {
+            std::vector<const KernelStats*> worst;
+            for ( const auto& k : kernels )
+                if ( k.bytes() > 0 && k.mean_us > 0.0 ) worst.push_back( &k );
+            std::sort( worst.begin(), worst.end(), []( const KernelStats* a, const KernelStats* b ) {
+                return a->achievedGBs() < b->achievedGBs();
+            } );
+            if ( !worst.empty() ) {
+                ss << "  furthest from peak        :";
+                for ( std::size_t i = 0; i < worst.size() && i < 3; ++i )
+                    ss << " " << worst[i]->name << " (" << std::setprecision( 0 )
+                       << ( worst[i]->achievedGBs() / rl.peak_gbs * 100.0 ) << "%)";
+                ss << "\n";
+            }
+        }
+    }
     return ss.str();
 }
 

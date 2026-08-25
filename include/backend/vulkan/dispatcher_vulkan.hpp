@@ -49,6 +49,7 @@ class DispatcherVulkan final : public Dispatcher {
     void teardownPlan() override;
     StreamHandle planStream() override;
     bool planRecorded() const override;
+    void synchronizeDevice() override;
 
    private:
     // The two reduction passes: shared by all three reduce verbs, which differ
