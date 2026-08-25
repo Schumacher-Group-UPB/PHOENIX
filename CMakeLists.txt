@@ -67,3 +67,7 @@ include(cmake/target_vulkan_test.cmake)
 # B234 subplan 21: the Vulkan device-FFT verification (PHOENIX_vulkan_fft_test),
 # built only when PHOENIX_BACKEND_VULKAN=ON. See cmake/target_vulkan_fft_test.cmake.
 include(cmake/target_vulkan_fft_test.cmake)
+
+# DSL-kernel-on-Vulkan execution test (subplan 21): compiles PHOENIX DSL kernels
+# to SPIR-V and runs them on the device; built only when PHOENIX_BACKEND_VULKAN=ON.
+include(cmake/target_vulkan_kernel_test.cmake)

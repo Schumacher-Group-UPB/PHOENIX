@@ -45,6 +45,18 @@ class KernelArgList {
     using MatrixResolver = std::function<bool( const std::string& name, SlangBuffer& out )>;
     using VectorResolver = std::function<bool( VectorType t, SlangBuffer& out )>;
 
+    // One resolved binding, by the name the KERNEL knows it by. The CUDA path
+    // never needs this — it hands the kernel a positional void** block — but a
+    // descriptor-based backend cannot use positions: it must write each buffer
+    // into the descriptor slot slangc's reflection assigned to that NAME.
+    // Arguments members appear as "arguments.<member>", matching how the
+    // reflection (and the emitted struct) names them.
+    struct NamedBuffer {
+        std::string name;
+        SlangBuffer buffer;
+        bool is_pointer = false; // a raw device address (Ptr<Ptr<T>>), not a buffer
+    };
+
     KernelArgList() = default;
     KernelArgList( const KernelArgList& ) = delete;
     KernelArgList& operator=( const KernelArgList& ) = delete;
@@ -93,6 +105,7 @@ class KernelArgList {
                                               + std::to_string( vectorTypeSize( bt->second ) ) );
             }
             list.matrix_slots_.push_back( b );
+            list.named_.push_back( NamedBuffer{ p.name, b, /*is_pointer*/ false } );
         }
 
         // Raw pointer params (T** pointer arrays): the argument is the pointer
@@ -103,6 +116,7 @@ class KernelArgList {
             if ( !matrices( p.name, b ) )
                 throw std::runtime_error( "KernelArgList: no pointer supplied for '" + p.name + "'" );
             list.pointer_slots_.push_back( const_cast<void*>( b.data ) );
+            list.named_.push_back( NamedBuffer{ p.name, b, /*is_pointer*/ true } );
         }
 
         list.args_members_.reserve( kernel.used_vectors.size() );
@@ -117,6 +131,8 @@ class KernelArgList {
             // for the matrix cross-check and must NOT be copied into the block
             // (it would misalign every pair after the first).
             list.args_members_.push_back( AbiBuffer{ b.data, b.count } );
+            list.named_.push_back(
+                NamedBuffer{ std::string( "arguments." ) + vectorMemberName( t ), b, /*is_pointer*/ false } );
         }
 
         list.ptrs_.reserve( kernel.params.size() );
@@ -137,6 +153,10 @@ class KernelArgList {
     void** pointers() {
         return ptrs_.empty() ? nullptr : ptrs_.data();
     }
+    // Resolved bindings by kernel-visible name (see NamedBuffer).
+    const std::vector<NamedBuffer>& named() const {
+        return named_;
+    }
     size_t size() const {
         return ptrs_.size();
     }
@@ -151,6 +171,7 @@ class KernelArgList {
         const void* data;
         size_t count;
     };
+    std::vector<NamedBuffer> named_;
     std::vector<SlangBuffer> matrix_slots_;
     std::vector<void*> pointer_slots_;
     std::vector<AbiBuffer> args_members_;

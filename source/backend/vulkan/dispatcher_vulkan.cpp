@@ -12,6 +12,7 @@
 #include "backend/autotuner.hpp"
 #include "backend/vulkan/buffer_vulkan.hpp"
 #include "backend/vulkan/fft_vulkan.hpp"
+#include "backend/vulkan/kernel_runtime_vulkan.hpp"
 #include "backend/vulkan/vk_context.hpp"
 #include "solver/solver_access.hpp"
 
@@ -37,7 +38,10 @@ struct DispatcherVulkan::Impl {
 };
 
 DispatcherVulkan::DispatcherVulkan( Solver& solver )
-    : Dispatcher( solver ), impl_( std::make_unique<Impl>() ) {}
+    : Dispatcher( solver ), impl_( std::make_unique<Impl>() ) {
+    // The kernel runtime is owned by the base (kernels_), exactly as on CUDA.
+    kernels_ = std::make_unique<KernelRuntimeVulkan>( solver, *this, impl_->context );
+}
 
 DispatcherVulkan::~DispatcherVulkan() = default;
 

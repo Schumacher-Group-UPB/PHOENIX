@@ -1068,10 +1068,10 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
         PHOENIX::Bench::current()->begin( name );
-        ck.program->launch( shape, al.pointers(), stream );
+        ck.program->launch( shape, al, stream );
         PHOENIX::Bench::current()->end();
     } else {
-        ck.program->launch( shape, al.pointers(), stream );
+        ck.program->launch( shape, al, stream );
     }
 }
 

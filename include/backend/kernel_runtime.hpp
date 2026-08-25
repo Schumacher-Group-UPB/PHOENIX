@@ -73,12 +73,18 @@ class Dispatcher;
 
 // One compiled, launchable kernel. The backend seam for the module/launch tail:
 // on CUDA this wraps {CudaModule, CUfunction} and calls cuLaunchKernel, on
-// Vulkan a {VkPipeline, descriptor set} and vkCmdDispatch. `args` is the
-// KernelArgList's void** array; `stream` the backend's submission context.
+// Vulkan a {VkPipeline, descriptor sets} and vkCmdDispatch.
+//
+// It takes the whole KernelArgList rather than its void** array, because the two
+// backends need different views of the same resolved bindings: CUDA passes the
+// positional block straight to cuLaunchKernel (`args.pointers()`), while a
+// descriptor-based backend must place each buffer in the slot the reflection
+// assigned to its NAME (`args.named()`). Handing over only the void** would force
+// Vulkan to reverse-engineer the block's layout.
 class KernelProgram {
    public:
     virtual ~KernelProgram() = default;
-    virtual void launch( const LaunchShape& shape, void** args, StreamHandle stream ) = 0;
+    virtual void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) = 0;
 };
 
 class KernelRuntime {

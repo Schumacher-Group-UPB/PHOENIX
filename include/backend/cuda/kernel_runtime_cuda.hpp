@@ -30,9 +30,10 @@ class CudaKernelProgram final : public KernelProgram {
     CudaKernelProgram( DSL::NVRTC::CudaModule module, CUfunction fn )
         : module_( std::move( module ) ), fn_( fn ) {}
 
-    void launch( const LaunchShape& shape, void** args, StreamHandle stream ) override {
+    void launch( const LaunchShape& shape, DSL::KernelArgList& args, StreamHandle stream ) override {
+        // The positional void** block is exactly what cuLaunchKernel wants.
         module_.launch( fn_, dim3( shape.gx, shape.gy, shape.gz ), dim3( shape.bx, shape.by, shape.bz ),
-                        args, static_cast<CUstream>( stream ) );
+                        args.pointers(), static_cast<CUstream>( stream ) );
     }
 
    private:
