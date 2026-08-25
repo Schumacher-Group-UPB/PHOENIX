@@ -372,8 +372,15 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( subgrid_size == 1 and halo_size == 0 ) {
             const size_t byte_off = static_cast<size_t>( matrix ) * subgrid_size_with_halo * deviceElemSize();
             if ( byteCompatibleHostDevice() ) {
-                const T* dev = static_cast<const T*>( device_base_[0] ) + matrix * subgrid_size_with_halo;
-                thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
+                // Same bytes on both sides: copy straight out, no conversion
+                // staging. Through the Buffer rather than thrust — device_base_
+                // holds a device ADDRESS, which is a usable pointer only on
+                // CUDA; on Vulkan it is a VkDeviceAddress and cudaMemcpy rejects
+                // it (cudaErrorInvalidValue). This path is only reachable when
+                // the host and device element sizes match, i.e. --precision
+                // fp64, which is why fp32 Vulkan runs never hit it.
+                device_buffers_[0]->copyOut( byte_off, total_size_host * sizeof( T ),
+                                             host_data.data() + fullgrid_host_ptr_matrix_offset );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 device_buffers_[0]->copyOut( byte_off, staging.size(), staging.data() );
@@ -383,8 +390,9 @@ class CUDAMatrix : CUDAMatrixBase {
             toFull( matrix );
             TaggedDeviceBuffer& fb = fullGridBuffer();
             if ( byteCompatibleHostDevice() ) {
-                const T* dev = reinterpret_cast<const T*>( fb.devicePtr() );
-                thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, host_data.begin() + fullgrid_host_ptr_matrix_offset );
+                // See the note in the branch above: fb.devicePtr() is an
+                // address, not a CUDA-dereferenceable pointer on every backend.
+                fb.toHost( host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host * sizeof( T ) );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 fb.toHost( staging.data() );
@@ -402,8 +410,10 @@ class CUDAMatrix : CUDAMatrixBase {
         if ( subgrid_size == 1 and halo_size == 0 ) {
             const size_t byte_off = static_cast<size_t>( matrix ) * subgrid_size_with_halo * deviceElemSize();
             if ( byteCompatibleHostDevice() ) {
-                T* dev = static_cast<T*>( device_base_[0] ) + matrix * subgrid_size_with_halo;
-                thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, thrust::device_pointer_cast( dev ) );
+                // Byte-identical element layout: upload directly, no staging.
+                // Via the Buffer, not thrust — see syncDeviceToHost.
+                device_buffers_[0]->copyIn( byte_off, total_size_host * sizeof( T ),
+                                            host_data.data() + fullgrid_host_ptr_matrix_offset );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
@@ -412,8 +422,7 @@ class CUDAMatrix : CUDAMatrixBase {
         } else {
             TaggedDeviceBuffer& fb = fullGridBuffer();
             if ( byteCompatibleHostDevice() ) {
-                T* dev = reinterpret_cast<T*>( fb.devicePtr() );
-                thrust::copy( host_data.begin() + fullgrid_host_ptr_matrix_offset, host_data.begin() + fullgrid_host_ptr_matrix_offset + total_size_host, thrust::device_pointer_cast( dev ) );
+                fb.fromHost( host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host * sizeof( T ) );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
@@ -919,8 +928,10 @@ class CUDAMatrix : CUDAMatrixBase {
         }
         TaggedDeviceBuffer& fb = fullGridBuffer();
         if ( byteCompatibleHostDevice() ) {
-            const T* dev = reinterpret_cast<const T*>( fb.devicePtr() );
-            thrust::copy( thrust::device_pointer_cast( dev ), thrust::device_pointer_cast( dev ) + total_size_host, out.begin() );
+            // Through the Buffer, not thrust: fb.devicePtr() is a device
+            // ADDRESS, dereferenceable by cudaMemcpy only on CUDA (see
+            // syncDeviceToHost). This one feeds the GUI and the file output.
+            fb.toHost( out.data(), total_size_host * sizeof( T ) );
         } else {
             Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
             fb.toHost( staging.data() );
