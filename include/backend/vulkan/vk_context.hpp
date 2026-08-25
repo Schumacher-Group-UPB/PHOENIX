@@ -21,6 +21,10 @@ struct ContextCreateInfo {
     // Empty picks the best device (see selectDevice).
     std::string device_hint;
 
+    // Explicit device index from `--gpu N`; -1 means "choose automatically".
+    // Takes priority over device_hint when it names a usable device.
+    int device_index = -1;
+
     // Validation layer + debug messenger. Both are strictly optional: a machine
     // without the Khronos validation layer installed (the common case outside
     // an SDK install) must still run, so a missing layer downgrades to "off"

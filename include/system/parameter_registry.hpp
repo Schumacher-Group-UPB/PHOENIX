@@ -632,19 +632,31 @@ inline const std::vector<ParameterDescriptor>& all() {
 
         { .cli_key = "--rngEngine",
           .display_name = "RNG engine",
-          .tooltip = "Stochastic noise engine: 'philox' (counter-based, cross-backend reproducible, default) or 'curand' (native CUDA, legacy stream). Switching restarts the noise stream from the current seed; initial-state noise is NOT re-applied.",
+          .tooltip = "Stochastic noise engine. 'philox' (counter-based, cross-backend reproducible) is the default and is available on every backend; 'curand' (native CUDA, legacy stream) only on CUDA. Switching restarts the noise stream from the current seed; initial-state noise is NOT re-applied.",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
           .get = getSt( &S::rng_engine ),
           .set = []( S& s, const ParamValue& v ) {
               const std::string e = std::get<std::string>( v );
-              if ( e != "philox" && e != "curand" ) {
-                  std::cout << CLIO::prettyPrint( "Unknown RNG engine '" + e + "' (expected 'philox' or 'curand'); falling back to 'philox'.", CLIO::Control::Error ) << std::endl;
-                  s.rng_engine = "philox";
-              } else {
-                  s.rng_engine = e;
+              // Validated against the ACTIVE BACKEND's engine list, not a fixed
+              // pair: cuRAND is a CUDA library with no Vulkan equivalent, so
+              // `--backend vulkan --rngEngine curand` has to be caught here with
+              // a clear message rather than throwing later, when the dispatcher
+              // is asked to build an engine it does not have.
+              const auto& available = BackendRegistry::rngEnginesFor( s.backend );
+              for ( const char* engine : available ) {
+                  if ( e == engine ) {
+                      s.rng_engine = e;
+                      return;
+                  }
               }
+              s.rng_engine = available.front();
+              std::cout << CLIO::prettyPrint( "RNG engine '" + e + "' is not available on backend '" + s.backend +
+                                                  "' (available: " + BackendRegistry::rngEngineNames( s.backend ) +
+                                                  "); falling back to '" + s.rng_engine + "'.",
+                                              CLIO::Control::Error )
+                        << std::endl;
           },
           .gpu_only = true },
 
@@ -708,8 +720,12 @@ inline const std::vector<ParameterDescriptor>& all() {
           .min = Type::real( 1 ) },
 
         { .cli_key = "--gpu",
-          .display_name = "CUDA device",
-          .tooltip = "CUDA device index (change requires restart)",
+          // Not "CUDA device": this index selects the device for whichever
+          // backend is active, Vulkan included (see VK::selectDevice's
+          // index-first overload). The field is still named cuda_device in
+          // SystemParameters, which config files and the timeline persist.
+          .display_name = "Device",
+          .tooltip = "Device index for the selected compute backend (change requires restart)",
           .category = ParamCategory::Solver,
           .type = ParamType::Int,
           .runtime_updatable = true,
@@ -740,7 +756,15 @@ inline const std::vector<ParameterDescriptor>& all() {
 
         { .cli_key = "--backend",
           .display_name = "Backend",
-          .tooltip = "Compute backend (compile-time activated, runtime-selected). Only 'cuda' is compiled in today; more backends land with the Vulkan phase.",
+          // Built from the registry rather than written out, so it can never
+          // again claim a backend set the binary does not have. The static
+          // lifetime is required: ParameterDescriptor::tooltip is a const char*.
+          .tooltip = []() -> const char* {
+              static const std::string t =
+                  "Compute backend (compile-time activated, runtime-selected). Compiled into this "
+                  "binary: " + BackendRegistry::availableNames() + ".";
+              return t.c_str();
+          }(),
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -1131,6 +1155,26 @@ inline const ParameterDescriptor* findParameter( const char* cli_key ) {
 inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv,
                                     bool include_restart_required ) {
     int applied = 0;
+
+    // --backend must be applied FIRST, before the generic pass: other setters
+    // validate against it (--rngEngine rejects an engine the chosen backend
+    // cannot build), and the registry's declaration order would otherwise decide
+    // whether they see the requested backend or the default. Applying it twice
+    // is harmless — the setter is idempotent — so the loop below need not skip it.
+    const auto apply_one = [&]( const ParameterDescriptor& d, const std::string& key ) {
+        const int idx = CLIO::findInArgv( std::vector<std::string>{ key }, argc, argv, 0, "--" );
+        if ( idx == -1 || idx + 1 >= argc ) return;
+        try {
+            d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
+        } catch ( const std::exception& ) {
+        }
+    };
+    for ( const auto& d : all() )
+        if ( d.set && d.cli_key && std::string( d.cli_key ) == "--backend" ) {
+            if ( !d.requires_restart || include_restart_required ) apply_one( d, "backend" );
+            break;
+        }
+
     for ( const auto& d : all() ) {
         if ( !d.set || d.multi_value ) continue;
         if ( d.requires_restart && !include_restart_required ) continue;

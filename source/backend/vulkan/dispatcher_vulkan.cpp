@@ -46,6 +46,8 @@ namespace {
 // eResetCommandBuffer: re-recording on a parameter change resets this buffer in
 // place, which a pool without that flag forbids.
 struct DispatcherVulkan::Impl {
+    explicit Impl( const VK::ContextCreateInfo& create_info ) : context( create_info ) {}
+
     VK::Context context;
 
     vk::raii::CommandPool pool = nullptr;
@@ -91,7 +93,11 @@ struct DispatcherVulkan::Impl {
 };
 
 DispatcherVulkan::DispatcherVulkan( Solver& solver )
-    : Dispatcher( solver ), impl_( std::make_unique<Impl>() ) {
+    : Dispatcher( solver ),
+      // `--gpu N` selects the Vulkan device too, not just the CUDA one; without
+      // this the picker in the GUI and the capability report would name a device
+      // the run then ignored.
+      impl_( std::make_unique<Impl>( VK::ContextCreateInfo{ .device_index = solverSystem( solver ).cuda_device } ) ) {
     // The kernel runtime is owned by the base (kernels_), exactly as on CUDA.
     kernels_ = std::make_unique<KernelRuntimeVulkan>( solver, *this, impl_->context );
 }

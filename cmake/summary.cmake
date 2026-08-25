@@ -15,6 +15,7 @@ add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : host fp64, device runtime --precision"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI (SFML+ImGui): ${SFML} $<$<BOOL:${SFML_STATIC}>:[static]>"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Backends        : cuda$<$<BOOL:${PHOENIX_BACKEND_VULKAN}>:, vulkan>"
+    COMMAND ${CMAKE_COMMAND} -E echo "   -  Test targets    : ${ENABLE_TESTS}"
     COMMAND ${CMAKE_COMMAND} -E echo "Phoenix is now ready!"
     COMMENT "Final build summary"
 )
@@ -38,4 +39,9 @@ endif()
 if(NOT PHOENIX_DSL)
     add_custom_command(TARGET FinalMessage PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the Slang DSL toolchain + prelude harness, use: -DPHOENIX_DSL=ON")
+endif()
+
+if(NOT ENABLE_TESTS)
+    add_custom_command(TARGET FinalMessage PRE_BUILD
+        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the verification executables (PHOENIX_dsl_parser_test, PHOENIX_vulkan_*), use: -DENABLE_TESTS=ON")
 endif()

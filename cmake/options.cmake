@@ -66,6 +66,13 @@ endif()
 # resolves it at runtime.
 option(PHOENIX_BACKEND_VULKAN "Build the headless Vulkan compute backend" OFF)
 
+# Verification executables (PHOENIX_dsl_parser_test, PHOENIX_vulkan_*, ...). OFF
+# by default so a production build produces the solver and nothing else; each
+# target is ALSO gated by the feature it exercises, so -DENABLE_TESTS=ON alone
+# does not drag in Vulkan. PHOENIX_dsl_parser_test is the standing DSL
+# regression gate, so turn this on whenever you change the DSL or the emitter.
+option(ENABLE_TESTS "Build the test / verification executables" OFF)
+
 if(SFML_STATIC AND NOT SFML)
     message(WARNING "SFML_STATIC=ON has no effect when SFML=OFF")
 endif()

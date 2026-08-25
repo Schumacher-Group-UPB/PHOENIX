@@ -6,9 +6,9 @@
 # context/buffer smoke test stays free of the glslang + FFTW link, and so the
 # FFT can be proven before the Vulkan dispatcher exists to wire it up.
 #
-# Built only when PHOENIX_BACKEND_VULKAN=ON.
+# Built only when PHOENIX_BACKEND_VULKAN=ON and ENABLE_TESTS=ON.
 
-if(PHOENIX_BACKEND_VULKAN)
+if(PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS)
 
 add_executable(PHOENIX_vulkan_fft_test
     "${PROJECT_SOURCE_DIR}/tests/vulkan/vulkan_fft_test.cpp"
@@ -59,4 +59,4 @@ set_target_properties(PHOENIX_vulkan_fft_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_vulkan_runtime_dir}"
 )
 
-endif() # PHOENIX_BACKEND_VULKAN
+endif() # PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS

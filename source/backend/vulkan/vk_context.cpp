@@ -201,6 +201,17 @@ int selectDevice( const std::string& hint ) {
     return -1;
 }
 
+int selectDevice( int index_hint, const std::string& name_hint ) {
+    const auto& devices = enumerateDevices();
+    // An explicit --gpu N wins, but only if that device could actually run:
+    // silently accepting an index without bufferDeviceAddress would trade a
+    // clear "best available" fallback for a confusing failure during device
+    // creation.
+    if ( index_hint >= 0 && index_hint < (int)devices.size() && devices[index_hint].buffer_device_address )
+        return index_hint;
+    return selectDevice( name_hint );
+}
+
 std::string refuseFp64Message( const std::string& hint ) {
     const int index = selectDevice( hint );
     if ( index < 0 ) return {}; // no device at all — a different error path's job
@@ -223,7 +234,7 @@ DeviceInfo resolveDevice( const ContextCreateInfo& create_info ) {
     if ( devices.empty() )
         throw std::runtime_error( "Vulkan backend: no Vulkan device found. Install a GPU driver with Vulkan support, or run with --backend cuda." );
 
-    const int index = selectDevice( create_info.device_hint );
+    const int index = selectDevice( create_info.device_index, create_info.device_hint );
     if ( index < 0 ) {
         std::string names;
         for ( const auto& d : devices ) names += ( names.empty() ? "" : ", " ) + d.name;

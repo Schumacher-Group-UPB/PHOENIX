@@ -5,9 +5,9 @@
 # the backend can be proven to initialize without building or running the whole
 # solver (which still has no Vulkan dispatcher).
 #
-# Built only when PHOENIX_BACKEND_VULKAN=ON.
+# Built only when PHOENIX_BACKEND_VULKAN=ON and ENABLE_TESTS=ON.
 
-if(PHOENIX_BACKEND_VULKAN)
+if(PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS)
 
 add_executable(PHOENIX_vulkan_test
     "${PROJECT_SOURCE_DIR}/tests/vulkan/vulkan_context_test.cpp"
@@ -54,4 +54,4 @@ set_target_properties(PHOENIX_vulkan_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_vulkan_runtime_dir}"
 )
 
-endif() # PHOENIX_BACKEND_VULKAN
+endif() # PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS

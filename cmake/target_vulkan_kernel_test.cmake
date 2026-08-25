@@ -5,9 +5,9 @@
 # This is the test that proves the shared-kernel design actually works: the same
 # emitter output CUDA uses, executed through Vulkan descriptors/push constants.
 #
-# Built only when PHOENIX_BACKEND_VULKAN=ON.
+# Built only when PHOENIX_BACKEND_VULKAN=ON and ENABLE_TESTS=ON.
 
-if(PHOENIX_BACKEND_VULKAN)
+if(PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS)
 
 add_executable(PHOENIX_vulkan_kernel_test
     "${PROJECT_SOURCE_DIR}/tests/vulkan/vulkan_kernel_test.cpp"
@@ -58,4 +58,4 @@ set_target_properties(PHOENIX_vulkan_kernel_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_vulkan_runtime_dir}"
 )
 
-endif() # PHOENIX_BACKEND_VULKAN
+endif() # PHOENIX_BACKEND_VULKAN AND ENABLE_TESTS

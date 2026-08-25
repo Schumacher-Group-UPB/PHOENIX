@@ -90,7 +90,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         if ( std::strcmp( d.cli_key, "--gpu" ) == 0 ) {
             renderParamLabel( d );
             ImGui::SameLine();
-            renderCudaDeviceCombo( ctx, d );
+            renderDeviceCombo( ctx, d );
             continue;
         }
         if ( std::strcmp( d.cli_key, "--backend" ) == 0 ) {
@@ -276,15 +276,18 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
 void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.solver.system;
 
-    static const char* engines[] = { "philox", "curand" };
-    const int          n        = (int)( sizeof( engines ) / sizeof( engines[0] ) );
-    int                sel      = 0;
+    // Whatever the ACTIVE backend can actually build — so Vulkan does not offer
+    // curand, which it has no way to construct. Same list the --rngEngine
+    // validator uses, so the GUI cannot present a choice the CLI would reject.
+    const auto& engines = BackendRegistry::rngEnginesFor( sys.backend );
+    const int   n       = (int)engines.size();
+    int         sel     = 0;
     for ( int i = 0; i < n; ++i )
         if ( sys.rng_engine == engines[i] ) { sel = i; break; }
 
     ImGui::SetNextItemWidth( -1.f );
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
-    if ( ImGui::Combo( id.c_str(), &sel, engines, n ) ) {
+    if ( ImGui::Combo( id.c_str(), &sel, engines.data(), n ) ) {
         const std::string chosen = engines[sel];
         if ( chosen != sys.rng_engine ) {
             ScopedSolverPause pause( ctx.solver_ctl );
@@ -322,23 +325,26 @@ void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDes
         ImGui::SetTooltip( "%s", d.tooltip );
 }
 
-void ParametersWindow::renderCudaDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
+void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.solver.system;
 
-    const int n = Compute::Device::count();
+    // The SELECTED backend's devices, not CUDA's. Under --backend vulkan this
+    // lists what the Vulkan loader sees, which may be a different set and a
+    // different order than CUDA's.
+    const int n = Compute::Device::count( sys.backend );
     const int cur = sys.cuda_device;
 
     ImGui::SetNextItemWidth( -1.f );
     if ( n <= 0 ) {
         ImGui::BeginDisabled();
-        ImGui::TextUnformatted( "No CUDA devices" );
+        ImGui::TextUnformatted( ( "No " + sys.backend + " devices" ).c_str() );
         ImGui::EndDisabled();
         return;
     }
 
     std::vector<std::string> labels;
     for ( int i = 0; i < n; ++i )
-        labels.push_back( std::to_string( i ) + " - " + Compute::Device::name( i ) );
+        labels.push_back( std::to_string( i ) + " - " + Compute::Device::info( sys.backend, i ).name );
     std::vector<const char*> names;
     for ( auto& s : labels ) names.push_back( s.c_str() );
 
@@ -349,7 +355,7 @@ void ParametersWindow::renderCudaDeviceCombo( GuiContext& ctx, const ParameterDe
             pending_restart_ = { d.display_name, std::to_string( sel ) };
     }
     if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", Compute::Device::description( sel ).c_str() );
+        ImGui::SetTooltip( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );
 }
 
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {

@@ -14,11 +14,10 @@
 #include "misc/timeit.hpp"
 #include "solver/iterator_info.hpp"
 #include "backend/backend.hpp"
-#ifdef PHOENIX_BACKEND_VULKAN
-    #include "backend/vulkan/vk_capabilities.hpp"
-#endif
+// No backend headers and no <cuda_runtime.h>: every device fact printed here now
+// comes from the active backend through the Compute::Device seam, so this file
+// no longer has to be recompiled — or even to compile at all — per backend.
 #include "compute/device.hpp"
-#include <cuda_runtime.h>
 #include "omp.h"
 
 #ifndef PHOENIX_VERSION
@@ -327,45 +326,32 @@ void PHOENIX::SystemParameters::printCapabilities() {
                                                  L1, L2, L3 ) << std::endl;
     }
 
-    const int n_devices = PHOENIX::Compute::Device::count();
-    if ( n_devices > 0 ) {
-        std::cout << "CUDA devices:" << std::endl;
+    // One loop over the compiled-in backends, each enumerating its OWN devices
+    // through the Compute::Device seam. This was previously a hardcoded CUDA
+    // block plus an #ifdef'd Vulkan block that duplicated its structure; a third
+    // backend would have needed a third copy.
+    for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
+        const int n_devices = PHOENIX::Compute::Device::count( b.name );
+        if ( n_devices <= 0 ) {
+            std::cout << b.display_name << " devices: none available" << std::endl;
+            continue;
+        }
+        // Which device this backend would ACTUALLY use, which is not necessarily
+        // `cuda_device`: Vulkan overrides an index naming an unusable device.
+        const int selected = PHOENIX::Compute::Device::selected( b.name, cuda_device );
+        std::cout << b.display_name << " devices:" << std::endl;
         for ( int i = 0; i < n_devices; i++ ) {
-            const auto info = PHOENIX::Compute::Device::info( i );
+            const auto info = PHOENIX::Compute::Device::info( b.name, i );
             std::cout << "  " << i << " - " << info.name << " (" << info.description << ")"
-                      << ( i == cuda_device ? "  [selected]" : "" ) << std::endl;
-        }
-    } else {
-        std::cout << "CUDA devices: none available" << std::endl;
-    }
-
-#ifdef PHOENIX_BACKEND_VULKAN
-    // Compiled in only with the Vulkan backend, so a CUDA-only build's report
-    // stays byte-identical. Unlike the CUDA block above, the per-device line
-    // carries precision support: the registry entry for Vulkan claims fp64
-    // because the Slang -> SPIR-V path emits it, while whether THIS device can
-    // run it is a per-device fact (D-5/D-39) that only this probe knows.
-    {
-        const auto& vk_devices = PHOENIX::VK::enumerateDevices();
-        if ( vk_devices.empty() ) {
-            std::cout << "Vulkan devices: none available" << std::endl;
-        } else {
-            const int selected = PHOENIX::VK::selectDevice();
-            std::cout << "Vulkan devices:" << std::endl;
-            for ( const auto& d : vk_devices ) {
-                std::string precisions = "fp32";
-                if ( d.shader_float64 ) precisions += " + fp64";
-                if ( d.shader_float16 ) precisions += " + fp16";
-                std::cout << "  " << d.index << " - " << d.name << " (" << d.type << ", Vulkan " << d.api_version << ", driver " << d.driver_version << ")" << std::endl;
-                std::cout << "      precision: " << precisions << ", max workgroup invocations: " << d.max_workgroup_invocations
-                          << ( d.buffer_device_address ? "" : ", NO bufferDeviceAddress (unusable)" )
-                          << ( (int)d.index == selected ? "  [selected]" : "" ) << std::endl;
-            }
+                      << ( i == selected ? "  [selected]" : "" ) << std::endl;
         }
     }
-#endif
 
-    std::cout << "RNG engines: philox (default, cross-backend), curand (native CUDA)" << std::endl;
+    // Per backend, because the answer differs: cuRAND is a CUDA library with no
+    // Vulkan equivalent, so offering it under Vulkan would be a dead end.
+    for ( const auto& b : PHOENIX::BackendRegistry::all() )
+        std::cout << b.display_name << " RNG engines: "
+                  << PHOENIX::BackendRegistry::rngEngineNames( b.name ) << std::endl;
     std::cout << PHOENIX::CLIO::fillLine( console_width, minor_seperator ) << std::endl;
 }
 
@@ -454,40 +440,19 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
               << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
 
-    int nDevices;
-    cudaGetDeviceCount( &nDevices );
-    int device;
-    cudaGetDevice( &device );
-    cudaDeviceProp prop;
-    cudaGetDeviceProperties( &prop, device );
+    // The active backend describes its own device. Nothing here knows what a
+    // "device" is beyond a name and some label/value pairs, which is why the
+    // Vulkan run reports Vulkan facts (API version, workgroup limits) rather
+    // than being forced into CUDA's shape.
+    const auto* caps = PHOENIX::BackendRegistry::find( backend );
+    const auto& accent = *( caps ? caps->accent_color : &EscapeSequence::GREEN );
+    const int device_index = PHOENIX::Compute::Device::selected( backend, cuda_device );
+    const auto device_info = PHOENIX::Compute::Device::info( backend, device_index );
 
-    std::cout << "Device Used: " << EscapeSequence::GREEN << EscapeSequence::BOLD << prop.name << EscapeSequence::RESET << std::endl;
-
-    // Get current device (or use your existing device index if you have one)
-    int dev = 0;
-    cudaGetDevice(&dev);
-
-    #if defined(CUDART_VERSION) && (CUDART_VERSION >= 13000)  // CUDA 13+: memoryClockRate was removed from cudaDeviceProp
-	int memClockKHz = 0;
-	int memBusWidthBits = 0;
-    
-	cudaDeviceGetAttribute(&memClockKHz, cudaDevAttrMemoryClockRate, dev);
-	cudaDeviceGetAttribute(&memBusWidthBits, cudaDevAttrGlobalMemoryBusWidth, dev);
-
-	// memClockKHz is in kHz; bus width is in bits
-	double peakGBs = 2.0 * static_cast<double>(memClockKHz)
-                     * (static_cast<double>(memBusWidthBits) / 8.0) / 1.0e6;
-
-	std::cout << "  Peak Memory Bandwidth (GB/s): " << peakGBs << std::endl;
-
-    #else // CUDA 12.x and earlier
-	std::cout << "  Peak Memory Bandwidth (GB/s): "
-		<< 2.0 * prop.memoryClockRate * ( prop.memoryBusWidth / 8 ) / 1.0e6
-		<< std::endl;
-    #endif
-
-    std::cout << "  Total Global Memory (GB): " << (float)( prop.totalGlobalMem ) / 1024.0 / 1024.0 / 1024.0 << std::endl;
-    std::cout << "  Total L2 Memory (MB): " << (float)( prop.l2CacheSize ) / 1024.0 / 1024.0 << std::endl;
+    std::cout << "Device Used: " << accent << EscapeSequence::BOLD << device_info.name
+              << EscapeSequence::RESET << std::endl;
+    for ( const auto& [label, value] : device_info.details )
+        std::cout << "  " << label << ": " << value << std::endl;
 
     // Footer
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, '=' ) << EscapeSequence::RESET << std::endl;

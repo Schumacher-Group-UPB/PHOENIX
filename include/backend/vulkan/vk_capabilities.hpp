@@ -69,6 +69,17 @@ const std::vector<DeviceInfo>& enumerateDevices();
 // reporting paths (which must name the SAME device the run would use).
 int selectDevice( const std::string& hint = {} );
 
+// Index-first selection, used by `--gpu N`. `index_hint` wins when it names a
+// USABLE device (in range and bufferDeviceAddress-capable); otherwise the name
+// hint decides, and failing that the preference ranking does. Same
+// degrade-never-fail policy as the overload above: a stale index picks the best
+// device rather than aborting the run.
+//
+// This exists so the picker, the capability report and the context that
+// actually creates the device all resolve `--gpu` identically — a report that
+// named a different device than the run used would be worse than no report.
+int selectDevice( int index_hint, const std::string& name_hint );
+
 // The fp64 refusal (decisions D-5/D-39): returns an empty string when an fp64
 // run is fine, otherwise the reason to print before aborting. Returning the
 // message instead of printing it keeps this free of the CLI output layer.

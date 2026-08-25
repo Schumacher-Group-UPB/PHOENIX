@@ -1,43 +1,51 @@
 #pragma once
 
-#include <cstdio>
 #include <string>
-#include <cuda_runtime.h>
+#include <utility>
+#include <vector>
 
-// Backend-neutral device enumeration. This is the backend-abstraction seam: the
-// GUI and any consumer ask the backend how many compute devices exist and what
-// they are, without including CUDA headers directly. CUDA is implemented here;
-// other backends (Vulkan, ...) slot in later.
+// Backend-neutral device enumeration: the seam through which the GUI, the
+// capability report and the run summary ask a BACKEND what devices it sees and
+// what the selected one is, without any of them including a backend's headers.
+//
+// Why free functions keyed by backend NAME rather than a Dispatcher virtual:
+// both `--backend` and `--gpu` are restart-required, and `printCapabilities()`
+// runs before any Solver — and therefore any Dispatcher — exists. The answers
+// have to be available with nothing constructed. `VK::enumerateDevices()`
+// already had exactly this shape; the CUDA side now matches it.
+//
+// Implementations: source/backend/device.cpp dispatches on the name to
+// source/backend/{cuda,vulkan}/device_*.cpp, compiled under the same
+// PHOENIX_BACKEND_* macros that gate BackendRegistry::all() and makeDispatcher().
 namespace PHOENIX::Compute::Device {
 
 struct Info {
-    std::string name;        // e.g. "NVIDIA GeForce RTX 3070"
-    std::string description; // e.g. "46 SMs, 8192 MiB VRAM"
+    std::string name;        // e.g. "NVIDIA GeForce RTX 3070 Ti"
+    std::string description; // one-line summary for combo entries and tooltips
+
+    // Ordered label/value pairs for the run summary, e.g.
+    // {"Peak Memory Bandwidth (GB/s)", "608"}. Supplied BY THE BACKEND rather
+    // than being a fixed CUDA-shaped list, because what a backend can report
+    // about its device differs: CUDA knows the memory clock and L2 size, Vulkan
+    // knows the API version and workgroup limits, and neither should have to
+    // fake the other's fields.
+    std::vector<std::pair<std::string, std::string>> details;
 };
 
-// Number of usable compute devices.
-inline int count() {
-    int n = 0;
-    if ( cudaGetDeviceCount( &n ) != cudaSuccess ) return 0;
-    return n;
-}
+// Number of devices `backend` can see. 0 for an unknown or uncompiled backend,
+// or a backend whose loader/driver is absent — which every caller already
+// treats as "none available", so no error path is needed.
+int count( const std::string& backend );
 
-inline Info info( int index ) {
-    cudaDeviceProp prop {};
-    if ( cudaGetDeviceProperties( &prop, index ) != cudaSuccess )
-        return { "Unknown", "" };
-    char buf[128];
-    std::snprintf( buf, sizeof( buf ), "%d SMs, %zu MiB VRAM",
-                   prop.multiProcessorCount, prop.totalGlobalMem / ( 1024ull * 1024 ) );
-    return { prop.name, buf };
-}
+// Device `index` as reported by `backend`. Out-of-range or unknown backend
+// yields a placeholder Info with an empty details list rather than throwing:
+// this feeds display code, where a missing device is a message, not a fault.
+Info info( const std::string& backend, int index );
 
-inline std::string name( int index ) {
-    return info( index ).name;
-}
-
-inline std::string description( int index ) {
-    return info( index ).description;
-}
+// The device the backend would actually run on, given the user's requested
+// index; -1 when none qualifies. CUDA honours the index directly; Vulkan
+// applies its own preference ranking (discrete > integrated > CPU) and its
+// bufferDeviceAddress requirement, so the answer may differ from `hint_index`.
+int selected( const std::string& backend, int hint_index );
 
 } // namespace PHOENIX::Compute::Device

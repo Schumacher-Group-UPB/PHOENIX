@@ -49,7 +49,7 @@ class ParametersWindow {
     void renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
     // CUDA device combo populated from Compute::Device (restart-required).
-    void renderCudaDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
+    void renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
     // dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause.
     void renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d );

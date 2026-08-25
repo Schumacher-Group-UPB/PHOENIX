@@ -13,10 +13,10 @@
 # The gp_scalar reference is the validated spike body
 # (tests/dsl/spike/gp_scalar.slang), emitted at build time with the
 # vector-loads defines and NVRTC-compiled at runtime; the summation reference
-# is computed on the host. Built only when PHOENIX_DSL=ON (cmake/dsl.cmake);
+# is computed on the host. Built only when PHOENIX_DSL=ON and ENABLE_TESTS=ON (cmake/dsl.cmake);
 # links the phoenix_dsl_parser library (cmake/dsl_parser.cmake).
 
-if(PHOENIX_DSL)
+if(PHOENIX_DSL AND ENABLE_TESTS)
 
 set(_dsl_gen_dir    "${CMAKE_BINARY_DIR}/dsl")
 set(_prelude_slang  "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
@@ -93,4 +93,4 @@ set_target_properties(PHOENIX_dsl_parser_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_dsl_runtime_dir}"
 )
 
-endif() # PHOENIX_DSL
+endif() # PHOENIX_DSL AND ENABLE_TESTS
