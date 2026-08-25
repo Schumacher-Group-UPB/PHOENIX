@@ -33,12 +33,17 @@ include(cmake/vulkan.cmake)
 include(cmake/sources.cmake)
 include(cmake/macros.cmake)
 
-set(EXE_NAME "PHOENIX_${BUILD_ARCH}_${PRECISION}")
+# Executable name: PHOENIX, or PHOENIX_GUI when built with the SFML+ImGui GUI.
+#
+# BUILD_ARCH and PRECISION deliberately do NOT appear any more. There has been no
+# CPU backend since subplan 02, and PRECISION stopped affecting the build when the
+# host became always-fp64 and the device precision became the runtime --precision
+# — so `PHOENIX_gpu_fp32` and `PHOENIX_gpu_fp64` were two names for byte-identical
+# binaries. SFML_STATIC is a linking detail, not a different program, so it does
+# not change the name either.
+set(EXE_NAME "PHOENIX")
 if(SFML)
-    string(APPEND EXE_NAME "_sfml")
-    if(SFML_STATIC)
-        string(APPEND EXE_NAME "_s")
-    endif()
+    string(APPEND EXE_NAME "_GUI")
 endif()
 
 include(cmake/summary.cmake)

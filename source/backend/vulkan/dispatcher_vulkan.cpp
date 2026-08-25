@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "backend/autotuner.hpp"
+#include "backend/vulkan/autotuner_vulkan.hpp"
 #include "backend/vulkan/buffer_vulkan.hpp"
 #include "backend/vulkan/fft_vulkan.hpp"
 #include "backend/vulkan/kernel_runtime_vulkan.hpp"
@@ -132,10 +133,9 @@ std::unique_ptr<Buffer> DispatcherVulkan::getBuffer( size_t bytes, BufferPersist
 }
 
 std::unique_ptr<Autotuner> DispatcherVulkan::makeAutotuner() {
-    // No Vulkan autotuner yet: the sweep times real kernel launches, which needs
-    // the kernel runtime this backend still lacks. Null = skip tuning, which is
-    // the same best-effort path a failed sweep takes — not an error.
-    return nullptr;
+    // Needs the context: the block-size limit comes from the device's probed
+    // capabilities, and the timing has to submit on this queue.
+    return std::make_unique<AutotunerVulkan>( solver_, impl_->context );
 }
 
 std::unique_ptr<Compute::Device::FFT> DispatcherVulkan::getFFT() {

@@ -20,29 +20,23 @@ jobs:
       with:
         cuda: '12.8.0'
 
-    - name: Build GPU fp32
+    # ONE build, one artifact. There used to be an fp32 and an fp64 job, but
+    # the host is always fp64 and the device precision is the runtime
+    # --precision, so -DPRECISION no longer affects the build: the two produced
+    # byte-identical binaries under different names, and shipping both implied a
+    # build-time choice that no longer exists.
+    - name: Build
       shell: bash
       run: |
-        cmake -B build_fp32 -S . \
-          -DBUILD_ARCH=gpu -DPRECISION=fp32 \
+        cmake -B build -S . \
+          -DBUILD_ARCH=gpu \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
           "-DARCH=86;89;90;100;120"
-        cmake --build build_fp32 -j8 --config Release
-
-    - name: Build GPU fp64
-      shell: bash
-      run: |
-        cmake -B build_fp64 -S . \
-          -DBUILD_ARCH=gpu -DPRECISION=fp64 \
-          -DSFML=ON -DSFML_STATIC=ON \
-          -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120"
-        cmake --build build_fp64 -j8 --config Release
+        cmake --build build -j8 --config Release
 
     - name: Upload to release
       uses: softprops/action-gh-release@v2
       with:
         files: |
-          bin/gpu/PHOENIX_gpu_fp32_sfml_s.exe
-          bin/gpu/PHOENIX_gpu_fp64_sfml_s.exe
+          bin/PHOENIX_GUI.exe

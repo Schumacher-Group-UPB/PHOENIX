@@ -1022,10 +1022,10 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Sweep block size + subgrid layout once per device and cache the winner",
           .category = ParamCategory::Modes,
           .type = ParamType::String,
-          .arg_signature = "[off | on] [blocks <b> <b> ...] [warmup <n>] [reps <n>]",
-          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
-          .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)",
-          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)" },
+          .arg_signature = "[off | on | force] [blocks <b> <b> ...] [warmup <n>] [reps <n>]",
+          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
+          .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)",
+          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)" },
 
         // ---- Structural (runtime_updatable = false) ----
         { .cli_key = "--N",

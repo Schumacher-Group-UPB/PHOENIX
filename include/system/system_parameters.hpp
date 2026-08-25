@@ -248,6 +248,13 @@ class SystemParameters {
     // off is given, or when the JIT disk cache is disabled (--jit nocache).
     struct AutotuneConfig {
         bool enabled = false;
+        // --autotune force: re-run the sweep even when a cached result matches,
+        // and overwrite the cache entry with the fresh answer. For re-tuning
+        // after a driver/hardware change, or when the machine was busy during
+        // the run that produced the cached value. Deliberately separate from
+        // `--jit nocache`: that disables the KERNEL cache, so using it to force
+        // a re-tune would pay a full recompile for an unrelated reason.
+        bool force = false;
         std::vector<Type::uint32> block_sizes = { 128, 256, 512, 1024 };
         int warmup = 10; // launches discarded before timing (steady-state ramp)
         int reps = 30;   // timed launches per candidate; median of these wins

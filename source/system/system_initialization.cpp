@@ -496,6 +496,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     continue;
                 }
+                // `force` implies `on`: asking for a fresh sweep and leaving
+                // tuning disabled cannot be what anyone meant.
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "force", kw ) ) {
+                    autotune.force = true;
+                    autotune.enabled = true;
+                    saw_keyword = true;
+                    continue;
+                }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", autotune.warmup, "autotune" ) ) {
                     saw_keyword = true;
                     continue;
@@ -542,7 +550,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                      }
                                      return s;
                                  }() +
-                                 "  warmup=" + std::to_string( autotune.warmup ) + "  reps=" + std::to_string( autotune.reps ),
+                                 "  warmup=" + std::to_string( autotune.warmup ) + "  reps=" + std::to_string( autotune.reps ) +
+                                 ( autotune.force ? "  force=yes (ignoring cached result)" : "" ),
                              PHOENIX::CLIO::Control::Info )
                       << std::endl;
         }

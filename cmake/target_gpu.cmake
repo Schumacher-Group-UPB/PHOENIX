@@ -114,7 +114,10 @@ if(MSVC)
     )
 endif()
 
-set(gpu_runtime_dir "${RUNTIME_DIR}/gpu")
+# Straight into bin/. The old bin/gpu/ split existed to separate the CPU and GPU
+# builds; there has been no CPU backend since subplan 02. bin/dsl/ and bin/vulkan/
+# still exist for the test executables, which are a different kind of artifact.
+set(gpu_runtime_dir "${RUNTIME_DIR}")
 set_target_properties(${EXE_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY                "${gpu_runtime_dir}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE        "${gpu_runtime_dir}"

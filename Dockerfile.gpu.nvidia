@@ -59,5 +59,5 @@ WORKDIR /workspace
 # cmakewin -B build -S . --fresh -DBUILD_ARCH=gpu -DSFML=ON -DSFML_STATIC=ON -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF -DPRECISION=fp32 -DENABLE_BENCHMARKING=ON -T cuda=12.8 -DARCH=86 -DCMAKE_POLICY_VERSION_MINIMUM="3.5" && cmakewin --build build -j8 --config Release
 
 
-ENTRYPOINT ["/workspace/gpu/PHOENIX_gpu_fp32_sfml_s"]
+ENTRYPOINT ["/workspace/PHOENIX_GUI"]
 CMD ["--help"]

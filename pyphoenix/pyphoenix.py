@@ -76,20 +76,16 @@ class pyphoenix:
         return self.result_path
 
     def find_binary(self,hint_path):
-        #search for suitbale binary
+        # The binary is "PHOENIX", or "PHOENIX_GUI" when built with the SFML GUI.
+        #
+        # It used to be PHOENIX_<arch>_<precision>[_sfml], and `precision` was
+        # used ONLY to build that filename -- it was never passed to the solver.
+        # Both of those encodings are gone: there is only a GPU build, and the
+        # device precision is the runtime --precision (now emitted by
+        # build_runstring, which is where it always belonged).
         binname=os.path.join(os.path.join(os.path.abspath(hint_path),"**"),"PHOENIX")
-        if self.use_gpu:
-            binname=binname+"_gpu"
-        else:
-            binname=binname+"_cpu"
-        if self.precision=="fp32":
-            binname=binname+"_fp32"
-        else:
-            binname=binname+"_fp64"
         if self.sfml:
-            binname=binname+"_sfml"
-        else:
-            binname=binname+"*"
+            binname=binname+"_GUI"
         if self.debug:
             print("searching for ",binname)
         binname2=binname
@@ -122,7 +118,12 @@ class pyphoenix:
             #baseurl="https://github.com/robertschade/PHOENIX/releases/download/"
             baseurl="https://github.com/Schumacher-Group-UPB/PHOENIX/releases/download/"
             tag="latest"
-            binname2=os.path.basename(binname).replace("*","")+"_"+plat+"_"+platform.machine()
+            # The release asset name, exactly as .github/workflows/release-*.yml
+            # uploads it: "PHOENIX_GUI" / "PHOENIX", with ".exe" on Windows. The
+            # extension is what keeps the two platforms' assets from colliding.
+            # (This previously appended "_<plat>_<machine>", which matched no
+            # asset that has ever been released, so the download always 404'd.)
+            binname2=os.path.basename(binname)
             if platform.system()=="Windows":
                 binname2=binname2+".exe"
             url=baseurl+"/"+tag+"/"+binname2
@@ -183,11 +184,17 @@ class pyphoenix:
             runstring=runstring+" -nosfml"
         if self.tetm:
             runstring=runstring+" -tetm"
-        
+        # Device precision. This is a RUNTIME choice; it used to only pick a
+        # differently-named binary and never reached the solver, so a
+        # precision="fp64" instance silently ran at whatever the binary defaulted
+        # to. One binary now serves every precision.
+        if self.precision:
+            runstring=runstring+" --precision "+str(self.precision)
+
         if self.debug:
             print(runstring)
 
-        # Path to the PHOENIX executable. This example requires the fp64 version of PHOENIX
+        # Path to the PHOENIX executable.
         env = os.environ.copy()
         if not "LD_LIBRARY_PATH" in env:
             env["LD_LIBRARY_PATH"]=""

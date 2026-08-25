@@ -18,10 +18,12 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
@@ -169,6 +171,15 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
     auto& disp = solver_.dispatcher();
 
+    // The kernel bindings want the buffer's DEVICE ADDRESS, not Buffer::devicePtr().
+    // On CUDA the two are the same value; on Vulkan devicePtr() is null by
+    // design (BufferVulkan has no host-visible device pointer — the address is
+    // a VkDeviceAddress), so binding it would hand every autotune kernel a null
+    // buffer. Same rule DeviceMatrix and TaggedDeviceBuffer already follow.
+    const auto address_of = []( const std::unique_ptr<Buffer>& b ) -> void* {
+        return reinterpret_cast<void*>( b->deviceAddress() );
+    };
+
     if ( is_ssfm ) {
         // SSFM: the dominant kernel is the full-grid nonlinear step; subgrid
         // layout does not affect it, so only its launch shape is measured.
@@ -188,21 +199,21 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         jit.kernelSync( key );
 
         KernelRuntime::MatrixBindings m;
-        m.emplace( "in_wf_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "in_wf_minus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "in_rv_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "in_rv_minus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "out_wf_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "out_wf_minus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "out_rv_plus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "out_rv_minus", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
-        m.emplace( "potential_plus", DSL::SlangBuffer{ rbuf->devicePtr(), n_pot * full } );
-        m.emplace( "potential_minus", DSL::SlangBuffer{ rbuf->devicePtr(), n_pot * full } );
-        m.emplace( "potential_amp", DSL::SlangBuffer{ cbuf->devicePtr(), n_pot } );
-        m.emplace( "pump_plus", DSL::SlangBuffer{ rbuf->devicePtr(), n_pump * full } );
-        m.emplace( "pump_minus", DSL::SlangBuffer{ rbuf->devicePtr(), n_pump * full } );
-        m.emplace( "pump_amp", DSL::SlangBuffer{ cbuf->devicePtr(), n_pump } );
-        m.emplace( "random_number", DSL::SlangBuffer{ cbuf->devicePtr(), full } );
+        m.emplace( "in_wf_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "in_wf_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "in_rv_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "in_rv_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "out_wf_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "out_wf_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "out_rv_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "out_rv_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "potential_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
+        m.emplace( "potential_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
+        m.emplace( "potential_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pot } );
+        m.emplace( "pump_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
+        m.emplace( "pump_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
+        m.emplace( "pump_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pump } );
+        m.emplace( "random_number", DSL::SlangBuffer{ address_of( cbuf ), full } );
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
         return timeKernel( [&] { jit.launch( key, m, 0, shape, "autotune", 0, 0, &overrides ); } );
@@ -225,8 +236,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
                                 BufferPersistence::PersistentDevice, "autotune_c" );
     auto rbuf = disp.getBuffer( max_groups * stage_stride * sizeof( double ),
                                 BufferPersistence::PersistentDevice, "autotune_r" );
-    const void* cbase = cbuf->devicePtr();
-    const void* rbase = rbuf->devicePtr();
+    const void* cbase = address_of( cbuf );
+    const void* rbase = address_of( rbuf );
 
     // ---- physics kernel (gp_scalar stage 1, the dominant cost) ---- //
     KernelRuntime::Key phys;
@@ -314,12 +325,15 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
         auto sbuf = disp.getBuffer( S * sizeof( void* ),
                                     BufferPersistence::PersistentDevice, "autotune_subgrids" );
-        void** ptrs = static_cast<void**>( sbuf->hostPtr() );
-        for ( Type::uint32 i = 0; i < S; ++i ) ptrs[i] = const_cast<void*>( cbase );
-        sbuf->set();
+        // Staged host-side and uploaded with copyIn rather than written through
+        // Buffer::hostPtr() + set(): copyIn is the one transfer path every
+        // backend implements identically, and it does not depend on the buffer
+        // keeping a host mirror. Mirrors DeviceMatrix::rebuildSubgridPointers.
+        std::vector<void*> ptrs( S, const_cast<void*>( cbase ) );
+        sbuf->copyIn( 0, ptrs.size() * sizeof( void* ), ptrs.data() );
 
         KernelRuntime::MatrixBindings hm;
-        hm.emplace( "subgrids", DSL::SlangBuffer{ sbuf->devicePtr(), S } );
+        hm.emplace( "subgrids", DSL::SlangBuffer{ address_of( sbuf ), S } );
         hm.emplace( "halo_map", DSL::SlangBuffer{ solver_.matrix.halo_map.devicePtr(), halo_map.size() } );
 
         const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
@@ -422,13 +436,23 @@ void Autotuner::apply() {
 
         // Cache hit: apply and skip the sweep entirely (startup stays fast on
         // subsequent runs — the plan's "no slowdown beyond the cache check").
-        Result cached;
-        if ( loadCached( cached ) ) {
-            std::cout << CLIO::prettyPrint( "Autotune: using cached configuration",
+        // `--autotune force` skips the LOOKUP but not the store below, so a
+        // forced sweep refreshes the cached answer rather than bypassing the
+        // cache for good. Either path says which one it took, so a run that
+        // "did not seem to tune" can be told apart from one that reused a value.
+        if ( sys.autotune.force ) {
+            std::cout << CLIO::prettyPrint( "Autotune: forced fresh sweep (ignoring cached configuration)",
                                             CLIO::Control::Secondary | CLIO::Control::Info )
                       << std::endl;
-            applyResult( cached );
-            return;
+        } else {
+            Result cached;
+            if ( loadCached( cached ) ) {
+                std::cout << CLIO::prettyPrint( "Autotune: using cached configuration",
+                                                CLIO::Control::Secondary | CLIO::Control::Info )
+                          << std::endl;
+                applyResult( cached );
+                return;
+            }
         }
 
         const auto cands = candidates();
