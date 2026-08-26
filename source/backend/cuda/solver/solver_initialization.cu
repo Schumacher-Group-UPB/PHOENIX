@@ -43,7 +43,10 @@ void Solver::initialize() {
     // Achievable memory bandwidth, for the benchmark roofline. Only when
     // benchmarking is on: it costs a few tens of ms and is useless otherwise.
     // After tuning, so it runs at the block size the solver will actually use.
-    if ( system.benchmark.enabled ) {
+    // The isolated kernel benchmark needs it too, and deliberately does NOT set
+    // benchmark.enabled (that would put the in-situ timing events back into the
+    // plans it batches), so it has to be named here explicitly.
+    if ( system.benchmark.enabled || system.benchmark.kernels.enabled ) {
         // An explicit --benchmark peak wins: it is there precisely so a run can
         // be scored against a datasheet number instead of this machine's.
         const bool explicit_peak = system.benchmark.peak_gbs > 0.0;

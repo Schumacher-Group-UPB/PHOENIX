@@ -5,16 +5,28 @@
 #include <map>
 #include <string>
 
+#include "bench_kernels.hpp"
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// "Benchmarking" window: per-kernel timing breakdown fed by the TimeIt
-// instrumentation (through the backend BenchmarkExport aggregator).
+// "Benchmarking" window. Hosts BOTH kernel-timing modes, which measure different
+// things and must not be confused for one another:
 //
-// Layout: control bar (enable / record window / export filter / sample window /
-// export) -> KPI strip -> sortable kernel table (optionally grouped) with a
-// regression-reference column -> per-kernel histogram / trend detail.
+//   - RUNTIME benchmark (the "Live sampling" tab): per-kernel timings sampled
+//     from the running simulation through the TimeIt instrumentation. Cheap to
+//     watch, but the instrumentation costs ~+105% on CUDA against ~+12% on
+//     Vulkan, so its absolute numbers are inflated and not comparable across
+//     backends.
+//   - ISOLATED kernel benchmark (the "Isolated" tab): the same measurement
+//     `--benchmark kernels` performs, run on demand against the live solver with
+//     the solver thread parked. Times batches rather than individual launches,
+//     so it carries no observer overhead. This is the tab to trust for a
+//     kernel's actual cost.
+//
+// The isolated tab calls straight into BenchKernels::measure — the same function
+// the CLI mode uses — so the two can never drift into measuring different things.
 class BenchmarkWindow {
    public:
     bool open = false;
@@ -22,6 +34,19 @@ class BenchmarkWindow {
     void render( GuiContext& ctx );
 
    private:
+    // ---- tabs ---- //
+    void renderRuntimeTab( GuiContext& ctx );
+    void renderIsolatedTab( GuiContext& ctx );
+
+    // ---- isolated kernel benchmark ---- //
+    BenchKernels::Results isolated_;
+    bool isolated_has_results_ = false;
+    std::string isolated_status_;
+    // Wall time the last isolated measurement took, so the user can see what a
+    // higher reps/batch is costing them before they raise it further.
+    double isolated_elapsed_s_ = 0.0;
+    std::string isolated_export_status_;
+
     enum class SortCol { Name, Percent, Mean, Min, Max, Std, CV, Calls, Total, Bytes, GBs, PctPeak, Delta };
     enum class DetailMode { Histogram, Trend };
 

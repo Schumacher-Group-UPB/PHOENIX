@@ -1141,14 +1141,46 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     DSL::KernelArgList& al = arglist( ck, matrices, subgrid );
     if ( preparing_ ) return;
 
+    // Record the descriptor, then fall through and launch normally: capture is
+    // observational (see beginLaunchCapture). Placed after the prepare
+    // early-return so a prepare pass does not double-capture, and before the
+    // launch so the list stays in issue order.
+    if ( capture_sink_ ) {
+        CapturedLaunch c;
+        c.label = prefix;
+        if ( label_index ) c.label += std::to_string( label_index );
+        c.key = key;
+        c.matrices = matrices;
+        c.subgrid = subgrid;
+        c.shape = shape;
+        c.prefix = prefix;
+        c.label_index = label_index;
+        if ( overrides ) {
+            c.overrides = *overrides;
+            c.has_overrides = true;
+        }
+        capture_sink_->push_back( std::move( c ) );
+    }
+
+    // Publish the kernel's cost model ONCE per compiled variant. The answer
+    // cannot change while the variant lives, and a re-compile makes a new one,
+    // so this is a single name match and map insert per variant — not the
+    // O(bindings^2) work per launch it used to be.
+    //
+    // Deliberately NOT gated on Bench::active(): the cost is a property of the
+    // kernel, not of whether the runtime benchmark happens to be sampling. The
+    // isolated kernel benchmark reads it straight from KernelCostStore while
+    // leaving benchmark.enabled off, and gating this was why its whole MB/call
+    // and GB/s columns came out zero.
+    if ( !ck.cost_published ) {
+        std::string name( prefix );
+        if ( label_index ) name += std::to_string( label_index );
+        recordLaunchCost( name, ck, al, shape );
+    }
+
     if ( PHOENIX::Bench::active() ) {
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
-        // Once per compiled variant, not once per launch: the answer cannot
-        // change while the variant lives, and a re-compile makes a new one.
-        // This was an O(bindings^2) name match plus a mutex-guarded map insert
-        // on every launch, hundreds of times per step.
-        if ( !ck.cost_published ) recordLaunchCost( name, ck, al, shape );
         PHOENIX::Bench::current()->begin( name );
         ck.program->launch( shape, al, stream );
         PHOENIX::Bench::current()->end();

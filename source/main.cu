@@ -24,6 +24,7 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "bench_harness.hpp"
+#include "bench_kernels.hpp"
 #include "harness.hpp"
 
 #include <cstdio>
@@ -46,10 +47,18 @@ static void phoenixTerminate() {
 // else lives in the mode modules:
 //   - PHOENIX::Harness::runSimulation (source/harness.cu)   — regular run
 //   - PHOENIX::BenchHarness::run (source/bench_harness.cu)  — --harness matrix
+//   - PHOENIX::BenchKernels::run (source/bench_kernels.cu)  — --benchmark kernels
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto config = PHOENIX::readConfigFromFile( argc, argv );
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
+
+    // Isolated kernel benchmark: builds the system from the runstring, measures
+    // each kernel on its own and exits without simulating. First, because it is
+    // the most specific request — a runstring carrying both this and --harness
+    // is asking for per-kernel numbers, not a config matrix.
+    if ( system.benchmark.kernels.enabled )
+        return PHOENIX::BenchKernels::run( system );
 
     // Informal benchmark harness: runs a config matrix headless and exits.
     // Takes precedence over the normal simulation/GUI path.

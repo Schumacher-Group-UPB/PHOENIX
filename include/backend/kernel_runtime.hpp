@@ -241,6 +241,51 @@ class KernelRuntime {
                  LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                  const std::map<std::string, ScalarValue>* overrides = nullptr );
 
+    // ---- launch capture --------------------------------------------------- //
+    //
+    // Everything launch() was asked to do, recorded so it can be done again
+    // later, on its own. This is what lets the isolated kernel benchmark
+    // (--benchmark kernels) measure exactly the kernels a real step runs,
+    // with the real bindings, shapes and baked feature flags, without
+    // rebuilding any of that by hand — a hand-built copy would drift from the
+    // solver the first time a verb changed.
+    //
+    // NOT to be confused with beginCapture()/endCapture() above, which is CUDA
+    // *stream* capture (building a graph). This captures a DESCRIPTION of the
+    // launch on the host; that one captures the launch itself onto the device.
+    struct CapturedLaunch {
+        std::string label; // "K1", "Sum for K2", ... — prefix + label_index
+        Key key;
+        MatrixBindings matrices;
+        Type::uint32 subgrid = 0;
+        LaunchShape shape;
+        std::string prefix;
+        Type::uint32 label_index = 0;
+        // BY VALUE, not the caller's pointer: the override map is routinely a
+        // local in the calling verb, so it is gone long before a captured
+        // launch is replayed.
+        std::map<std::string, ScalarValue> overrides;
+        bool has_overrides = false;
+    };
+
+    // Arm/disarm the sink. While armed, every launch() appends its descriptor
+    // AND still launches: capture is observational, so the solver's state stays
+    // valid and one ordinary iterate() yields the whole step's launch list.
+    void beginLaunchCapture( std::vector<CapturedLaunch>* sink ) {
+        capture_sink_ = sink;
+    }
+    void endLaunchCapture() {
+        capture_sink_ = nullptr;
+    }
+
+    // Re-issue a captured launch onto `stream`. The arglist cache is keyed on
+    // (kernel identity, bindings, subgrid), so replaying costs no more than the
+    // original did.
+    void replayCaptured( const CapturedLaunch& c, StreamHandle stream ) {
+        launch( c.key, c.matrices, c.subgrid, c.shape, c.prefix.c_str(), c.label_index, stream,
+                c.has_overrides ? &c.overrides : nullptr );
+    }
+
    protected:
     // ---- backend seam ---------------------------------------------------- //
 
@@ -436,6 +481,10 @@ class KernelRuntime {
     std::map<std::string, std::unique_ptr<ArgSlot>> arglists_;
     bool preparing_ = false;
     bool capturing_ = false;
+
+    // Non-null while a launch capture is armed; see beginLaunchCapture(). Not
+    // owned — the caller keeps the vector alive for the capture's duration.
+    std::vector<CapturedLaunch>* capture_sink_ = nullptr;
 
     // ---- async compile state -------------------------------------------- //
     std::unique_ptr<DSL::JitCache> cache_; // null = --jit nocache

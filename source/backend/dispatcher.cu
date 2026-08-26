@@ -33,6 +33,17 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
     const int reps = std::max( 1, options.reps );
     const int warmup = std::max( 0, options.warmup );
 
+    // 0. Drop any plan already recorded. beginPlanRecord() below allocates the
+    //    recording's resources unconditionally — on CUDA a fresh stream, graph
+    //    and graph-exec — so entering it with the SOLVER's plan still live would
+    //    overwrite those handles and leak the originals. A caller that has
+    //    stepped the solver before measuring (the isolated kernel benchmark
+    //    takes one step to learn its launch list) hits exactly that.
+    //
+    //    Safe when nothing is recorded: teardownPlan() null-checks everything it
+    //    releases. This makes the entry condition match the exit one.
+    teardownPlan();
+
     // 1. Prepare OUTSIDE any recording. launch() compiles the kernel, fills its
     //    scalar buffers and builds its argument list here; every one of those
     //    does a device allocation or an H2D copy, which is illegal inside a CUDA
@@ -75,10 +86,9 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
     }
 
     // 4. Replay it, timing each replay on the host. The synchronize is INSIDE
-    //    the timed region and is load-bearing: a CUDA graph launch is
-    //    asynchronous, so without it this would time the launch call rather than
-    //    the work. Its cost is one sync per `batch` launches, which is the whole
-    //    point of the batch.
+    //    the timed region because a CUDA graph launch is asynchronous: without
+    //    it this would time the launch call rather than the work. Its cost is
+    //    one sync per `batch` launches, which is the point of the batch.
     std::vector<double> per_launch_us;
     per_launch_us.reserve( reps );
     for ( int i = 0; i < reps; ++i ) {

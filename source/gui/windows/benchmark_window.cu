@@ -4,15 +4,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
 #include "nfd.h"
+#include "bench_kernels.hpp"
+#include "backend/bandwidth_probe.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
@@ -70,23 +74,77 @@ struct Row {
 void BenchmarkWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    auto& sys = ctx.solver.system;
-    // Thread-safe copy of the solver-thread-written instrumentation store.
-    const auto all_times = PHOENIX::TimeIt::snapshot();
-
-    ImGui::SetNextWindowSize( ImVec2( 760, 620 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 860, 660 ), ImGuiCond_FirstUseEver );
+    // Users' imgui.ini dock layouts reference this window ID, so it stays
+    // "Benchmarking##bench" whatever the contents.
     if ( !ImGui::Begin( "Benchmarking##bench", &open ) ) {
         ImGui::End();
         return;
     }
 
+    if ( ImGui::BeginTabBar( "##bench_tabs" ) ) {
+        if ( ImGui::BeginTabItem( "Live sampling" ) ) {
+            renderRuntimeTab( ctx );
+            ImGui::EndTabItem();
+        }
+        if ( ImGui::BeginTabItem( "Isolated kernels" ) ) {
+            renderIsolatedTab( ctx );
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    ImGui::End();
+}
+
+void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
+    auto& sys = ctx.solver.system;
+    // Thread-safe copy of the solver-thread-written instrumentation store.
+    const auto all_times = PHOENIX::TimeIt::snapshot();
+
     // ---- Control bar ----
+    // What this tab is, and what it is not. The distinction matters enough to
+    // spend a line on: these timings come from instrumenting a LIVE simulation,
+    // which costs enough on CUDA (~+105%, event nodes inside the captured graph;
+    // ~+12% on Vulkan) that the absolute numbers are inflated and not comparable
+    // between backends. Useful for watching a running simulation and for ranking
+    // kernels within one backend — not for quoting a kernel's cost.
+    ImGui::TextDisabled( "Live sampling of the running simulation — includes measurement overhead." );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Timings are sampled from the running simulation, so they include the cost of\n"
+                           "measuring them (~+105%% on CUDA, ~+12%% on Vulkan). Good for a live readout\n"
+                           "and for comparing kernels within one backend.\n\n"
+                           "For a kernel's actual cost, and for comparing CUDA against Vulkan, use the\n"
+                           "'Isolated kernels' tab." );
+
     bool& bench_on = sys.benchmark.enabled;
     if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) ) {
         // The solver thread reads sys.benchmark.* every step — park it around
         // the write; clear() is itself mutex-guarded.
         ScopedSolverPause pause( ctx.solver_ctl );
         PHOENIX::TimeIt::clear(); // flush stale data on toggle
+
+        // Force the execution plan to be re-recorded, or this checkbox does
+        // nothing on a run that did not start with --benchmark.
+        //
+        // The per-kernel timestamps are recorded INTO the plan (graph event
+        // nodes on CUDA, query writes on Vulkan) at the moment it is recorded.
+        // A plan captured while benchmarking was off contains no timestamp
+        // nodes, and replaying it forever after produces no samples however
+        // this flag is set. Re-recording is what actually turns sampling on and
+        // off — and switching it off matters just as much, since it is what
+        // stops paying for the nodes.
+        ctx.solver.dispatcher().invalidate();
+
+        // The device bandwidth is probed at startup only when the run began
+        // with --benchmark, so a run that enables it here has none and every
+        // "% peak" would read "-". Probe it now, once.
+        if ( bench_on && PHOENIX::KernelCostStore::peakBandwidthGBs() <= 0.0 ) {
+            const double gbs = sys.benchmark.peak_gbs > 0.0
+                                   ? sys.benchmark.peak_gbs
+                                   : PHOENIX::measureBandwidthGBs( ctx.solver.dispatcher(), sys.precision, sys.block_size );
+            PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
+        }
     }
     ImGui::SameLine();
     {
@@ -134,6 +192,62 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     ImGui::TextDisabled( "0 = t_end" );
     attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
 
+    // ---- Sampling controls (the rest of BenchmarkConfig, which the CLI exposes
+    // as --benchmark warmup/iter/every/peak but this window previously did not) ----
+    {
+        int warmup = sys.benchmark.warmup;
+        ImGui::Text( "Warmup:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 70.f );
+        if ( ImGui::InputInt( "##bench_warmup", &warmup, 0, 0 ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.warmup = std::max( 0, warmup );
+        }
+        attachTooltip( "Samples discarded from the FRONT of each kernel's series before statistics.\n"
+                       "The first launches of a kernel pay module/pipeline load and run at\n"
+                       "pre-boost clocks, so including them biases the mean upward." );
+
+        ImGui::SameLine();
+        int iter = sys.benchmark.iter;
+        ImGui::Text( "Stop after:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 70.f );
+        if ( ImGui::InputInt( "##bench_iter", &iter, 0, 0 ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.iter = std::max( 0, iter );
+        }
+        attachTooltip( "Stop recording after this many steps (0 = unlimited).\n"
+                       "Caps the cost of leaving benchmarking on for a long run." );
+
+        ImGui::SameLine();
+        int every = sys.benchmark.every;
+        ImGui::Text( "Read back every:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 70.f );
+        if ( ImGui::InputInt( "##bench_every", &every, 0, 0 ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.every = std::max( 1, every );
+        }
+        attachTooltip( "Steps between timestamp readbacks; this is also the sampling rate.\n"
+                       "Each readback costs one device synchronization, which is most of what\n"
+                       "makes live sampling expensive — raising it trades sample count (never\n"
+                       "scarce) for overhead. Default 10." );
+
+        ImGui::SameLine();
+        double peak = sys.benchmark.peak_gbs;
+        ImGui::Text( "Peak GB/s:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 80.f );
+        if ( ImGui::InputDouble( "##bench_peak", &peak, 0.0, 0.0, "%.0f" ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.peak_gbs = std::max( 0.0, peak );
+        }
+        attachTooltip( "Device bandwidth the %peak column is measured against.\n"
+                       "0 = the figure probed at startup with a STREAM-style copy (the honest\n"
+                       "default). Set it to score against a datasheet number instead.\n"
+                       "NOTE: changing this here does not re-probe; it only changes the yardstick." );
+    }
+
     // ---- Filters / limits (above the table) ----
     ImGui::Text( "Export filter:" );
     ImGui::SameLine();
@@ -177,8 +291,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
     // ---- Aggregate (backend) ----
     if ( all_times.empty() ) {
-        ImGui::TextDisabled( "No timing data yet — start the simulation with benchmarking enabled." );
-        ImGui::End();
+        ImGui::TextDisabled( "No timing data yet — enable sampling above and let the simulation run." );
         return;
     }
 
@@ -189,7 +302,6 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
     if ( stats.empty() ) {
         ImGui::TextDisabled( "No kernel timing data yet." );
-        ImGui::End();
         return;
     }
 
@@ -542,6 +654,11 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     // leaving something on the table and is where optimisation effort pays.
     if ( peak_gbs > 0.0 && ImGui::CollapsingHeader( "Roofline" ) ) {
         std::vector<double> xs, ys;
+        // The selected kernel, plotted as its own series so it is visible among
+        // the rest. Selecting a row in the table above and not being able to
+        // find it in the plot made the two views hard to use together.
+        std::vector<double> sel_x, sel_y;
+        bool selected_plotted = false;
         xs.reserve( rows.size() );
         ys.reserve( rows.size() );
         double x_min = 1e30, x_max = 1e-30, y_max = 1e-30;
@@ -551,6 +668,11 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
             // A kernel with no counted float ops (a pure copy, a halo shuffle)
             // has no place on a log-log compute plot — it would sit at x=0.
             if ( x <= 0.0 || y <= 0.0 ) continue;
+            if ( st.name == selected_name_ ) {
+                sel_x.push_back( x );
+                sel_y.push_back( y );
+                selected_plotted = true;
+            }
             xs.push_back( x );
             ys.push_back( y );
             x_min = std::min( x_min, x );
@@ -577,6 +699,10 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
                 // obsoleted in ImPlot v1.0 in favour of ImPlotSpec; the default
                 // is what we wanted anyway.)
                 ImPlot::PlotScatter( "kernels", xs.data(), ys.data(), (int)xs.size() );
+                // Drawn last so it sits on top of the general cloud, and named
+                // after the kernel so the legend identifies it.
+                if ( selected_plotted )
+                    ImPlot::PlotScatter( selected_name_.c_str(), sel_x.data(), sel_y.data(), (int)sel_x.size() );
                 ImPlot::EndPlot();
             }
             attachTooltip( "Roof = measured bandwidth x arithmetic intensity.\n"
@@ -585,10 +711,288 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
                            "against each other rather than against a datasheet." );
             ImGui::SameLine();
             ImGui::TextDisabled( "(%zu of %zu kernels have counted float work)", xs.size(), stats.size() );
+            if ( !selected_name_.empty() && !selected_plotted ) {
+                ImGui::SameLine();
+                ImGui::TextDisabled( "— '%s' has no counted float work, so it is not on the plot",
+                                     selected_name_.c_str() );
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------- //
+// ---- Isolated kernel benchmark ----------------------------------------- //
+// ------------------------------------------------------------------------- //
+
+namespace {
+
+// One results section as a table. Mirrors the columns of the text report so a
+// screenshot and the .txt say the same thing.
+void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX::BenchKernels::Row>& rows,
+                    bool cold_on, double peak_gbs ) {
+    if ( rows.empty() ) return;
+    if ( !ImGui::CollapsingHeader( title, ImGuiTreeNodeFlags_DefaultOpen ) ) return;
+
+    const int ncols = cold_on ? 7 : 5;
+    if ( !ImGui::BeginTable( id, ncols, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp ) )
+        return;
+    ImGui::TableSetupColumn( "kernel" );
+    ImGui::TableSetupColumn( "n/step", ImGuiTableColumnFlags_WidthFixed, 55.f );
+    ImGui::TableSetupColumn( "hot us", ImGuiTableColumnFlags_WidthFixed, 70.f );
+    if ( cold_on ) ImGui::TableSetupColumn( "cold us", ImGuiTableColumnFlags_WidthFixed, 70.f );
+    ImGui::TableSetupColumn( "MB/call", ImGuiTableColumnFlags_WidthFixed, 70.f );
+    ImGui::TableSetupColumn( "hot GB/s", ImGuiTableColumnFlags_WidthFixed, 75.f );
+    if ( cold_on ) ImGui::TableSetupColumn( "% peak", ImGuiTableColumnFlags_WidthFixed, 90.f );
+    ImGui::TableHeadersRow();
+
+    for ( const auto& r : rows ) {
+        ImGui::TableNextRow();
+        int col = 0;
+        if ( ImGui::TableSetColumnIndex( col++ ) ) {
+            ImGui::TextUnformatted( r.name.c_str() );
+            if ( !r.note.empty() ) {
+                ImGui::SameLine();
+                ImGui::TextDisabled( "%s", r.note.c_str() );
+            }
+        }
+        if ( ImGui::TableSetColumnIndex( col++ ) ) ImGui::Text( "%d", r.launches_per_step );
+        if ( ImGui::TableSetColumnIndex( col++ ) ) ImGui::Text( "%.3f", r.hot.median_us );
+        if ( cold_on && ImGui::TableSetColumnIndex( col++ ) ) {
+            if ( r.coldWithinNoise() ) {
+                // Cold at or below hot cannot be real. Showing the number in a
+                // muted colour with the reason beats printing it as though the
+                // kernel got faster when its cache was thrown away.
+                ImGui::TextDisabled( "%.3f", r.cold.median_us );
+                if ( ImGui::IsItemHovered() )
+                    ImGui::SetTooltip( "At or below the hot time, which cannot be real — the subtraction\n"
+                                       "was swamped by the eviction sweep's own jitter.\n"
+                                       "Read as 'no measurable cache penalty', not as a speed-up." );
+            } else {
+                ImGui::Text( "%.3f", r.cold.median_us );
+            }
+        }
+        if ( ImGui::TableSetColumnIndex( col++ ) ) {
+            if ( r.bytes_per_call ) ImGui::Text( "%.2f", double( r.bytes_per_call ) / ( 1024.0 * 1024.0 ) );
+            else ImGui::TextDisabled( "-" );
+        }
+        if ( ImGui::TableSetColumnIndex( col++ ) ) {
+            const double g = r.gbs( r.hot.median_us );
+            if ( g > 0.0 ) ImGui::Text( "%.1f", g );
+            else ImGui::TextDisabled( "-" );
+        }
+        if ( cold_on && ImGui::TableSetColumnIndex( col++ ) ) {
+            const double cg = r.gbs( r.cold.median_us );
+            if ( peak_gbs <= 0.0 || cg <= 0.0 ) {
+                ImGui::TextDisabled( "-" );
+            } else {
+                const double pct = cg / peak_gbs * 100.0;
+                const float frac = (float)std::min( 1.0, pct / 100.0 );
+                const ImVec4 c = frac > 0.7f   ? ImVec4( 0.35f, 0.8f, 0.4f, 1.f )
+                                 : frac > 0.4f ? ImVec4( 0.9f, 0.75f, 0.3f, 1.f )
+                                               : ImVec4( 0.9f, 0.45f, 0.4f, 1.f );
+                ImGui::PushStyleColor( ImGuiCol_PlotHistogram, c );
+                ImGui::ProgressBar( frac, ImVec2( 45.f, 0.f ), "" );
+                ImGui::PopStyleColor();
+                ImGui::SameLine();
+                ImGui::Text( "%.0f%%", pct );
+            }
+        }
+    }
+    ImGui::EndTable();
+}
+
+} // namespace
+
+void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
+    auto& sys = ctx.solver.system;
+    // Edited without a ScopedSolverPause, unlike the live-sampling tab's fields:
+    // nothing on the solver's step path reads benchmark.kernels. It is consumed
+    // only by BenchKernels::measure, which runs below with the solver parked.
+    auto& cfg = sys.benchmark.kernels;
+
+    ImGui::TextDisabled( "Each kernel timed ALONE, in batches — no measurement overhead." );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "The same measurement `--benchmark kernels` performs, run here against the\n"
+                           "live solver. Launches are batched into one plan and the total divided, so\n"
+                           "no timing events or timestamp queries are involved and the numbers carry\n"
+                           "no observer overhead on either backend.\n\n"
+                           "Running this PAUSES the simulation for the duration, advances it by one\n"
+                           "step (used to learn which kernels this configuration launches), and\n"
+                           "re-records the execution plan afterwards. The physics is not disturbed\n"
+                           "beyond that single step." );
+
+    // ---- knobs (the same set --benchmark kernels parses) ----
+    ImGui::SeparatorText( "Protocol" );
+    ImGui::SetNextItemWidth( 90.f );
+    ImGui::InputInt( "warmup##kb", &cfg.warmup, 0, 0 );
+    attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    ImGui::InputInt( "batch##kb", &cfg.batch, 0, 0 );
+    attachTooltip( "Launches recorded into one plan per replay.\n"
+                   "This is what amortises the backend's per-submit cost — on Vulkan a launch\n"
+                   "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
+                   "kernels being measured. Larger is more accurate and slower." );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    ImGui::InputInt( "reps##kb", &cfg.reps, 0, 0 );
+    attachTooltip( "Timed replays of the batch; the median of these is reported." );
+
+    ImGui::SetNextItemWidth( 90.f );
+    ImGui::InputInt( "max sum order##kb", &cfg.maxorder, 0, 0 );
+    attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
+                   "Higher sweeps past what the current --iterator uses, which is the point:\n"
+                   "the cost curve tells you what a higher-order iterator would cost." );
+    ImGui::SameLine();
+    ImGui::Checkbox( "cold column##kb", &cfg.cold );
+    attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
+                   "Roughly doubles the run time. Approximate and noise-limited — see the\n"
+                   "noise floor reported with the results." );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    ImGui::InputInt( "flush MB##kb", &cfg.flushmb, 0, 0 );
+    attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
+                   "0 = twice the device's reported L2 cache size." );
+
+    // Clamp to sane values: these feed loop bounds and buffer sizes.
+    cfg.warmup = std::max( 0, cfg.warmup );
+    cfg.batch = std::clamp( cfg.batch, 1, 4096 );
+    cfg.reps = std::clamp( cfg.reps, 1, 10000 );
+    cfg.maxorder = std::clamp( cfg.maxorder, 0, 32 );
+    cfg.flushmb = std::clamp( cfg.flushmb, 0, 8192 );
+
+    ImGui::Separator();
+
+    if ( ImGui::Button( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) ) {
+        // Park the solver for the whole measurement. This drives the dispatcher
+        // directly — recording plans, submitting batches, tearing them down —
+        // so nothing else may touch the device while it runs. ScopedSolverPause
+        // is the same handshake every other solver-state mutation uses.
+        isolated_status_ = "measuring...";
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            isolated_ = PHOENIX::BenchKernels::measure( ctx.solver, sys );
+        }
+        isolated_elapsed_s_ =
+            std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+        isolated_has_results_ = !isolated_.step.empty();
+        isolated_status_ = isolated_has_results_
+                               ? ""
+                               : "No kernels measured — see the console for why.";
+    }
+    attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
+                   "Takes a few seconds; longer with the cold column on." );
+
+    if ( isolated_has_results_ ) {
+        ImGui::SameLine();
+        if ( ImGui::Button( "Export report...##kb" ) ) {
+            nfdchar_t* out = nullptr;
+            if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
+                const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
+                std::string dir = out;
+                if ( !dir.empty() && dir.back() != '/' && dir.back() != '\\' ) dir += '/';
+                const std::string path = dir + "kernel_bench_" + run_id + ".txt";
+                std::ofstream f( path );
+                if ( f.is_open() ) {
+                    // The same text the CLI mode writes — one formatter, so the
+                    // GUI export and the CLI report can never disagree.
+                    f << PHOENIX::BenchKernels::formatReport( isolated_, sys, run_id );
+                    isolated_export_status_ = "Wrote " + path;
+                } else {
+                    isolated_export_status_ = "ERROR: cannot write " + path;
+                }
+                NFD_FreePath( out );
+            }
+        }
+    }
+    if ( !isolated_status_.empty() ) {
+        ImGui::SameLine();
+        ImGui::TextDisabled( "%s", isolated_status_.c_str() );
+    }
+    if ( !isolated_export_status_.empty() )
+        ImGui::TextDisabled( "%s", isolated_export_status_.c_str() );
+
+    if ( !isolated_has_results_ ) {
+        ImGui::Separator();
+        ImGui::TextWrapped( "No results yet. Press 'Run isolated benchmark' — the simulation pauses for a few "
+                            "seconds while each kernel is measured on its own." );
+        return;
+    }
+
+    // ---- summary strip ----
+    ImGui::SeparatorText( "Per-step totals" );
+    {
+        const double hot = isolated_.hotStepTotalUs();
+        ImGui::Text( "hot: %.1f us/step", hot );
+        if ( isolated_.cold_available ) {
+            ImGui::SameLine();
+            ImGui::Text( "  cold: %.1f us/step", isolated_.coldStepTotalUs() );
+            ImGui::SameLine();
+            ImGui::TextDisabled( "(cold resolution +/- %.2f us)", isolated_.cold_noise_floor_us );
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled( "| %d launches, %d distinct kernels | measured in %.1f s",
+                             isolated_.captured_launches, isolated_.distinct_kernels, isolated_elapsed_s_ );
+
+        // The cross-check that gives these numbers meaning: the live per-step
+        // wall time. The hot total must sit below it, since a step also does
+        // host work and submission that this measurement excludes.
+        const double wall_s = PHOENIX::TimeIt::totalRuntime();
+        const double step_us = ( wall_s > 0.0 && sys.iteration > 0 ) ? wall_s * 1.0e6 / double( sys.iteration ) : 0.0;
+        if ( step_us > 0.0 ) {
+            const bool sane = hot < step_us;
+            ImGui::TextColored( sane ? ImVec4( 0.5f, 0.8f, 0.5f, 1.f ) : ImVec4( 0.9f, 0.5f, 0.4f, 1.f ),
+                                "run's actual step time: %.1f us  ->  kernels are %.0f%% of it%s", step_us,
+                                hot / step_us * 100.0, sane ? "" : "   (IMPOSSIBLE - measurement suspect)" );
+            attachTooltip( "The kernel total must come in below the real per-step wall time: a step\n"
+                           "also does host work, parameter uploads and submission that this mode\n"
+                           "deliberately excludes.\n\n"
+                           "The gap is what the run spends OUTSIDE its kernels — the number to attack\n"
+                           "if the kernels are already near the bandwidth roof." );
         }
     }
 
-    ImGui::End();
+    ImGui::Separator();
+    const bool cold_on = isolated_.cold_available;
+    isolatedTable( "##kb_step", "Step kernels", isolated_.step, cold_on, isolated_.peak_gbs );
+    isolatedTable( "##kb_sweep", "Summation order sweep", isolated_.sweep, cold_on, isolated_.peak_gbs );
+    isolatedTable( "##kb_reduce", "Reductions", isolated_.reduce, cold_on, isolated_.peak_gbs );
+
+    // ---- summation order cost curve ----
+    //
+    // The sweep is the one section whose SHAPE matters more than its rows: it
+    // answers "what would a higher-order iterator cost me", and a curve says
+    // that far faster than a column of numbers.
+    if ( isolated_.sweep.size() > 1 && ImGui::CollapsingHeader( "Summation cost vs order" ) ) {
+        std::vector<double> xs, ys;
+        xs.reserve( isolated_.sweep.size() );
+        ys.reserve( isolated_.sweep.size() );
+        for ( size_t i = 0; i < isolated_.sweep.size(); ++i ) {
+            xs.push_back( double( i + 1 ) );
+            ys.push_back( isolated_.sweep[i].hot.median_us );
+        }
+        if ( ImPlot::BeginPlot( "##kb_sweep_plot", ImVec2( -1.f, 180.f ) ) ) {
+            ImPlot::SetupAxes( "summation order (K terms folded)", "us per launch (hot)" );
+            ImPlot::PlotLine( "sum kernel", xs.data(), ys.data(), (int)xs.size() );
+            if ( isolated_.iterator_sum_order > 0 ) {
+                const double mx[1] = { double( isolated_.iterator_sum_order ) };
+                const size_t idx = size_t( isolated_.iterator_sum_order - 1 );
+                if ( idx < ys.size() ) {
+                    const double my[1] = { ys[idx] };
+                    ImPlot::PlotScatter( sys.iterator.c_str(), mx, my, 1 );
+                }
+            }
+            ImPlot::EndPlot();
+        }
+        attachTooltip( "Cost of the summation kernel as a function of how many K terms it folds.\n"
+                       "The marked point is what the current --iterator actually uses; the rest of\n"
+                       "the curve is what a different-order iterator would cost per sum." );
+    }
+
+    if ( isolated_.peak_gbs > 0.0 )
+        ImGui::TextDisabled( "device bandwidth (measured): %.0f GB/s", isolated_.peak_gbs );
+    ImGui::TextDisabled( "FFT not measured: its interface takes no stream, so it cannot be batched." );
 }
 
 } // namespace PHOENIX::Gui

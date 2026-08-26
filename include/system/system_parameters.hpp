@@ -161,8 +161,22 @@ class SystemParameters {
     // restore round-trip) before the simulation starts.
     bool test_backend_migration = false;
 
-    // Benchmarking configuration (backend). CLI-parsed at startup, live-editable
-    // from the benchmark window; both drive the same per-step active check.
+    // RUNTIME benchmark configuration (backend). CLI-parsed at startup,
+    // live-editable from the benchmark window; both drive the same per-step
+    // active check.
+    //
+    // "Runtime" is the operative word: this samples kernels IN SITU, by
+    // timestamping a live simulation's execution plan. That is what makes it
+    // useful as a live readout, and also what makes it an approximation — the
+    // instrumentation is not free, and it is not equally not-free across
+    // backends (CUDA carries per-kernel event nodes inside the captured graph;
+    // Vulkan writes timestamps into an already-serial command buffer). The
+    // --harness two-pass report measures that overhead and prints it, so nobody
+    // has to guess.
+    //
+    // For authoritative per-kernel numbers use the ISOLATED kernel benchmark,
+    // `--benchmark kernels` (KernelsConfig below), which is a separate run mode
+    // and carries no observer effect at all.
     struct BenchmarkConfig {
         bool        enabled = false;
         Type::real  from    = 0.0;  // ps; start of the record window
@@ -182,6 +196,37 @@ class SystemParameters {
         // still yields plenty of samples, so this trades sample count (which was
         // never scarce) for the overhead that made benchmarking unusable.
         int         every   = 10;
+
+        // `--benchmark kernels ...`: the ISOLATED kernel benchmark.
+        //
+        // A run mode, not a sampling option. It builds the full system from an
+        // ordinary runstring (pump, pulse, initial state — everything), then
+        // instead of simulating, runs each kernel on its own and reports how
+        // long it takes. No physics is produced and the results are discarded.
+        //
+        // It carries no observer effect because it times BATCHES rather than
+        // individual launches (backend/kernel_timing.hpp): no events, no
+        // timestamp queries, no per-launch synchronization on either backend.
+        struct KernelsConfig {
+            bool enabled = false;
+            int  warmup  = 5;   // untimed batch replays before measuring
+            int  batch   = 32;  // launches recorded into one plan
+            int  reps    = 20;  // timed replays of that plan
+            // Highest summation order to sweep. 0 = the iterator's k_max. A
+            // larger value sweeps beyond what this run's iterator uses, which is
+            // the point: the cost curve is what tells you what a higher-order
+            // iterator would cost before you switch to one.
+            int  maxorder = 0;
+            // Also measure each kernel cache-COLD, by evicting L2 between
+            // launches. On by default: the hot number alone reads as faster than
+            // any real step can be, because a real step's neighbouring kernels
+            // evict what this one just loaded.
+            bool cold = true;
+            // Size in MiB of the buffer swept to evict L2. 0 = derive it from
+            // the device (2x the reported L2 on CUDA; a default on Vulkan, which
+            // has no standard query for it).
+            int  flushmb = 0;
+        } kernels;
 
         // Effective cache cap: explicit value or the default 1 GB.
         size_t maxSpaceBytes() const {

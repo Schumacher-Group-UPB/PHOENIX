@@ -296,9 +296,55 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
+    //   the RUNTIME benchmark: in-situ sampling of a live simulation.
+    //
+    // --benchmark kernels [reps <n>] [batch <n>] [warmup <n>] [maxorder <n>] [flushmb <n>] [nocold] [filter <glob>] [path <dir>]
+    //   the ISOLATED kernel benchmark: a separate run mode (source/bench_kernels.cu).
+    //
+    // `kernels` must be the FIRST token of the block, and it selects a different
+    // keyword vocabulary rather than adding to this one. The two modes measure
+    // different things and their knobs mean different things — `warmup` is
+    // "samples to discard" for the runtime benchmark and "untimed replays" for
+    // the isolated one — so sharing one vocabulary would make `--benchmark
+    // warmup 5` silently mean whichever the reader did not have in mind.
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-benchmark", "--benchmark" }, argc, argv );
-        if ( flag_idx != -1 ) {
+        if ( flag_idx != -1 && flag_idx + 1 < argc && std::string( argv[flag_idx + 1] ) == "kernels" ) {
+            auto& kb = benchmark.kernels;
+            kb.enabled = true;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            bool nocold = false;
+            for ( int i = flag_idx + 2; i < block_end; ) { // +2: skip "kernels" itself
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reps", kb.reps, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "batch", kb.batch, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "warmup", kb.warmup, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "maxorder", kb.maxorder, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "flushmb", kb.flushmb, "benchmark kernels" ) ) continue;
+                // Reused verbatim from the runtime benchmark: same meaning, same
+                // glob syntax, so they should not be spelled differently.
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "filter", benchmark.filter, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", benchmark.path, "benchmark kernels" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nocold", nocold ) ) continue;
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark kernels keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
+            }
+            if ( nocold ) kb.cold = false;
+            // NOT benchmark.enabled: the isolated mode must never switch on the
+            // in-situ timestamping it exists to replace. Turning both on would
+            // put event nodes back into the very plans it batches.
+            benchmark.enabled = false;
+            std::cout << PHOENIX::CLIO::prettyPrint( "Isolated kernel benchmark: warmup=" + std::to_string( kb.warmup ) +
+                                                     "  batch=" + std::to_string( kb.batch ) + "  reps=" + std::to_string( kb.reps ) +
+                                                     "  maxorder=" + ( kb.maxorder > 0 ? std::to_string( kb.maxorder ) : std::string( "<iterator k_max>" ) ) +
+                                                     ( kb.cold ? "  hot+cold" : "  hot only" ) +
+                                                     ( kb.flushmb > 0 ? "  flush=" + std::to_string( kb.flushmb ) + "MB" : "" ) +
+                                                     ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
+                                                     ( benchmark.path.empty() ? "" : "  path='" + benchmark.path + "'" ),
+                                                     PHOENIX::CLIO::Control::Info ) << std::endl;
+        } else if ( flag_idx != -1 ) {
             benchmark.enabled = true;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             bool verbose = false;

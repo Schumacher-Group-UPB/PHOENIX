@@ -257,10 +257,11 @@ class Dispatcher {
     // and callers get the one capability they actually want. There is nothing
     // backend-specific left in the body — that is the point.
     //
-    // Leaves the dispatcher with NO recorded plan (it tears the batch down), so
-    // the next solverSequence records afresh. Always a safe state, and free at
-    // the two points this runs today (autotune and the probe both precede the
-    // solver's first real recording).
+    // Tears down any recorded plan on BOTH entry and exit, so it neither
+    // clobbers a live plan nor leaves its own behind; the next solverSequence
+    // simply records afresh. Always a safe state, and free at the points this
+    // runs today (autotune and the bandwidth probe precede the solver's first
+    // recording; the isolated kernel benchmark never runs the loop at all).
     KernelTiming::Sample timeBatched( const std::function<void( StreamHandle )>& record,
                                       const KernelTiming::Options& options );
 
