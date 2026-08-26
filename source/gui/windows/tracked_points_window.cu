@@ -10,6 +10,7 @@
 #include "solver/solver.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -41,7 +42,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 720, 580 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Time Evolution##tev", &open );
+    beginWindow( ctx, "Time Evolution##tev", &open );
 
     auto& points = ctx.tracked_points.points;
 
@@ -78,7 +79,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     if ( points.empty() ) {
         ImGui::TextDisabled( "No points tracked yet. Right-click a 2D image view to start." );
-        ImGui::End();
+        endWindow();
         return;
     }
 
@@ -94,7 +95,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     if ( active.empty() ) {
         ImGui::TextDisabled( "All tracked points are disabled or have no data yet." );
-        ImGui::End();
+        endWindow();
         return;
     }
 
@@ -332,7 +333,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( peak_ui_.show )
         renderPeakAnalysisWindow();
 
-    ImGui::End();
+    endWindow();
 }
 
 void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {

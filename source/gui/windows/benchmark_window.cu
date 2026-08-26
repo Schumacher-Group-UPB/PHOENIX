@@ -22,6 +22,7 @@
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -77,8 +78,8 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 860, 660 ), ImGuiCond_FirstUseEver );
     // Users' imgui.ini dock layouts reference this window ID, so it stays
     // "Benchmarking##bench" whatever the contents.
-    if ( !ImGui::Begin( "Benchmarking##bench", &open ) ) {
-        ImGui::End();
+    if ( !beginWindow( ctx, "Benchmarking##bench", &open ) ) {
+        endWindow();
         return;
     }
 
@@ -94,7 +95,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         ImGui::EndTabBar();
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {

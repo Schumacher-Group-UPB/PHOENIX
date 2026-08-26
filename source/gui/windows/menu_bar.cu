@@ -6,12 +6,13 @@
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/layout_io.hpp"
+#include "gui/core/popout_manager.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 
-void MenuBar::render( GuiContext& ctx ) {
+void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
     auto& w = ctx.windows;
 
     if ( ImGui::BeginMainMenuBar() ) {
@@ -27,6 +28,19 @@ void MenuBar::render( GuiContext& ctx ) {
             ImGui::MenuItem( "History Viewer", nullptr, &w.history_viewer.open );
             if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
                 ctx.env_editors.add( ctx );
+            ImGui::Separator();
+            if ( ImGui::BeginMenu( "Pop out" ) ) {
+                for ( const auto& e : table ) {
+                    const bool out = ctx.popouts.isPoppedOut( e.id );
+                    if ( ImGui::MenuItem( e.label.c_str(), nullptr, out ) ) {
+                        if ( out )
+                            ctx.popouts.requestDock( e.id );
+                        else
+                            ctx.popouts.requestPopout( e.id, ImVec2( 80, 80 ), ImVec2( 900, 620 ) );
+                    }
+                }
+                ImGui::EndMenu();
+            }
             ImGui::EndMenu();
         }
         if ( ImGui::BeginMenu( "Config" ) ) {

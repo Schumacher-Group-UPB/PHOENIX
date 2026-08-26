@@ -3,6 +3,7 @@
 #include "gui/core/colormap_store.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include "imgui.h"
 #include "implot.h"
@@ -67,12 +68,21 @@ void ColormapStore::registerWithPlotLibs() {
         }
     };
 
-    implot3d_base_ = ImPlot3D::GetColormapCount();
+    // Called once per render surface (each has its own plot contexts, and
+    // colormap ids are per-context). Every context starts from the same set of
+    // builtins and registers the same palettes in the same order, so the base
+    // indices are identical everywhere and a single stored value stays valid.
+    const int implot3d_base = ImPlot3D::GetColormapCount();
+    const int implot_base   = ImPlot::GetColormapCount();
+    assert( ( implot3d_base_ < 0 || implot3d_base_ == implot3d_base ) &&
+            ( implot_base_ < 0 || implot_base_ == implot_base ) &&
+            "colormap base index differs between plot contexts" );
+    implot3d_base_ = implot3d_base;
+    implot_base_   = implot_base;
+
     registerAll( []( const char* name, const ImVec4* cols, int n ) {
         ImPlot3D::AddColormap( name, cols, n, false );
     } );
-
-    implot_base_ = ImPlot::GetColormapCount();
     registerAll( []( const char* name, const ImVec4* cols, int n ) {
         ImPlot::AddColormap( name, cols, n, false );
     } );

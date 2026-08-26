@@ -5,6 +5,7 @@
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -18,8 +19,8 @@ void RunstringWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 720, 420 ), ImGuiCond_FirstUseEver );
-    if ( !ImGui::Begin( "Runstring##rswin", &open ) ) {
-        ImGui::End();
+    if ( !beginWindow( ctx, "Runstring##rswin", &open ) ) {
+        endWindow();
         return;
     }
 
@@ -42,7 +43,7 @@ void RunstringWindow::render( GuiContext& ctx ) {
                                ImVec2( -1.0f, avail.y ),
                                ImGuiInputTextFlags_ReadOnly );
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

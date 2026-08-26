@@ -7,6 +7,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -21,8 +22,12 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
     if ( p.saved_dock_id != 0 )
         ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
-    ImGui::Begin( p.title.c_str(), &p.open );
-    p.saved_dock_id = ImGui::GetWindowDockID();
+    beginWindow( ctx, p.title.c_str(), &p.open );
+    // Keep the last real dock node: a window rendered outside the main
+    // dockspace (popped out into its own OS window) reports node 0, which
+    // would otherwise erase where it should return to.
+    if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
+        p.saved_dock_id = dock_id;
 
     // ---- Toolbar Row 1: matrix selector | display mode | view toggle | save ----
     ImGui::SetNextItemWidth( 200.f );
@@ -224,7 +229,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     else
         renderMatrixPanelSurface3D( ctx, p );
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

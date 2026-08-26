@@ -52,6 +52,24 @@ Design rules:
 - **No inheritance.** Every window is a plain class with a `bool open` flag
   and a `render( GuiContext& )` method. `GuiContext&` is the only coupling;
   windows never hold references to each other.
+- **Use `beginWindow`/`endWindow`, never `ImGui::Begin`/`End`.**
+  `core/window_frame.hpp` is the shared window frame: it adds the "pop out"
+  button to the title bar (or dock tab bar) and, when the window is popped out,
+  expands it to fill its own OS window. The only exceptions are the dockspace
+  host and the notification toasts, which are not dockable subwindows.
+- **A new window must be registered in `core/window_dispatch.cu`.** The
+  `WindowTable` built there is the single list of poppable subwindows, and its
+  id string must match the one passed to `beginWindow` exactly. Every entry is
+  invoked exactly **once** per frame, on the main surface or on the popout that
+  hosts it — several windows do work before their `beginWindow` (GPU applies,
+  history sampling, queued `SetNextWindow*` state), so rendering one twice
+  duplicates side effects.
+- **One OS window = one `ImGuiSurface`.** `core/imgui_surface.hpp` owns the
+  per-context state (ImGui, ImPlot, ImPlot3D, fonts, style, colormaps) and its
+  `makeCurrent()` is the only place those contexts are switched. Never call
+  `ImGui::SetCurrentContext` / `ImPlot::SetCurrentContext` directly, and never
+  use the no-argument `ImGui::SFML::Shutdown()` — it destroys every context,
+  popouts included.
 - **Cross-window interaction goes through the context.** A matrix panel
   spawning a tracked point does `ctx.tracked_points.add(...)` and flips
   `ctx.windows.tracked_points.open` — it knows nothing about how the Time

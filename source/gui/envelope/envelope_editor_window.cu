@@ -9,6 +9,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_model.hpp"
 #include "gui/envelope/envelope_registry.hpp"
@@ -82,10 +83,6 @@ void EnvelopeEditorManager::removeClosed() {
         panels.end() );
 }
 
-void EnvelopeEditorManager::renderAll( GuiContext& ctx ) {
-    for ( auto& p : panels ) renderPanel( ctx, p );
-}
-
 void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     // Rebuild CPU preview if dirty; live-apply to GPU if enabled
     const bool was_dirty = p.preview_dirty;
@@ -96,17 +93,21 @@ void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p
     if ( p.saved_dock_id != 0 )
         ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
     ImGui::SetNextWindowSize( ImVec2( 900, 620 ), ImGuiCond_FirstUseEver );
-    if ( !ImGui::Begin( p.title.c_str(), &p.open ) ) {
-        ImGui::End();
+    if ( !beginWindow( ctx, p.title.c_str(), &p.open ) ) {
+        endWindow();
         return;
     }
-    p.saved_dock_id = ImGui::GetWindowDockID();
+    // Keep the last real dock node: a window rendered outside the main
+    // dockspace (popped out into its own OS window) reports node 0, which
+    // would otherwise erase where it should return to.
+    if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
+        p.saved_dock_id = dock_id;
 
     renderLeftColumn( ctx, p );
     ImGui::SameLine();
     renderPreviewColumn( ctx, p );
 
-    ImGui::End();
+    endWindow();
 }
 
 void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p ) {

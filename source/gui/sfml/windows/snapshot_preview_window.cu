@@ -9,6 +9,7 @@
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/colormap_store.hpp"
 
@@ -84,8 +85,8 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
     auto& s = ctx.snapshots.snapshots[snapshot_index];
 
     ImGui::SetNextWindowSize( ImVec2( 480, 460 ), ImGuiCond_FirstUseEver );
-    if ( !ImGui::Begin( "Snapshot Preview##snapprev", &open ) ) {
-        ImGui::End();
+    if ( !beginWindow( ctx, "Snapshot Preview##snapprev", &open ) ) {
+        endWindow();
         return;
     }
 
@@ -160,7 +161,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::TextDisabled( "(no envelopes captured)" );
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

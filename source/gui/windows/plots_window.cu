@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -17,7 +18,7 @@ void PlotsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 420, 420 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Plots", &open );
+    beginWindow( ctx, "Plots", &open );
 
     // Global window slider for all panels
     histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
@@ -41,7 +42,7 @@ void PlotsWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

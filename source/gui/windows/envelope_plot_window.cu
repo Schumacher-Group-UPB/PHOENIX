@@ -10,6 +10,7 @@
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -64,7 +65,7 @@ void EnvelopePlotWindow::render( GuiContext& ctx ) {
     auto& sys = ctx.solver.system;
 
     ImGui::SetNextWindowSize( ImVec2( 500, 420 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Envelope Temporal", &open );
+    beginWindow( ctx, "Envelope Temporal", &open );
 
     auto& histories = ctx.env_histories.histories;
     if ( histories.empty() )
@@ -152,7 +153,7 @@ void EnvelopePlotWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

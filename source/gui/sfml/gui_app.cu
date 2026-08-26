@@ -12,19 +12,19 @@
 #include <iostream>
 #include "imgui.h"
 #include "imgui-SFML.h"
-#include "implot.h"
-#include "implot3d.h"
 
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
-#include "gui/core/gui_fonts.hpp"
-#include "gui/core/imgui_spectrum.h"
+#include "gui/core/imgui_surface.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/notifications.hpp"
+#include "gui/core/popout_manager.hpp"
 #include "gui/core/render_window.hpp"
+#include "gui/core/shortcuts.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/window_dispatch.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
@@ -48,31 +48,22 @@ class GuiApp {
         : solver_( solver ),
           solver_ctl_( solver ),
           timeline_recorder_( solver.system.timeline ),
-          ctx_{ solver_, window_, solver_ctl_, colormaps_, matrices_, envelopes_,
+          ctx_{ solver_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
-                env_histories_, snapshots_, timeline_recorder_, notifications_, windows_ } {}
+                env_histories_, snapshots_, timeline_recorder_, notifications_, windows_,
+                popouts_ } {}
 
     ~GuiApp() {
-        ImPlot3D::DestroyContext();
-        ImPlot::DestroyContext();
-        ImGui::SFML::Shutdown();
+        // Popouts first: destroying the main surface must not leave other
+        // ImGui-SFML contexts registered behind it.
+        popouts_.shutdown();
+        surface_.destroy();
     }
 
     void init() {
-        window_.create( 1920, 1080, "PHOENIX" );
-
         colormaps_.build();
 
-        (void)ImGui::SFML::Init( window_.window );
-        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-
-        loadUiFont();
-
-        ImGui::Spectrum::StyleColorsSpectrum(true);
-
-        ImPlot::CreateContext();
-        ImPlot3D::CreateContext();
-        colormaps_.registerWithPlotLibs();
+        surface_.create( 1920, 1080, "PHOENIX", colormaps_, /*docking=*/true, "imgui.ini" );
 
         matrices_.build( solver_ );
         env_histories_.build( solver_.system );
@@ -108,17 +99,17 @@ class GuiApp {
         }
 
         // Keep UI responsive while paused (solver is blocked on pause_cv)
-        while ( solver_ctl_.paused() && window_.window.isOpen() ) {
+        while ( solver_ctl_.paused() && surface_.rw.window.isOpen() ) {
             doFrame( simulation_time, elapsed_time, iterations );
             sf::sleep( sf::milliseconds( 16 ) );
         }
         // Unblock solver on resume (handles resume via the pause loop's doFrame() toggling pause)
-        if ( window_.window.isOpen() ) {
+        if ( surface_.rw.window.isOpen() ) {
             st.paused.store( false );
             st.pause_cv.notify_all();
         }
 
-        return window_.window.isOpen();
+        return surface_.rw.window.isOpen();
     }
 
     bool paused() const { return solver_ctl_.paused(); }
@@ -127,12 +118,13 @@ class GuiApp {
     Solver& solver_;
 
     // Core services
-    RenderWindow          window_;
+    ImGuiSurface          surface_; // main OS window + its ImGui/ImPlot contexts
     SolverControl         solver_ctl_;
     ColormapStore         colormaps_;
     MatrixRegistry        matrices_;
     EnvelopeRegistry      envelopes_;
     DockLayout            dock_;
+    PopoutManager         popouts_{ surface_, colormaps_ };
 
     // Shared models
     PanelManager          panels_;
@@ -154,6 +146,10 @@ class GuiApp {
     // Load a layout file, logging any warnings once (shared by init()'s
     // auto-load and doFrame's pending-load).
     void applyLayout( const std::string& path ) {
+        // A layout describes the main window's docking state, so bring every
+        // popped-out window home first — otherwise the loaded geometry would
+        // apply to windows that are not being submitted here.
+        popouts_.shutdown();
         const std::string msg = loadLayout( path, ctx_ );
         if ( !msg.empty() )
             std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
@@ -161,25 +157,16 @@ class GuiApp {
 
     bool doFrame( double sim_t, double elapsed, size_t iter ) {
         // --- Event handling ---
-        bool kb_snapshot = false, kb_tile = false, kb_new_panel = false, kb_env_editor = false;
-        while ( const auto event = window_.window.pollEvent() ) {
-            ImGui::SFML::ProcessEvent( window_.window, *event );
+        while ( const auto event = surface_.rw.window.pollEvent() ) {
+            ImGui::SFML::ProcessEvent( surface_.rw.window, *event );
             if ( event->getIf<sf::Event::Closed>() )
-                window_.window.close();
+                surface_.rw.window.close();
             if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
-                if ( !ImGui::GetIO().WantCaptureKeyboard ) {
-                    switch ( kp->code ) {
-                        case sf::Keyboard::Key::Space: solver_ctl_.togglePaused(); break;
-                        case sf::Keyboard::Key::S:     kb_snapshot   = true;       break;
-                        case sf::Keyboard::Key::T:     kb_tile       = true;       break;
-                        case sf::Keyboard::Key::N:     kb_new_panel  = true;       break;
-                        case sf::Keyboard::Key::E:     kb_env_editor = true;       break;
-                        default: break;
-                    }
-                }
+                if ( !ImGui::GetIO().WantCaptureKeyboard )
+                    handleShortcut( kp->code, ctx_ );
             }
         }
-        if ( !window_.window.isOpen() ) return false;
+        if ( !surface_.rw.window.isOpen() ) return false;
 
         // --- Apply a pending layout load before NewFrame (imgui.ini is
         // consumed there; window geometry/docking must be in place first) ---
@@ -188,18 +175,24 @@ class GuiApp {
             ctx_.pending_load_layout.reset();
         }
 
-        ImGui::SFML::Update( window_.window, window_.tick() );
+        ImGui::SFML::Update( surface_.rw.window, surface_.rw.tick() );
 
-        // --- Handle keyboard shortcuts (require an active ImGui frame) ---
-        if ( kb_snapshot ) {
+        // --- Run the shortcuts queued by any surface's event loop (they need
+        // an active ImGui frame and/or a solver pause, so only the main frame
+        // can execute them) ---
+        auto& kb = ctx_.shortcuts;
+        if ( kb.snapshot ) {
             // Snapshot take does a device->host read while the solver runs — park
             // it so the read is consistent and doesn't race the CUDA graph.
             ScopedSolverPause pause( solver_ctl_ );
             snapshots_.take( solver_ );
         }
-        if ( kb_tile )       dock_.tileViews( panels_.openTitles() );
-        if ( kb_new_panel )  panels_.add( ctx_, 0 );
-        if ( kb_env_editor ) env_editors_.add( ctx_ );
+        if ( kb.tile )       dock_.tileViews( panels_.openTitles() );
+        if ( kb.new_panel )  panels_.add( ctx_, 0 );
+        if ( kb.env_editor ) env_editors_.add( ctx_ );
+        kb = {};
+
+        ctx_.frame = { sim_t, elapsed, iter };
 
         // --- Update texture data and tracked series (skip when paused) ---
         if ( !solver_ctl_.paused() ) {
@@ -222,27 +215,23 @@ class GuiApp {
             char title_buf[80];
             snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %.2f / %.2f ps",
                       (double)sys.p.t, (double)sys.t_max );
-            window_.window.setTitle( title_buf );
+            surface_.rw.window.setTitle( title_buf );
         }
 
         // --- Clear & render ---
-        window_.window.clear( sf::Color( 13, 13, 20 ) );
+        surface_.rw.window.clear( sf::Color( 13, 13, 20 ) );
 
-        windows_.menu_bar.render( ctx_ );
-        windows_.control.render( ctx_, sim_t, elapsed, iter );
-        for ( auto& p : panels_.panels ) renderMatrixPanelWindow( ctx_, p );
-        env_editors_.renderAll( ctx_ );
-        windows_.parameters.render( ctx_ );
-        windows_.plots.render( ctx_ );
-        windows_.envelope_plots.render( ctx_ );
-        windows_.tracked_points.render( ctx_ );
-        windows_.tracked_cuts.render( ctx_ );
-        windows_.benchmark.render( ctx_ );
-        windows_.runstring.render( ctx_ );
+        // Every poppable subwindow renders exactly once per frame: here if it
+        // lives in the main window, or in pumpAll() below if it is popped out.
+        const WindowTable table = buildWindowTable( ctx_ );
+        windows_.menu_bar.render( ctx_, table );
+        for ( const auto& e : table )
+            if ( !popouts_.isPoppedOut( e.id ) )
+                e.render( ctx_ );
+
+        // Not in the table: the menu bar is not a window, and the config
+        // dialogs are modal popups with nothing to pop out.
         windows_.config.render( ctx_ );
-        windows_.timeline.render( ctx_ );
-        windows_.snapshot_preview.render( ctx_ );
-        windows_.history_viewer.render( ctx_ );
 
         renderNotifications( notifications_ );
 
@@ -250,7 +239,7 @@ class GuiApp {
         // (≤1 recompile + graph re-capture after a drag).
         solver_ctl_.pollDebouncedDirty();
 
-        ImGui::SFML::Render( window_.window );
+        ImGui::SFML::Render( surface_.rw.window );
 
         // --- Capture a pending layout save after Render so the imgui.ini
         // snapshot reflects the finished frame's window geometry ---
@@ -259,7 +248,14 @@ class GuiApp {
             ctx_.pending_save_layout.reset();
         }
 
-        window_.window.display();
+        surface_.rw.window.display();
+
+        // Popouts are pumped here, inside doFrame, for two reasons: their
+        // frames must not interleave with the main surface's, and the paused
+        // loop above calls doFrame — so they keep repainting while paused
+        // instead of appearing hung to the OS.
+        popouts_.pumpAll( ctx_, table );
+        popouts_.processRequests(); // window/context creation, outside any frame
         return true;
     }
 };

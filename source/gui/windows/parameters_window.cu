@@ -12,6 +12,7 @@
 #include "solver/solver_factory.hpp"
 #include "backend/backend.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -46,7 +47,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
     auto& sys = ctx.solver.system;
 
     ImGui::SetNextWindowSize( ImVec2( 380, 580 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Parameters", &open );
+    beginWindow( ctx, "Parameters", &open );
 
     // "Revert to Default" restores the values captured the first time the window
     // opened (i.e. the CLI defaults — they are baked in, not persisted).
@@ -219,7 +220,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     renderRestartPopup();
 
-    ImGui::End();
+    endWindow();
 }
 
 void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d ) {

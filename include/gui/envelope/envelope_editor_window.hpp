@@ -28,13 +28,13 @@ class EnvelopeEditorManager {
     // Drop panels the user closed via the × button.
     void removeClosed();
 
-    // Render all open panels.
-    void renderAll( GuiContext& ctx );
+    // Render one panel. Public because the window dispatch table addresses
+    // panels individually (each can be popped out into its own OS window).
+    void renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p );
 
    private:
     int next_id_ = 1;
 
-    void renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p );
     void renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
     void renderComponentEditor( GuiContext& ctx, EnvelopeEditorPanel& p );
 

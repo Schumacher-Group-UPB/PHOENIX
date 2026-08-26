@@ -12,6 +12,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
@@ -23,13 +24,13 @@
 
 namespace PHOENIX::Gui {
 
-void ControlWindow::render( GuiContext& ctx, double sim_t, double elapsed, size_t iter ) {
+void ControlWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 290, 520 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Control##ctrl" );
+    beginWindow( ctx, "Control##ctrl", nullptr );
 
     if ( ImGui::CollapsingHeader( "Simulation", ImGuiTreeNodeFlags_DefaultOpen ) )
-        renderSimulationStats( ctx, sim_t, elapsed, iter );
+        renderSimulationStats( ctx );
 
     if ( ImGui::CollapsingHeader( "Control", ImGuiTreeNodeFlags_DefaultOpen ) )
         renderSimulationControls( ctx );
@@ -40,11 +41,14 @@ void ControlWindow::render( GuiContext& ctx, double sim_t, double elapsed, size_
     ImGui::Separator();
     ImGui::TextDisabled( "[Space] Pause    [S] Snapshot    [T] Tile    [N] New view    [E] Envelope Editor" );
 
-    ImGui::End();
+    endWindow();
 }
 
-void ControlWindow::renderSimulationStats( GuiContext& ctx, double sim_t, double elapsed, size_t iter ) {
-    auto& sys = ctx.solver.system;
+void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
+    auto&        sys     = ctx.solver.system;
+    const double sim_t   = ctx.frame.simulation_time;
+    const double elapsed = ctx.frame.elapsed_time;
+    const size_t iter    = ctx.frame.iterations;
 
     // Record dt every frame
     dt_history_.push_back( (float)sys.p.dt );

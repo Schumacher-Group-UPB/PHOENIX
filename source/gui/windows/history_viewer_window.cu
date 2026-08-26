@@ -9,6 +9,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -129,14 +130,14 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
     }
 
     ImGui::SetNextWindowSize( ImVec2( 660, 700 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "History Viewer", &open );
+    beginWindow( ctx, "History Viewer", &open );
 
     const auto keys = index_.keys();
     if ( keys.empty() ) {
         ImGui::TextWrapped( "No history matrices found in '%s'.\n\n"
                             "Enable \"Output History Matrix\" (Parameters -> Output) and run the "
                             "simulation; files appear in the timeoutput subfolder.", dir.c_str() );
-        ImGui::End();
+        endWindow();
         return;
     }
 
@@ -250,7 +251,7 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
     if ( !status_.empty() )
         ImGui::TextDisabled( "%s", status_.c_str() );
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

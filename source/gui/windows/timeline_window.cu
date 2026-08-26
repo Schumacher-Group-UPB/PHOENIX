@@ -8,6 +8,7 @@
 #include "nfd.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/widgets/gui_widgets.hpp"
@@ -34,8 +35,8 @@ void TimelineWindow::render( GuiContext& ctx ) {
     auto& sys = ctx.solver.system;
 
     ImGui::SetNextWindowSize( ImVec2( 700, 400 ), ImGuiCond_FirstUseEver );
-    if ( !ImGui::Begin( "Timeline##timeline", &open ) ) {
-        ImGui::End();
+    if ( !beginWindow( ctx, "Timeline##timeline", &open ) ) {
+        endWindow();
         return;
     }
 
@@ -235,7 +236,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
         ImGui::EndPopup();
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

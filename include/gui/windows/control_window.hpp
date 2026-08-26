@@ -14,7 +14,7 @@ struct GuiContext;
 // ETA, pause/resume, snapshot management, output controls and view list.
 class ControlWindow {
    public:
-    void render( GuiContext& ctx, double sim_t, double elapsed, size_t iter );
+    void render( GuiContext& ctx );
 
    private:
     // ---- dt history for the mini-plot ----
@@ -37,7 +37,7 @@ class ControlWindow {
     // static shared across instances/frames).
     char snap_rename_buf_[256] = {};
 
-    void renderSimulationStats( GuiContext& ctx, double sim_t, double elapsed, size_t iter );
+    void renderSimulationStats( GuiContext& ctx );
     void renderSimulationControls( GuiContext& ctx );
     void renderViewsSection( GuiContext& ctx );
 

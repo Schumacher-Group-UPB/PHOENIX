@@ -1,0 +1,64 @@
+#include "gui/core/imgui_surface.hpp"
+
+#ifdef SFML_RENDER
+
+#include "imgui.h"
+#include "imgui-SFML.h"
+#include "implot.h"
+#include "implot3d.h"
+
+#include "gui/core/colormap_store.hpp"
+#include "gui/core/gui_fonts.hpp"
+#include "gui/core/imgui_spectrum.h"
+
+namespace PHOENIX::Gui {
+
+void ImGuiSurface::create( unsigned width, unsigned height, const char* title, ColormapStore& colormaps,
+                           bool docking, const char* ini_filename, bool vsync ) {
+    rw.create( width, height, title, vsync );
+
+    // Init() creates a fresh ImGuiContext for this window and makes it current.
+    (void)ImGui::SFML::Init( rw.window );
+    imgui = ImGui::GetCurrentContext();
+
+    ImGui::GetIO().IniFilename = ini_filename;
+    if ( docking )
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+    loadUiFont();
+    ImGui::Spectrum::StyleColorsSpectrum( true );
+
+    implot   = ImPlot::CreateContext();
+    implot3d = ImPlot3D::CreateContext();
+    // Colormap ids are per-plot-context, so every surface registers its own.
+    colormaps.registerWithPlotLibs();
+
+    alive = true;
+}
+
+void ImGuiSurface::makeCurrent() {
+    if ( !alive )
+        return;
+    ImGui::SFML::SetCurrentWindow( rw.window );
+    ImGui::SetCurrentContext( imgui );
+    ImPlot::SetCurrentContext( implot );
+    ImPlot3D::SetCurrentContext( implot3d );
+}
+
+void ImGuiSurface::destroy() {
+    if ( !alive )
+        return;
+    makeCurrent();
+    ImPlot3D::DestroyContext( implot3d );
+    ImPlot::DestroyContext( implot );
+    ImGui::SFML::Shutdown( rw.window );
+    rw.window.close();
+    imgui    = nullptr;
+    implot   = nullptr;
+    implot3d = nullptr;
+    alive    = false;
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

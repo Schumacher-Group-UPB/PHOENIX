@@ -16,10 +16,16 @@ struct RenderWindow {
     double           frametime = 0;
     int              fps       = 0;
 
-    void create( unsigned width, unsigned height, const char* title ) {
+    // vsync=false is used by popout windows: N vsynced windows pumped in
+    // sequence on one thread would serialize into N*16ms per frame, so the
+    // secondary windows use a framerate limit instead.
+    void create( unsigned width, unsigned height, const char* title, bool vsync = true ) {
         window.create( sf::VideoMode( { width, height } ), title,
                        sf::Style::Default, sf::State::Windowed, sf::ContextSettings( 0, 0, 1, 2, 0 ) );
-        window.setVerticalSyncEnabled( true );
+        if ( vsync )
+            window.setVerticalSyncEnabled( true );
+        else
+            window.setFramerateLimit( 60 );
     }
 
     // Restart the frame clock and refresh frametime/fps. Returns the delta time.

@@ -14,6 +14,7 @@
 #include "compute/host/fft.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
@@ -29,7 +30,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     int&  max_hist = ctx.tracked_cuts.max_hist;
 
     ImGui::SetNextWindowSize( ImVec2( 780, 640 ), ImGuiCond_FirstUseEver );
-    ImGui::Begin( "Kymograph##kymo", &open );
+    beginWindow( ctx, "Kymograph##kymo", &open );
 
     // ---- Top controls ----
     if ( ImGui::Button( "Clear All##kymo_clr" ) )
@@ -89,7 +90,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
     if ( cuts.empty() ) {
         ImGui::TextDisabled( "No cuts tracked yet. In Line Cut mode, click 'Track' or right-click the plot." );
-        ImGui::End();
+        endWindow();
         return;
     }
 
@@ -150,7 +151,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     int n_active = 0;
     for ( const auto& tc : cuts )
         if ( tc.enabled && !tc.times.empty() ) ++n_active;
-    if ( n_active == 0 ) { ImGui::End(); return; }
+    if ( n_active == 0 ) { endWindow(); return; }
 
     const float avail_h = ImGui::GetContentRegionAvail().y;
     const float plot_h  = std::max( 100.f, avail_h / (float)n_active - 6.f );
@@ -351,7 +352,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         ImGui::PopID();
     }
 
-    ImGui::End();
+    endWindow();
 }
 
 } // namespace PHOENIX::Gui

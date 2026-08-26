@@ -27,6 +27,26 @@ class TrackedCutSeries;
 class EnvelopeHistorySet;
 class SnapshotManager;
 struct WindowRegistry;
+class PopoutManager;
+struct Popout;
+
+// Per-frame solver readouts, set once by GuiApp so every window's render()
+// keeps the uniform render(GuiContext&) signature the dispatch table needs.
+struct FrameStats {
+    double simulation_time = 0;
+    double elapsed_time    = 0;
+    size_t iterations      = 0;
+};
+
+// Keyboard shortcuts that need an active ImGui frame or a solver pause. They
+// are raised from any window's event loop (main or popout) and executed only
+// in the main frame, where both preconditions hold.
+struct PendingShortcuts {
+    bool snapshot   = false;
+    bool tile       = false;
+    bool new_panel  = false;
+    bool env_editor = false;
+};
 
 // Shared services and models handed to every window's render()/sample().
 // All objects are owned by GuiApp; the context only aggregates references so
@@ -49,6 +69,16 @@ struct GuiContext {
     TimelineRecorder&      timeline_recorder;
     NotificationCenter&    notifications;
     WindowRegistry&        windows;
+    PopoutManager&         popouts;
+
+    // Solver readouts for the frame being rendered.
+    FrameStats       frame;
+    PendingShortcuts shortcuts;
+
+    // Non-null while a popped-out OS window is being rendered; names the one
+    // window that surface hosts. beginWindow() uses it to decide whether to
+    // draw the popout button or fill the popout viewport.
+    Popout* current_popout = nullptr;
 
     // Pending layout operations, set by the menu bar and consumed by GuiApp at
     // the safe frame boundaries: saves are captured after ImGui::Render()
