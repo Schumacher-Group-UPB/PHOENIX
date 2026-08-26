@@ -68,6 +68,16 @@ Metadata collectMetadata( const SystemParameters& system ) {
     m.phoenix_version  = PHOENIX_VERSION;
     m.N_c              = (int)system.p.N_c;
     m.N_r              = (int)system.p.N_r;
+    // The rate the user is shown (control window, printCMD): iterations over
+    // cumulative wall time.
+    //
+    // NOTE totalRuntime() sums EVERY recorded timing, not wall time. That works
+    // for a normal run only because the "Main-Loop" timer (harness.cu) wraps the
+    // solver loop and dominates the sum. A driver that runs the solver without
+    // that timer -- the --harness config matrix -- gets the sum of kernel times
+    // instead and must override this field with its own measurement.
+    if ( const double wall = TimeIt::totalRuntime(); wall > 0.0 )
+        m.measured_it_s = double( system.iteration ) / wall;
 
     int device = system.cuda_device;
     cudaGetDevice( &device );
@@ -150,7 +160,7 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
     return stats;
 }
 
-Roofline computeRoofline( const std::vector<KernelStats>& stats ) {
+Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured_it_s ) {
     Roofline r;
     r.peak_gbs = KernelCostStore::peakBandwidthGBs();
     if ( stats.empty() ) return r;
@@ -168,26 +178,11 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats ) {
         r.step_us += k.mean_us; // already the per-step sum for this label
     }
 
-    // Summed kernel means are an UPPER bound on the step: kernels can overlap,
-    // and the sum counts each one's full duration. "Main-Loop" is the solver's
-    // own per-iteration wall time (harness.cu), i.e. the rate the user actually
-    // sees, so that is what the roofline compares against. It is also unaffected
-    // by the timestamp sampling cadence, which the kernel means are not.
-    double wall_it_s = 0.0;
-    {
-        const auto all = TimeIt::snapshot();
-        const auto it = all.find( "Main-Loop" );
-        if ( it != all.end() && !it->second.empty() ) {
-            std::vector<double> v = it->second;
-            const auto mid = v.begin() + v.size() / 2;
-            std::nth_element( v.begin(), mid, v.end() );
-            if ( *mid > 0.0 ) wall_it_s = 1.0 / *mid; // samples are seconds
-        }
-    }
-    if ( wall_it_s > 0.0 )
-        r.measured_it_s = wall_it_s;
-    else if ( r.step_us > 0.0 )
-        r.measured_it_s = 1.0e6 / r.step_us;
+    // Summed kernel means are an UPPER bound on the step (kernels overlap), and
+    // they also move with the sampling cadence. The caller's rate does neither.
+    r.measured_it_s = measured_it_s;
+    if ( r.measured_it_s <= 0.0 && r.step_us > 0.0 ) r.measured_it_s = 1.0e6 / r.step_us;
+
     if ( r.peak_gbs > 0.0 && r.bytes_per_step > 0 )
         r.theoretical_it_s = r.peak_gbs * 1.0e9 / double( r.bytes_per_step );
     if ( r.theoretical_it_s > 0.0 ) r.efficiency = r.measured_it_s / r.theoretical_it_s;
@@ -236,7 +231,7 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
     doc["totals"]["total_kernel_time_per_step_us"] = per_step;
     doc["totals"]["total_wall_time_s"]             = TimeIt::totalRuntime();
 
-    const Roofline rl = computeRoofline( kernels );
+    const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     doc["totals"]["roofline"] = {
         { "measured_peak_gbs",  rl.peak_gbs },
         { "bytes_per_step",     rl.bytes_per_step },
@@ -361,7 +356,7 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
     ss << "  total wall time           : " << TimeIt::totalRuntime() << " s\n";
 
     // ---- roofline ----
-    const Roofline rl = computeRoofline( kernels );
+    const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     if ( rl.bytes_per_step > 0 ) {
         ss << "  traffic per step          : " << std::setprecision( 2 )
            << ( double( rl.bytes_per_step ) / ( 1024.0 * 1024.0 ) ) << " MB\n";

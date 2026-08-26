@@ -91,10 +91,14 @@ struct Roofline {
     double        efficiency = 0.0;      // measured / theoretical, 0..1
 };
 
-// Builds the step roofline from an aggregated stats set. `steps` is how many
-// solver steps the samples cover, used to turn per-kernel call counts into
-// per-step counts.
-Roofline computeRoofline( const std::vector<KernelStats>& stats );
+// Builds the step roofline from an aggregated stats set.
+//
+// `measured_it_s` is supplied by the caller rather than derived here: the only
+// timer this code can see is "Main-Loop", which wraps a whole OUTPUT INTERVAL
+// (hundreds of solver steps plus the display sync), so reading it as a step
+// time understated the rate by two to three orders of magnitude. The rate the
+// user is shown is iterations / cumulative wall, and that is what belongs here.
+Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured_it_s );
 
 // Run metadata written into the JSON header.
 struct Metadata {
@@ -106,6 +110,10 @@ struct Metadata {
     std::string phoenix_version;
     int         N_c = 0;
     int         N_r = 0;
+    // Solver iterations per second: iterations / cumulative wall, the same
+    // definition the control window and printCMD use. Carried here because the
+    // exporters have the metadata but not the SystemParameters.
+    double      measured_it_s = 0.0;
 };
 
 // How to reduce the TimeIt instrumentation into stats.

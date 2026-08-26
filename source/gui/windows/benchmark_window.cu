@@ -199,7 +199,10 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     // The measured device bandwidth and the whole-step roofline, from the same
     // aggregate the table shows — so the header and the rows can never disagree.
     const double peak_gbs = PHOENIX::KernelCostStore::peakBandwidthGBs();
-    const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats );
+    // Same definition the control window shows, so the two panels agree.
+    const double wall_s = PHOENIX::TimeIt::totalRuntime();
+    const double run_it_s = wall_s > 0.0 ? double( sys.iteration ) / wall_s : 0.0;
+    const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats, run_it_s );
 
     std::vector<Row> rows;
     rows.reserve( stats.size() );

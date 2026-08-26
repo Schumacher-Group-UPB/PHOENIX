@@ -13,6 +13,7 @@
 #include <cuda_runtime.h>
 
 #include "misc/benchmark_export.hpp"
+#include "misc/kernel_cost.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
@@ -92,6 +93,9 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
         cudaSetDevice( system.cuda_device );
 
         TimeIt::clear();
+        // The cost model is per-configuration (bytes depend on the grid), so it
+        // must not survive into the next config's report.
+        KernelCostStore::clear();
         auto solver = SolverFactory::create( system );
         solver->initialize();
 
@@ -109,8 +113,17 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
         solver->finalize();
 
         // Per-kernel breakdown from the existing instrumentation store.
+        //
+        // UNIT CONVERSION, and it is load-bearing: HarnessConfig::warmup counts
+        // STEPS, while AggregateOptions::warmup counts SAMPLES. Those were the
+        // same thing while every step produced a sample, but the plan's
+        // timestamps are now read back only every --benchmark every steps. Passing
+        // the step count straight through discarded far more samples than exist
+        // (200 steps of warmup against ~70 samples), which dropped every kernel
+        // from the report and left "kernel us/iter: 0.000".
+        const int every = std::max( 1, system.benchmark.every );
         BenchmarkExport::AggregateOptions opts;
-        opts.warmup = cfg.warmup;
+        opts.warmup = ( cfg.warmup + every - 1 ) / every;
 
         ConfigResult r;
         r.twin       = system.use_twin_mode;
@@ -120,6 +133,16 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
         r.steps      = (int)wall.size();
         r.wall_median_us = medianOf( wall );
         r.wall_mean_us   = r.steps > 0 ? std::accumulate( wall.begin(), wall.end(), 0.0 ) / r.steps : 0.0;
+
+        // The harness times every step itself, so it knows the real rate exactly.
+        // collectMetadata's generic figure does NOT apply here: it divides the
+        // iteration count by TimeIt::totalRuntime(), which sums every recorded
+        // timing. In a normal run that is dominated by the "Main-Loop" timer and
+        // so approximates wall time, but this loop records no such timer -- the
+        // sum was just the kernel times (0.049 s), giving an absurd 60270 it/s
+        // against a real 4286. The median is used rather than the mean because
+        // one step in --benchmark every carries the timestamp readback sync.
+        r.meta.measured_it_s = r.wall_median_us > 0.0 ? 1.0e6 / r.wall_median_us : 0.0;
         r.runstring       = join( tokens );
         r.resolved_config = system.toRunstring();
         r.label = std::to_string( system.p.N_c ) + "x" + std::to_string( system.p.N_r ) + " " + system.iterator +
