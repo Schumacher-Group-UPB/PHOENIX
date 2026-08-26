@@ -2,10 +2,15 @@
 
 // Vulkan half of the autotuner (include/backend/autotuner.hpp).
 //
-// Three overrides, exactly like AutotunerCUDA; the candidate space, the per-step
+// Two overrides, exactly like AutotunerCUDA; the candidate space, the per-step
 // proxy and the disk cache all live in the backend-neutral base.
-
-#include <functional>
+//
+// Timing is NOT one of them. It used to be, and it was the ugliest code in the
+// autotuner: a Vulkan launch outside a recorded plan blocks on a fence for
+// ~100 us, so this class measured an EMPTY submit and subtracted it from every
+// reading. Dispatcher::timeBatched records a batch of launches into one plan
+// instead, so the round trip is paid once per batch and there is nothing left
+// to subtract. See backend/kernel_timing.hpp.
 
 #include "backend/autotuner.hpp"
 
@@ -23,7 +28,6 @@ class AutotunerVulkan final : public Autotuner {
 
    protected:
     Type::uint32 maxThreadsPerBlock() const override;
-    double timeKernel( const std::function<void()>& launch ) override;
 
     // Part of the tuning cache key, which is what stops a CUDA result from ever
     // being served to a Vulkan run (the two backends have entirely different
@@ -33,12 +37,7 @@ class AutotunerVulkan final : public Autotuner {
     }
 
    private:
-    // Median wall-clock cost of an EMPTY submit on this queue, in microseconds.
-    // Measured once, lazily; see timeKernel for why it has to be subtracted.
-    double submitBaselineUs();
-
     VK::Context& context_;
-    double submit_baseline_us_ = -1.0; // < 0 = not measured yet
 };
 
 } // namespace PHOENIX

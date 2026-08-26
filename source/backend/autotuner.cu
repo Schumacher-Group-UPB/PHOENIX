@@ -3,15 +3,16 @@
 //
 // Sweeps candidate {block size, subgrid layout} pairs for the current
 // {device, driver, precision, grid, feature flags}, times a full per-step
-// proxy per candidate on scratch buffers (warm-up + steady-state median via the
-// backend's timer), and persists the winner in the JIT disk cache. Runs inside
-// Solver::initialize BEFORE the subgrid geometry derivation so the winning
-// layout flows into the real matrix allocation and halo map.
+// proxy per candidate on scratch buffers (warm-up + steady-state median via
+// Dispatcher::timeBatched), and persists the winner in the JIT disk cache. Runs
+// inside Solver::initialize BEFORE the subgrid geometry derivation so the
+// winning layout flows into the real matrix allocation and halo map.
 //
 // nvcc-compiled, not because anything here is CUDA, but because it drives the
 // Solver and MatrixContainer (thrust) — the same reason source/backend/
-// dispatcher.cu is. The backend-specific parts are the three virtuals declared
-// in the header; see backend/cuda/autotuner_cuda.hpp for the CUDA ones.
+// dispatcher.cu is. The backend-specific parts are the TWO virtuals declared in
+// the header; see backend/cuda/autotuner_cuda.hpp for the CUDA ones. Timing is
+// not one of them any more — it is shared (backend/kernel_timing.hpp).
 
 #include "backend/autotuner.hpp"
 
@@ -40,15 +41,24 @@
 
 namespace PHOENIX {
 
-// Declared in the header so every backend's timeKernel() reduces samples the
-// same way.
-double Autotuner::medianOf( std::vector<double> v ) {
-    if ( v.empty() ) return 0.0;
-    const auto mid = v.begin() + v.size() / 2;
-    std::nth_element( v.begin(), mid, v.end() );
-    if ( v.size() % 2 == 1 ) return *mid;
-    return ( *std::max_element( v.begin(), mid ) + *mid ) / 2.0;
+namespace {
+
+// The sweep's timing options, from the run's --autotune warmup/reps.
+//
+// `batch` is what makes a candidate's measurement independent of the backend's
+// submit cost; see backend/kernel_timing.hpp. It is fixed rather than exposed:
+// it trades nothing the user cares about (it is not a sample count -- `reps`
+// still is), it only has to be large enough that one submit divided by it is
+// negligible against a kernel of a few microseconds.
+KernelTiming::Options tuningOptions( const SystemParameters& sys ) {
+    KernelTiming::Options opts;
+    opts.warmup = std::max( 0, sys.autotune.warmup );
+    opts.reps = std::max( 1, sys.autotune.reps );
+    opts.batch = 32;
+    return opts;
 }
+
+} // namespace
 
 namespace {
 
@@ -219,7 +229,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         m.emplace( "random_number", DSL::SlangBuffer{ address_of( cbuf ), full } );
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
-        return timeKernel( [&] { jit.launch( key, m, 0, shape, "autotune", 0, 0, &overrides ); } );
+        return disp.timeBatched( [&]( StreamHandle s ) { jit.launch( key, m, 0, shape, "autotune", 0, s, &overrides ); },
+                                 tuningOptions( sys ) ).median_us;
     }
 
     // ---- RK: physics (stage 1) + summation + halo sync ---- //
@@ -284,7 +295,9 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     pm.emplace( "random_number", DSL::SlangBuffer{ cbase, stage_stride } );
 
     const LaunchShape pshape = defaultLaunchShape( sys.block_size, sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
-    const double physics_us = timeKernel( [&] { jit.launch( phys, pm, 0, pshape, "autotune", 0, 0, &overrides ); } );
+    const double physics_us =
+        disp.timeBatched( [&]( StreamHandle s ) { jit.launch( phys, pm, 0, pshape, "autotune", 0, s, &overrides ); },
+                          tuningOptions( sys ) ).median_us;
 
     // ---- summation kernel (SumToInput, one representative weight) ---- //
     KernelRuntime::Key sum;
@@ -305,7 +318,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         sm.emplace( "random_number", DSL::SlangBuffer{ rbase, stage_stride } );
         sm.emplace( "reservoir_plus", DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    const double sum_us = timeKernel( [&] { jit.launch( sum, sm, 0, pshape, "autotune", 0, 0 ); } );
+    const double sum_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( sum, sm, 0, pshape, "autotune", 0, s ); },
+                                            tuningOptions( sys ) ).median_us;
 
     // ---- halo sync (whole grid, once per step) ---- //
     // The halo_sync kernel bakes the map length into its source (emitKernel
@@ -341,7 +355,8 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
         const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
         const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries * S );
-        halo_us = timeKernel( [&] { jit.launch( halo_key, hm, 0, hshape, "autotune", 0, 0 ); } );
+        halo_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( halo_key, hm, 0, hshape, "autotune", 0, s ); },
+                                    tuningOptions( sys ) ).median_us;
     }
 
     // Full per-step proxy: halo sync once, then per subgrid k_max physics +
@@ -476,7 +491,9 @@ void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& ro
             out << "Re-run with `--autotune force` to measure it again and replace the cached value.\n";
         } else {
             out << "Sweep (" << sys.autotune.warmup << " warm-up + " << sys.autotune.reps
-                << " timed launches per kernel, median)\n";
+                << " timed replays of a batched launch per kernel, median)\n";
+            out << "  each replay runs the kernel in a batch and divides, so the number is the\n"
+                   "  kernel alone -- the backend's per-submit cost is amortised, not subtracted\n";
             out << "  the proxy is one full step: t_halo + subgrids * k_max * (t_physics + t_sum)\n\n";
             out << "    block   subgrids     proxy us/step   vs best\n";
 

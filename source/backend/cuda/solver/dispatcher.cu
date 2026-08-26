@@ -40,7 +40,8 @@ void DispatcherCUDA::beginPlanRecord() {
     kernels_->beginCapture();
     cudaStreamBeginCapture( stream_, cudaStreamCaptureModeGlobal );
     plan_recording_ = true;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Capturing CUDA Graph", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+    if ( !planRecordQuiet() )
+        std::cout << PHOENIX::CLIO::prettyPrint( "Capturing CUDA Graph", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
 }
 
 void DispatcherCUDA::endPlanRecord() {
@@ -54,7 +55,8 @@ void DispatcherCUDA::endPlanRecord() {
     delete[] nodes_;
     nodes_ = new cudaGraphNode_t[num_nodes_];
     cudaGraphGetNodes( graph_, nodes_, &num_nodes_ );
-    std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes_ ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+    if ( !planRecordQuiet() )
+        std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes_ ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
 }
 
 void DispatcherCUDA::synchronizeDevice() {

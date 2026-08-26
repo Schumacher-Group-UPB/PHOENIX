@@ -1,11 +1,11 @@
 #include "backend/bandwidth_probe.hpp"
 
-#include <chrono>
 #include <memory>
 
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
+#include "backend/kernel_timing.hpp"
 #include "backend/launch_types.hpp"
 #include "misc/commandline_io.hpp"
 
@@ -18,12 +18,16 @@ namespace {
 // number several times too high.
 constexpr std::size_t kBufferBytes = 128ull * 1024 * 1024;
 
-// Enough launches that the per-launch submit cost is noise. This is the same
-// reasoning as the Vulkan autotuner's submit baseline, solved by amortisation
-// instead of subtraction: it needs no GPU timer and behaves identically on
-// every backend.
+// Timing options for the probe. The amortisation argument this file used to
+// make in a comment is now the shared protocol in backend/kernel_timing.hpp,
+// and this is simply a caller of it.
+//
+// `batch` is small because a single rep here is already ~1 ms of work (128 MB
+// through the copy kernel): the submit cost is negligible against that without
+// much batching, and a large batch would only make each timed replay longer.
 constexpr int kWarmupReps = 5;
 constexpr int kTimedReps = 50;
+constexpr int kBatch = 4;
 
 } // namespace
 
@@ -61,22 +65,17 @@ double measureBandwidthGBs( Dispatcher& dispatcher, DSL::PrecisionCeiling precis
 
         const LaunchShape shape = defaultLaunchShape( block_size, std::uint32_t( count ) );
 
-        for ( int i = 0; i < kWarmupReps; ++i )
-            jit.launch( key, m, 0, shape, "bandwidth_probe", 0, 0 );
-        dispatcher.synchronizeDevice();
+        KernelTiming::Options opts;
+        opts.warmup = kWarmupReps;
+        opts.reps = kTimedReps;
+        opts.batch = kBatch;
+        const KernelTiming::Sample sample = dispatcher.timeBatched(
+            [&]( StreamHandle stream ) { jit.launch( key, m, 0, shape, "bandwidth_probe", 0, stream ); }, opts );
+        if ( !sample.valid() ) return 0.0;
 
-        const auto t0 = std::chrono::steady_clock::now();
-        for ( int i = 0; i < kTimedReps; ++i )
-            jit.launch( key, m, 0, shape, "bandwidth_probe", 0, 0 );
-        dispatcher.synchronizeDevice();
-        const auto t1 = std::chrono::steady_clock::now();
-
-        const double seconds = std::chrono::duration<double>( t1 - t0 ).count();
-        if ( seconds <= 0.0 ) return 0.0;
-
-        // Each rep reads the whole source and writes the whole destination.
-        const double bytes = double( kTimedReps ) * 2.0 * double( count ) * double( elem_bytes );
-        return bytes / seconds / 1.0e9;
+        // One launch reads the whole source and writes the whole destination.
+        const double bytes = 2.0 * double( count ) * double( elem_bytes );
+        return bytes / ( sample.median_us * 1.0e-6 ) / 1.0e9;
     } catch ( const std::exception& e ) {
         // Best-effort: without a bandwidth figure the benchmark simply omits the
         // percentages. Losing the run over a diagnostic would be absurd.

@@ -12,6 +12,7 @@
 #include <vector>
 #include <cuda_runtime.h>
 
+#include "backend/kernel_timing.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/commandline_io.hpp"
@@ -75,13 +76,9 @@ std::string join( const std::vector<std::string>& toks ) {
     return out;
 }
 
-double medianOf( std::vector<double> v ) {
-    if ( v.empty() ) return 0.0;
-    const auto mid = v.begin() + v.size() / 2;
-    std::nth_element( v.begin(), mid, v.end() );
-    if ( v.size() % 2 == 1 ) return *mid;
-    return ( *std::max_element( v.begin(), mid ) + *mid ) / 2.0;
-}
+// The median lives in backend/kernel_timing.hpp: every timing path in PHOENIX
+// has to reduce its samples the same way or the numbers stop being comparable.
+using KernelTiming::medianOf;
 
 double sumKernelMeans( const std::vector<BenchmarkExport::KernelStats>& kernels ) {
     double s = 0.0;

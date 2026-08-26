@@ -20,6 +20,7 @@
 #include "backend/device_arguments.hpp"
 #include "backend/halo_types.hpp"
 #include "backend/kernel_runtime.hpp"
+#include "backend/kernel_timing.hpp"
 #include "backend/launch_types.hpp"
 #include "core/types.hpp"
 #include "compute/device/fft.hpp"
@@ -223,6 +224,19 @@ class Dispatcher {
     // True once a plan has been recorded and is replayable.
     virtual bool planRecorded() const = 0;
 
+    // Suppresses the "Capturing CUDA Graph" / "CUDA Graph created with N nodes"
+    // notes around a recording.
+    //
+    // Those notes are worth printing once, when the solver records the plan it
+    // will run for the rest of the simulation. They are noise when a recording
+    // is an implementation detail of a measurement: timeBatched() records and
+    // tears down one plan PER TIMED KERNEL, and the autotuner calls it three
+    // times per candidate across a whole sweep, which without this would bury
+    // the tuning report under a few hundred lines about graph capture.
+    bool planRecordQuiet() const {
+        return plan_record_quiet_;
+    }
+
    public:
     // Block until every submission made so far has completed.
     //
@@ -232,6 +246,23 @@ class Dispatcher {
     // wall-clock reading around them, which only means anything once the device
     // is known to be idle. On CUDA a device sync; on Vulkan a queue wait.
     virtual void synchronizeDevice() = 0;
+
+    // Time one kernel launch by batching (see backend/kernel_timing.hpp for the
+    // protocol and why it is the only one). `record` performs a single launch
+    // onto the submission context it is handed — which is planStream() while the
+    // batch records, and nullptr during the prepare/warm-up passes.
+    //
+    // A NON-VIRTUAL member rather than a free function because it drives the
+    // plan verbs above, which are protected: the recording protocol stays sealed
+    // and callers get the one capability they actually want. There is nothing
+    // backend-specific left in the body — that is the point.
+    //
+    // Leaves the dispatcher with NO recorded plan (it tears the batch down), so
+    // the next solverSequence records afresh. Always a safe state, and free at
+    // the two points this runs today (autotune and the probe both precede the
+    // solver's first real recording).
+    KernelTiming::Sample timeBatched( const std::function<void( StreamHandle )>& record,
+                                      const KernelTiming::Options& options );
 
     // ---- per-kernel timing ------------------------------------------------ //
     //
@@ -293,6 +324,9 @@ class Dispatcher {
     }
 
    protected:
+    // Set only for the duration of timeBatched(); see planRecordQuiet().
+    bool plan_record_quiet_ = false;
+
     // The solver this dispatcher serves. Reachable directly from the nvcc-side
     // definitions (dispatcher_steps.hpp, source/backend/dispatcher.cu); neutral
     // host-compiled code goes through solver/solver_access.hpp instead.

@@ -32,11 +32,13 @@ class Solver;
 
 // Backend-agnostic. The sweep, the candidate space, the per-step proxy, the
 // cache and the apply step are all expressed against the neutral KernelRuntime
-// and Dispatcher, so they are shared; only three things are genuinely
-// backend-specific and they are the virtuals at the bottom of this class:
-// the device's block-size limit, the wall-clock timer, and the backend's name
-// in the cache key. Backends provide a concrete subclass via
-// Dispatcher::makeAutotuner().
+// and Dispatcher, so they are shared; only two things are genuinely
+// backend-specific and they are the virtuals at the bottom of this class: the
+// device's block-size limit and the backend's name in the cache key. Backends
+// provide a concrete subclass via Dispatcher::makeAutotuner().
+//
+// Timing was a third until it turned out not to be backend-specific at all —
+// see the note by the virtuals below, and backend/kernel_timing.hpp.
 class Autotuner {
    public:
     // The tuned launch configuration.
@@ -66,18 +68,21 @@ class Autotuner {
     // a candidate above it is not merely slow, it fails to launch.
     virtual Type::uint32 maxThreadsPerBlock() const = 0;
 
-    // Median wall-clock microseconds for one `launch()`, over the configured
-    // warm-up + repetition counts. The backend owns this because timing a GPU
-    // launch means using its own event/query mechanism, and because it must
-    // decide what "finished" means (CUDA: event + device sync).
-    virtual double timeKernel( const std::function<void()>& launch ) = 0;
-
-    // Median of a timing sample — the steady-state protocol's summary
-    // statistic (robust to one-off clock/boost outliers). Lives here rather
-    // than in the .cu's anonymous namespace so every backend's timeKernel()
-    // reduces its samples the same way; a backend that used the mean instead
-    // would make its numbers incomparable with the others'.
-    static double medianOf( std::vector<double> samples );
+    // NOTE: timing is NOT part of this seam any more.
+    //
+    // There used to be a `virtual double timeKernel(...)` here with a CUDA
+    // implementation (a cudaEvent pair per launch) and a Vulkan one (wall clock
+    // minus a measured empty-submit baseline, because a Vulkan launch outside a
+    // recorded plan blocks on a fence for ~100 us). Two backends, two notions of
+    // "how long did that take", and numbers that were never comparable between
+    // them.
+    //
+    // Both are gone. Timing now goes through Dispatcher::timeBatched, which
+    // records a batch of launches into one plan and divides — see
+    // backend/kernel_timing.hpp for why that is the only protocol worth having.
+    // It needs no backend seam at all, which is what made the consolidation a
+    // deletion rather than another abstraction layer. `medianOf` moved with it
+    // (KernelTiming::medianOf) so every caller still reduces samples identically.
 
     // The backend's identity in the tuning cache key, e.g. "cuda" / "spirv".
     // A tuning result is a launch shape for ONE backend's kernels; serving a
