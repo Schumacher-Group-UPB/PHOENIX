@@ -258,6 +258,14 @@ void DispatcherVulkan::runReducePasses( const Reduce::Plan& plan, void* base, Ty
     fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.num_blocks } );
     fm.emplace( "out", DSL::SlangBuffer{ partials, plan.num_blocks } );
     kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
+
+    // The callers read the partials on the HOST immediately after this returns.
+    // Both passes went through the immediate launch path, which submits and
+    // waits, so this is normally redundant -- but the readback's safety must not
+    // rest on that. The scratch buffer is small enough to land in host-visible
+    // memory, where copyOut is a bare memcpy with no implicit wait of its own,
+    // and a pipelined plan submission may still be in flight besides.
+    synchronizeDevice();
 }
 
 Type::real DispatcherVulkan::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {

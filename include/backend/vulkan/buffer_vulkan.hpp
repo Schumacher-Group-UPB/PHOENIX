@@ -17,11 +17,28 @@ namespace PHOENIX {
 // free-after-sync behaviour driven by the persistence flags.
 //
 // Transfers go through a per-call staging buffer and a blocking one-time
-// submit. That is slower than cudaMemcpy, and deliberately so for now: Buffer's
-// contract is "blocking, ordered with the backend's default submission
-// context", and every caller (matrix host sync, file output, envelope upload)
-// is off the hot path. The solver hot path never touches Buffer — matrices
-// cache the device address at allocation time.
+// submit. That is slower than cudaMemcpy, and acceptable for the bulk callers:
+// Buffer's contract is "blocking, ordered with the backend's default submission
+// context", and matrix host sync / file output / envelope upload are all off
+// the hot path. Matrices cache the device address at allocation time, so the
+// solver never dispatches a MATRIX through Buffer.
+//
+// Small buffers are the exception, and they ARE on the hot path: the solver's
+// named runtime parameters (t / dt / t_max) and the temporal-envelope amplitude
+// vectors are re-uploaded through Buffer::set() on EVERY step. Staging those
+// cost a VkBuffer create+destroy and a full queue round trip per iteration, for
+// twelve bytes. So an allocation at or below kMappedThreshold asks VMA for
+// host-visible device-local memory (ReBAR) and keeps it permanently mapped;
+// copyIn is then a memcpy plus a flush, with no submit and no allocation.
+// eHostAccessAllowTransferInstead keeps that request advisory: when no such
+// memory type exists, VMA hands back ordinary device-local memory and the
+// staging path below is used unchanged.
+//
+// ORDERING INVARIANT for the mapped path: a memcpy into mapped memory carries
+// no synchronization, so the caller must not write while the GPU may still be
+// reading the buffer. The dispatcher guarantees this by retiring the frame slot
+// it is about to reuse at the START of a step (Dispatcher::beginStep), before
+// any host-side parameter update for that step runs.
 class BufferVulkan final : public Buffer {
    public:
     BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name );
@@ -65,7 +82,19 @@ class BufferVulkan final : public Buffer {
     // will do. Null until the device side is allocated.
     vk::Buffer handle() const { return device_; }
 
+    // True when the device allocation landed in host-visible memory and is
+    // permanently mapped, so copyIn/copyOut are a memcpy rather than a staged
+    // submit. Informational for callers; the transfer verbs take the right path
+    // on their own.
+    bool hostMapped() const { return mapped_ != nullptr; }
+
    private:
+    // Allocations at or below this size ask for host-visible device-local
+    // memory. Sized to cover the per-step parameter and oscillation vectors
+    // (tens of bytes to a few KB) while never catching a matrix, so the total
+    // claim on a small BAR stays negligible even with many such buffers.
+    static constexpr size_t kMappedThreshold = 64 * 1024;
+
     // Allocates the device side if it is not there yet; returns false when the
     // buffer is empty or the allocation failed (mirrors BufferCUDA, which
     // reports the failure and hands back a null pointer rather than throwing).
@@ -76,6 +105,11 @@ class BufferVulkan final : public Buffer {
     vk::Buffer device_ = nullptr;
     vma::Allocation allocation_ = nullptr;
     void* host_ = nullptr;
+
+    // Persistent mapping of the device allocation, or nullptr when the
+    // allocation is not host-visible (the staging path). Owned by VMA and
+    // released with the allocation, so there is nothing to unmap.
+    void* mapped_ = nullptr;
 
     // Cached at allocation time. It is also the registry key, so freeDevice()
     // can deregister without querying a handle it is about to destroy.

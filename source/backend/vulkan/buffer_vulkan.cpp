@@ -78,14 +78,34 @@ bool BufferVulkan::ensureDevice() {
                  vk::BufferUsageFlagBits::eShaderDeviceAddress,
         .sharingMode = vk::SharingMode::eExclusive,
     };
-    const vma::AllocationCreateInfo allocation_info{ .usage = vma::MemoryUsage::eAutoPreferDevice };
+    // Small buffers are re-uploaded every step (see the header): ask for
+    // host-visible device-local memory and a permanent mapping so their
+    // copyIn is a memcpy instead of a staged, blocking submit.
+    // eHostAccessAllowTransferInstead makes the request advisory — if no such
+    // memory type exists, VMA returns plain device-local memory, pMappedData
+    // comes back null, and the staging path below is used unchanged.
+    const bool want_mapped = bytes_ <= kMappedThreshold;
+    vma::AllocationCreateInfo allocation_info{ .usage = vma::MemoryUsage::eAutoPreferDevice };
+    if ( want_mapped )
+        allocation_info.flags = vma::AllocationCreateFlagBits::eMapped |
+                                vma::AllocationCreateFlagBits::eHostAccessSequentialWrite |
+                                vma::AllocationCreateFlagBits::eHostAccessAllowTransferInstead;
 
     try {
         // VMA-Hpp returns (allocation, buffer), in that order.
-        std::tie( allocation_, device_ ) = context_.allocator().createBuffer( buffer_info, allocation_info );
+        vma::AllocationInfo info{};
+        std::tie( allocation_, device_ ) = context_.allocator().createBuffer( buffer_info, allocation_info, info );
+        // Only trust the mapping when the memory really is host-visible: with
+        // eHostAccessAllowTransferInstead VMA is free to ignore the request.
+        if ( want_mapped && info.pMappedData ) {
+            const vk::MemoryPropertyFlags props = context_.allocator().getAllocationMemoryProperties( allocation_ );
+            if ( props & vk::MemoryPropertyFlagBits::eHostVisible )
+                mapped_ = info.pMappedData;
+        }
     } catch ( const std::exception& e ) {
         device_ = nullptr;
         allocation_ = nullptr;
+        mapped_ = nullptr;
         std::cout << PHOENIX::CLIO::prettyPrint( "BufferVulkan '" + name_ + "': allocation failed (" + std::to_string( bytes_ ) + " bytes): " + e.what(), PHOENIX::CLIO::Control::Error ) << std::endl;
         return false;
     }
@@ -134,6 +154,18 @@ void BufferVulkan::copyIn( size_t offset, size_t bytes, const void* src ) {
     if ( bytes == 0 ) return;
     if ( not ensureDevice() ) return;
 
+    // Host-visible allocation: write straight through the persistent mapping.
+    // No staging buffer, no command buffer, no queue round trip — which is the
+    // whole point for the per-step parameter uploads. See the ORDERING
+    // INVARIANT in the header: this carries no synchronization of its own.
+    if ( mapped_ ) {
+        std::memcpy( static_cast<unsigned char*>( mapped_ ) + offset, src, bytes );
+        // Required for non-coherent memory and free for coherent memory (VMA
+        // checks the property and skips the flush itself).
+        context_.allocator().flushAllocation( allocation_, offset, bytes );
+        return;
+    }
+
     Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferSrc, /*for_readback=*/false );
     std::memcpy( staging.mapped, src, bytes );
 
@@ -146,6 +178,18 @@ void BufferVulkan::copyIn( size_t offset, size_t bytes, const void* src ) {
 void BufferVulkan::copyOut( size_t offset, size_t bytes, void* dst ) {
     if ( bytes == 0 ) return;
     if ( not device_ ) return; // nothing on the device yet
+
+    // Host-visible allocation: read back through the mapping. The memory was
+    // requested as sequential-write, so it may well be uncached and this read
+    // slow — acceptable, because only sub-kMappedThreshold buffers get here and
+    // the alternative is a full staged round trip. Callers must have retired the
+    // GPU work that produced the data; the staging path below did that
+    // implicitly via oneTimeSubmit, this one does not.
+    if ( mapped_ ) {
+        context_.allocator().invalidateAllocation( allocation_, offset, bytes );
+        std::memcpy( dst, static_cast<const unsigned char*>( mapped_ ) + offset, bytes );
+        return;
+    }
 
     Staging staging( context_, bytes, vk::BufferUsageFlagBits::eTransferDst, /*for_readback=*/true );
 
@@ -179,6 +223,9 @@ void BufferVulkan::freeDevice() {
         device_ = nullptr;
         allocation_ = nullptr;
         address_ = 0;
+        // Owned by VMA and released with the allocation; there is no unmap to
+        // do, but the pointer must not outlive it.
+        mapped_ = nullptr;
     }
 }
 
