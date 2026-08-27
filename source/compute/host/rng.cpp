@@ -9,9 +9,7 @@
 
 namespace PHOENIX::Compute::Host {
 
-// ============================================================
 // Internal helpers
-// ============================================================
 
 // Single-channel separable Gaussian convolution.
 // sigma_x / sigma_y are in pixel units.
@@ -115,9 +113,7 @@ static void whiteReal( Type::real* buf, size_t N, Type::real amp, Type::uint32 s
     }
 }
 
-// ============================================================
 // fillUniform
-// ============================================================
 
 void RNG::fillUniform( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
     whiteComplex( buf, N, amplitude, seed, false );
@@ -127,9 +123,7 @@ void RNG::fillUniform( Type::real* buf, size_t N, Type::real amplitude, Type::ui
     whiteReal( buf, N, amplitude, seed, false );
 }
 
-// ============================================================
 // fillGaussian
-// ============================================================
 
 void RNG::fillGaussian( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
     whiteComplex( buf, N, amplitude, seed, true );
@@ -139,9 +133,7 @@ void RNG::fillGaussian( Type::real* buf, size_t N, Type::real amplitude, Type::u
     whiteReal( buf, N, amplitude, seed, true );
 }
 
-// ============================================================
 // fillCorrelated
-// ============================================================
 
 void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
                           Type::real amplitude, Type::uint32 seed,

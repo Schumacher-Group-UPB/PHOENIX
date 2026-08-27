@@ -1,13 +1,17 @@
-# PHOENIX DSL kernel -- halo_to_full_real (halo-padded subgrids -> full grid,
-# real field)
+# PHOENIX DSL kernel -- halo_to_full (halo-padded subgrids -> full grid)
 #
-# Identical to halo_to_full_complex.dsl except the element type (real
-# matrices: pump / potential / fft mask display). Keep the two in sync.
+# Op-for-op mirror of `halo_grid_to_full_grid<T>`: gathers the interior of every
+# subgrid into the full grid buffer. Same indexing as halo_to_subgrid.dsl,
+# direction reversed.
+#
+# One body, two element families: `$T` is supplied by the caller as either the
+# complex list (wavefunction / reservoir) or the real list (pump / potential /
+# fft mask display).
 
 -- Input --
-subgrids : float64 | float32 | float16 & matrix*
+subgrids : $T & matrix*
 -- Output --
-full_grid : float64 | float32 | float16 & matrix
+full_grid : $T & matrix
 -- Kernel --
     var r = i / row_stride;
     var c = i % row_stride;

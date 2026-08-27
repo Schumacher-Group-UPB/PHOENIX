@@ -11,7 +11,6 @@
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
-#include "solver/iterator_config.hpp" // TODO: weg
 #include "backend/backend.hpp"
 #ifdef PHOENIX_BACKEND_VULKAN
     #include "backend/vulkan/vk_capabilities.hpp"
@@ -19,6 +18,17 @@
 #include "omp.h"
 
 namespace {
+
+// readConfigFromFile() flattens a config file into argv and appends a bare " "
+// token after every line, as a line separator. That token is not dash-prefixed,
+// so keywordBlockEnd() does not stop at it: a keyword block written on its own
+// config line (--jit / --autotune / --debug, as emitted by toRunstring()) always
+// ends with one. The keyword loops skip it instead of reporting it as an unknown
+// keyword — and, for --debug, instead of mistaking it for the `kernels` filter.
+bool isBlockSeparator( const char* token ) {
+    const std::string t( token ? token : "" );
+    return t.find_first_not_of( " \t" ) == std::string::npos;
+}
 
 // Parses a size like "1073741824", "1g", "512mb", "10kb" (case-insensitive) into
 // bytes. Returns 0 for an unknown suffix so the caller can fall back.
@@ -152,24 +162,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         dt_max = PHOENIX::CLIO::getNextInput( argv, argc, "dt_max", index );
     }
 
-
-    // TODO: das hier muss durch die static factory map iterieren
-    /**
-    if ( Iterator::available.find( iterator ) == Iterator::available.end() || !Iterator::available.at(iterator).implemented ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Iterator '" + iterator + "' is not implemented. Falling back to 'RK4'", PHOENIX::CLIO::Control::Warning ) << std::endl;
-        std::cout << PHOENIX::CLIO::prettyPrint( "Available iterators are: ", PHOENIX::CLIO::Control::Info ) << std::endl;
-        for ( auto& it : Iterator::available ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( " - " + it.first + ": " + std::string(it.second.name) + (it.second.implemented ? "" : "(not implemented)"), PHOENIX::CLIO::Control::Info ) << std::endl;
-        }
-        iterator = "RK4";
-    }
-    // TODO: im rahmen des iterator reworks muss das hier weg! das wird erst im solver gemacht
-    p.halo_size = Iterator::available.at(iterator).halo_size;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using iterator '" + iterator + " - " + std::string(Iterator::available.at(iterator).name) + "' with halo size " + std::to_string( p.halo_size ), PHOENIX::CLIO::Control::Info ) << std::endl; 
-    std::cout << PHOENIX::CLIO::prettyPrint( "Butcher Tableau: ", PHOENIX::CLIO::Control::Info ) << std::endl;
-    std::cout << Iterator::available.at( iterator ).butcher_tableau << std::endl;
-     */
-    
     if ( ( index = PHOENIX::CLIO::findInArgv( { "initRandom", "iR" }, argc, argv, 0, "--" ) ) != -1 ) {
         randomly_initialize_system = true;
         random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", ++index );
@@ -392,13 +384,16 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-debug", "--debug" }, argc, argv );
         if ( flag_idx != -1 ) {
+            // The config-file line separator counts as a keyword here so that a
+            // trailing "--debug kernels" line does not swallow it as the filter.
             const auto is_keyword = []( const std::string& t ) {
-                return t == "kernels" || t == "path" || t == "stdout" || t == "cuda";
+                return t == "kernels" || t == "path" || t == "stdout" || t == "cuda" || isBlockSeparator( t.c_str() );
             };
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             bool saw_topic = false;
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "kernels", debug.dump_kernels ) ) {
                     saw_topic = true;
                     // The token right after the topic is its filter, unless it is
@@ -443,6 +438,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             bool saw_keyword = false;
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
                 // The three stall keywords are mutually exclusive; the last one
                 // given wins, so they are matched independently and folded below.
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nostall", kw ) ) {
@@ -535,6 +531,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             bool saw_keyword = false;
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "off", kw ) ) {
                     autotune.enabled = false;
                     saw_keyword = true;
@@ -569,6 +566,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     autotune.block_sizes.clear();
                     for ( ++i; i < block_end && argv[i][0] != '-'; ++i ) {
+                        // End of the config line ends the list.
+                        if ( isBlockSeparator( argv[i] ) ) break;
                         try {
                             const int b = std::stoi( argv[i] );
                             if ( b > 0 ) autotune.block_sizes.push_back( (Type::uint32)b );
@@ -801,6 +800,73 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( fft_mask.size() > 0 )        ss << fft_mask.toRunstring( "fftMask" );
     if ( initial_state.size() > 0 )   ss << initial_state.toRunstring( "initialState" );
     if ( initial_reservoir.size() > 0 ) ss << initial_reservoir.toRunstring( "initialReservoir" );
+
+    // JIT / autotune / debug keyword blocks. Each is emitted only where the live
+    // config differs from the struct defaults, so an ordinary run stays terse,
+    // and each is the exact inverse of its parser above: keyword order matters
+    // wherever a keyword consumes trailing tokens (`blocks`, `kernels`).
+    {
+        const JitConfig def{};
+        std::ostringstream kw;
+        kw << std::setprecision( prec );
+        if ( jit.stall == JitConfig::Stall::Always ) {
+            kw << " stall";
+        } else if ( jit.stall == JitConfig::Stall::After ) {
+            // The parser folds `stallfor <=0` into Stall::Always, so a
+            // non-positive window is emitted as the plain stall it means.
+            if ( jit.stall_for > Type::real( 0 ) )
+                kw << " stallfor " << jit.stall_for;
+            else
+                kw << " stall";
+        }
+        if ( jit.always_recompile ) kw << " alwaysrecompile";
+        // Both are emitted when both are set: that is the state the parser
+        // produces for `cache <dir> nocache` (it warns, but keeps both).
+        if ( !jit.cache_dir.empty() ) kw << " cache " << jit.cache_dir;
+        if ( jit.no_cache ) kw << " nocache";
+        if ( !jit.prewarm ) kw << " noprewarm";
+        if ( jit.workers != def.workers ) kw << " workers " << jit.workers;
+        if ( jit.verbose ) kw << " verbose";
+        if ( !kw.str().empty() )
+            ss << "--jit" << kw.str() << "\n";
+    }
+
+    {
+        const AutotuneConfig def{};
+        const bool non_default = autotune.enabled || autotune.force || !autotune.path.empty() ||
+                                 autotune.block_sizes != def.block_sizes ||
+                                 autotune.warmup != def.warmup || autotune.reps != def.reps;
+        if ( non_default ) {
+            std::ostringstream kw;
+            // `force` implies `on` in the parser, so it must come before `off`
+            // for a forced-but-disabled config to survive the round trip.
+            if ( autotune.force ) kw << " force";
+            // The flag's mere presence enables tuning; `off` undoes that.
+            if ( !autotune.enabled ) kw << " off";
+            if ( autotune.warmup != def.warmup ) kw << " warmup " << autotune.warmup;
+            if ( autotune.reps != def.reps ) kw << " reps " << autotune.reps;
+            if ( !autotune.path.empty() ) kw << " path " << autotune.path;
+            // `blocks` swallows every following non-flag token, so it goes last.
+            if ( autotune.block_sizes != def.block_sizes ) {
+                kw << " blocks";
+                for ( const auto b : autotune.block_sizes )
+                    kw << " " << b;
+            }
+            ss << "--autotune" << kw.str() << "\n";
+        }
+    }
+
+    // Only `kernels` is emitted as a topic: a --debug block without it makes the
+    // parser assume `kernels` anyway, and DebugConfig::any() gates on it, so a
+    // cuda/stdout-only config is inert and has no faithful CLI spelling.
+    if ( debug.dump_kernels ) {
+        ss << "--debug kernels";
+        if ( !debug.filter.empty() ) ss << " " << debug.filter;
+        if ( debug.to_stdout ) ss << " stdout";
+        if ( debug.dump_cuda ) ss << " cuda";
+        if ( !debug.path.empty() ) ss << " path " << debug.path;
+        ss << "\n";
+    }
 
     if ( !timeline_filepath.empty() )
         ss << "--timeline " << timeline_filepath << "\n";

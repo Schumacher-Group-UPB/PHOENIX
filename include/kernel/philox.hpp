@@ -55,9 +55,7 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE PhiloxCounter philox4x32_10( PhiloxCounter ct
     return ctr;
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Uniform / normal conversion helpers (shared, host + device) ------- //
-// ------------------------------------------------------------------------ //
 
 // Map a uint32 word to a uniform in (0, 1] with 24 bits of mantissa. The same
 // mapping runs in every backend and every precision, so the stream is
@@ -82,9 +80,7 @@ PHOENIX_HOST_DEVICE PHOENIX_INLINE void gaussian_pair( Type::real u1, Type::real
     z1                 = r * std::sin( t );
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Separable Gaussian correlation kernel (shared) -------------------- //
-// ------------------------------------------------------------------------ //
 
 // Radius (pixels) of the 1-D Gaussian kernel used by the correlated-noise
 // convolution: max(1, ceil(3*sigma)).

@@ -96,14 +96,10 @@ void Solver::initializeMatricesFromSystem() {
     Type::uint32 potential_size = std::max( min_slots, (Type::uint32)system.potential.groupSize() );
     matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender );
 
-    // ==================================================
-    // =................... Halo Map ...................=
-    // ==================================================
+    // Halo Map
     initializeHaloMap();
 
-    // ==================================================
-    // =................ Initial States ................=
-    // ==================================================
+    // Initial States
     std::cout << CLIO::prettyPrint( "Initializing Host Matrices...", CLIO::Control::Info ) << std::endl;
 
     Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
@@ -145,9 +141,7 @@ void Solver::initializeMatricesFromSystem() {
         }
     }
 
-    // ==================================================
-    // =................ Pump Envelopes ................=
-    // ==================================================
+    // Pump Envelopes
     std::cout << CLIO::prettyPrint( "Initializing Pump Envelopes...", CLIO::Control::Info ) << std::endl;
     for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
         system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
@@ -161,9 +155,7 @@ void Solver::initializeMatricesFromSystem() {
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
 
-    // ==================================================
-    // =............. Potential Envelopes ..............=
-    // ==================================================
+    // Potential Envelopes
     std::cout << CLIO::prettyPrint( "Initializing Potential Envelopes...", CLIO::Control::Info ) << std::endl;
     for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
         system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
@@ -177,9 +169,7 @@ void Solver::initializeMatricesFromSystem() {
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
 
-    // ==================================================
-    // =............... Pulse Envelopes ................=
-    // ==================================================
+    // Pulse Envelopes
     std::cout << CLIO::prettyPrint( "Initializing Pulse Envelopes...", CLIO::Control::Info ) << std::endl;
     for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
         system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
@@ -193,9 +183,7 @@ void Solver::initializeMatricesFromSystem() {
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
 
-    // ==================================================
-    // =................. FFT Envelopes ................=
-    // ==================================================
+    // FFT Envelopes
     Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 0.0 );
     std::cout << CLIO::prettyPrint( "Initializing FFT Envelopes...", CLIO::Control::Info ) << std::endl;
     if ( !system.use_fft_mask ) {

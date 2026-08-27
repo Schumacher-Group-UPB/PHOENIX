@@ -1458,7 +1458,11 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     const PHOENIX::DSL::PrecisionCeiling fp32 = PHOENIX::DSL::PrecisionCeiling::FP32;
 
     auto check = [&]( const std::string& name, const PHOENIX::DSL::EmitConfig& cfg ) {
-        std::string label = "s16 " + name;
+        // `name` is the .dsl FILE; cfg.kernel_name is the instantiation. Since
+        // the halo / extrema families merged their complex and real variants
+        // into one file, several instantiations share a file — the label names
+        // both so a failure still points at the right one.
+        std::string label = "s16 " + name + " (" + cfg.kernel_name + ")";
         const std::string src = readFile( std::string( PHOENIX_KERNELS_DIR ) + "/" + name + ".dsl" );
         if ( src.empty() ) {
             CHECK( false, ( label + ".dsl readable" ).c_str() );
@@ -1489,25 +1493,32 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     check( "fft_mask", { .kernel_name = "fft_mask", .ceiling = fp32, .geometry = full } );
     check( "fft_shift", { .kernel_name = "fft_shift", .ceiling = fp32, .geometry = full } );
 
+    // The halo family is ONE source per kernel; the element type comes from the
+    // caller's `$T` alias, so both instantiations must still emit and compile.
+    const std::map<std::string, std::string> halo_c = { { "$T", "complex64 | complex32" } };
+    const std::map<std::string, std::string> halo_r = { { "$T", "float64 | float32 | float16" } };
+
     // Halo sync (whole-grid, both element types, both periodicity combos).
-    check( "halo_sync_complex",
+    check( "halo_sync",
            { .kernel_name = "halo_sync_complex", .ceiling = fp32, .geometry = halo_geom,
-             .flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } } } );
-    check( "halo_sync_real",
+             .flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } },
+             .type_aliases = halo_c } );
+    check( "halo_sync",
            { .kernel_name = "halo_sync_real", .ceiling = fp32, .geometry = halo_geom,
-             .flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } } } );
+             .flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } },
+             .type_aliases = halo_r } );
 
     // Full grid <-> subgrid scatter/gather.
-    check( "halo_to_subgrid_complex", { .kernel_name = "halo_to_subgrid_complex", .ceiling = fp32, .geometry = scatter_geom } );
-    check( "halo_to_subgrid_real", { .kernel_name = "halo_to_subgrid_real", .ceiling = fp32, .geometry = scatter_geom } );
-    check( "halo_to_full_complex", { .kernel_name = "halo_to_full_complex", .ceiling = fp32, .geometry = scatter_geom } );
-    check( "halo_to_full_real", { .kernel_name = "halo_to_full_real", .ceiling = fp32, .geometry = scatter_geom } );
+    check( "halo_to_subgrid", { .kernel_name = "halo_to_subgrid_complex", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_c } );
+    check( "halo_to_subgrid", { .kernel_name = "halo_to_subgrid_real", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_r } );
+    check( "halo_to_full", { .kernel_name = "halo_to_full_complex", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_c } );
+    check( "halo_to_full", { .kernel_name = "halo_to_full_real", .ceiling = fp32, .geometry = scatter_geom, .type_aliases = halo_r } );
     // The 1x1 / halo-0 display matrices (fft_display_*) must also compile: the
     // subgrid-halo define is emitted as 0 (the body always references it).
-    check( "halo_to_subgrid_complex",
-           { .kernel_name = "halo_to_subgrid_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 } } );
-    check( "halo_to_full_complex",
-           { .kernel_name = "halo_to_full_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 } } );
+    check( "halo_to_subgrid",
+           { .kernel_name = "halo_to_subgrid_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 }, .type_aliases = halo_c } );
+    check( "halo_to_full",
+           { .kernel_name = "halo_to_full_complex_h0", .ceiling = fp32, .geometry = { 96, 96, 0, 0, 96, 96, 96, 1, 1, 0 }, .type_aliases = halo_c } );
 
     // Reductions (Linear shape, fixed 256 block).
     PHOENIX::DSL::EmitConfig reduce = { .kernel_name = "reduce_blocks_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
@@ -1519,8 +1530,17 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     PHOENIX::DSL::EmitConfig finish = { .kernel_name = "reduce_finish_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
     check( "reduce_finish_real", finish );
     check( "reduce_finish_complex", finish );
-    check( "reduce_extrema_blocks_real", finish );
-    check( "reduce_extrema_blocks_complex", finish );
+    // One source, two instantiations: `$T` is the field, `$P` the flat real
+    // partials buffer (the complex variant deliberately omits float16 there).
+    PHOENIX::DSL::EmitConfig extrema_blocks = finish;
+    extrema_blocks.kernel_name = "reduce_extrema_blocks_real";
+    extrema_blocks.type_aliases = { { "$T", "float64 | float32 | float16" },
+                                    { "$P", "float64 | float32 | float16" } };
+    check( "reduce_extrema_blocks", extrema_blocks );
+    extrema_blocks.kernel_name = "reduce_extrema_blocks_complex";
+    extrema_blocks.type_aliases = { { "$T", "complex64 | complex32" },
+                                    { "$P", "float64 | float32" } };
+    check( "reduce_extrema_blocks", extrema_blocks );
     PHOENIX::DSL::EmitConfig extrema_finish = finish;
     extrema_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
     check( "reduce_extrema_finish", extrema_finish );
@@ -1715,25 +1735,28 @@ static void roundTripHalo( const Device& dev ) {
     // Emit the DSL kernels (fp32).
     PHOENIX::DSL::EmitConfig cfg;
     cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    // The halo sources are element-type generic; this round-trip exercises the
+    // complex instantiation.
+    cfg.type_aliases = { { "$T", "complex64 | complex32" } };
     cfg.kernel_name = "halo_to_subgrid";
     cfg.geometry = { full_cols, full_rows, 0, 0, full_cols, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
     const PHOENIX::DSL::DslKernel kToSub = PHOENIX::DSL::emitKernel(
-        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_subgrid_complex.dsl" ), "halo_to_subgrid", cfg );
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_subgrid.dsl" ), "halo_to_subgrid", cfg );
 
     cfg.kernel_name = "halo_sync";
     cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
     cfg.flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } };
     const PHOENIX::DSL::DslKernel kSyncNp = PHOENIX::DSL::emitKernel(
-        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync_complex.dsl" ), "halo_sync", cfg );
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync.dsl" ), "halo_sync", cfg );
     cfg.flag_defines = { { "PHOENIX_PERIODIC_X", "1" }, { "PHOENIX_PERIODIC_Y", "1" } };
     const PHOENIX::DSL::DslKernel kSyncP = PHOENIX::DSL::emitKernel(
-        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync_complex.dsl" ), "halo_sync", cfg );
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync.dsl" ), "halo_sync", cfg );
 
     cfg.kernel_name = "halo_to_full";
     cfg.geometry = { full_cols, full_rows, 0, 0, full_cols, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
     cfg.flag_defines.clear();
     const PHOENIX::DSL::DslKernel kToFull = PHOENIX::DSL::emitKernel(
-        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_full_complex.dsl" ), "halo_to_full", cfg );
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_full.dsl" ), "halo_to_full", cfg );
 
     CompiledKernel ckToSub = compileKernel( dev, kToSub, "s16_halo_to_subgrid" );
     CompiledKernel ckSyncNp = compileKernel( dev, kSyncNp, "s16_halo_sync_np" );

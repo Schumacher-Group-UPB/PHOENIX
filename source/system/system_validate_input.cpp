@@ -9,7 +9,6 @@ void PHOENIX::SystemParameters::validateInputs() {
     if ( output_every < 2 * p.dt ) {
         std::cout << PHOENIX::CLIO::prettyPrint( "Output Interval = " + PHOENIX::CLIO::to_str( output_every ) + " is very small! This may lead to slower runtimes due to extensive caching.", PHOENIX::CLIO::Control::Warning ) << std::endl;
     }
-    // TODO.
     // Also: make sure Envelopes are constructed using try:catch blocks. if PHOENIX tries to read an envelope but fails, it should display a bright yellow message
     // Maybe split envelope read-in and evaluation into two parts? read in in init, evaluate in validateInputs?
     // Make sure everything that should be positive is positive

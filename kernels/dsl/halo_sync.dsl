@@ -1,10 +1,25 @@
-# PHOENIX DSL kernel -- halo_sync_real (cross-subgrid halo copy, real field)
+# PHOENIX DSL kernel -- halo_sync (cross-subgrid halo copy)
 #
-# Identical to halo_sync_complex.dsl except the pointer-array element type
-# (real matrices: pump / potential envelopes). Keep the two in sync.
+# Op-for-op mirror of `synchronize_halos<T>`. One thread per (subgrid, halo-map
+# entry): the halo map gives, for each ring of the target subgrid, the source
+# (fr,fc) and target (tr,tc) cell coordinates; each target cell is copied from
+# the neighbour subgrid (or zeroed when it crosses a non-periodic boundary).
+#
+# One body, two element families: `$T` is supplied by the caller as either the
+# complex list (wavefunction / reservoir / pulse) or the real list (pump /
+# potential envelopes). The body is element-type agnostic — it only copies.
+#
+# The pointer array (`& matrix*`) binds the device array of per-subgrid base
+# pointers (T**), so one launch can reach every subgrid. The periodic wrap uses
+# unsigned modulo on purpose: it reproduces the AOT's uint32 wraparound
+# ((R+dr) with dr = -1 becomes 0xFFFFFFFF, then % rows wraps), which signed
+# arithmetic would not.
+#
+# Whole-grid skeleton (geometry {halo_num * subgrids, 1, 0, 0, ...}); the
+# cross-subgrid geometry (subgrid dims, layout, periodic flags) is baked.
 
 -- Input --
-subgrids : float64 | float32 | float16 & matrix*
+subgrids : $T & matrix*
 halo_map : int32 & matrix
 -- Kernel --
     var halo_num = row_stride / (PHOENIX_GEOM_SUBGRIDS_COLUMNS * PHOENIX_GEOM_SUBGRIDS_ROWS);
@@ -33,8 +48,8 @@ halo_map : int32 & matrix
     if ((!px && (C + dc < 0 || C + dc >= PHOENIX_GEOM_SUBGRIDS_COLUMNS)) ||
         (!py && (R + dr < 0 || R + dr >= PHOENIX_GEOM_SUBGRIDS_ROWS)))
     {
-        // Exact zero of the element type (self-subtraction; see the complex
-        // variant's note — kept identical so the two files stay in sync).
+        // Exact zero of the element type (self-subtraction, the codebase's
+        // established pattern — `= 0` does not convert to complex in Slang).
         subgrids[subgrid][tr * width + tc] = subgrids[subgrid][tr * width + tc] - subgrids[subgrid][tr * width + tc];
     }
     else

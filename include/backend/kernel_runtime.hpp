@@ -188,6 +188,20 @@ class KernelRuntime {
     // meaningless. Installs like a normal compile (see install()).
     void kernelSync( const Key& key );
 
+    /** True when nothing is queued for compilation and no worker is currently
+     *  inside a compile. Exists for the GUI's Developer window, which must gate
+     *  edits to the two DebugConfig STRINGS (`filter`, `path`): a compile worker
+     *  reads them from inside compileProgram() via debugSelects()/debugDumpDir()
+     *  (see workerMain -> dumpKernelCuda), and ScopedSolverPause parks the solver
+     *  thread but NOT the compile workers — so writing them while a compile is in
+     *  flight is a genuine std::string tear.
+     *
+     *  Takes async_mutex_ for the duration of two container checks and never
+     *  waits on a compile. `async_inflight_` is the authoritative test: it covers
+     *  both the queued and the currently-compiling requests, whereas the queue
+     *  alone goes empty the moment a worker picks a job up. */
+    bool compileQueueIdle() const;
+
     // The toolchain identity (device name / driver / arch flag), for the
     // autotuner's cache key. Same object the compile workers use.
     const DSL::JitToolchain& toolchain() const {
@@ -489,7 +503,8 @@ class KernelRuntime {
     // ---- async compile state -------------------------------------------- //
     std::unique_ptr<DSL::JitCache> cache_; // null = --jit nocache
     std::vector<std::thread> workers_; // --jit workers <n>, at least one
-    std::mutex async_mutex_;
+    // mutable: compileQueueIdle() is a const observer that must still lock.
+    mutable std::mutex async_mutex_;
     std::condition_variable async_cv_;
     std::deque<AsyncRequest> async_queue_;
     // full_key -> the simulation time (ps) at which the compile was queued. The

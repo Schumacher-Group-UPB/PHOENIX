@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 #include "backend/launch_types.hpp"
 
@@ -73,6 +74,52 @@ class Buffer {
 
     virtual void freeDevice() = 0;
     virtual void freeHost() = 0;
+};
+
+// Backend-neutral half of a Buffer: the host mirror (plain malloc), the
+// persistence flags and the two whole-buffer sync verbs. Everything here is
+// expressed in terms of the backend-specific transfer verbs copyIn/copyOut and
+// the one new seam deviceAllocated(), so the persistence contract — the
+// "at least one flag must be set" invariant, the bytes_ == 0 guards, the
+// free-after-sync behaviour — exists exactly once and cannot drift between
+// backends.
+//
+// A backend Buffer derives from this and supplies only what is genuinely
+// backend-specific: devicePtr/deviceAddress, copyIn/copyOut, zeroDevice,
+// freeDevice, and deviceAllocated().
+class BufferBase : public Buffer {
+   public:
+    BufferBase( size_t bytes, BufferPersistence flags, const std::string& name );
+
+    // Raw host pointer; lazily allocates the host side on first access.
+    void* hostPtr() final;
+    void freeHost() final;
+
+    void get() final;
+    void set() final;
+
+    bool persistentHost() const final {
+        return ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth );
+    }
+    bool persistentDevice() const final {
+        return ( persistence_ == BufferPersistence::PersistentDevice || persistence_ == BufferPersistence::PersistentBoth );
+    }
+
+    size_t sizeBytes() const final {
+        return bytes_;
+    }
+
+   protected:
+    // The single new seam: "is the device side allocated RIGHT NOW", without
+    // allocating it. get()/copyOut must not allocate a device side just to read
+    // from it, and the backends answer this from different members (a void* on
+    // CUDA, a vk::Buffer handle on Vulkan).
+    virtual bool deviceAllocated() const = 0;
+
+    void* host_ = nullptr;
+    size_t bytes_ = 0;
+    BufferPersistence persistence_ = BufferPersistence::PersistentBoth;
+    std::string name_;
 };
 
 } // namespace PHOENIX

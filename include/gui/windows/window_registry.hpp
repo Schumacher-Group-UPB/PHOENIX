@@ -5,6 +5,7 @@
 #include "gui/windows/benchmark_window.hpp"
 #include "gui/windows/config_dialogs.hpp"
 #include "gui/windows/control_window.hpp"
+#include "gui/windows/developer_window.hpp"
 #include "gui/windows/envelope_plot_window.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
@@ -30,6 +31,7 @@ struct WindowRegistry {
     TrackedPointsWindow tracked_points;
     TrackedCutsWindow   tracked_cuts;
     BenchmarkWindow     benchmark;
+    DeveloperWindow     developer;
     RunstringWindow     runstring;
     ConfigDialogs       config;
     TimelineWindow      timeline;

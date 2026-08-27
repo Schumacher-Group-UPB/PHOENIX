@@ -125,9 +125,7 @@ void save_binary( std::ofstream& fstream, const std::string& dtype, const std::v
     fstream.write( reinterpret_cast<char*>( flat_data.data() ), flat_data.size() * sizeof( Type::real ) );
 }
 
-// ======================================================================================================================================
 // Write MATLAB v4 .mat file
-// ======================================================================================================================================
 //
 // The MATLAB v4 format is quite simple for a single matrix variable:
 //   1) A 128‑byte descriptive text header (often "MATLAB 4.0 MAT‑file...").
@@ -167,9 +165,7 @@ std::vector<T> rowMajorToColMajor( const std::vector<T>& src, size_t rows, size_
     return dst;
 }
 
-// ======================================================================================================================================
 // save_matlab4: Real T version
-// ======================================================================================================================================
 template <typename T>
 void save_matlab4( std::ofstream& fstream, const std::string& var_name, const std::vector<T>& data, size_t rows, size_t cols ) {
     assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (real)." );
@@ -202,9 +198,7 @@ void save_matlab4( std::ofstream& fstream, const std::string& var_name, const st
     fstream.write( reinterpret_cast<const char*>( colMajorData.data() ), colMajorData.size() * sizeof( T ) );
 }
 
-// ======================================================================================================================================
 // save_matlab4: Complex version
-// ======================================================================================================================================
 //
 // We assume the input `data` may be interleaved or not, but we flatten to
 // separate real block + separate imaginary block in column-major order.

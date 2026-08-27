@@ -118,6 +118,20 @@ T cabs2<T>(complex<T> z) where T : IFloat
     return z.r * z.r + z.i * z.i;
 }
 
+// Element-family-agnostic |x|^2, so one DSL body can serve both a complex and
+// a real instantiation of the same kernel (reduce_extrema_blocks.dsl). The two
+// overloads are disjoint: the real one constrains T : IFloat, which complex<T>
+// does not satisfy, so a complex argument can only select the complex one.
+T abs2<T>(complex<T> z) where T : IFloat
+{
+    return cabs2(z);
+}
+
+T abs2<T>(T x) where T : IFloat
+{
+    return x * x;
+}
+
 // ---- Scalars mixed with complex (kernels use real * complex heavily) ----
 
 complex<T> cmul_scalar<T>(complex<T> z, T s) where T : IFloat

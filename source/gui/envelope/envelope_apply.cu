@@ -14,9 +14,7 @@
 
 namespace PHOENIX::Gui {
 
-// ============================================================
 // rebuildPreview - CPU-side envelope calculate → preview texture
-// ============================================================
 
 void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     if ( !p.preview_dirty ) return;
@@ -110,9 +108,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     p.preview.upload();
 }
 
-// ============================================================
 // applyToMatrix - write editor state into the GPU matrix
-// ============================================================
 
 void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision ) {
     // Pause the solver while writing host matrices and uploading to GPU so that

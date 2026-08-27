@@ -9,9 +9,6 @@
 namespace PHOENIX {
 
 // MARK: DormandPrince45
-// ----------------------------------------------------------------------------------------------------- //
-// ----------------------------------------- DormandPrince45 ------------------------------------------- //
-// ----------------------------------------------------------------------------------------------------- //
 
 DormandPrince45::DormandPrince45( SystemParameters& system ) : Solver( system ) {
     k_max_ = 7;
@@ -93,9 +90,6 @@ void DormandPrince45::step( bool variable_time_step ) {
 REGISTER_SOLVER( "DP45", DormandPrince45, true, "Dormand–Prince 5(4) method for time integration." );
 
 // MARK: DormandPrince85
-// ----------------------------------------------------------------------------------------------------- //
-// ----------------------------------------- DormandPrince85 ------------------------------------------- //
-// ----------------------------------------------------------------------------------------------------- //
 
 DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) {
     k_max_ = 12;

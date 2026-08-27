@@ -187,7 +187,6 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
                        ? "Panel frozen: GPU updates paused. Click to resume."
                        : "Freeze this panel at its current state while others keep updating" );
         ImGui::SameLine();
-        // Linked zoom toggle
         toggleButton( "Link view##lnk", nullptr, p.linked_zoom, ImVec4( 0.20f, 0.60f, 0.80f, 0.8f ) );
         attachTooltip( p.linked_zoom
                        ? "Linked: zoom/pan changes propagate to all other linked panels. Click to unlink."

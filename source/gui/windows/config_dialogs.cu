@@ -28,7 +28,10 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
     if ( !ImGui::BeginPopupModal( "Save Config##sp", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) )
         return;
 
-    ImGui::Text( "Save current parameters to a PHOENIX config file." );
+    if ( save_content_.empty() )
+        ImGui::Text( "Save current parameters to a PHOENIX config file." );
+    else
+        ImGui::Text( "Save the STAGED runstring to a PHOENIX config file." );
     ImGui::Separator();
 
     ImGui::InputText( "File path##savepath", save_.filepath, sizeof( save_.filepath ) );
@@ -41,7 +44,9 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
         std::ofstream f( save_.filepath );
         if ( f.is_open() ) {
             f << "# PHOENIX config — saved from GUI\n";
-            f << ctx.solver.system.toRunstring();
+            // An explicitly staged runstring wins over the live one; see
+            // openSaveDialog( std::string ).
+            f << ( save_content_.empty() ? ctx.solver.system.toRunstring() : save_content_ );
             f.close();
             save_.status_msg = std::string( "Saved: " ) + save_.filepath;
         } else {

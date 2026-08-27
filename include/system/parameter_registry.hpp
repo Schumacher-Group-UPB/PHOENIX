@@ -149,7 +149,16 @@ struct ParameterDescriptor {
     // Restart-required parameters are still editable but never applied live; the
     // GUI shows a "requires restart" prompt instead (e.g. iterator, cuda_device).
     bool requires_restart = false;
-    bool is_flag = false;                 // CLI arg carries no value (e.g. -adaptive)
+
+    /** Fixed at startup: changing it requires a relaunch, because it changes the
+     *  allocation shape (grid, subgrids, which matrices exist) or the feature
+     *  flags the kernels are code-generated against. Deliberately a separate flag
+     *  from `runtime_updatable == false`, which is also true for the ~30
+     *  documentation-only entries (envelopes, --benchmark, --harness, SI scalings)
+     *  that are not structural at all. */
+    bool structural = false;
+
+    bool is_flag = false;               // CLI arg carries no value (e.g. -adaptive)
     bool multi_value = false;             // CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load
     bool gpu_only = false;                // Only meaningful in GPU builds (block_size, cuda_device)
     bool cpu_only = false;                // Only meaningful in CPU builds (omp_max_threads)
@@ -1043,6 +1052,8 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Grid dimensions Nx x Ny",
           .category = ParamCategory::Numerics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .aliases = "gridsize",
           .arg_signature = "<int> <int>",
           .details = "Grid dimensions (Nx x Ny). The grid is used for the spatial discretization of the wavefunction.",
@@ -1054,6 +1065,8 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "System size in x and y",
           .category = ParamCategory::Physics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .aliases = "gridlength xmax",
           .arg_signature = "<double> <double>",
           .unit = "mum",
@@ -1066,6 +1079,8 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Subgrid dimensions",
           .category = ParamCategory::Numerics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .aliases = "sg",
           .arg_signature = "<int> <int>",
           .details = "Subgrid dimensions. Must integer-divide Nx and Ny. Determined automatically by default. Subgrids parallelize the wavefunction: for GPUs a low number is advised, for CPUs the count should ideally match the number of cores used.",
@@ -1077,6 +1092,8 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Boundary conditions for x and y",
           .category = ParamCategory::Numerics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .arg_signature = "<string> <string>",
           .details = "Boundary conditions for x and y. Each can be either 'periodic' or 'zero'.",
           .examples = "--boundary periodic periodic (periodic in x and y)\n--boundary periodic zero (periodic in x, zero in y)",
@@ -1131,18 +1148,24 @@ inline const std::vector<ParameterDescriptor>& all() {
           .tooltip = "Enables TE/TM splitting (twin mode)",
           .category = ParamCategory::Physics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .arg_signature = "no arguments",
           .details = "Enables TE/TM splitting. This splits the wavefunction into TE and TM modes and activates g_pm and delta_LT.",
-          .examples = "-tetm" },
+          .examples = "-tetm",
+          .default_fn = []( S& s ) { return std::string( s.use_twin_mode ? "true" : "false" ); } },
 
         { .cli_key = "-dense",
           .display_name = "Dense mode",
           .tooltip = "Allocate every matrix regardless of which envelopes were given",
           .category = ParamCategory::Numerics,
           .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
           .arg_signature = "no arguments",
           .details = "Forces allocation of all matrices (reservoir, pump, pulse, potential, FFT) whether or not the corresponding envelopes were given. Useful for enabling a feature later from the GUI without restarting.",
-          .examples = "-dense" },
+          .examples = "-dense",
+          .default_fn = []( S& s ) { return std::string( s.use_dense ? "true" : "false" ); } },
     };
 
     return registry;

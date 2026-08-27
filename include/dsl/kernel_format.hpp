@@ -28,6 +28,12 @@
 //    is refused (a variable is never demoted below what its declaration
 //    allows). Declarations must be family-homogeneous (all real / all complex /
 //    all int).
+//  - Type aliases: a declaration's whole type position may instead be an alias
+//    token `$NAME`, resolved from `EmitConfig::type_aliases` before any
+//    validation. This is how one .dsl file serves both a complex and a real
+//    instantiation of an identical body (the halo transfer/sync family, the
+//    extrema block reduction); the alias only ever stands for a type list, so
+//    every rule above applies unchanged to the resolved list.
 //  - Baking: baked scalars are substituted as `#define name T(lit)` with the
 //    concrete-type cast; geometry (N_c/N_r/halo/ch/row_offset) is always baked
 //    via PHOENIX_GEOM_* defines. Unbaked scalars become `arguments.<type>[index]`
@@ -48,9 +54,7 @@
 
 namespace PHOENIX::DSL {
 
-// ---------------------------------------------------------------------------
 // Datatype catalog
-// ---------------------------------------------------------------------------
 
 enum class VectorType : std::uint8_t {
     Int32,
@@ -126,9 +130,7 @@ bool sameFamily( VectorType a, VectorType b );
 enum class PrecisionCeiling { FP16, FP32, FP64 };
 const char* precisionCeilingName( PrecisionCeiling c );
 
-// ---------------------------------------------------------------------------
 // Parsed metadata model
-// ---------------------------------------------------------------------------
 
 struct DeclaredScalar {
     std::string name;
@@ -164,9 +166,7 @@ struct DslSource {
     }
 };
 
-// ---------------------------------------------------------------------------
 // Emit configuration
-// ---------------------------------------------------------------------------
 
 // Subgrid geometry (baked into the skeleton). Values follow the
 // solver's KernelParameters naming (solver_initialization.cu): row_offset =
@@ -209,13 +209,22 @@ struct EmitConfig {
     // preprocessor directives pass through verbatim). This turns the runtime
     // feature dispatch into baked booleans.
     std::map<std::string, std::string> flag_defines; // name -> text (baked boolean)
+    /** Metadata type aliases: alias token (written `$NAME` in a declaration's
+     *  type position) -> the type-list text it stands for, e.g.
+     *  `{"$T", "complex64 | complex32"}`. The parser substitutes the whole
+     *  type-list text before any validation, so one .dsl file can serve both a
+     *  complex and a real instantiation of the same body while every existing
+     *  rule (family homogeneity, highest-first ordering, ceiling resolution)
+     *  still runs on the resolved list. An alias used but not supplied here is
+     *  a parse error. Aliases do not affect kernel identity by themselves: the
+     *  identity hashes the EMITTED source, which carries the resolved Slang
+     *  types. */
+    std::map<std::string, std::string> type_aliases; // "$T" -> "complex64 | complex32"
     int block_size = 256;
     SkeletonKind kind = SkeletonKind::Subgrid; // addressing prologue shape
 };
 
-// ---------------------------------------------------------------------------
 // Result model (what the JIT pipeline and DeviceArguments consume)
-// ---------------------------------------------------------------------------
 
 struct Binding {
     std::string name;

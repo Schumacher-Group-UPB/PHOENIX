@@ -4,6 +4,7 @@
 #include "backend/cuda/fft_cuda.hpp"
 #include "backend/cuda/rng_cuda.hpp"
 #include "backend/cuda/kernel_runtime_cuda.hpp"
+#include "backend/cuda/cuda_macro.cuh" // PHOENIX::checkCudaError
 
 #include <cuda_fp16.h>
 #include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
@@ -31,9 +32,7 @@ DispatcherCUDA::~DispatcherCUDA() {
     timestamps_.clear();
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Plan primitives: the CUDA-graph half of Dispatcher::solverSequence - //
-// ------------------------------------------------------------------------ //
 
 void DispatcherCUDA::beginPlanRecord() {
     cudaStreamCreate( &stream_ );
@@ -140,9 +139,7 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     return std::make_unique<RngCUDA>( *kernels_, *this, engine, solver_.system.block_size );
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Reduction verbs --------------------------------------------------- //
-// ------------------------------------------------------------------------ //
 // Deterministic two-pass block reduction (DSL kernels): pass 1 writes one
 // partial per block, pass 2 (single block) reduces the partials, then the
 // result is copied back. Launches on the default stream (0), exactly like the
@@ -197,12 +194,12 @@ Acc DispatcherCUDA::runReduceSum( const Reduce::Plan& plan, const void* base, Ty
     // type; the abs2 (and real-sum) partials are reals of the device precision.
     if constexpr ( std::is_same_v<Acc, Type::complex> ) {
         T result{};
-        cudaMemcpy( &result, partials, sizeof( T ), cudaMemcpyDeviceToHost );
+        checkCudaError( cudaMemcpy( &result, partials, sizeof( T ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduce: cudaMemcpy (complex result readback)" );
         return Acc( result.real(), result.imag() );
     } else {
         using RealT = typename ReduceRealOf<T>::type;
         RealT result{};
-        cudaMemcpy( &result, partials, sizeof( RealT ), cudaMemcpyDeviceToHost );
+        checkCudaError( cudaMemcpy( &result, partials, sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduce: cudaMemcpy (real result readback)" );
         if constexpr ( std::is_same_v<RealT, __half> )
             return static_cast<Type::real>( __half2float( result ) );
         else
@@ -229,8 +226,8 @@ std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const Reduce
     using RealT = typename ReduceRealOf<T>::type;
     RealT lo{};
     RealT hi{};
-    cudaMemcpy( &lo, partials, sizeof( RealT ), cudaMemcpyDeviceToHost );
-    cudaMemcpy( &hi, reinterpret_cast<unsigned char*>( partials ) + sizeof( RealT ), sizeof( RealT ), cudaMemcpyDeviceToHost );
+    checkCudaError( cudaMemcpy( &lo, partials, sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduceExtrema: cudaMemcpy (lo readback)" );
+    checkCudaError( cudaMemcpy( &hi, reinterpret_cast<unsigned char*>( partials ) + sizeof( RealT ), sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduceExtrema: cudaMemcpy (hi readback)" );
     if constexpr ( std::is_same_v<RealT, __half> )
         return { static_cast<Type::real>( __half2float( lo ) ), static_cast<Type::real>( __half2float( hi ) ) };
     else
@@ -288,9 +285,7 @@ Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, DSL
     }
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Full-grid <-> subgrid halo transfers ------------------------------ //
-// ------------------------------------------------------------------------ //
 
 
 void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,

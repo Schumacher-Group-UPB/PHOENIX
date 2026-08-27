@@ -128,7 +128,6 @@ void PHOENIX::SystemParameters::calculateAuto() {
 
     // Effective mass, scaled with hbar
     p.m_eff_scaled = -0.5 * p.h_bar_s * p.h_bar_s / p.m_eff;
-    // Magic timestep
     magic_timestep = 0.5 * p.dx * p.dy / dt_scaling_factor;
     if ( do_overwrite_dt ) {
         std::cout << PHOENIX::CLIO::prettyPrint( "Set dt to magic time step: " + std::to_string( magic_timestep ), PHOENIX::CLIO::Control::Info ) << std::endl;

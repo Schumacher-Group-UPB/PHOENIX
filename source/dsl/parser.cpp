@@ -81,9 +81,11 @@ bool isSectionMarker( const std::string& line, std::string& section_out ) {
 enum class Section { None, Input, Output, Shared };
 
 // Parse one declaration line: `name : type | type ... [& matrix[ * ]]`.
+// The type position may be an alias token `$NAME` resolved from `aliases`.
 // `in_output_section` gates scalar declarations (scalars are inputs only).
 void parseDeclaration( const std::string& line, int line_no, const std::string& source_name,
-                       bool in_output_section, std::string& name_out,
+                       bool in_output_section, const std::map<std::string, std::string>* aliases,
+                       std::string& name_out,
                        std::vector<VectorType>& types_out, bool& matrix_out, bool& pointer_array_out ) {
     const std::string t = trim( line );
     const std::size_t colon = t.find( ':' );
@@ -113,6 +115,28 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": '& matrix' must be the trailing qualifier" );
     if ( rhs.empty() )
         throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": no datatype given for '" + name + "'" );
+
+    // Type alias: the whole type position is `$NAME`, standing for a type-list
+    // text supplied by EmitConfig::type_aliases. Substituted here — after the
+    // '& matrix' suffix has been stripped, before the '|' tokenizer — so the
+    // family-homogeneity and highest-first checks below see the resolved list
+    // and every existing rule applies unchanged.
+    if ( rhs[0] == '$' ) {
+        const std::string* expansion = nullptr;
+        if ( aliases ) {
+            const auto it = aliases->find( rhs );
+            if ( it != aliases->end() ) expansion = &it->second;
+        }
+        if ( !expansion )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": unknown type alias '" + rhs + "' for '" + name + "' (not supplied in EmitConfig::type_aliases)" );
+        rhs = trim( *expansion );
+        if ( rhs.empty() )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": type alias for '" + name + "' expands to nothing" );
+        if ( rhs.find( '$' ) != std::string::npos )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": type alias for '" + name + "' expands to another alias (aliases do not nest)" );
+        if ( rhs.find( '&' ) != std::string::npos )
+            throw std::runtime_error( source_name + ":" + std::to_string( line_no ) + ": type alias for '" + name + "' may only expand to a type list" );
+    }
 
     std::vector<VectorType> types;
     std::size_t pos = 0;
@@ -147,7 +171,8 @@ void parseDeclaration( const std::string& line, int line_no, const std::string& 
 
 } // namespace
 
-DslSource parseDslSource( const std::string& text, const std::string& name ) {
+DslSource parseDslSource( const std::string& text, const std::string& name,
+                          const std::map<std::string, std::string>* aliases ) {
     DslSource out;
     const std::string src = name.empty() ? "<dsl>" : name;
     Section section = Section::None;
@@ -184,7 +209,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
             std::string decl_name;
             std::vector<VectorType> types;
             bool is_matrix = false, pointer_array = false;
-            parseDeclaration( line.text, line_no, src, false, decl_name, types, is_matrix, pointer_array );
+            parseDeclaration( line.text, line_no, src, false, aliases, decl_name, types, is_matrix, pointer_array );
             if ( is_matrix || pointer_array )
                 throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": -- Shared -- declarations are plain types (no '& matrix')" );
             if ( seen.count( decl_name ) ) {
@@ -198,7 +223,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name ) {
         std::string decl_name;
         std::vector<VectorType> types;
         bool is_matrix = false, pointer_array = false;
-        parseDeclaration( line.text, line_no, src, section == Section::Output, decl_name, types, is_matrix, pointer_array );
+        parseDeclaration( line.text, line_no, src, section == Section::Output, aliases, decl_name, types, is_matrix, pointer_array );
 
         const auto report_dup = [&]() {
             throw std::runtime_error( src + ":" + std::to_string( line_no ) + ": '" + decl_name + "' declared more than once" );

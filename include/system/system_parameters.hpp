@@ -12,6 +12,7 @@
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
 #include "system/change_timeline.hpp"
+#include "system/config/run_configs.hpp"
 #include "misc/timeit.hpp"
 
 namespace PHOENIX {
@@ -59,12 +60,6 @@ class SystemParameters {
 
         // Boundary Conditions
         bool periodic_boundary_x, periodic_boundary_y;
-
-        // TODO: REMOVE THESE TWO. do templated branching
-        // Twin Mode
-        // bool use_twin_mode;
-        // Use Reservoir
-        // bool use_reservoir;
 
         ////////////////////////////////
         // Custom Parameters go here! //
@@ -161,164 +156,29 @@ class SystemParameters {
     // restore round-trip) before the simulation starts.
     bool test_backend_migration = false;
 
-    // RUNTIME benchmark configuration (backend). CLI-parsed at startup,
-    // live-editable from the benchmark window; both drive the same per-step
-    // active check.
-    //
-    // "Runtime" is the operative word: this samples kernels IN SITU, by
-    // timestamping a live simulation's execution plan. That is what makes it
-    // useful as a live readout, and also what makes it an approximation — the
-    // instrumentation is not free, and it is not equally not-free across
-    // backends (CUDA carries per-kernel event nodes inside the captured graph;
-    // Vulkan writes timestamps into an already-serial command buffer). The
-    // --harness two-pass report measures that overhead and prints it, so nobody
-    // has to guess.
-    //
-    // For authoritative per-kernel numbers use the ISOLATED kernel benchmark,
-    // `--benchmark kernels` (KernelsConfig below), which is a separate run mode
-    // and carries no observer effect at all.
-    struct BenchmarkConfig {
-        bool        enabled = false;
-        Type::real  from    = 0.0;  // ps; start of the record window
-        Type::real  to      = 0.0;  // ps; end of the record window, 0 == t_end
-        std::string filter;         // export-only kernel-name glob ("" = all kernels)
-        std::string path;           // output dir override ("" = filehandler.outputPath)
-        int         warmup  = 0;    // discard the first N samples per kernel from stats
-        int         iter    = 0;    // stop recording after N steps (0 = unlimited)
-        int         verbose = 0;    // print a text summary at simulation end
-        size_t      max_space = 0;  // bytes cap for the in-memory benchmark cache (0 = 1 GB)
-        // Device bandwidth in GB/s for the roofline. 0 = measure it with the
-        // STREAM probe at startup, which is the honest default; set it to
-        // compare against a vendor datasheet figure instead.
-        double      peak_gbs = 0.0;
-        // Read the plan's timestamps back every nth step. Each readback costs a
-        // device sync; every other step is an untouched plan replay. A long run
-        // still yields plenty of samples, so this trades sample count (which was
-        // never scarce) for the overhead that made benchmarking unusable.
-        int         every   = 10;
+    // The run-mode configuration structs now live at PHOENIX namespace scope in
+    // include/system/config/ (BenchmarkConfig, DebugConfig, JitConfig,
+    // AutotuneConfig, HarnessConfig), so a consumer can include just the one it
+    // needs. These aliases keep the historical `SystemParameters::JitConfig`
+    // spelling of every existing call site valid.
+    using BenchmarkConfig = PHOENIX::BenchmarkConfig;
+    using DebugConfig     = PHOENIX::DebugConfig;
+    using JitConfig       = PHOENIX::JitConfig;
+    using AutotuneConfig  = PHOENIX::AutotuneConfig;
+    using HarnessConfig   = PHOENIX::HarnessConfig;
 
-        // `--benchmark kernels ...`: the ISOLATED kernel benchmark.
-        //
-        // A run mode, not a sampling option. It builds the full system from an
-        // ordinary runstring (pump, pulse, initial state — everything), then
-        // instead of simulating, runs each kernel on its own and reports how
-        // long it takes. No physics is produced and the results are discarded.
-        //
-        // It carries no observer effect because it times BATCHES rather than
-        // individual launches (backend/kernel_timing.hpp): no events, no
-        // timestamp queries, no per-launch synchronization on either backend.
-        struct KernelsConfig {
-            bool enabled = false;
-            int  warmup  = 5;   // untimed batch replays before measuring
-            int  batch   = 32;  // launches recorded into one plan
-            int  reps    = 20;  // timed replays of that plan
-            // Highest summation order to sweep. 0 = the iterator's k_max. A
-            // larger value sweeps beyond what this run's iterator uses, which is
-            // the point: the cost curve is what tells you what a higher-order
-            // iterator would cost before you switch to one.
-            int  maxorder = 0;
-            // Also measure each kernel cache-COLD, by evicting L2 between
-            // launches. On by default: the hot number alone reads as faster than
-            // any real step can be, because a real step's neighbouring kernels
-            // evict what this one just loaded.
-            bool cold = true;
-            // Size in MiB of the buffer swept to evict L2. 0 = derive it from
-            // the device (2x the reported L2 on CUDA; a default on Vulkan, which
-            // has no standard query for it).
-            int  flushmb = 0;
-        } kernels;
+    // RUNTIME benchmark configuration — see BenchmarkConfig in
+    // system/config/benchmark_config.hpp.
+    BenchmarkConfig benchmark;
 
-        // Effective cache cap: explicit value or the default 1 GB.
-        size_t maxSpaceBytes() const {
-            return max_space > 0 ? max_space : ( size_t )1024 * 1024 * 1024;
-        }
-    } benchmark;
+    // --debug — see DebugConfig in system/config/debug_config.hpp.
+    DebugConfig debug;
 
-    // --debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]
-    //
-    // Developer inspection of the JIT pipeline. `kernels` dumps every DSL kernel
-    // exactly as it is handed to the JIT compiler — the emitted Slang source,
-    // with geometry, feature flags and baked scalars already substituted — so the
-    // thing you read is the thing that gets compiled. `cuda` additionally dumps
-    // slangc's CUDA translation of it. The optional glob filters by kernel family
-    // or entry name ("sum*", "gp_scalar*").
-    //
-    // Dumping happens once per distinct kernel (at compile time, on cache miss),
-    // not per launch, so it costs nothing after the first step.
-    struct DebugConfig {
-        bool        dump_kernels = false;  // --debug kernels
-        bool        dump_cuda    = false;  // also write slangc's CUDA output
-        bool        to_stdout    = false;  // also print the source to the console
-        std::string filter;                // glob on family/entry name ("" = all)
-        std::string path;                  // output dir override ("" = <--path>/debug/kernels/)
+    // --jit — see JitConfig in system/config/jit_config.hpp.
+    JitConfig jit;
 
-        bool any() const {
-            return dump_kernels;
-        }
-    } debug;
-
-    // --jit [nostall | stall | stallfor <ps>] [alwaysrecompile] [cache <dir> |
-    //       nocache] [noprewarm] [workers <n>] [verbose]
-    //
-    // How the JIT schedules its compiles. Only `-bake` produces recompiles during
-    // a run (a baked value edit changes the emitted source, so the kernel it was
-    // baked into must be rebuilt); this decides what the solver does while that
-    // rebuild is in flight.
-    //
-    // The default keeps the solver stepping on the PREVIOUS variant of the same
-    // kernel until the new one is ready — never a stall, but a window of steps
-    // computed with the old constants. `stall` trades that window for a pause;
-    // `stallfor` allows a bounded window. Note the very first compile of a kernel
-    // has no previous variant to fall back on and therefore always blocks.
-    struct JitConfig {
-        // No  = keep stepping on the old variant, swap in when ready (default)
-        // Always = never run a superseded variant; block until the new one is ready
-        // After  = run the old variant for at most `stall_for` ps, then block
-        enum class Stall { No, Always, After };
-
-        Stall       stall = Stall::No;
-        Type::real  stall_for = 0.0;      // ps of SIMULATION time (Stall::After)
-        bool        always_recompile = false; // ignore stored PTX on load (still stores)
-        bool        no_cache = false;     // no disk cache at all (no load, no store)
-        std::string cache_dir;            // "" = PHOENIX_CACHE_DIR, else ~/.cache/phoenix
-        bool        prewarm = true;       // eager stage-1 compile at solver init
-        int         workers = 1;          // compile worker threads
-        bool        verbose = false;      // per-compile timings + stall reporting
-    } jit;
-
-    // --autotune [off | on] [blocks <b> <b> ...] [warmup <n>] [reps <n>]
-    //
-    // Launch-shape autotuning (D-41): OPT-IN — the default is OFF. Passing
-    // --autotune (bare or with keywords) enables it: the first run for a given
-    // {device, driver, precision, grid, feature flags} sweeps candidate block
-    // sizes and subgrid layouts, times the dominant kernel families (full
-    // per-step proxy, warm-up + steady-state median), and caches the winner in
-    // the JIT disk cache (subplan 19). Later runs load the cached config and
-    // skip the sweep — tuning must not slow startup beyond the cache check.
-    //
-    // Manual overrides always win: an explicit --blocksize or --sg/--subgrids
-    // freezes that axis (the tuner never overrides a user-chosen value). The
-    // tuner is skipped entirely when both axes are explicit, when --autotune
-    // off is given, or when the JIT disk cache is disabled (--jit nocache).
-    struct AutotuneConfig {
-        bool enabled = false;
-        // --autotune force: re-run the sweep even when a cached result matches,
-        // and overwrite the cache entry with the fresh answer. For re-tuning
-        // after a driver/hardware change, or when the machine was busy during
-        // the run that produced the cached value. Deliberately separate from
-        // `--jit nocache`: that disables the KERNEL cache, so using it to force
-        // a re-tune would pay a full recompile for an unrelated reason.
-        bool force = false;
-        // Directory for the human-readable tuning report (autotune.txt). Empty =
-        // the run's --path, so the report lands next to the data it describes;
-        // a given value is used as-is. Same shape as DebugConfig::path and
-        // HarnessConfig::path. The report is a record for the reader — the
-        // machine-readable result still lives in the JIT disk cache.
-        std::string path;
-        std::vector<Type::uint32> block_sizes = { 128, 256, 512, 1024 };
-        int warmup = 10; // launches discarded before timing (steady-state ramp)
-        int reps = 30;   // timed launches per candidate; median of these wins
-    } autotune;
+    // --autotune — see AutotuneConfig in system/config/autotune_config.hpp.
+    AutotuneConfig autotune;
 
     // True when the user passed --blocksize / --sg/--subgrids on the command
     // line (or via config/timeline setters). The autotuner treats an explicit
@@ -326,19 +186,8 @@ class SystemParameters {
     bool block_size_explicit = false;
     bool subgrids_explicit = false;
 
-    // Informal benchmark harness: runs a matrix of full runstrings (one per line
-    // in `spec`) back-to-back, times each steady-state, and emits a comparison
-    // report into `path` (default <--path>/benchmarks/). No acceptance gates.
-    struct HarnessConfig {
-        std::string spec;   // spec file: one full runstring per line, '#' comments
-        int         warmup = 10;  // steps discarded before timing (steady-state ramp)
-        int         reps   = 100; // recorded steps per config (median over these)
-        // Results dir: empty = <--path>/benchmarks/; a given value is used as an
-        // absolute path (not resolved relative to the data folder). Named `path`
-        // to match --debug path and --autotune path; the keyword used to be `out`.
-        std::string path;
-        bool        detail = false;     // also write per-config benchmark_*.json/.csv/_series.csv
-    } harness;
+    // --harness — see HarnessConfig in system/config/harness_config.hpp.
+    HarnessConfig harness;
 
     // Active for the current simulation step: enabled AND inside the record
     // window AND within the step limit AND below the cache-size cap.

@@ -9,11 +9,9 @@
 
 namespace PHOENIX {
 
-// ============================================================
 // cuRAND engine kernels (AOT: the native engine's device state is cuRAND
 // state, so these cannot be re-expressed as DSL kernels — they are kept as an
 // opt-in that reproduces the legacy stream exactly).
-// ============================================================
 
 namespace {
 
@@ -43,9 +41,7 @@ PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, c
 
 } // namespace
 
-// ============================================================
 // RngCUDA
-// ============================================================
 
 // Dispatch a cuRAND fill kernel over `buffer` (a device complex field of type
 // `elem`) at the device precision. The legacy stream is exactly reproduced at
@@ -71,9 +67,7 @@ void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* bu
     }
 }
 
-// ============================================================
 // RngCUDA
-// ============================================================
 
 RngCUDA::RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size )
     : RngPhilox( jit, dispatcher, block_size ), engine_( engine ) {}

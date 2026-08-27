@@ -6,8 +6,28 @@
 #include "core/types.hpp"
 
 #include <chrono>
+#include <iostream>
+#include <string>
 #include "misc/timeit.hpp"
 #include "misc/bench_sink.hpp"
+#include "misc/commandline_io.hpp"
+
+namespace PHOENIX {
+
+// Non-fatal check for the return value of a CUDA runtime call. Matches the
+// reporting style already used for cudaMalloc in BufferCUDA::devicePtr():
+// prints one prettyPrint'ed error line and carries on, so a failed copy or
+// free is visible instead of silently corrupting the run. `what` should name
+// the call and, where available, the buffer/context it belongs to.
+// Returns true on success so callers can branch if they want to.
+inline bool checkCudaError( cudaError_t err, const std::string& what ) {
+    if ( err == cudaSuccess )
+        return true;
+    std::cout << PHOENIX::CLIO::prettyPrint( what + " failed: " + cudaGetErrorString( err ), PHOENIX::CLIO::Control::Error ) << std::endl;
+    return false;
+}
+
+} // namespace PHOENIX
 
 // Macro to copy to contents of the buffers into shared memory. The threads can then use threadIdx.x to access the shared memory.
 #define BUFFER_TO_SHARED()                                                                              \

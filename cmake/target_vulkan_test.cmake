@@ -16,6 +16,9 @@ add_executable(PHOENIX_vulkan_test
     # BufferVulkan publishes every allocation to the address -> VkBuffer registry.
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_allocation_registry.cpp"
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/buffer_vulkan.cpp"
+    # BufferVulkan derives from BufferBase, whose host mirror / persistence
+    # protocol lives in the backend-neutral source/backend/buffer.cpp.
+    "${PROJECT_SOURCE_DIR}/source/backend/buffer.cpp"
     # Reflection -> descriptor/push-constant layout. Pure JSON parsing, no device
     # needed, so its checks run alongside the context/buffer ones.
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_layout.cpp"

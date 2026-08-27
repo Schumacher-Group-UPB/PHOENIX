@@ -184,14 +184,12 @@ std::unique_ptr<Compute::Device::RNG> DispatcherVulkan::getRNG() {
     return std::make_unique<RngPhilox>( *kernels_, *this, solverSystem( solver_ ).block_size );
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Reductions -------------------------------------------------------- //
 //
 // The two-pass structure, the kernels and the launch shapes all come from the
 // neutral Reduce::makePlan, exactly as on CUDA. Only the ends differ: the
 // partials live in a BufferVulkan, and the result comes back through copyOut()
 // instead of cudaMemcpy.
-// ------------------------------------------------------------------------ //
 
 namespace {
 

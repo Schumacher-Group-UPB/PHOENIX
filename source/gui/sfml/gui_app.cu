@@ -37,10 +37,8 @@
 
 namespace PHOENIX::Gui {
 
-// ============================================================
 // GuiApp - application shell: owns all services, models and
 // windows, runs the per-frame event/update/render sequence.
-// ============================================================
 
 class GuiApp {
    public:
@@ -264,9 +262,7 @@ class GuiApp {
 
 namespace PHOENIX {
 
-// ============================================================
 // PhoenixGUI facade
-// ============================================================
 
 PhoenixGUI::PhoenixGUI( Solver& solver )
     : solver_( solver ) {

@@ -1,5 +1,5 @@
-# PHOENIX DSL kernel -- reduce_extrema_blocks_real (pass 1: min/max of |x|^2
-# over a real field)
+# PHOENIX DSL kernel -- reduce_extrema_blocks (pass 1: min/max of |x|^2 over a
+# field)
 #
 # Op-for-op mirror of `reduce_extrema_blocks<T>`. Each block
 # reduces its slice to one {min, max} pair. The AOT's MinMax pair is emitted as
@@ -8,15 +8,21 @@
 # identical binary-tree order, which is bit-identical to the AOT's pair combine
 # (every element's {lo,hi} is {v,v}, so the pair reduce factorizes). Pass 2:
 # reduce_extrema_finish.
+#
+# One body, two element families: `$T` is the input field's type list (complex
+# or real) and `$P` the partials buffer's (always real, but the two callers
+# declare different lists). The pre-reduction map `abs2` is overloaded in the
+# prelude for both complex<T> (r^2 + i^2) and real T (x*x), so the same body
+# emits |z|^2 for the complex instantiation and x^2 for the real one.
 
 -- Input --
-data : float64 | float32 | float16 & matrix
+data : $T & matrix
 -- Output --
-partials : float64 | float32 | float16 & matrix
+partials : $P & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --
-    var v = data[i] * data[i];
+    var v = abs2(data[i]);
     sdata[local_tid] = v;
     GroupMemoryBarrierWithGroupSync();
     for (int s = PHOENIX_BLOCK_SIZE / 2; s > 0; s >>= 1)

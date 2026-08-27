@@ -825,9 +825,6 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     // MARK: Data Accessing
-    // ===================================================================== //
-    // =------------------------- Data Accessing --------------------------= //
-    // ===================================================================== //
 
     /**
      * Returns the raw pointer to the device memory. This is used in the Kernels, because they
@@ -911,7 +908,6 @@ class DeviceMatrix : DeviceMatrixBase {
      * Returns the raw pointer to the device memory buffer. To get the correct matrix data,
      * use toFull().fullMatrixPointer().
      */
-    // Pointer
     void* fullMatrixPointer() {
         if ( not is_constructed )
             return nullptr;
@@ -1003,9 +999,6 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     // MARK: Transformations on Device Data
-    // ===================================================================== //
-    // =------------------------- Transformations -------------------------= //
-    // ===================================================================== //
     // These functions are used to transform the device data in the matrix.
     // They are applied over the HOST mirror (which is pushed to the device after
     // the transform), so they are device-precision agnostic: the sync step

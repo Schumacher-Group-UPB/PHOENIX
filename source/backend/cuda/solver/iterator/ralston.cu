@@ -9,9 +9,6 @@
 namespace PHOENIX {
 
 // MARK: Ralston
-// ----------------------------------------------------------------------------------------------------- //
-// ------------------------------------------- Ralston ------------------------------------------------- //
-// ----------------------------------------------------------------------------------------------------- //
 
 Ralston::Ralston( SystemParameters& system ) : Solver( system ) {
     k_max_ = 2;
@@ -41,9 +38,6 @@ void Ralston::step( bool variable_time_step ) {
 REGISTER_SOLVER( "Ralston", Ralston, false, "Ralston 2nd order method for time integration." );
 
 // MARK: Ralston3
-// ----------------------------------------------------------------------------------------------------- //
-// ------------------------------------------- Ralston3 ------------------------------------------------ //
-// ----------------------------------------------------------------------------------------------------- //
 
 Ralston3::Ralston3( SystemParameters& system ) : Solver( system ) {
     k_max_ = 3;
@@ -78,9 +72,6 @@ void Ralston3::step( bool variable_time_step ) {
 REGISTER_SOLVER( "Ralston3", Ralston3, false, "Ralston 3rd order method for time integration." );
 
 // MARK: Ralston4
-// ----------------------------------------------------------------------------------------------------- //
-// ------------------------------------------- Ralston4 ------------------------------------------------ //
-// ----------------------------------------------------------------------------------------------------- //
 
 Ralston4::Ralston4( SystemParameters& system ) : Solver( system ) {
     // Four stages (calculateK<1..4>, four final weights), so k_max/halo must be 4.

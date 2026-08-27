@@ -15,6 +15,9 @@ add_executable(PHOENIX_vulkan_kernel_test
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_vma_impl.cpp"
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_allocation_registry.cpp"
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/buffer_vulkan.cpp"
+    # BufferVulkan derives from BufferBase, whose host mirror / persistence
+    # protocol lives in the backend-neutral source/backend/buffer.cpp.
+    "${PROJECT_SOURCE_DIR}/source/backend/buffer.cpp"
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_layout.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
 )

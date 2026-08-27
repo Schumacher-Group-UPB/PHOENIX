@@ -15,7 +15,19 @@ struct GuiContext;
 // parameters (physics, time control) to the running simulation.
 class ConfigDialogs {
    public:
-    void openSaveDialog() { save_.open = true; }
+    void openSaveDialog() {
+        save_.open = true;
+        save_content_.clear();
+    }
+    // Stage an EXPLICIT runstring for the next save. Empty (the default above)
+    // means "write the live system's toRunstring()". The Developer window needs
+    // this so that "Save as Config..." writes the runstring it is displaying,
+    // which carries staged structural overrides the live system does not have —
+    // a dialog that silently saved something else would be worse than no button.
+    void openSaveDialog( std::string content ) {
+        save_.open    = true;
+        save_content_ = std::move( content );
+    }
     void openLoadDialog() { load_.open = true; }
 
     // Renders both modals (no-ops while closed).
@@ -35,6 +47,8 @@ class ConfigDialogs {
     } save_, load_;
 
     bool save_include_matrices_ = false;
+    // Non-empty = write this instead of the live runstring (see openSaveDialog).
+    std::string save_content_;
 
     void renderSaveDialog( GuiContext& ctx );
     void renderLoadDialog( GuiContext& ctx );

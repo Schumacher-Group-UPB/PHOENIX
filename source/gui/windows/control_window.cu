@@ -195,7 +195,6 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
         ctx.windows.snapshot_preview.openFor( snapshots.selected );
     if ( !has_selection ) ImGui::EndDisabled();
 
-    // Snapshot rename popup
     if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
         if ( ImGui::IsWindowAppearing() && has_selection ) {
             std::strncpy( snap_rename_buf_, snapshots.snapshots[snapshots.selected].label.c_str(),

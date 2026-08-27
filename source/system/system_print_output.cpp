@@ -104,9 +104,7 @@ void print_name() {
     std::cout << EscapeSequence::ORANGE << PHOENIX::CLIO::centerStringRaw( ss.str(), console_width ) << EscapeSequence::RESET << std::endl;
 }
 
-// ---------------------------------------------------------------------------
 // --help / --helpVerbose / --markdown
-// ---------------------------------------------------------------------------
 // One renderer over one table. Every CLI flag is a ParameterRegistry entry; the
 // registry parses (applyParametersFromArgv), drives the GUI editor, backs config
 // load and timeline replay, and documents. Adding a flag means adding one entry
@@ -114,8 +112,8 @@ void print_name() {
 //
 // This replaced a hand-written `arguments` map that documented ~35 flags and a
 // second loop that dumped the registry: neither list was complete, so a reader
-// had to union them and an author had to remember both. (The file's own TODO
-// asked for this: "arginfo weg, map von map".)
+// had to union them and an author had to remember both. (This file's own older
+// note asked for exactly this: drop `arginfo`, render from the registry map.)
 
 namespace {
 
@@ -386,14 +384,12 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::fillLine( console_width, major_seperator ) << EscapeSequence::RESET << std::endl;
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::centerString( " Parameters ", console_width, '-' ) << EscapeSequence::RESET << std::endl;
 
-    // Grid Configuration
     std::cout << PHOENIX::CLIO::unifyLength( "Grid Configuration", "---", "---", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "N", std::to_string( p.N_c ) + ", " + std::to_string( p.N_r ), "", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "N^2", std::to_string( p.N_c * p.N_r ), "", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "Subgrids", std::to_string( p.subgrids_columns ) + ", " + std::to_string( p.subgrids_rows ), "", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "Total Subgrids", std::to_string( p.subgrids_columns * p.subgrids_rows ), "", l, l, l, " " ) << std::endl;
 
-    // Subgrid Overhead
     const double subgrid_overhead = ( ( p.subgrid_N_r + 2.0 * p.halo_size ) * ( p.subgrid_N_c + 2 * p.halo_size ) * ( p.subgrids_columns * p.subgrids_rows ) / ( p.N_r * p.N_c ) - 1.0 ) * 100.0;
     std::cout << PHOENIX::CLIO::unifyLength( "Subgrid Overhead", std::to_string( subgrid_overhead ), "%", l, l, l, " " ) << std::endl;
 
@@ -403,7 +399,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     std::cout << PHOENIX::CLIO::unifyLength( "dx", PHOENIX::CLIO::to_str( p.dx ), "mum", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "dy", PHOENIX::CLIO::to_str( p.dx ), "mum", l, l, l, " " ) << std::endl;
 
-    // System Configuration
     std::cout << PHOENIX::CLIO::unifyLength( "System Configuration", "---", "---", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "tmax", PHOENIX::CLIO::to_str( t_max ), "ps", l, l, l, " " ) << std::endl;
     std::cout << PHOENIX::CLIO::unifyLength( "dt", PHOENIX::CLIO::to_str( p.dt ), "ps", l, l, l, " " ) << std::endl;
@@ -433,7 +428,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     if ( initial_state.size() > 0 )
         std::cout << "Initial State Envelopes:\n" << initial_state.toString();
 
-    // Runtime Statistics
     std::cout << EscapeSequence::BOLD << PHOENIX::CLIO::centerString( " Runtime Statistics ", console_width, '-' ) << EscapeSequence::RESET << std::endl;
     double total = PHOENIX::TimeIt::totalRuntime();
     std::cout << "Total Runtime: " << total << " s --> " << ( total / p.t * 1E3 ) << " ms/ps --> " << ( p.t / total ) << " ps/s --> " << ( total / iteration ) * 1e6 << " mus/it" << std::endl;

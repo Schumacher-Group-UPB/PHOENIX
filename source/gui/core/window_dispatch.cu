@@ -47,6 +47,7 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Time Evolution##tev", "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
     table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
+    table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );
     table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );

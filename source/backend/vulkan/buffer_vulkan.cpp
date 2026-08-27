@@ -53,11 +53,7 @@ struct Staging {
 } // namespace
 
 BufferVulkan::BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name )
-    : context_( context ), bytes_( bytes ), persistence_( flags ), name_( name ) {
-    // At least one persistence flag must be set.
-    if ( not persistentHost() and not persistentDevice() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Buffer '" + name_ + "': at least one of persistent_host / persistent_device must be set.", PHOENIX::CLIO::Control::Error ) << std::endl;
-    }
+    : BufferBase( bytes, flags, name ), context_( context ) {
 }
 
 BufferVulkan::~BufferVulkan() {
@@ -123,31 +119,6 @@ bool BufferVulkan::ensureDevice() {
 DeviceAddress BufferVulkan::deviceAddress() {
     if ( not ensureDevice() ) return 0;
     return (DeviceAddress)address_;
-}
-
-void* BufferVulkan::hostPtr() {
-    if ( not host_ ) {
-        if ( bytes_ == 0 ) return nullptr;
-        host_ = std::malloc( bytes_ );
-    }
-    return host_;
-}
-
-void BufferVulkan::get() {
-    if ( bytes_ == 0 ) return;
-    if ( not device_ ) return; // nothing on the device yet
-    void* h = hostPtr();
-    // Blocking copy: the host side may be freed right after, so it must not be
-    // read/written asynchronously after this call returns.
-    copyOut( 0, bytes_, h );
-    if ( not persistentHost() ) freeHost();
-}
-
-void BufferVulkan::set() {
-    if ( bytes_ == 0 ) return;
-    if ( not host_ ) return; // nothing on the host yet
-    copyIn( 0, bytes_, host_ );
-    if ( not persistentDevice() ) freeDevice();
 }
 
 void BufferVulkan::copyIn( size_t offset, size_t bytes, const void* src ) {
@@ -226,13 +197,6 @@ void BufferVulkan::freeDevice() {
         // Owned by VMA and released with the allocation; there is no unmap to
         // do, but the pointer must not outlive it.
         mapped_ = nullptr;
-    }
-}
-
-void BufferVulkan::freeHost() {
-    if ( host_ ) {
-        std::free( host_ );
-        host_ = nullptr;
     }
 }
 

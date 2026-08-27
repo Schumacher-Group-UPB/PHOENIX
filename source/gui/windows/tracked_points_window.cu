@@ -251,9 +251,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         if ( was ) ImGui::PopStyleColor();
     };
 
-    // ================================================================
-    // Overlay mode
-    // ================================================================
     if ( overlay_mode_ ) {
         if ( ImPlot::BeginPlot( "##tev_ts", ImVec2( -1.f, ts_height ) ) ) {
             ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", kAxisFlagsTs );
@@ -282,9 +279,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             attachTooltip( "Show peak analysis window" );
         }
 
-    // ================================================================
     // Individual mode
-    // ================================================================
     } else {
         const int   n_active = (int)active.size();
         const float each_ts  = std::max( 60.f, ts_height  / (float)n_active - 4.f );

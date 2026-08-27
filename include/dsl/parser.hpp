@@ -5,6 +5,7 @@
 // model; the body is stored verbatim (the parser does NOT interpret math).
 // Throws std::runtime_error with line-numbered messages on malformed metadata.
 
+#include <map>
 #include <string>
 
 #include "dsl/kernel_format.hpp"
@@ -12,7 +13,12 @@
 namespace PHOENIX::DSL {
 
 // Parse a DSL kernel source text into the metadata model. `name` is used in
-// error messages (typically the file or logical kernel name).
-DslSource parseDslSource( const std::string& text, const std::string& name = {} );
+// error messages (typically the file or logical kernel name). `aliases` is the
+// optional `EmitConfig::type_aliases` table: a declaration whose type position
+// is an alias token (`$T`) has the alias's type-list text substituted before
+// any validation. Passing nullptr (or an alias-free source) is the pre-alias
+// behaviour; an unresolvable alias throws like any other metadata error.
+DslSource parseDslSource( const std::string& text, const std::string& name = {},
+                          const std::map<std::string, std::string>* aliases = nullptr );
 
 } // namespace PHOENIX::DSL

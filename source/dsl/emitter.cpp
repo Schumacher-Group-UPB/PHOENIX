@@ -171,7 +171,7 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
 
 DslKernel emitKernel( const std::string& source_text, const std::string& name,
                       const EmitConfig& cfg, SkeletonBackend backend ) {
-    return emitKernel( parseDslSource( source_text, name ), cfg, backend );
+    return emitKernel( parseDslSource( source_text, name, &cfg.type_aliases ), cfg, backend );
 }
 
 std::string debugReport( const DslKernel& k ) {

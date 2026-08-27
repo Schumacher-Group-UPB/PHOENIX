@@ -104,9 +104,6 @@ struct MatrixContainer {
         const DSL::VectorType real_elem = deviceElemFor( false, precision );
 
         // MARK: Plus Components
-        // ======================================================================================================== //
-        // =------------------------- Construct Plus Components of the matrices ----------------------------------= //
-        // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
         wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_plus", 1, display );
@@ -137,9 +134,6 @@ struct MatrixContainer {
         }
 
         // MARK: Independent Components
-        // ======================================================================================================== //
-        // =------------------------------------ Independent Components ------------------------------------------= //
-        // ======================================================================================================== //
 
         // Random Number generator and buffer
         if ( use_stochastic ) {
@@ -169,9 +163,6 @@ struct MatrixContainer {
             return;
 
         // MARK: Minus Components
-        // ======================================================================================================== //
-        // =------------------------- Construct Minus Components of the matrices ---------------------------------= //
-        // ======================================================================================================== //
 
         // Wavefunction and Reservoir Matrices
         wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_minus", 1, display );

@@ -55,12 +55,10 @@ std::string versionFamily( const std::string& v ) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
 // JSON conversion. to_json/from_json read/write raw values + defaults; the
 // per-field validation (enum range, min clamps) is applied in the single
 // field table in panelLayoutStateFrom/applyPanelLayoutState below — so it
 // lives in exactly one place.
-// ---------------------------------------------------------------------------
 
 void to_json( nlohmann::json& j, const PanelLayoutState& s ) {
     j = nlohmann::json::object();
@@ -121,11 +119,9 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.subsample_3d      = j.value( "subsample_3d", 1 );
 }
 
-// ---------------------------------------------------------------------------
 // Live panel <-> persisted state. Both directions are written out explicitly;
 // the per-field normalizations below mirror from_json so the state loaded from
 // a file is clamped identically whether it goes through JSON or a live panel.
-// ---------------------------------------------------------------------------
 
 PanelLayoutState panelLayoutStateFrom( const MatrixPanel& p, const std::string& matrix_label ) {
     PanelLayoutState s;
@@ -185,9 +181,7 @@ void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
     p.subsample_3d      = std::max( 1, s.subsample_3d );
 }
 
-// ---------------------------------------------------------------------------
 // Capture / save / load
-// ---------------------------------------------------------------------------
 
 LayoutState captureLayout( const GuiContext& ctx ) {
     LayoutState layout;
@@ -282,9 +276,7 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
     return warn.empty() ? std::string() : "Layout loaded with warnings:" + warn;
 }
 
-// ---------------------------------------------------------------------------
 // Native file dialogs (first NFD use in the codebase)
-// ---------------------------------------------------------------------------
 
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name ) {
     NFD::Guard guard;

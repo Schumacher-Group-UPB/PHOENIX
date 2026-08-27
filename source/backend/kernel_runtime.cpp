@@ -121,6 +121,15 @@ const char* flagText( bool value ) {
     return value ? "1" : "0";
 }
 
+// `$T` expansion for the halo transfer/sync family (halo_sync.dsl,
+// halo_to_subgrid.dsl, halo_to_full.dsl). Those bodies only move elements, so
+// one source serves both families; these are the type lists the three
+// per-element files declared before they were merged, verbatim.
+const char* haloElemTypes( KernelRuntime::Elem elem ) {
+    return elem == KernelRuntime::Elem::Real ? "float64 | float32 | float16"
+                                             : "complex64 | complex32";
+}
+
 std::map<std::string, std::string> physicsFlags( const KernelRuntime::Key& key ) {
     return {
         { "PHOENIX_USE_TETM", flagText( key.tetm ) },
@@ -182,9 +191,7 @@ void printNote( const std::string& msg ) {
 
 } // namespace
 
-// ------------------------------------------------------------------------ //
 // Key
-// ------------------------------------------------------------------------ //
 
 std::string KernelRuntime::Key::cacheKey() const {
     std::string s = std::string( familyName( family ) );
@@ -217,9 +224,7 @@ std::string KernelRuntime::Key::cacheKey() const {
     return s;
 }
 
-// ------------------------------------------------------------------------ //
 // Construction / lifecycle
-// ------------------------------------------------------------------------ //
 
 KernelRuntime::KernelRuntime( Solver& solver, Dispatcher& dispatcher )
     : solver_( solver ), dispatcher_( dispatcher ) {
@@ -309,9 +314,7 @@ DSL::PrecisionCeiling KernelRuntime::ceiling() const {
     return solverSystem( solver_ ).precision;
 }
 
-// ------------------------------------------------------------------------ //
 // Compile + cache
-// ------------------------------------------------------------------------ //
 
 // `kstr` is the caller's already-built key.cacheKey(); it is passed in rather
 // than rebuilt because launch() needs the same string for the arglist lookup and
@@ -414,8 +417,8 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.halo_size ) };
             cfg.flag_defines = { { "PHOENIX_PERIODIC_X", flagText( system.p.periodic_boundary_x ) },
                                  { "PHOENIX_PERIODIC_Y", flagText( system.p.periodic_boundary_y ) } };
-            meta = DSL::emitKernel( key.elem == Elem::Real ? kDslSource_halo_sync_real : kDslSource_halo_sync_complex,
-                                    cfg.kernel_name, cfg );
+            cfg.type_aliases = { { "$T", haloElemTypes( key.elem ) } };
+            meta = DSL::emitKernel( kDslSource_halo_sync, cfg.kernel_name, cfg );
             break;
         }
         case Family::HaloToSubgrid:
@@ -429,9 +432,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( key.grid.subgrid_cols ), int( key.grid.subgrid_rows ),
                              int( key.grid.subgrids_columns ), int( key.grid.subgrids_rows ),
                              int( key.grid.halo ) };
-            const char* src = key.family == Family::HaloToSubgrid
-                                  ? ( key.elem == Elem::Real ? kDslSource_halo_to_subgrid_real : kDslSource_halo_to_subgrid_complex )
-                                  : ( key.elem == Elem::Real ? kDslSource_halo_to_full_real : kDslSource_halo_to_full_complex );
+            const char* src = key.family == Family::HaloToSubgrid ? kDslSource_halo_to_subgrid
+                                                                  : kDslSource_halo_to_full;
+            cfg.type_aliases = { { "$T", haloElemTypes( key.elem ) } };
             meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
             break;
         }
@@ -459,8 +462,15 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                                             cfg.kernel_name, cfg );
                     break;
                 case Family::ReduceExtremaBlocks:
-                    meta = DSL::emitKernel( key.elem == Elem::Complex ? kDslSource_reduce_extrema_blocks_complex : kDslSource_reduce_extrema_blocks_real,
-                                            cfg.kernel_name, cfg );
+                    // `$T` is the input field, `$P` the flat real partials
+                    // buffer. The two instantiations declare DIFFERENT partials
+                    // lists (the complex one never offered float16) — kept
+                    // verbatim so the merge changes no emitted type.
+                    cfg.type_aliases = {
+                        { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
+                        { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
+                    };
+                    meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
                 default: // ReduceExtremaFinish
                     cfg.bake_set["lo_init"] = literal( std::numeric_limits<Type::real>::max() );
@@ -706,6 +716,17 @@ void KernelRuntime::installReadyKernels() {
     printNote( "JIT kernel ready — re-recording execution plan" );
 }
 
+// True when no compile is queued and none is running. See the header for why
+// this exists: it is the gate the GUI needs before it may write the two
+// DebugConfig strings a compile worker reads. Deliberately a snapshot, not a
+// wait — the caller wants to know whether it may touch them RIGHT NOW.
+bool KernelRuntime::compileQueueIdle() const {
+    std::lock_guard<std::mutex> lk( async_mutex_ );
+    // async_inflight_ holds queued AND in-progress requests; the queue check is
+    // redundant but free, and keeps the answer correct if that ever changes.
+    return async_queue_.empty() && async_inflight_.empty();
+}
+
 // --jit stallfor <ps>: a compile queued at simulation time t0 may keep running on
 // its stale fallback until t >= t0 + stall_for; after that the solver waits for
 // it. Called from installReadyKernels (solver thread, outside any capture), so
@@ -841,9 +862,7 @@ std::string KernelRuntime::compileNote( const Key& key, bool baked ) const {
     return note.str();
 }
 
-// ------------------------------------------------------------------------ //
 // --debug kernels
-// ------------------------------------------------------------------------ //
 
 // Where the dumps go: an explicit --debug path, else <--path>/debug/kernels/.
 // Matches the --benchmark convention (explicit path is absolute, default hangs
@@ -913,9 +932,7 @@ void KernelRuntime::dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, 
     if ( out ) out << aux_source;
 }
 
-// ------------------------------------------------------------------------ //
 // Scalar buffers
-// ------------------------------------------------------------------------ //
 
 KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name ) const {
     const auto& sys = solverSystem( solver_ );
@@ -975,7 +992,7 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
 // hash is part of the kernel identity).
 void KernelRuntime::bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const {
     if ( !solverSystem( solver_ ).bake_parameters ) return;
-    const DSL::DslSource parsed = DSL::parseDslSource( source, cfg.kernel_name );
+    const DSL::DslSource parsed = DSL::parseDslSource( source, cfg.kernel_name, &cfg.type_aliases );
     for ( const auto& s : parsed.scalars ) {
         if ( s.name == "t" || s.name == "dt" || s.name == "t_max" ) continue;
         if ( s.name == "w" ) continue;
@@ -1018,9 +1035,7 @@ void KernelRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::s
     }
 }
 
-// ------------------------------------------------------------------------ //
 // Argument lists
-// ------------------------------------------------------------------------ //
 
 // Cached per (kernel identity, bindings, subgrid). The identity is the kernel's
 // full compiled-kernel key (cacheKey + geometry + emitted-source hash), NOT the
@@ -1059,9 +1074,7 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
     return *emplaced.first->second;
 }
 
-// ------------------------------------------------------------------------ //
 // Launch
-// ------------------------------------------------------------------------ //
 
 // Bytes one launch of `ck` must move, from the buffers that were ACTUALLY bound.
 //

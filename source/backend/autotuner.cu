@@ -75,9 +75,7 @@ Type::uint32 gcd( Type::uint32 a, Type::uint32 b ) {
 
 Autotuner::Autotuner( Solver& solver ) : solver_( solver ) {}
 
-// ------------------------------------------------------------------------ //
 // Candidate space
-// ------------------------------------------------------------------------ //
 
 std::vector<Type::uint32> Autotuner::blockCandidates() const {
     const auto& cfg = solver_.system.autotune;
@@ -145,9 +143,7 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
     return out;
 }
 
-// ------------------------------------------------------------------------ //
 // Timing
-// ------------------------------------------------------------------------ //
 
 
 // Set the candidate config on the solver and time the full per-step proxy:
@@ -364,9 +360,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     return halo_us + double( S ) * double( solver_.maximum_k_used() ) * ( physics_us + sum_us );
 }
 
-// ------------------------------------------------------------------------ //
 // Cache
-// ------------------------------------------------------------------------ //
 
 // Deterministic per-config identity: toolchain (device/driver/arch/genver) +
 // precision + grid + halo + feature flags + iterator (k_max + RK-vs-SSFM
@@ -422,9 +416,7 @@ void Autotuner::storeCached( const Result& r ) {
     cache->storeText( cacheKey(), text );
 }
 
-// ------------------------------------------------------------------------ //
 // Apply
-// ------------------------------------------------------------------------ //
 
 void Autotuner::applyResult( const Result& r ) {
     if ( !solver_.system.block_size_explicit ) solver_.system.block_size = r.block_size;

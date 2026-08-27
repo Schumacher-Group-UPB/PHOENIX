@@ -19,9 +19,7 @@
 
 namespace PHOENIX {
 
-// ------------------------------------------------------------------------ //
 // ---- Batched kernel timing (see backend/kernel_timing.hpp) ------------- //
-// ------------------------------------------------------------------------ //
 // Lives here, next to solverSequence, because it drives the same protected plan
 // verbs and for the same reason: this is the second consumer of the recording
 // protocol, not a backend concern. Nothing below is CUDA-specific.
@@ -182,9 +180,7 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
     }
 }
 
-// ------------------------------------------------------------------------ //
 // ---- Named-parameter verbs --------------------------------------------- //
-// ------------------------------------------------------------------------ //
 // Backend-neutral (DeviceArguments is Buffer-based); the param Buffers are
 // created through the backend's getBuffer (PersistentDevice). Created lazily on
 // first use (e.g. Solver::updateKernelTime) — never inside a recorded CUDA-graph

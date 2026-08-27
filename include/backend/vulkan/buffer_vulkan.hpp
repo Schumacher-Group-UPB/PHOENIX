@@ -39,7 +39,7 @@ namespace PHOENIX {
 // reading the buffer. The dispatcher guarantees this by retiring the frame slot
 // it is about to reuse at the START of a step (Dispatcher::beginStep), before
 // any host-side parameter update for that step runs.
-class BufferVulkan final : public Buffer {
+class BufferVulkan final : public BufferBase {
    public:
     BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name );
     ~BufferVulkan() override;
@@ -61,22 +61,14 @@ class BufferVulkan final : public Buffer {
     // address to the allocation — Vulkan itself offers no such lookup.
     DeviceAddress deviceAddress() override;
 
-    void* hostPtr() override;
-
-    void get() override;
-    void set() override;
+    // hostPtr(), get(), set(), freeHost(), persistentHost/Device() and
+    // sizeBytes() come from BufferBase.
 
     void copyIn( size_t offset, size_t bytes, const void* src ) override;
     void copyOut( size_t offset, size_t bytes, void* dst ) override;
     void zeroDevice() override;
 
-    bool persistentHost() const override { return ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth ); }
-    bool persistentDevice() const override { return ( persistence_ == BufferPersistence::PersistentDevice || persistence_ == BufferPersistence::PersistentBoth ); }
-
-    size_t sizeBytes() const override { return bytes_; }
-
     void freeDevice() override;
-    void freeHost() override;
 
     // The underlying handle, for the descriptor/barrier work the dispatcher
     // will do. Null until the device side is allocated.
@@ -87,6 +79,11 @@ class BufferVulkan final : public Buffer {
     // submit. Informational for callers; the transfer verbs take the right path
     // on their own.
     bool hostMapped() const { return mapped_ != nullptr; }
+
+   protected:
+    // Note: not ensureDevice() — this only reports, it never allocates.
+    // vk::Buffer's operator bool is explicit, hence the cast.
+    bool deviceAllocated() const override { return static_cast<bool>( device_ ); }
 
    private:
     // Allocations at or below this size ask for host-visible device-local
@@ -104,7 +101,6 @@ class BufferVulkan final : public Buffer {
 
     vk::Buffer device_ = nullptr;
     vma::Allocation allocation_ = nullptr;
-    void* host_ = nullptr;
 
     // Persistent mapping of the device allocation, or nullptr when the
     // allocation is not host-visible (the staging path). Owned by VMA and
@@ -114,10 +110,6 @@ class BufferVulkan final : public Buffer {
     // Cached at allocation time. It is also the registry key, so freeDevice()
     // can deregister without querying a handle it is about to destroy.
     vk::DeviceAddress address_ = 0;
-
-    size_t bytes_ = 0;
-    BufferPersistence persistence_ = BufferPersistence::PersistentBoth;
-    std::string name_;
 };
 
 } // namespace PHOENIX

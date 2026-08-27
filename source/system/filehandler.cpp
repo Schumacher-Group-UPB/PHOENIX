@@ -8,7 +8,6 @@
 // MARK: Constructor and Destructor
 
 PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), outputName( "" ), stopWorker( false ) {
-    // TODO: for cpu version, maybe reduce the number of output threads
     const auto max_threads = omp_get_max_threads();
     workerThreads.reserve( max_threads );
     std::cout << PHOENIX::CLIO::prettyPrint( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads...", PHOENIX::CLIO::Control::Info ) << std::endl;
@@ -281,7 +280,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
 
     // .txt format 
     if ( outputFiletype == "txt" ) {
-        // Header
         out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
         if ( fileout_precision != -1 )
@@ -379,7 +377,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
 
     // .txt format
     if ( outputFiletype == "txt" ) {
-        // Header
         out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
         if ( fileout_precision != -1 )
