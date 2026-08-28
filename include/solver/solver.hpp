@@ -27,6 +27,7 @@
 #include "compute/host/rng.hpp"
 #include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
+#include "solver/iterator/butcher_tableau.hpp"
 
 namespace PHOENIX {
 
@@ -141,6 +142,17 @@ class Solver : public PHOENIX::Bench::Sink {
      * @pre Must be called under ScopedSolverPause.
      */
     void reseedRandomNumberGenerator( Type::uint32 seed );
+
+    /**
+     * @brief Zero the RNG noise buffer on device.
+     *
+     * Used by the GUI when the stochastic amplitude is set to 0, so the last
+     * generated noise field does not linger in the buffer a later re-enable
+     * would read. No-op when stochastic noise was never allocated.
+     *
+     * @pre Must be called under ScopedSolverPause.
+     */
+    void clearRandomNumberBuffer();
 
     /**
      * @brief Switch the stochastic-noise RNG engine live.
@@ -518,6 +530,11 @@ class Solver : public PHOENIX::Bench::Sink {
     std::string name_;            ///< --iterator key, set by the concrete iterator's constructor
     std::string description_;     ///< human-readable scheme description
     std::string butcher_tableau_; ///< pre-rendered tableau for the startup banner
+
+    // The single numeric source of truth for the scheme's coefficients. Each
+    // concrete iterator's constructor builds it and formats butcher_tableau_
+    // from it; step() reads the stage weights and node times from here.
+    RKTableau tableau_;
 
     /**
      * The maximum order of the solver, i.e. the highest K stage it dispatches.

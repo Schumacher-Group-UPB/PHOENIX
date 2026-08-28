@@ -158,6 +158,11 @@ class SystemParameters {
 
     // Imag Time Amp
     Type::real imag_time_amplitude;
+    // Whether imaginary-time propagation is active at all. The amplitude is only
+    // applied when this is set, so the GUI can show a clear Imaginary Time
+    // checkbox independent of the amplitude value (0 already means "off", but
+    // editing the amplitude down to 0 must not silently disable the feature).
+    bool use_imaginary_time = false;
 
     // Flags for the different system branches. These will be set after the input is read.
     bool use_reservoir, use_pulses, use_pumps, use_potentials, use_stochastic, use_twin_mode, use_fft_mask;

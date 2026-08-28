@@ -78,18 +78,17 @@ void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );
 }
 
-// Butcher weight contract (shared with finalSumK/errorK): the pack is a tableau ROW,
-// positional from K1. Weight n multiplies K[n+1], i.e. `k[i + n*stage_stride]`, and the
-// `k` buffer is bound at stage 0 with `sizeof...(Weights)` stages in view. To apply a
-// single weight to a later stage, pad with leading zeros -- `<3, 0.0, 0.0, 1.0>`, not
-// `<3, 1.0>`. (The retired AOT `runge_sum_to_input_k1` special-cased a lone weight to
-// mean K[Index-1]; that implicit rule is gone, and getting it wrong silently degrades
-// the method's order instead of failing loudly.) Zero weights cost nothing: the DSL
+// Butcher weight contract (shared with finalSumK/errorK): the weights vector is a
+// tableau ROW, positional from K1. Weight n multiplies K[n+1], i.e.
+// `k[i + n*stage_stride]`, and the `k` buffer is bound at stage 0 with
+// `weights.size()` stages in view. To apply a single weight to a later stage, pad
+// with leading zeros -- {0.0, 0.0, 1.0}, not {1.0}. (The retired AOT
+// `runge_sum_to_input_k1` special-cased a lone weight to mean K[Index-1]; that
+// implicit rule is gone, and getting it wrong silently degrades the method's
+// order instead of failing loudly.) Zero weights cost nothing: the DSL
 // summation emitter skips them at codegen.
-template <Type::uint32 Index, Type::real... Weights>
-void Dispatcher::intermediateSumK() {
-    static_assert( sizeof...( Weights ) <= Index,
-                   "Butcher weight pack exceeds the stage index: weight n multiplies K[n+1], so a stage-Index sum has at most Index weights." );
+template <Type::uint32 Index>
+void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
@@ -99,9 +98,8 @@ void Dispatcher::intermediateSumK() {
 
     // JIT path: the DSL SumToInput kernel (out = in + dt*sum).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
-    const std::vector<double> weights = { double( Weights )... };
-    const bool use_imag = system.imag_time_amplitude != 0.0;
+    const size_t k_count = weights.size() * stage_stride;
+    const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     auto sum = [&]( KernelRuntime::MatrixBindings m, bool use_stoch, bool use_res ) {
@@ -150,10 +148,8 @@ void Dispatcher::intermediateSumK() {
 }
 
 // Same weight contract as intermediateSumK (see the comment there).
-template <Type::uint32 Index, Type::real... Weights>
-void Dispatcher::finalSumK() {
-    static_assert( sizeof...( Weights ) <= Index,
-                   "Butcher weight pack exceeds the stage index: weight n multiplies K[n+1], so a stage-Index sum has at most Index weights." );
+template <Type::uint32 Index>
+void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
@@ -163,9 +159,8 @@ void Dispatcher::finalSumK() {
 
     // JIT path: the DSL AddToInput kernel (io += dt*sum).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
-    const std::vector<double> weights = { double( Weights )... };
-    const bool use_imag = system.imag_time_amplitude != 0.0;
+    const size_t k_count = weights.size() * stage_stride;
+    const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     auto add = [&]( KernelRuntime::MatrixBindings m, bool use_stoch, bool use_res ) {
@@ -209,8 +204,7 @@ void Dispatcher::finalSumK() {
     }
 }
 
-template <Type::real... Weights>
-void Dispatcher::errorK() {
+inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
@@ -220,9 +214,8 @@ void Dispatcher::errorK() {
 
     // JIT path: the DSL Error kernel (rk_error += |dt*sum|^2).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    const size_t k_count = size_t( sizeof...( Weights ) ) * stage_stride;
-    const std::vector<double> weights = { double( Weights )... };
-    const bool use_imag = system.imag_time_amplitude != 0.0;
+    const size_t k_count = weights.size() * stage_stride;
+    const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
     auto error = [&]( KernelRuntime::MatrixBindings m, bool reset ) {
         KernelRuntime::Key key;

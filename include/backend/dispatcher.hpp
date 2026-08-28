@@ -404,11 +404,12 @@ class Dispatcher {
      *
      * @tparam Index    the stage being prepared; bounds the weight pack and
      *                  selects the halo ring count.
-     * @tparam Weights  the tableau row, positional from K1 (see the group note
-     *                  on zero-padding).
+     * @param weights   the tableau row, positional from K1 (see the group note
+     *                  on zero-padding). Runtime data now: the coefficients are
+     *                  owned once by the iterator's RKTableau and handed in.
      */
-    template <Type::uint32 Index, Type::real... Weights>
-    void intermediateSumK();
+    template <Type::uint32 Index>
+    void intermediateSumK( const std::vector<double>& weights );
 
     /**
      * @brief The `add_to_input` stage update: accumulate the weighted stage sum
@@ -417,20 +418,19 @@ class Dispatcher {
      * @tparam Index    the final stage index; bounds the weight pack and selects
      *                  the halo ring count. The result lands on the bare
      *                  interior, so `Index` is normally the full `halo_size_`.
-     * @tparam Weights  the tableau row, positional from K1 (see the group note).
+     * @param weights   the tableau row, positional from K1 (see the group note).
      */
-    template <Type::uint32 Index, Type::real... Weights>
-    void finalSumK();
+    template <Type::uint32 Index>
+    void finalSumK( const std::vector<double>& weights );
 
     /**
      * @brief Accumulate the embedded-pair error estimate used by the adaptive
      *        step-size controller (Solver::adaptTimeStep).
      *
-     * @tparam Weights  the DIFFERENCE of the two tableau rows, positional from
+     * @param weights   the DIFFERENCE of the two tableau rows, positional from
      *                  K1 like the other verbs.
      */
-    template <Type::real... Weights>
-    void errorK();
+    void errorK( const std::vector<double>& weights );
     /** @} */
 
     /**

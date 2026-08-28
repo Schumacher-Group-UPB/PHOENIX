@@ -45,6 +45,29 @@ void TimelineWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    // ---- Recording (merged from the former Recording window) ----
+    // Arming only makes sense against a run that can still produce events;
+    // stopping must stay possible after a Stop (see the old RecordingWindow).
+    const bool can_toggle = ctx.hasSolver() || rec.recording;
+    ImGui::BeginDisabled( !can_toggle );
+    if ( rec.recording ) {
+        if ( dangerButton( "Stop Recording##rec" ) )
+            rec.toggleRecording();
+    } else {
+        if ( accentButton( "Start Recording##rec" ) )
+            rec.toggleRecording();
+    }
+    ImGui::EndDisabled();
+    attachTooltip( "Record parameter edits, envelope applies and snapshots into the change timeline." );
+
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    if ( rec.recording )
+        ImGui::TextColored( ImVec4( 0.90f, 0.30f, 0.30f, 1.f ), "\xe2\x97\x8f recording" ); // ●
+    else
+        ImGui::TextDisabled( "idle" );
+
+    ImGui::SameLine();
     if ( ImGui::Button( "Export..." ) ) {
         if ( std::strlen( export_path_buf_ ) == 0 )
             std::strncpy( export_path_buf_, "timeline.json", sizeof( export_path_buf_ ) - 1 );

@@ -62,6 +62,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     iterator = "RK4";
     use_adaptive_timestep = false;
     imag_time_amplitude = 0.0;
+    use_imaginary_time = false;
     random_seed = 0;
     omp_max_threads = 4;
 #ifdef _OPENMP
@@ -204,6 +205,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    // --imagTime AMP: enabling imaginary time + setting the normalization
+    // constant. Multi-value, so parsed here (the registry skips it). Giving the
+    // flag enables imaginary time — historically a non-zero amplitude alone was
+    // the switch, so this keeps every existing config working. The GUI checkbox
+    // (--imagTimeEnabled, cli_arg=false) toggles use_imaginary_time separately,
+    // so turning the checkbox off can leave a non-zero amplitude in place.
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "imagTime" }, argc, argv, 0, "--" ) ) != -1 ) {
+        use_imaginary_time = true;
+        imag_time_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "imag_time", ++index );
+    }
+
     if ( ( index = PHOENIX::CLIO::findInArgv( { "fileout-precision", "fileoutPrecision" }, argc, argv, 0, "--" ) ) != -1 )
         filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
 
@@ -216,23 +228,64 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     output_history_matrix_every = 1;
     output_history_start_time = 0.0;
     // output_history_end_time / history_interval_ps are deliberately NOT reset here.
-    // They are registry keys (--historyEndTime / --historyInterval) applied by
-    // applyParametersFromArgv() above, so resetting them here threw away whatever
-    // the command line asked for. Their defaults now live at their declaration in
-    // system_parameters.hpp. Everything else in this block is either multi_value
+    // Their defaults live at their declaration in system_parameters.hpp: the keyword
+    // block below writes them directly, and applyParametersFromArgv() no longer sees
+    // them (cli_arg=false). Everything else in this block is multi_value
     // (--historyMatrix) or cli_arg=false, i.e. only reachable through the dedicated
-    // parsers below, so those resets are still the correct defaults.
+    // parser below, so those resets are still the correct defaults.
+    //
+    // --historyMatrix merges the old --historyMatrix / --historyTime /
+    // --historyEndTime / --historyInterval flags into one keyword block:
+    //   --historyMatrix [zone <sx> <ex> <sy> <ey>] [interval <incr>]
+    //                   [time <start> <every>] [end <endT>] [intervalPs <ps>]
+    // The legacy positional form (<sx> <ex> <sy> <ey> <incr>) still parses for
+    // backward compatibility. Presence of the flag alone enables history output.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM" }, argc, argv, 0, "--" ) ) != -1 ) {
-        history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", ++index );
-        history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
-        history_matrix_start_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_y", index );
-        history_matrix_end_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_y", index );
-        history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
         do_output_history_matrix = true;
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "historyTime", "hT" }, argc, argv, 0, "--" ) ) != -1 ) {
-        output_history_start_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_time", ++index );
-        output_history_matrix_every = int( PHOENIX::CLIO::getNextInput( argv, argc, "history_time_every", index ) );
+        if ( ++index < argc ) {
+            const std::string first = argv[index];
+            if ( std::isdigit( (unsigned char)first[0] ) ) {
+                // Legacy positional form: start_x end_x start_y end_y increment.
+                history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", index );
+                history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
+                history_matrix_start_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_y", index );
+                history_matrix_end_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_y", index );
+                history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
+            } else {
+                // Keyword form; the block runs until the next dash-prefixed token.
+                const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, index );
+                while ( index < block_end ) {
+                    const std::string kw = argv[index];
+                    if ( kw == "zone" ) {
+                        ++index;
+                        history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", index );
+                        history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
+                        history_matrix_start_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_y", index );
+                        history_matrix_end_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_y", index );
+                    } else if ( kw == "interval" ) {
+                        ++index;
+                        history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
+                    } else if ( kw == "time" ) {
+                        ++index;
+                        output_history_start_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_time", index );
+                        output_history_matrix_every = int( PHOENIX::CLIO::getNextInput( argv, argc, "history_time_every", index ) );
+                    } else if ( kw == "end" ) {
+                        ++index;
+                        output_history_end_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_end_time", index );
+                    } else if ( kw == "intervalPs" ) {
+                        ++index;
+                        history_interval_ps = PHOENIX::CLIO::getNextInput( argv, argc, "history_interval_ps", index );
+                    } else if ( isBlockSeparator( argv[index] ) ) {
+                        ++index; // config-file line separator token
+                    } else {
+                        std::cout << PHOENIX::CLIO::prettyPrint(
+                            "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end/intervalPs); ignored.",
+                            PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        ++index;
+                    }
+                }
+            }
+        }
     }
 
     p.periodic_boundary_x = false;
@@ -855,7 +908,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // the round trip regardless of where the two land in the emitted argv.
     if ( rng_engine != "philox" )
         ss << "--rngEngine " << rng_engine << "\n";
-    if ( imag_time_amplitude != 0 )
+    // Imaginary time is enabled from the amplitude flag: passing --imagTime on
+    // the command line both enables it and sets the amplitude, so a runstring
+    // with imaginary time active is exactly "--imagTime <amp>".
+    if ( use_imaginary_time && imag_time_amplitude != 0 )
         ss << "--imagTime " << imag_time_amplitude << "\n";
 
     // Files and output. FileHandler appends the trailing '/' to --path while
@@ -880,29 +936,25 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( !output_keys.empty() && joinComma( output_keys ) != "mat,scalar" )
         ss << "--output " << joinComma( output_keys ) << "\n";
 
-    // History matrix. The region is the --historyMatrix argument list, in the
-    // parser's order (start_x, end_x, start_y, end_y, increment); passing the flag
-    // is also what sets do_output_history_matrix, so it is gated on exactly that.
-    if ( do_output_history_matrix )
-        ss << "--historyMatrix " << history_matrix_start_x << " " << history_matrix_end_x << " "
-           << history_matrix_start_y << " " << history_matrix_end_y << " "
-           << history_matrix_output_increment << "\n";
-    // --historyTime is a pair (start time, outEvery multiple) and the parser reads
-    // both tokens, so it is emitted whole as soon as either half is off default.
-    if ( output_history_start_time > 0.0 || output_history_matrix_every != Type::uint32( 1 ) )
-        ss << "--historyTime " << output_history_start_time << " " << output_history_matrix_every << "\n";
-    // KNOWN DEFECT:
-    // these two parse into their registry setters at the top of init(), and are
-    // then unconditionally reset by the history block ~130 lines further down, so
-    // they currently have no effect from the command line — only from the GUI /
-    // timeline, which call the setters at runtime. They are emitted anyway: a
-    // relaunch loses them either way, and emitting makes the loss visible (a
-    // --test-runstring-roundtrip FAIL) instead of silent. Fixing it means moving
-    // that reset above the registry pass, which is a parsing change.
-    if ( output_history_end_time > 0.0 )
-        ss << "--historyEndTime " << output_history_end_time << "\n";
-    if ( history_interval_ps > 0.0 )
-        ss << "--historyInterval " << history_interval_ps << "\n";
+    // History matrix: one merged keyword line. Emitted while output is on; any
+    // non-default piece is spelled explicitly so a relaunch reproduces the exact
+    // region and scheduling. Parsed back by the --historyMatrix keyword block.
+    if ( do_output_history_matrix ) {
+        std::string hline = "--historyMatrix";
+        if ( history_matrix_start_x != 0 || history_matrix_end_x != p.N_c ||
+             history_matrix_start_y != 0 || history_matrix_end_y != p.N_r )
+            hline += " zone " + std::to_string( history_matrix_start_x ) + " " + std::to_string( history_matrix_end_x )
+                   + " " + std::to_string( history_matrix_start_y ) + " " + std::to_string( history_matrix_end_y );
+        if ( history_matrix_output_increment != 1u )
+            hline += " interval " + std::to_string( history_matrix_output_increment );
+        if ( output_history_start_time > 0.0 || output_history_matrix_every != Type::uint32( 1 ) )
+            hline += " time " + PHOENIX::CLIO::to_str( output_history_start_time ) + " " + std::to_string( output_history_matrix_every );
+        if ( output_history_end_time > 0.0 )
+            hline += " end " + PHOENIX::CLIO::to_str( output_history_end_time );
+        if ( history_interval_ps > 0.0 )
+            hline += " intervalPs " + PHOENIX::CLIO::to_str( history_interval_ps );
+        ss << hline << "\n";
+    }
 
     // Boundary conditions
     ss << "--boundary "

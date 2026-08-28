@@ -80,6 +80,13 @@ class TaggedDeviceBuffer {
         buffer_->copyOut( 0, byte_count, dst );
     }
 
+    // Zero the whole device allocation. Used to clear the RNG noise buffer when
+    // the stochastic amplitude is turned off, so a stale noise field can never
+    // linger in the buffer that a later re-enable would read.
+    void zeroDevice() {
+        if ( buffer_ ) buffer_->zeroDevice();
+    }
+
     // Re-allocates when the element type or count changed (otherwise keeps the
     // existing allocation). The per-step oscillation uploads call this every
     // step; the type/count rarely change, so it is normally a no-op.

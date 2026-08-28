@@ -2,8 +2,10 @@
 
 #include "gui/windows/setup_window.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "imgui.h"
@@ -49,6 +51,102 @@ bool stagedTextRow( const char* label, const char* key, const char* hint,
     const std::string id = std::string( "##setup_" ) + key;
     const bool changed = ImGui::InputText( id.c_str(), buf, sizeof( buf ) );
     if ( changed ) value = buf;
+    if ( hint ) attachTooltip( "%s", hint );
+    return changed;
+}
+
+// Split a staged "a b" value into its two halves (empty -> both empty).
+void splitPair( const std::string& v, std::string& a, std::string& b ) {
+    std::istringstream iss( v );
+    iss >> a >> b;
+}
+
+// Two integer inputs backing one two-value staged flag (--N, --subgrids).
+// With omit_if_zero, "0 0" clears the staged value so the flag is not emitted.
+bool stagedInt2Row( const char* label, const char* key, const char* hint,
+                    std::map<std::string, std::string>& staged, bool omit_if_zero ) {
+    std::string& value = staged[key];
+    std::string a_s, b_s;
+    splitPair( value, a_s, b_s );
+    int a = 0, b = 0;
+    try { a = std::stoi( a_s ); } catch ( ... ) {}
+    try { b = std::stoi( b_s ); } catch ( ... ) {}
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( label );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 100.f );
+    const std::string id_a = std::string( "##setup_" ) + key + "_a";
+    const std::string id_b = std::string( "##setup_" ) + key + "_b";
+    bool changed = false;
+    if ( ImGui::InputInt( id_a.c_str(), &a, 0 ) ) changed = true;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( id_b.c_str(), &b, 0 ) ) changed = true;
+    if ( changed ) {
+        if ( omit_if_zero && a == 0 && b == 0 )
+            value.clear();
+        else
+            value = std::to_string( a ) + " " + std::to_string( b );
+    }
+    if ( hint ) attachTooltip( "%s", hint );
+    return changed;
+}
+
+// Two real inputs backing one two-value staged flag (--L).
+bool stagedReal2Row( const char* label, const char* key, const char* hint,
+                     std::map<std::string, std::string>& staged ) {
+    std::string& value = staged[key];
+    std::string a_s, b_s;
+    splitPair( value, a_s, b_s );
+    double a = 0, b = 0;
+    try { a = std::stod( a_s ); } catch ( ... ) {}
+    try { b = std::stod( b_s ); } catch ( ... ) {}
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( label );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 100.f );
+    const std::string id_a = std::string( "##setup_" ) + key + "_a";
+    const std::string id_b = std::string( "##setup_" ) + key + "_b";
+    bool changed = false;
+    if ( ImGui::InputDouble( id_a.c_str(), &a, 0.0, 0.0, "%.6g" ) ) changed = true;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputDouble( id_b.c_str(), &b, 0.0, 0.0, "%.6g" ) ) changed = true;
+    if ( changed ) {
+        char abuf[32], bbuf[32];
+        std::snprintf( abuf, sizeof( abuf ), "%g", a );
+        std::snprintf( bbuf, sizeof( bbuf ), "%g", b );
+        value = std::string( abuf ) + " " + std::string( bbuf );
+    }
+    if ( hint ) attachTooltip( "%s", hint );
+    return changed;
+}
+
+// Two combos backing one two-value staged flag (--boundary).
+bool stagedCombo2Row( const char* label, const char* key, const char* hint,
+                      std::map<std::string, std::string>& staged ) {
+    static const char* kNames[] = { "zero", "periodic" };
+    std::string& value = staged[key];
+    std::string a_s, b_s;
+    splitPair( value, a_s, b_s );
+    int a = ( a_s == "periodic" ) ? 1 : 0;
+    int b = ( b_s == "periodic" ) ? 1 : 0;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( label );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 100.f );
+    const std::string id_a = std::string( "##setup_" ) + key + "_a";
+    const std::string id_b = std::string( "##setup_" ) + key + "_b";
+    bool changed = false;
+    if ( ImGui::Combo( id_a.c_str(), &a, kNames, 2 ) ) changed = true;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::Combo( id_b.c_str(), &b, kNames, 2 ) ) changed = true;
+    if ( changed )
+        value = std::string( kNames[a] ) + " " + std::string( kNames[b] );
     if ( hint ) attachTooltip( "%s", hint );
     return changed;
 }
@@ -187,11 +285,11 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
     ImGui::TextDisabled( "Fixed for the whole run: every matrix is allocated against these and\n"
                          "every kernel is code-generated with them baked in." );
 
-    stagedTextRow( "Grid size", "--N", "Nx Ny, e.g. \"400 400\".", staged );
-    stagedTextRow( "System size", "--L", "L_x L_y in micrometres, e.g. \"40 40\".", staged );
-    stagedTextRow( "Subgrids", "--subgrids",
-                   "Columns Rows. Must divide the grid. Leave empty to let PHOENIX choose.", staged );
-    stagedTextRow( "Boundary", "--boundary", "x and y: \"zero\" or \"periodic\", e.g. \"zero zero\".", staged );
+    stagedInt2Row( "Grid size", "--N", "Nx Ny, e.g. 400 400.", staged, /*omit_if_zero=*/false );
+    stagedReal2Row( "System size", "--L", "L_x L_y in micrometres, e.g. 40 40.", staged );
+    stagedInt2Row( "Subgrids", "--subgrids",
+                   "Columns Rows. Must divide the grid. Leave both 0 to let PHOENIX choose.", staged, /*omit_if_zero=*/true );
+    stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
     stagedFlagRow( "TE/TM splitting", "-tetm", "Twin mode: splits the wavefunction and activates g_pm / delta_LT.", staged );
 
     if ( ImGui::SmallButton( "Re-seed from current configuration##setup_reseed" ) )

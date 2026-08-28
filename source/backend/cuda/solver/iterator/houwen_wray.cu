@@ -14,27 +14,26 @@ HouwenWray::HouwenWray( SystemParameters& system ) : Solver( system ) {
     is_adaptive_ = false;
     name_ = "HouwenWray";
     description_ = "Van der Houwen's/Wray's third-order method";
-    butcher_tableau_ =
-        "     0.0      | 0.0      0.0      0.0    \n"
-        "     8.0/15.0 | 8.0/15.0 0.0      0.0    \n"
-        "     2.0/3.0  | 1.0/4.0  5.0/12.0 0.0    \n"
-        "     ------------------------------------\n"
-        "     0.0      | 1.0/4.0  0.0      3.0/4.0";
+    tableau_.order = 3;
+    tableau_.c = { 0.0, 8.0 / 15.0, 2.0 / 3.0 };
+    tableau_.a = { {}, {}, { 8.0 / 15.0 }, { 1.0 / 4.0, 5.0 / 12.0 } };
+    tableau_.b = { 1.0 / 4.0, 0.0, 3.0 / 4.0 };
+    butcher_tableau_ = tableau_.format();
 }
 
 void HouwenWray::step(bool variable_time_step) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
 
-        dispatcher().intermediateSumK<1, Type::real( 8.0 / 15.0 )>();
+        dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( 8.0 / 15.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().intermediateSumK<2, Type::real( 1.0 / 4.0 ), Type::real( 5.0 / 12.0 )>();
+        dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( 2.0 / 3.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<3, Type::real( 1.0 / 4.0 ), Type::real( 0.0 ), Type::real( 3.0 / 4.0 )>();
+        dispatcher().finalSumK<3>( tableau_.b );
     } );
 }
 

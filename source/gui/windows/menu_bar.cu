@@ -46,7 +46,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
             ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );
-            ImGui::MenuItem( "Recording",     nullptr, &w.recording.open );
             ImGui::MenuItem( "Output",        nullptr, &w.output.open );
             ImGui::MenuItem( "Plots",          nullptr, &w.plots.open );
             ImGui::MenuItem( "Envelopes",      nullptr, &w.envelope_plots.open );
@@ -55,6 +54,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );
             ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
             ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
+            ImGui::MenuItem( "History Matrix", nullptr, &w.history_matrix.open );
             ImGui::MenuItem( "History Viewer", nullptr, &w.history_viewer.open );
             ImGui::Separator();
             if ( ImGui::BeginMenu( "Pop out" ) ) {

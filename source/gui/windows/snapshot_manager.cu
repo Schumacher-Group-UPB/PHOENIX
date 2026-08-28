@@ -218,6 +218,53 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     if ( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) )
         sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
 
+    // Zero EVERY device matrix and buffer first. A run that blew up to inf/NaN
+    // leaves stale values in the RK stage matrices, the error matrix, the
+    // pump/pulse/potential fields, the FFT buffers and the RNG buffer; if any of
+    // those survive the reset they re-infect the first step. zeroDevice() is
+    // device-side and covers the halo padding, and is a no-op on matrices that
+    // were never constructed (feature flag off).
+    auto zero = []( auto& m ) { m.zeroDevice(); };
+    zero( mat.wavefunction_plus );
+    zero( mat.buffer_wavefunction_plus );
+    zero( mat.k_wavefunction_plus );
+    zero( mat.pump_plus );
+    zero( mat.pulse_plus );
+    zero( mat.potential_plus );
+    zero( mat.rk_error );
+    if ( sys.use_reservoir ) {
+        zero( mat.reservoir_plus );
+        zero( mat.buffer_reservoir_plus );
+        zero( mat.k_reservoir_plus );
+    }
+    if ( mat.use_fft ) {
+        mat.fft_plus.zeroDevice();
+        mat.fft_mask_plus.zeroDevice();
+        mat.fft_display_plus.zeroDevice();
+        mat.fft_mask_display_plus.zeroDevice();
+    }
+    if ( sys.use_stochastic )
+        mat.random_number.zeroDevice();
+    if ( sys.use_twin_mode ) {
+        zero( mat.wavefunction_minus );
+        zero( mat.buffer_wavefunction_minus );
+        zero( mat.k_wavefunction_minus );
+        zero( mat.pump_minus );
+        zero( mat.pulse_minus );
+        zero( mat.potential_minus );
+        if ( sys.use_reservoir ) {
+            zero( mat.reservoir_minus );
+            zero( mat.buffer_reservoir_minus );
+            zero( mat.k_reservoir_minus );
+        }
+        if ( mat.use_fft ) {
+            mat.fft_minus.zeroDevice();
+            mat.fft_mask_minus.zeroDevice();
+            mat.fft_display_minus.zeroDevice();
+            mat.fft_mask_display_minus.zeroDevice();
+        }
+    }
+
     mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
     // RK/adaptive buffers must be restored too, else the next swapBuffers()
     // brings stale propagated data back as the active wavefunction.

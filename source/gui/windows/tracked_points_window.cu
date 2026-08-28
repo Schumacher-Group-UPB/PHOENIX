@@ -7,9 +7,11 @@
 #include <cstring>
 #include <deque>
 #include "implot.h"
+#include "nfd.h"
 #include "solver/solver.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
@@ -370,16 +372,27 @@ void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
                        "(replaces the default Hann window)" );
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Export CSV##tev_exp" ) && !points.empty() )
-        exportCsv( ctx );
+    if ( ImGui::Button( "Export CSV##tev_exp" ) && !points.empty() ) {
+        // Ask for a destination and write there, with the solver parked so the
+        // tracked series (fed by the solver thread's display sync) stay stable
+        // for the duration of the dialog + write.
+        nfdchar_t* out = nullptr;
+        nfdfilteritem_t filter = { "CSV", "csv" };
+        char def_name[64];
+        std::snprintf( def_name, sizeof( def_name ), "tracked_t%d.csv", (int)ctx.system().p.t );
+        ScopedSolverPause pause( ctx.solver_ctl );
+        if ( NFD_SaveDialog( &out, &filter, 1, nullptr, def_name ) == NFD_OKAY ) {
+            exportCsv( ctx, out );
+            NFD_FreePath( out );
+        }
+    }
     attachTooltip( "Write all enabled point time series to CSV" );
 }
 
-void TrackedPointsWindow::exportCsv( GuiContext& ctx ) {
+void TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
     auto& points = ctx.tracked_points.points;
 
-    std::string fname = "tracked_t" + std::to_string( (int)ctx.system().p.t ) + ".csv";
-    FILE* f = std::fopen( fname.c_str(), "w" );
+    FILE* f = std::fopen( path.c_str(), "w" );
     if ( !f ) return;
 
     std::fprintf( f, "time_ps" );

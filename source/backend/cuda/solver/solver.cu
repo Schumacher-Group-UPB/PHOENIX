@@ -224,7 +224,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // Iterate the solver
     step( system.use_adaptive_timestep && !force_fixed_time_step );
     // Call the normalization for imaginary time propagation if required
-    if ( system.imag_time_amplitude != 0.0 )
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
         normalizeImaginaryTimePropagation();
 
     // For statistical purposes, increase the iteration counter
@@ -282,6 +282,13 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
 void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
     system.random_seed = seed;
     rng_->reseed( seed ); // restarts the RNG stream on the next stochastic step
+}
+
+void Solver::clearRandomNumberBuffer() {
+    // The buffer is only constructed when the run launched with stochastic
+    // noise enabled; without one there is nothing to clear.
+    if ( matrix.random_number.sizeBytes() > 0 )
+        matrix.random_number.zeroDevice();
 }
 
 void Solver::setRngEngine( const std::string& engine ) {

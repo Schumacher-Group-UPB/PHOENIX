@@ -27,7 +27,6 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     // The three windows split out of the Control window. A layout saved before
     // the split has no key for them, which leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
-    { "recording",        []( WindowRegistry& w ) -> bool& { return w.recording.open; } },
     { "output",           []( WindowRegistry& w ) -> bool& { return w.output.open; } },
     { "plots",            []( WindowRegistry& w ) -> bool& { return w.plots.open; } },
     { "envelope_plots",   []( WindowRegistry& w ) -> bool& { return w.envelope_plots.open; } },
@@ -114,7 +113,7 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.zoom_scale        = j.value( "zoom", 1.0f );
     s.pan_u             = j.value( "pan_x", 0.0f );
     s.pan_v             = j.value( "pan_y", 0.0f );
-    s.square_aspect     = j.value( "square_aspect", false );
+    s.square_aspect     = j.value( "square_aspect", true );
     s.fft_shift         = j.value( "fft_shift", false );
     s.frozen            = j.value( "frozen", false );
     s.linked_zoom       = j.value( "linked_zoom", false );

@@ -14,24 +14,22 @@ MidPoint::MidPoint( SystemParameters& system ) : Solver( system ) {
     is_adaptive_ = false;
     name_ = "MidPoint";
     description_ = "MidPoint integration";
-    butcher_tableau_ =
-
-        "     0.0     |  0.0     0.0     0.0    \n"
-        "     1.0/2.0 |  1.0/2.0 0.0     0.0    \n"
-        "     1.0     | -1.0     2.0     0.0    \n"
-        "     ----------------------------------\n"
-        "             |  1.0/6.0 2.0/3.0 1.0/6.0";
+    tableau_.order = 2;
+    tableau_.c = { 0.0, 0.5 };
+    tableau_.a = { {}, {}, { 0.5 } };
+    tableau_.b = { 0.0, 1.0 };
+    butcher_tableau_ = tableau_.format();
 }
 
 void MidPoint::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
 
-        dispatcher().intermediateSumK<1, Type::real( 0.5 )>();
+        dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<2, Type::real( 0.0 ), Type::real( 1.0 )>();
+        dispatcher().finalSumK<2>( tableau_.b );
     } );
 }
 

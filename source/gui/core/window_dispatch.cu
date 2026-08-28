@@ -62,7 +62,6 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     // genuinely need a live solver are disabled inside each window with
     // BeginDisabled( !ctx.hasSolver() ) rather than the window being hidden.
     table.push_back( { "Snapshots##snap", "Snapshots", []( GuiContext& c ) { c.windows.snapshots.render( c ); } } );
-    table.push_back( { "Recording##rec", "Recording", []( GuiContext& c ) { c.windows.recording.render( c ); } } );
     table.push_back( { "Output##out", "Output", []( GuiContext& c ) { c.windows.output.render( c ); } } );
 
     appendPanels( table, ctx.panels.panels, []( GuiContext& c, size_t i ) {
@@ -79,6 +78,7 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );
+    table.push_back( { "History Matrix##histmat", "History Matrix", []( GuiContext& c ) { c.windows.history_matrix.render( c ); } } );
     table.push_back( { "History Viewer", "History Viewer", []( GuiContext& c ) { c.windows.history_viewer.render( c ); } } );
 
     // Tier 3: nothing to show without a solver. The snapshot preview renders

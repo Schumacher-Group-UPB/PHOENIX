@@ -7,12 +7,12 @@
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
 #include "gui/windows/envelope_plot_window.hpp"
+#include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
 #include "gui/windows/output_window.hpp"
 #include "gui/windows/parameters_window.hpp"
 #include "gui/windows/plots_window.hpp"
-#include "gui/windows/recording_window.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/setup_window.hpp"
@@ -35,7 +35,6 @@ struct WindowRegistry {
     // The three concerns split out of the flat Control window. Unlike Control
     // they are ordinary closable windows and exist in BOTH modes.
     SnapshotsWindow     snapshots;
-    RecordingWindow     recording;
     OutputWindow        output;
     ParametersWindow    parameters;
     PlotsWindow         plots;
@@ -49,6 +48,7 @@ struct WindowRegistry {
     TimelineWindow      timeline;
     SnapshotPreviewWindow snapshot_preview;
     HistoryViewerWindow   history_viewer;
+    HistoryMatrixWindow   history_matrix;
 };
 
 } // namespace PHOENIX::Gui

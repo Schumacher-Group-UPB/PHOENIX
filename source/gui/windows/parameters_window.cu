@@ -6,7 +6,6 @@
 #include <cstring>
 #include <variant>
 #include "imgui.h"
-#include "imspinner.h"
 #include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -24,6 +23,20 @@ bool isAdaptiveSolver( const std::string& iterator ) {
     const auto solvers = SolverFactory::available_solvers();
     const auto it = solvers.find( iterator );
     return it != solvers.end() && it->second.is_adaptive;
+}
+
+// History-matrix keys live in their own window (History Matrix); the Parameters
+// window must skip them or they would be edited in two places at once.
+bool isHistoryKey( const char* cli_key ) {
+    static const char* kKeys[] = {
+        "--historyMatrix", "--historyStartTime", "--historyEndTime", "--historyInterval",
+        "--historyEvery", "--historySubsample", "--historyStartX", "--historyStartY",
+        "--historyEndX", "--historyEndY", "--historyTime",
+    };
+    if ( !cli_key ) return false;
+    for ( const char* k : kKeys )
+        if ( std::strcmp( cli_key, k ) == 0 ) return true;
+    return false;
 }
 } // namespace
 
@@ -80,6 +93,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
         // to simulate. They only have a setter so the CLI can parse them, which
         // in Setup mode would otherwise surface them here as editable rows.
         if ( d.launch_directive ) continue;
+        // History-matrix keys are edited in the dedicated History Matrix window.
+        if ( isHistoryKey( d.cli_key ) ) continue;
 
         if ( d.category != current_cat ) {
             if ( section_open ) ImGui::Separator();
@@ -138,10 +153,13 @@ void ParametersWindow::render( GuiContext& ctx ) {
                                    !sys.randomly_initialize_system;
         const bool corr_disabled = std::strcmp( d.cli_key, "--noiseCorrLength" ) == 0 &&
                                    ( sys.p.stochastic_amplitude == 0.0 || sys.noise_type != "perlin" );
+        // The amplitude only matters once the Imaginary Time checkbox is on.
+        const bool imag_disabled = std::strcmp( d.cli_key, "--imagTime" ) == 0 &&
+                                   !sys.use_imaginary_time;
 
         renderParamLabel( d );
         ImGui::SameLine();
-        if ( seed_disabled || corr_disabled ) ImGui::BeginDisabled();
+        if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::BeginDisabled();
 
         std::optional<ParamValue> newval;
         {
@@ -167,6 +185,13 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     // when the RNG is first created. (Always taken today.)
                     if ( std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
                         ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
+                    // Turning the stochastic amplitude off must also clear the
+                    // RNG noise buffer, or the last generated noise field stays
+                    // in the matrix a later re-enable would read.
+                    if ( std::strcmp( d.cli_key, "--dw" ) == 0 && ctx.hasSolver() ) {
+                        if ( auto* amp = std::get_if<Type::real>( &*newval ); amp && *amp == 0.0 )
+                            ctx.solver().clearRandomNumberBuffer();
+                    }
                     ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
                                                   paramValueToString( *newval ),
                                                   sys.iteration, sys.p.t );
@@ -176,7 +201,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
             }
         }
 
-        if ( seed_disabled || corr_disabled ) ImGui::EndDisabled();
+        if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::EndDisabled();
 
         // Adaptive timestep mismatch: toast on the toggle, plus a persistent
         // inline warning while the state stays mismatched (covers config/timeline too).
@@ -188,33 +213,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
             if ( mismatch )
                 ImGui::TextColored( ImVec4( 0.95f, 0.60f, 0.20f, 1.f ),
                                     "Selected solver uses a fixed timestep." );
-        }
-
-        // Last history-region field: offer a one-click reset to the full grid.
-        if ( std::strcmp( d.cli_key, "--historyEndY" ) == 0 ) {
-            if ( ImGui::SmallButton( "Reset History Matrix Region##hist" ) ) {
-                ScopedSolverPause pause( ctx.solver_ctl );
-                sys.history_matrix_start_x = 0;
-                sys.history_matrix_start_y = 0;
-                sys.history_matrix_end_x   = sys.p.N_c;
-                sys.history_matrix_end_y   = sys.p.N_r;
-                ctx.solver_ctl.markParametersDirty();
-            }
-            attachTooltip( "Reset the history-matrix region to the full grid" );
-        }
-
-        // Active-history spinner (next to the output toggle): only spins while
-        // the simulation time is inside the configured output window.
-        if ( std::strcmp( d.cli_key, "--historyMatrix" ) == 0 ) {
-            const bool in_window = sys.p.t >= sys.output_history_start_time &&
-                                   ( sys.output_history_end_time <= 0.0 || sys.p.t <= sys.output_history_end_time );
-            if ( sys.do_output_history_matrix && in_window ) {
-                ImGui::SameLine();
-                ImSpinner::SpinnerDots( "##history_spinner", nullptr, 8.f, 3.f,
-                                        ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( "History output active" );
-            }
         }
     }
 

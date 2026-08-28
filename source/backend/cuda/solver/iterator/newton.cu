@@ -14,16 +14,17 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
     is_adaptive_ = false;
     name_ = "Newton";
     description_ = "Newton's method";
-    butcher_tableau_ =
-        "     0.0 | 0.0\n"
-        "     -------------\n"
-        "         | 1.0";
+    tableau_.order = 1;
+    tableau_.c = { 0.0 };
+    tableau_.a = { {}, {} }; // a[1] = stage 1 (no sum)
+    tableau_.b = { 1.0 };
+    butcher_tableau_ = tableau_.format();
 }
 void Newton::step(bool variable_time_step) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
 
-        dispatcher().finalSumK<1, Type::real( 1.0 )>();
+        dispatcher().finalSumK<1>( tableau_.b );
     } );
 
     return;

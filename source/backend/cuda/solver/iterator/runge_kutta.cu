@@ -8,7 +8,7 @@
 
 namespace PHOENIX {
 
-// MARK: RK4
+// MARK: RK3
 
 RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
     k_max_ = 3;
@@ -16,28 +16,26 @@ RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
     is_adaptive_ = false;
     name_ = "Runge-Kutta 3";
     description_ = "Runge-Kutta 3th order method for time integration.";
-    butcher_tableau_ =
-
-        "     0.0     |  0.0     0.0     0.0    \n"
-        "     1.0/2.0 |  1.0/2.0 0.0     0.0    \n"
-        "     1.0     | -1.0     2.0     0.0    \n"
-        "     ----------------------------------\n"
-        "             |  1.0/6.0 2.0/3.0 1.0/6.0";
+    tableau_.order = 3;
+    tableau_.c = { 0.0, 0.5, 1.0 };
+    tableau_.a = { {}, {}, { 0.5 }, { -1.0, 2.0 } }; // a[1] = stage 1 (no sum)
+    tableau_.b = { 1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0 };
+    butcher_tableau_ = tableau_.format();
 }
 
 void RungeKutta3::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
 
-        dispatcher().intermediateSumK<1, Type::real( 0.5 )>();
+        dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( 1.0 / 2.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().intermediateSumK<2, Type::real( -1.0 ), Type::real( 2.0 )>();
+        dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<3, Type::real( 1.0 / 6.0 ), Type::real( 2.0 / 3.0 ), Type::real( 1.0 / 6.0 )>();
+        dispatcher().finalSumK<3>( tableau_.b );
     } );
 }
 
@@ -51,36 +49,30 @@ RungeKutta4::RungeKutta4( SystemParameters& system ) : Solver( system ) {
     is_adaptive_ = false;
     name_ = "Runge-Kutta 4";
     description_ = "Runge-Kutta 4th order method for time integration.";
-    butcher_tableau_ =
-
-        "     0.0 | 0.0     0.0     0.0     0.0    \n"
-        "     0.5 | 0.5     0.0     0.0     0.0    \n"
-        "     0.5 | 0.0     0.5     0.0     0.0    \n"
-        "     1.0 | 0.0     0.0     1.0     0.0    \n"
-        "     -------------------------------------\n"
-        "     0.0 | 1.0/6.0 1.0/3.0 1.0/3.0 1.0/6.0";
+    tableau_.order = 4;
+    tableau_.c = { 0.0, 0.5, 0.5, 1.0 };
+    tableau_.a = { {}, {}, { 0.5 }, { 0.0, 0.5 }, { 0.0, 0.0, 1.0 } };
+    tableau_.b = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+    butcher_tableau_ = tableau_.format();
 }
 
 void RungeKutta4::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( 0.0 ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
 
-        dispatcher().intermediateSumK<1, Type::real( 0.5 )>();
+        dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        // Leading zeros select the K stage: weight n multiplies K[n+1], so the
-        // tableau row (0, 1/2) means y + dt*1/2*K2 -- not K1. See the contract on
-        // DispatcherCUDA::intermediateSumK.
-        dispatcher().intermediateSumK<2, Type::real( 0.0 ), Type::real( 0.5 )>();
+        dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( 0.5 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().intermediateSumK<3, Type::real( 0.0 ), Type::real( 0.0 ), Type::real( 1.0 )>();
+        dispatcher().intermediateSumK<3>( tableau_.a[4] );
 
-        dispatcher().calculateK<4>( Type::real( 1.0 ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), KInput::BufferWavefunction, KInput::BufferReservoir );
 
-        dispatcher().finalSumK<4, Type::real( 1.0 / 6.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 3.0 ), Type::real( 1.0 / 6.0 )>();
+        dispatcher().finalSumK<4>( tableau_.b );
     } );
 }
 

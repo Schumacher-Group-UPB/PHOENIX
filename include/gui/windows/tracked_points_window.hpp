@@ -58,7 +58,7 @@ class TrackedPointsWindow {
     void renderWindowFnPanel();
     void renderPointList( GuiContext& ctx );
     void renderPeakAnalysisWindow();
-    void exportCsv( GuiContext& ctx );
+    void exportCsv( GuiContext& ctx, const std::string& path );
 };
 
 } // namespace PHOENIX::Gui

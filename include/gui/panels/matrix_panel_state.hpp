@@ -72,7 +72,7 @@ struct MatrixPanel {
     float zoom_scale    = 1.0f;  // 1.0 = fully zoomed out; max 64.0
     float pan_u         = 0.0f;  // horizontal pan in logical UV space [0, 1 - 1/zoom]
     float pan_v         = 0.0f;  // vertical   pan in logical UV space [0, 1 - 1/zoom]
-    bool  square_aspect = false; // letterbox so grid pixels appear square
+    bool  square_aspect = true; // letterbox so grid pixels appear square
 
     // fftshift: remap indices so DC (k=0) is at the centre instead of the corners
     bool fft_shift = false;

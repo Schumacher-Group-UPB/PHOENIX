@@ -630,6 +630,20 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
+     * Zero the whole device allocation (every subgrid, including the halo
+     * padding). Device-side only: no host mirror is touched or allocated. Used
+     * by "Reset to Initial" to guarantee no stale values (e.g. inf/NaN left by
+     * a crashed run) survive in any matrix or buffer.
+     */
+    void zeroDevice() {
+        if ( not is_constructed or device_buffers_.empty() )
+            return;
+        ensureDevice();
+        for ( auto& b : device_buffers_ )
+            if ( b ) b->zeroDevice();
+    }
+
+    /**
      * Synchronize the Host and Device matrices and copies to host data to the device data.
      * This functions usually doesn't have to be called manually by the user. Instead, is called automatically
      * depending on which access methods are called by the user.
