@@ -56,6 +56,11 @@ class ParametersWindow {
     std::vector<std::pair<Type::real, Type::real>> schedule_edit_;
     bool schedule_synced_ = false;
 
+    // A restart-required descriptor's new value: applied directly in Setup edit
+    // context (nothing to restart before there is a run) and turned into the
+    // "requires restart" prompt while a solver is running.
+    void applyRestartParam( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v );
+
     // Restart-required change pending user acknowledgement.
     std::optional<std::pair<std::string, std::string>> pending_restart_;
     std::string restart_msg_;

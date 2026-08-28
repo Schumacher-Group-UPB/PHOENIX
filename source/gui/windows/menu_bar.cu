@@ -4,10 +4,13 @@
 
 #include "imgui.h"
 #include "solver/solver.hpp"
+#include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/popout_manager.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
+#include "gui/panels/panel_manager.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -16,9 +19,35 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
     auto& w = ctx.windows;
 
     if ( ImGui::BeginMainMenuBar() ) {
+        if ( ImGui::BeginMenu( "Views" ) ) {
+            // The window-opening verbs that used to sit in the Control window's
+            // "Views" section. They duplicated this menu, so the section is gone
+            // and the verbs live here only. The keyboard shortcuts are unchanged
+            // — they are raised in core/shortcuts.cu and executed by GuiApp, and
+            // never went through the Control window at all.
+            if ( ImGui::MenuItem( "New View", "N" ) )
+                ctx.panels.add( ctx, 0 );
+            if ( ImGui::MenuItem( "Tile Views", "T" ) )
+                ctx.dock.tileViews( ctx.panels.openTitles() );
+            if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
+                ctx.env_editors.add( ctx );
+            ImGui::Separator();
+            // Per-panel visibility, the list the Control window used to show.
+            if ( ctx.panels.panels.empty() )
+                ImGui::TextDisabled( "No views open" );
+            for ( auto& p : ctx.panels.panels ) {
+                bool vis = p.open;
+                if ( ImGui::MenuItem( stripImGuiId( p.title ).c_str(), nullptr, &vis ) )
+                    p.open = vis;
+            }
+            ImGui::EndMenu();
+        }
         if ( ImGui::BeginMenu( "Windows" ) ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
+            ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );
+            ImGui::MenuItem( "Recording",     nullptr, &w.recording.open );
+            ImGui::MenuItem( "Output",        nullptr, &w.output.open );
             ImGui::MenuItem( "Plots",          nullptr, &w.plots.open );
             ImGui::MenuItem( "Envelopes",      nullptr, &w.envelope_plots.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
@@ -27,8 +56,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
             ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
             ImGui::MenuItem( "History Viewer", nullptr, &w.history_viewer.open );
-            if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
-                ctx.env_editors.add( ctx );
             ImGui::Separator();
             if ( ImGui::BeginMenu( "Pop out" ) ) {
                 for ( const auto& e : table ) {
@@ -56,7 +83,10 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::EndMenu();
         }
         if ( ImGui::BeginMenu( "Layout" ) ) {
-            const std::string out_dir = ctx.system().filehandler.outputPath;
+            // The WORKSPACE root, not this run's output folder: a layout
+            // describes the workspace, and each launch's run_NNN/ is a fresh
+            // directory that would never contain the default layout.
+            const std::string out_dir = ctx.system().filehandler.workspacePath;
             if ( ImGui::MenuItem( "Save Layout..." ) ) {
                 const std::string p = pickLayoutSavePath( out_dir, "workspace.layout" );
                 if ( !p.empty() ) ctx.pending_save_layout = p;

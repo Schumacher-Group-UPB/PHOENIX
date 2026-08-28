@@ -1,6 +1,7 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -190,7 +191,38 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                : ImGuiMouseCursor_Arrow );
 
     // ---- Hover readout (coordinate mapping through zoom/pan) ----
-    if ( is_hovered && ctx.matrices.validIndex( p.selected ) ) {
+    // A result panel reads its retained buffer and its captured box size; a
+    // live panel reads the descriptor's host mirror under the display lock.
+    if ( is_hovered && p.is_result && p.result_N_c > 0 && p.result_N_r > 0
+         && p.image.width == p.result_N_c && p.image.height == p.result_N_r ) {
+        const ImVec2 mpos   = ImGui::GetMousePos();
+        const float  frac_c = ( mpos.x - img_cursor.x ) / img_size.x;
+        const float  frac_r = ( mpos.y - img_cursor.y ) / img_size.y;
+        const float  cur_uv = 1.0f / p.zoom_scale;
+        const int    ci     = std::max( 0, std::min( p.image.width - 1,
+                                                     (int)( ( p.pan_u + frac_c * cur_uv ) * p.image.width ) ) );
+        const int    ri     = std::max( 0, std::min( p.image.height - 1,
+                                                     (int)( ( p.pan_v + frac_r * cur_uv ) * p.image.height ) ) );
+        const std::size_t idx_px = (std::size_t)fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
+
+        double val = 0.0;
+        bool   ok  = false;
+        if ( p.result_is_complex ) {
+            if ( idx_px < p.result_complex.size() ) {
+                val = complexComponent( p.result_complex[idx_px], p.display_mode );
+                ok  = true;
+            }
+        } else if ( idx_px < p.result_real.size() ) {
+            val = (double)p.result_real[idx_px];
+            ok  = true;
+        }
+
+        if ( ok ) {
+            const double x_phys = ( ci + 0.5 ) / (double)p.result_N_c * (double)p.result_L_x - 0.5 * (double)p.result_L_x;
+            const double y_phys = ( ri + 0.5 ) / (double)p.result_N_r * (double)p.result_L_y - 0.5 * (double)p.result_L_y;
+            ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e", x_phys, y_phys, val );
+        }
+    } else if ( is_hovered && ctx.matrices.validIndex( p.selected ) ) {
         const auto& desc       = ctx.matrices[p.selected];
         const bool  is_complex = desc.isComplex();
 
@@ -354,11 +386,16 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- Colorbar overlay (right edge of image) ----
-    if ( p.show_colorbar && !p.hist_min.empty() ) {
+    if ( p.show_colorbar && ( !p.hist_min.empty() || ( p.is_result && p.result_range_valid ) ) ) {
         // Choose the same colormap that the blit used
         auto& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
-        const double cb_vmax = p.use_manual_range ? p.manual_max : (double)p.hist_max.back();
-        const double cb_vmin = p.use_manual_range ? p.manual_min : (double)p.hist_min.back();
+        // A re-rendered result panel labels the bar with the range of the mode
+        // it is showing now, not with the last sample of the run's history.
+        const bool   use_result_range = p.is_result && p.result_range_valid;
+        const double auto_vmax = use_result_range ? p.result_vmax : (double)p.hist_max.back();
+        const double auto_vmin = use_result_range ? p.result_vmin : (double)p.hist_min.back();
+        const double cb_vmax = p.use_manual_range ? p.manual_max : auto_vmax;
+        const double cb_vmin = p.use_manual_range ? p.manual_min : auto_vmin;
         drawColorbar( dl, cp, img_cursor, img_p1, img_size, cb_vmin, cb_vmax );
     }
 

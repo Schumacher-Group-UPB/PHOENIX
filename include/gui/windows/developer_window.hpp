@@ -59,10 +59,11 @@ class DeveloperWindow {
     int  new_block_size_     = 256; // "add block size" spinner
 
     // ---- Structural tab ----------------------------------------------- //
-    // cli_key -> staged edit text. Purely local: nothing here is ever applied
-    // to the running solver, it only feeds the generated runstring.
-    std::map<std::string, std::string> staged_;
-    bool staged_synced_ = false;
+    // The staging map itself now lives in the SetupModel owned by GuiApp and
+    // reached through GuiContext, so this tab and the Setup window edit the same
+    // values. Nothing staged is ever applied to the running solver; it only
+    // feeds the generated runstring.
+    //
     // Backing store for the read-only InputTextMultiline showing that runstring.
     std::vector<char> runstring_buf_;
     std::string       runstring_cache_;

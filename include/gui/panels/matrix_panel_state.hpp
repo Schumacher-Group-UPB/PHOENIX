@@ -2,9 +2,12 @@
 
 #ifdef SFML_RENDER
 
+#include <cstddef>
 #include <deque>
 #include <string>
+#include <vector>
 #include "imgui.h"
+#include "core/types.hpp"
 #include "gui/render/pixel_image.hpp"
 #include "gui/render/value_transform.hpp"
 
@@ -82,11 +85,48 @@ struct MatrixPanel {
     // Set by GuiApp::onSessionStopped(). A result panel is frozen for good, its
     // registry binding is cleared (selected = -1, so nothing can dereference a
     // detached descriptor) and it renders exclusively from state it OWNS: its
-    // PixelImage, its hist_max/hist_min, and the physical extent captured below.
-    // That last part is what lets a result panel outlive a relaunch at a
-    // different --N: nothing on its render path reads the live grid any more.
+    // PixelImage, its hist_max/hist_min, the retained source buffer below and
+    // the physical extent captured with it. That is what lets a result panel
+    // outlive a relaunch at a different --N: nothing on its render path reads
+    // the live grid, the registry, or live SystemParameters any more.
     bool  is_result  = false;
     float result_L_x = 0.f, result_L_y = 0.f; // L_x/L_y of the run it came from
+    // Simulation time at the moment the panel was frozen. The Save-to-PNG
+    // filename stamps this for a result panel instead of the LIVE sys.p.t,
+    // which after a relaunch belongs to a different run entirely.
+    double result_t = 0.0;
+
+    // Retained source data, copied out of the descriptor's host mirror at stop
+    // (freezePanelsAsResults, while the descriptors are still valid). Keeping
+    // only the rendered image would bake the display mode in; the raw values
+    // are what lets a result panel keep switching |z|^2 / |z| / Re / Im / Phase
+    // and colormaps. Exactly ONE of the two vectors is filled: real-valued
+    // matrices (pump, potential) have no complex host mirror at all.
+    // Host side is always fp64 regardless of the device precision, so this is
+    // std::complex<double> / double.
+    std::vector<Type::complex> result_complex;
+    std::vector<Type::real>    result_real;
+    int         result_N_c = 0, result_N_r = 0; // grid the buffer was sampled on
+    std::string result_label;                   // matrix label at capture time
+    bool        result_is_complex = false;      // which of the two vectors is live
+
+    // Set by any control that changes how the retained buffer is colorized.
+    // The re-transform is a full pass over N^2 host values, so it runs only
+    // when this is set — never once per frame.
+    bool result_dirty = false;
+
+    // Value range of the retained buffer under the CURRENT display mode, filled
+    // by the re-render. hist_max/hist_min stay exactly as the run left them (they
+    // are the time series behind the mini-plot), so the range readout and the
+    // colorbar of a result panel read these instead once a re-render happened.
+    double result_vmin = 0.0, result_vmax = 0.0;
+    bool   result_range_valid = false;
+
+    // Host memory this panel holds hostage after a stop.
+    [[nodiscard]] std::size_t retainedBytes() const {
+        return result_complex.size() * sizeof( Type::complex )
+             + result_real.size() * sizeof( Type::real );
+    }
 
     // ---- Linked zoom/pan: propagate view changes to other linked panels ----
     bool linked_zoom = false;

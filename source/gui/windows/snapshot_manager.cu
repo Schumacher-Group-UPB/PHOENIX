@@ -92,6 +92,11 @@ void SnapshotManager::take( Solver& solver ) {
     };
     while ( exists( s.label ) ) s.label = base + " (" + std::to_string( ++dup ) + ")";
     s.storage = storage_mode;
+    // Stamp the geometry: restoreSelected() refuses a snapshot whose grid does
+    // not match the live one, which is only reachable because a GUI session can
+    // stop and relaunch with a different --N while the snapshot list survives.
+    s.N_c = sys.p.N_c;
+    s.N_r = sys.p.N_r;
 
     // Always capture host-side (device -> host once, stored as host_vector).
     s.wf_plus = mat.wavefunction_plus.getHostVector();
@@ -151,6 +156,24 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     auto& sys = solver.system;
     auto& mat = solver.matrix;
     auto& s   = snapshots[selected];
+
+    // Geometry gate. Snapshots outlive their run (Stop keeps the list, and the
+    // next launch may carry a different --N), but their host vectors are sized
+    // for the grid they were taken on. Restoring across a size change could only
+    // be done by resizing or truncating, and either would silently hand back a
+    // state that is not the one that was captured — so refuse instead. A
+    // snapshot from before this field existed has N_c == 0 and is not checked.
+    if ( s.N_c != 0 && ( s.N_c != sys.p.N_c || s.N_r != sys.p.N_r ) ) {
+        std::cout << CLIO::prettyPrint(
+                         "Cannot restore snapshot '" + s.label + "': it was taken on a " +
+                             std::to_string( s.N_c ) + "x" + std::to_string( s.N_r ) +
+                             " grid, but the current run uses " + std::to_string( sys.p.N_c ) + "x" +
+                             std::to_string( sys.p.N_r ) +
+                             ". Relaunch with the original grid size to restore it.",
+                         CLIO::Control::Error )
+                  << std::endl;
+        return;
+    }
 
     // Disk-only snapshots: load files into the RAM fields before restoring.
     loadToRam( solver, s );
@@ -240,7 +263,11 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
             if ( tok.size() < 4 || tok[0] != "#" || tok[1] != "SIZE" ) return;
             const size_t Nc = (size_t)std::atoll( tok[2].c_str() );
             const size_t Nr = (size_t)std::atoll( tok[3].c_str() );
-            if ( Nc == 0 || Nr == 0 || Nc * Nr != N ) return; // grid mismatch — don't corrupt current state
+            // Per-dimension, not just the element count: a 128x256 file has as
+            // many elements as the live 256x128 grid but a different row layout.
+            if ( Nc == 0 || Nr == 0 || Nc != (size_t)solver.system.p.N_c ||
+                 Nr != (size_t)solver.system.p.N_r )
+                return; // grid mismatch — don't corrupt current state
         }
         out.resize( N );
         fh.loadMatrixFromFile( path, out.data() );

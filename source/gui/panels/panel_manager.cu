@@ -90,6 +90,13 @@ void PanelManager::updateAll( GuiContext& ctx ) {
 }
 
 void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
+    // A result panel has no registry row left (selected == -1) and no solver
+    // behind it: it re-renders from the buffer it retained at stop, and only
+    // when one of its colorize controls changed.
+    if ( p.is_result ) {
+        refreshResultIfDirty( ctx, p );
+        return;
+    }
     if ( p.frozen ) return; // panel is frozen — skip all updates
     if ( !ctx.matrices.validIndex( p.selected ) ) return;
     const auto& desc = ctx.matrices[p.selected];
@@ -101,36 +108,59 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
 
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
-    auto lock = ctx.solver_ctl.displayLock();
-    if ( desc.complex_mat )
-        blit<Type::complex>( p, desc, cp );
-    else if ( desc.real_mat )
-        blit<Type::real>( p, desc, cp );
-}
-
-template <typename T>
-void PanelManager::blit( MatrixPanel& p, const MatrixDescriptor& desc, ColorPalette& cp ) {
-    const int W = p.image.width, H = p.image.height;
-    if ( W == 0 || H == 0 ) return;
-
     // Use getHostData() instead of getHostPtr() to avoid the implicit
     // deviceToHostSync() that getHostPtr() triggers when host_is_ahead==false.
     // We only ever read host_data here under display_mutex; the solver writes
     // it only under the same mutex via syncDisplayMatrices(). No implicit GPU
     // transfer is needed or safe from the GUI thread.
-    const T* data = nullptr;
-    if constexpr ( std::is_same_v<T, Type::complex> ) {
-        if ( !desc.complex_mat ) return;
+    auto lock = ctx.solver_ctl.displayLock();
+    if ( desc.complex_mat ) {
         const auto& hd = desc.complex_mat->getHostData();
-        if ( hd.empty() ) return;
-        data = hd.data();
-    } else {
-        if ( !desc.real_mat ) return;
+        blit<Type::complex>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
+    } else if ( desc.real_mat ) {
         const auto& hd = desc.real_mat->getHostData();
-        if ( hd.empty() ) return;
-        data = hd.data();
+        blit<Type::real>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
     }
-    if ( !data ) return;
+}
+
+void PanelManager::refreshResultIfDirty( GuiContext& ctx, MatrixPanel& p ) {
+    if ( !p.is_result || !p.result_dirty ) return;
+    p.result_dirty = false;
+
+    // The retained buffer — not the live grid — defines this panel's geometry.
+    // After a relaunch at a different --N the image may have been sized for a
+    // different run, so pin it to what was actually captured.
+    if ( p.result_N_c <= 0 || p.result_N_r <= 0 ) return;
+    if ( p.image.width != p.result_N_c || p.image.height != p.result_N_r )
+        p.image.init( p.result_N_c, p.result_N_r );
+
+    // Same transform + colormap pipeline as the live path, run over data the
+    // panel OWNS. No display lock: no solver thread can be writing this copy.
+    ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
+    if ( p.result_is_complex )
+        blit<Type::complex>( p, p.result_complex.data(), p.result_complex.size(), cp,
+                             /*append_history=*/false );
+    else
+        blit<Type::real>( p, p.result_real.data(), p.result_real.size(), cp,
+                          /*append_history=*/false );
+}
+
+std::size_t PanelManager::retainedResultBytes() const {
+    std::size_t total = 0;
+    for ( const auto& p : panels )
+        total += p.retainedBytes();
+    return total;
+}
+
+template <typename T>
+void PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, ColorPalette& cp,
+                         bool append_history ) {
+    const int W = p.image.width, H = p.image.height;
+    if ( W == 0 || H == 0 ) return;
+    // Guard the flat r*W+c indexing below against a buffer that is shorter than
+    // the image grid (an unallocated mirror, or a retained buffer that does not
+    // match this panel's image).
+    if ( !data || count < (std::size_t)W * (std::size_t)H ) return;
 
     // Subsampling stride - shared between 2D image and 3D surface modes
     const int stride = std::max( 1, p.subsample_3d );
@@ -171,10 +201,19 @@ void PanelManager::blit( MatrixPanel& p, const MatrixDescriptor& desc, ColorPale
                 if ( v < hmin ) hmin = v;
             }
         }
-        p.hist_max.push_back( (float)hmax );
-        p.hist_min.push_back( (float)hmin );
-        trimFront( p.hist_max, MatrixPanel::kMaxHist );
-        trimFront( p.hist_min, MatrixPanel::kMaxHist );
+        if ( append_history ) {
+            p.hist_max.push_back( (float)hmax );
+            p.hist_min.push_back( (float)hmin );
+            trimFront( p.hist_max, MatrixPanel::kMaxHist );
+            trimFront( p.hist_min, MatrixPanel::kMaxHist );
+        } else {
+            // Result re-render: this is the same instant in a new display mode,
+            // not a new time sample. Leave the run's history series untouched
+            // and publish the range separately for the readout and colorbar.
+            p.result_vmin        = hmin;
+            p.result_vmax        = hmax;
+            p.result_range_valid = true;
+        }
     }
 
     // Write colormap pixels - block-fill so each sampled value covers a stride×stride tile

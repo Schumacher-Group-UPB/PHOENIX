@@ -4,14 +4,17 @@
 
 #include <deque>
 
-#include "system/system_parameters.hpp"
-
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// "Control" window (docked left): simulation stats with dt mini-plot and
-// ETA, pause/resume, snapshot management, output controls and view list.
+// "Control" window (docked top-left): RUN CONTROL ONLY — what the solver is
+// doing right now (state, spinner, time, iterations, ms/iteration, ETA),
+// pause/resume, stop, and the memory the retained result panels hold.
+//
+// Snapshots, timeline recording and output used to live here too; they are now
+// "Snapshots##snap", "Recording##rec" and "Output##out". The window ID string
+// stays "Control##ctrl" — users' imgui.ini dock layouts reference it.
 class ControlWindow {
    public:
     void render( GuiContext& ctx );
@@ -21,29 +24,19 @@ class ControlWindow {
     std::deque<float> dt_history_;
     static constexpr int kDtHistMax = 256;
 
-    // ---- ETA rolling-average state ----
+    // ---- ETA / ms-per-iteration rolling-average state ----
     struct RateSample {
         double sim_t;
         double elapsed;
+        size_t iterations;
     };
     std::deque<RateSample> rate_history_;
     static constexpr int kRateHistMax = 100;
 
-    // Which parts "Reset to Initial" / "Restore Selected" revert. Mirrors
-    // SystemParameters::ResetFlag bit values.
-    int reset_flags_ = PHOENIX::SystemParameters::ResetAll;
-
-    // Reusable buffer for the snapshot rename modal (avoids a function-local
-    // static shared across instances/frames).
-    char snap_rename_buf_[256] = {};
-
+    void renderRunState( GuiContext& ctx );
+    void renderRunButtons( GuiContext& ctx );
     void renderSimulationStats( GuiContext& ctx );
-    void renderSimulationControls( GuiContext& ctx );
-    void renderViewsSection( GuiContext& ctx );
-
-    // Dropdown (three checkboxes) for selecting which state parts to restore.
-    // Returns true when the user changed the selection.
-    bool renderResetFlagsPopup( const char* label );
+    void renderRetainedMemory( GuiContext& ctx );
 };
 
 } // namespace PHOENIX::Gui

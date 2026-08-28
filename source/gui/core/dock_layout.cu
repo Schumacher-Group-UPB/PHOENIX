@@ -7,8 +7,9 @@
 namespace PHOENIX::Gui {
 
 namespace {
-// Rebuild the full dockspace node tree: a 22% left column for the Control
-// window and a right node for panels. Returns the right node id. This is the
+// Rebuild the full dockspace node tree: a 22% left column (run control on top,
+// snapshots/recording/output tabbed below) and a right node for panels.
+// Returns the right node id. This is the
 // single place that creates the split, shared by the first-frame host setup
 // and by tiling (tileViews destroys and recreates the tree, so the caller
 // must refresh default_dock_id from the returned id).
@@ -20,7 +21,22 @@ ImGuiID createDefaultDockspace() {
     ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
     ImGuiID left_id, right_id;
     ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
-    ImGui::DockBuilderDockWindow( "Control##ctrl", left_id );
+    // Split the left column: run control on top, the three windows that were
+    // carved out of it (snapshots, recording, output) tabbed underneath. They
+    // have no entry in layouts saved before the split, so this is the only place
+    // that gives them a sane first-run home; each also carries a first-use
+    // size/position for the case where an older imgui.ini keeps this branch from
+    // running at all.
+    ImGuiID left_top_id, left_bottom_id;
+    ImGui::DockBuilderSplitNode( left_id, ImGuiDir_Up, 0.5f, &left_top_id, &left_bottom_id );
+    // Control and Setup are mode-exclusive — buildWindowTable() submits exactly
+    // one of them per frame — so docking both into the same node gives the left
+    // column whichever one is live, with no tab bar in either mode.
+    ImGui::DockBuilderDockWindow( "Control##ctrl", left_top_id );
+    ImGui::DockBuilderDockWindow( "Setup##setup", left_top_id );
+    ImGui::DockBuilderDockWindow( "Snapshots##snap", left_bottom_id );
+    ImGui::DockBuilderDockWindow( "Recording##rec", left_bottom_id );
+    ImGui::DockBuilderDockWindow( "Output##out", left_bottom_id );
     ImGui::DockBuilderFinish( dock_id );
     return right_id;
 }

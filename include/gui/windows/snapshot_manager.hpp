@@ -32,6 +32,12 @@ class SnapshotManager {
         double      time = 0.0;
         SnapshotStorage storage = SnapshotStorage::RAM;
 
+        // Grid the snapshot was taken on. A snapshot outlives its run now (the
+        // GUI can stop and relaunch with a different --N), so the host vectors
+        // below are only meaningful against a grid of exactly this shape — a
+        // restore into a differently sized grid is refused, not resized.
+        Type::uint32 N_c = 0, N_r = 0;
+
         // RAM-backed wavefunction/reservoir (empty for pure disk snapshots).
         Type::host_vector<Type::complex> wf_plus, wf_minus;
         Type::host_vector<Type::complex> rv_plus, rv_minus;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstddef>
 #include <cstdio>
 #include <vector>
 #include "implot.h"
@@ -46,8 +47,14 @@ void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
 
 void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     auto& sys = ctx.system();
-    const int N_c = (int)sys.p.N_c;
-    const int N_r = (int)sys.p.N_r;
+
+    // A result panel samples the buffer it retained at stop, on the grid that
+    // buffer was captured with. Reading the live grid here would size the slice
+    // for whatever run is loaded now, which need not be the one on screen.
+    const bool is_result = p.is_result;
+    const int  N_c       = is_result ? p.result_N_c : (int)sys.p.N_c;
+    const int  N_r       = is_result ? p.result_N_r : (int)sys.p.N_r;
+    if ( N_c <= 0 || N_r <= 0 ) return;
 
     // Axis selector + index slider
     ImGui::RadioButton( "X##slax", &p.slice_axis, 0 );
@@ -60,27 +67,30 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     ImGui::SetNextItemWidth( -70.f );
     ImGui::SliderInt( "##sliceidx", &p.slice_index, 0, max_idx );
     ImGui::SameLine();
+    // Tracking records a cut of a LIVE matrix over time — there is no time left
+    // on a result panel, and the tracked cut would reference a detached row.
+    ImGui::BeginDisabled( is_result );
     if ( ImGui::Button( "Track##tc" ) )
         makeTrackedCut( ctx, p );
-    attachTooltip( "Record this line cut over time\n(opens the Kymograph window)" );
+    ImGui::EndDisabled();
+    attachTooltip( is_result ? "Not available on a result panel: the run has ended."
+                             : "Record this line cut over time\n(opens the Kymograph window)" );
 
-    // Build slice arrays from already-synced host data
-    if ( !ctx.matrices.validIndex( p.selected ) ) return;
-    const auto& desc     = ctx.matrices[p.selected];
-    const bool  is_cmplx = desc.isComplex();
+    bool is_cmplx = false;
+    if ( is_result ) {
+        is_cmplx = p.result_is_complex;
+    } else {
+        if ( !ctx.matrices.validIndex( p.selected ) ) return;
+        is_cmplx = ctx.matrices[p.selected].isComplex();
+    }
 
     const int slice_len = ( p.slice_axis == 0 ) ? N_r : N_c;
     if ( slice_len <= 0 ) return;
     std::vector<float> abs_v( slice_len ), re_v( slice_len ), im_v( slice_len ), arg_v( slice_len );
 
-    {
-        // Host data is written by the solver thread under display_mutex — read
-        // it under the same lock (see panel_manager.cu blit comment).
-        auto lock = ctx.solver_ctl.displayLock();
-        const Type::complex* cdata = is_cmplx && desc.complex_mat ? desc.complex_mat->getHostData().data() : nullptr;
-        const Type::real*    rdata = ( !is_cmplx && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
-        if ( !cdata && !rdata ) return;
-
+    // Exactly one of the two pointers is non-null; the real branch never
+    // touches a complex buffer and vice versa.
+    const auto fillSlices = [&]( const Type::complex* cdata, const Type::real* rdata ) {
         for ( int i = 0; i < slice_len; i++ ) {
             // axis==0: fixed column (X), vary row  → data[row * N_c + col]
             // axis==1: fixed row   (Y), vary col  → data[row * N_c + col]
@@ -104,6 +114,34 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 im_v[i]  = 0.f;
                 arg_v[i] = 0.f;
             }
+        }
+    };
+
+    const std::size_t need = (std::size_t)N_c * (std::size_t)N_r;
+    if ( is_result ) {
+        // Retained data: no display lock, nothing is writing it any more.
+        if ( is_cmplx ) {
+            if ( p.result_complex.size() < need ) return;
+            fillSlices( p.result_complex.data(), nullptr );
+        } else {
+            if ( p.result_real.size() < need ) return;
+            fillSlices( nullptr, p.result_real.data() );
+        }
+    } else {
+        // Host data is written by the solver thread under display_mutex — read
+        // it under the same lock (see panel_manager.cu blit comment).
+        auto        lock = ctx.solver_ctl.displayLock();
+        const auto& desc = ctx.matrices[p.selected];
+        if ( is_cmplx && desc.complex_mat ) {
+            const auto& hd = desc.complex_mat->getHostData();
+            if ( hd.size() < need ) return;
+            fillSlices( hd.data(), nullptr );
+        } else if ( !is_cmplx && desc.real_mat ) {
+            const auto& hd = desc.real_mat->getHostData();
+            if ( hd.size() < need ) return;
+            fillSlices( nullptr, hd.data() );
+        } else {
+            return;
         }
     }
 
@@ -130,8 +168,12 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     avail = ImGui::GetContentRegionAvail();
     const ImVec2 plot_sz( -1.f, std::max( 10.f, avail.y ) );
 
-    const double coord_min = -0.5 * (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
-    const double coord_max =  0.5 * (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
+    // Physical extent of the run this data came from — a result panel keeps its
+    // own copy, because the live L_x/L_y belong to whatever is loaded now.
+    const double L_along = is_result ? (double)( p.slice_axis == 0 ? p.result_L_y : p.result_L_x )
+                                     : (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
+    const double coord_min = -0.5 * L_along;
+    const double coord_max =  0.5 * L_along;
     char overlay[128];
     snprintf( overlay, sizeof( overlay ), "abs=%.3e  [%.2f, %.2f]",
               abs_v.back(), coord_min, coord_max );
@@ -165,8 +207,12 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImPlot::EndPlot();
     }
     if ( ImGui::BeginPopup( "##lcctx" ) ) {
+        // makeTrackedCut() already no-ops on a detached row; disabling it makes
+        // that visible instead of silently doing nothing.
+        ImGui::BeginDisabled( is_result );
         if ( ImGui::MenuItem( "Track This Cut" ) )
             makeTrackedCut( ctx, p );
+        ImGui::EndDisabled();
         ImGui::EndPopup();
     }
 }

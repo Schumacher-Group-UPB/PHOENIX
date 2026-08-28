@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <string>
 #include "imgui.h"
 #include "imgui-SFML.h"
 
@@ -18,6 +20,7 @@
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/imgui_surface.hpp"
+#include "gui/core/launch_runstring.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/notifications.hpp"
@@ -50,17 +53,22 @@ class GuiApp {
     //
     // solver_ctl_ and timeline_recorder_ bind to session state that exists as
     // soon as the session does: system() and system().timeline are always
-    // valid, and session.solver() is read for its CURRENT value (non-null
-    // today, since GuiMode::run initializes the solver before constructing the
-    // GUI). SolverControl::attachSolver/detachSolver rebind it later.
+    // valid, and session.solver() is read for its CURRENT value — null at boot
+    // unless -start was given. attachSystem/attachSolver/attach rebind all three
+    // when a Launch replaces the session.
     explicit GuiApp( SimulationSession& session )
-        : session_( session ),
+        : session_( &session ),
           solver_ctl_( session.system(), session.solver() ),
           timeline_recorder_( session.system().timeline ),
-          ctx_{ &session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
+          ctx_{ session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
                 env_histories_, snapshots_, timeline_recorder_, notifications_, windows_,
-                popouts_ } {}
+                popouts_, setup_ } {}
+
+    // The session currently being displayed. GuiMode::run needs it for the
+    // end-of-application teardown, which must act on whatever is current rather
+    // than on the boot session it happens to own.
+    SimulationSession& session() { return *session_; }
 
     ~GuiApp() {
         // Popouts first: destroying the main surface must not leave other
@@ -78,9 +86,10 @@ class GuiApp {
         colormaps_.build();
         surface_.create( 1920, 1080, "PHOENIX", colormaps_, /*docking=*/true, "imgui.ini" );
 
-        // The session already exists and already has a solver at boot
-        // (GuiMode::run initializes it before constructing the GUI), so the
-        // launch hook runs for it right here.
+        // The boot session exists but usually has NO solver: GuiMode::run only
+        // initializes one when -start was given. onSessionLaunched() handles both
+        // (its registry builds have parameter-only fallbacks), and the mode
+        // follows from whether a solver came out of it.
         onSessionLaunched();
     }
 
@@ -88,38 +97,68 @@ class GuiApp {
     // same work can be redone for a later run without touching the process-level
     // state above.
     void onSessionLaunched() {
-        auto& sys = session_.system();
+        auto& sys = session_->system();
 
         // The two registries are the only device-backed part of this. Both take
         // the build( Solver& ) path whenever a solver exists; the parameter-only
         // fallbacks keep the GUI renderable for a session that has none.
-        if ( Solver* solver = session_.solver() )
+        if ( Solver* solver = session_->solver() )
             matrices_.build( *solver );
         else
             matrices_.detach(); // keeps existing labels, drops every device pointer
 
         env_histories_.build( sys );
 
-        // Auto-load a saved default layout (in the program's data folder) if
-        // present — replaces the default single-panel split.
-        {
-            const std::string def = sys.filehandler.outputPath + "default.layout";
+        // Auto-load a saved default layout if present — replaces the default
+        // single-panel split. From the WORKSPACE root, not the run directory:
+        // a layout describes the workspace, and each launch's run_NNN/ is new
+        // and would never contain one.
+        //
+        // ONCE per process, not once per session: loadLayout() rebuilds the
+        // panel set from the file, which on a relaunch would throw away the
+        // previous run's retained result panels — the exact thing a Stop went to
+        // some trouble to keep.
+        if ( !layout_autoloaded_ ) {
+            layout_autoloaded_        = true;
+            const std::string def     = sys.filehandler.workspacePath + "default.layout";
             if ( std::filesystem::exists( def ) )
                 applyLayout( def );
         }
-        if ( panels_.panels.empty() )
-            panels_.add( ctx_, 0 );
-        if ( Solver* solver = session_.solver() )
+
+        // A live view only makes sense with a solver. In Setup mode there is
+        // nothing to display, and a placeholder panel created against the
+        // pre-launch grid would carry the wrong image dimensions into the run.
+        // "No panels at all" is the wrong test after a relaunch, because the
+        // previous run's frozen RESULT panels are still there.
+        if ( session_->hasSolver() ) {
+            bool has_live_panel = false;
+            for ( const auto& p : panels_.panels )
+                if ( !p.is_result ) has_live_panel = true;
+            if ( !has_live_panel )
+                panels_.add( ctx_, 0 );
+        }
+
+        if ( Solver* solver = session_->solver() )
             envelopes_.build( *solver );
         else
             envelopes_.buildFromSystem( sys );
 
         windows_.parameters.initDefaults( sys );
 
-        // Start paused when no arguments were supplied (moved here from
-        // doFrame so the startup policy lives with the rest of init).
-        if ( sys.started_without_args )
-            solver_ctl_.setPaused( true );
+        // The structural staging is seeded from whatever configuration is now
+        // loaded, so the Setup window and the Developer tab open on the values
+        // this session actually uses.
+        setup_.seedFrom( sys );
+
+        // The mode IS "does a solver exist": there is no third state, and
+        // deriving it here means a failed launch cannot leave the GUI in Running
+        // mode with nothing to control.
+        ctx_.mode = session_->hasSolver() ? AppMode::Running : AppMode::Setup;
+
+        // The old started_without_args auto-pause heuristic is gone: "start
+        // paused" is now an explicit Setup checkbox, and honouring it here means
+        // the pause is in place before the worker thread is started.
+        solver_ctl_.setPaused( ctx_.mode == AppMode::Running && setup_.start_paused );
     }
 
     // End the run and keep everything it produced.
@@ -132,7 +171,7 @@ class GuiApp {
     // the solver is STILL ALIVE; step 6 is what destroys it. Reordering any of
     // them past step 6 is a use-after-free or a blit from freed device memory.
     void onSessionStopped() {
-        auto& sys = session_.system();
+        auto& sys = session_->system();
 
         // --- 0. Leave the pause state -------------------------------------
         // The GUI's pause loop spins on solver_ctl_.paused(), and the worker may
@@ -145,19 +184,14 @@ class GuiApp {
         // finish() (finalize + benchmark export + summary) needs a live solver,
         // and it must not run against a thread that is still iterating. So the
         // stop flag + join happen here, and SimulationSession::stop() — which
-        // joins AND destroys — is deferred to step 6. join() is idempotent, so
+        // halts AND destroys — is deferred to step 6. halt() is idempotent, so
         // calling it twice costs nothing.
-        {
-            auto& st = session_.threadState();
-            st.stop.store( true );
-            st.pause_cv.notify_all();
-            session_.join();
-        }
+        session_->halt();
 
         // --- 0c. End-of-run bookkeeping, solver alive, worker joined ------
         // Shared with the headless path, so a GUI run and a headless run write
         // the same files and print the same summary.
-        session_.finish();
+        session_->finish();
 
         // --- 1. Turn live panels into result panels -----------------------
         // Before the registry is detached, so each panel can still be identified
@@ -194,18 +228,91 @@ class GuiApp {
         solver_ctl_.detachSolver();
 
         // --- 6. Destroy the solver ----------------------------------------
-        // Signals + joins (already done above, so this is just the destroy) and
+        // Halts + joins (already done above, so this is just the destroy) and
         // then releases the solver. Nothing in the GUI points into it any more.
-        session_.stop();
+        session_->stop();
+
+        // --- 7. Back to the Setup workspace -------------------------------
+        // The session, its parameters and every result the steps above retained
+        // stay exactly as they are; only the mode changes, which swaps the
+        // Control window for the Setup one and re-opens every parameter for
+        // editing (ParamEditContext::Setup).
+        ctx_.mode = AppMode::Setup;
 
         notifications_.push( NotificationLevel::Info, "Run stopped",
                              "Solver released. Panels, plots and tracked series are kept as results." );
     }
 
+    // Replace the session with a fresh one built from `runstring`.
+    //
+    // Called from the SAME frame boundary as onSessionStopped(), and for a
+    // stronger version of the same reason: this destroys the previous
+    // SystemParameters, which every window holds references into (envelope
+    // source_env pointers, the matrix registry's labels, the parameter editor's
+    // live values). Doing it mid-render is a use-after-free.
+    //
+    // Nothing is destroyed until the replacement is fully built: the candidate is
+    // parsed and range-checked first, and only a solver that actually
+    // initialized causes the swap. A rejected launch leaves the current session
+    // — including a finished run's retained results — completely untouched.
+    void applyLaunch( const std::string& runstring ) {
+        LaunchCandidate cand = prepareLaunch( runstring );
+        if ( !cand.ok() ) {
+            windows_.setup.setLaunchReport( false, cand.errors, cand.warnings );
+            notifications_.push( NotificationLevel::Error, "Launch rejected",
+                                 cand.errors.empty() ? "Configuration is invalid."
+                                                     : cand.errors.front() );
+            return;
+        }
+
+        // Adopt the already-parsed parameters rather than re-parsing the same
+        // runstring: parsing is what created the workspace directory and printed
+        // the startup banner, and doing it twice would do both twice.
+        auto next = std::make_unique<SimulationSession>( std::move( cand.system ) );
+        if ( !next->initializeSolver() ) {
+            const std::string err = next->error();
+            windows_.setup.setLaunchReport( false, { "Solver initialization failed: " + err }, {} );
+            notifications_.push( NotificationLevel::Error, "Launch failed", err );
+            return; // `next` dies here; the current session never moved
+        }
+
+        // If a run is somehow still live (the Launch button only exists in Setup
+        // mode, so this is defensive), end it properly rather than letting the
+        // assignment below destroy it from under its own worker thread.
+        if ( session_->hasSolver() )
+            onSessionStopped();
+
+        // The swap. Assigning owned_session_ destroys the PREVIOUS owned session
+        // (the boot session is externally owned and is simply let go of), which
+        // invalidates every reference into its SystemParameters — so the rebinds
+        // and onSessionLaunched() below must run before anything renders again.
+        // They do: this is a frame boundary with no ImGui frame open on any
+        // surface.
+        owned_session_ = std::move( next );
+        session_       = owned_session_.get();
+
+        ctx_.session = session_;
+        solver_ctl_.attachSystem( session_->system() );
+        solver_ctl_.attachSolver( session_->solver() );
+        solver_ctl_.attachThreadState( &session_->threadState() );
+        timeline_recorder_.attach( session_->system().timeline );
+
+        // Rebuilds the matrix/envelope registries against the new solver, seeds
+        // the staging from the new parameters and sets the mode.
+        onSessionLaunched();
+
+        windows_.setup.setLaunchReport( true, {}, cand.warnings );
+        session_->startThread();
+
+        notifications_.push( NotificationLevel::Info, "Run started",
+                             setup_.start_paused ? "Solver created; paused before the first step."
+                                                 : "Solver created and running." );
+    }
+
     // Convert every panel into an immutable result panel: frozen, unbound from
     // the registry, rendering only from state it owns.
     void freezePanelsAsResults() {
-        auto& sys = session_.system();
+        auto& sys = session_->system();
         for ( auto& p : panels_.panels ) {
             if ( p.is_result ) continue; // already a result of an earlier run
 
@@ -215,6 +322,42 @@ class GuiApp {
                                           ? ctx_.matrices[p.selected].label
                                           : stripImGuiId( p.title );
 
+            // Retain the SOURCE DATA, not just the rendered image. A result
+            // panel must keep switching |z|^2 / |z| / Re / Im / Phase and
+            // colormaps after the solver is gone, and every one of those is a
+            // transform of the raw values — an image has them baked in. This
+            // runs BEFORE matrices_.detach(), which is the only window in which
+            // the descriptor's host mirror is still readable.
+            if ( ctx_.matrices.validIndex( p.selected ) ) {
+                const auto&  desc = ctx_.matrices[p.selected];
+                const size_t need = (size_t)sys.p.N_c * (size_t)sys.p.N_r;
+                // Same lock discipline as PanelManager::blit: the solver writes
+                // host_data under display_mutex.
+                auto lock = solver_ctl_.displayLock();
+                if ( desc.complex_mat ) {
+                    const auto& hd = desc.complex_mat->getHostData();
+                    if ( hd.size() >= need ) {
+                        p.result_complex.assign( hd.begin(), hd.begin() + need );
+                        p.result_is_complex = true;
+                    }
+                } else if ( desc.real_mat ) {
+                    // Real-valued matrices (pump, potential) have no complex
+                    // mirror at all — retain the real values and leave
+                    // result_complex empty; the render path branches on
+                    // result_is_complex, never on a null complex buffer.
+                    const auto& hd = desc.real_mat->getHostData();
+                    if ( hd.size() >= need ) {
+                        p.result_real.assign( hd.begin(), hd.begin() + need );
+                        p.result_is_complex = false;
+                    }
+                }
+                if ( !p.result_complex.empty() || !p.result_real.empty() ) {
+                    p.result_N_c   = (int)sys.p.N_c;
+                    p.result_N_r   = (int)sys.p.N_r;
+                    p.result_label = label;
+                }
+            }
+
             p.is_result = true;
             p.frozen    = true; // honoured by PanelManager::update (early return)
 
@@ -223,16 +366,24 @@ class GuiApp {
             // detached row — belt and braces with detach()'s null pointers.
             p.selected = -1;
 
-            // Only the 2D image is retained data: PixelImage is the panel's own
-            // pixel buffer + texture. Line-cut and 3D re-read the matrix every
-            // frame and keep nothing, so they have nothing to show once the run
-            // is gone.
-            p.view_mode = MatrixPanel::ViewMode::Image2D;
+            // The 2D image and the line cut both resample the retained buffer
+            // above, so both survive a stop. The 3D surface still walks the
+            // registry every frame and keeps nothing of its own, so a panel
+            // sitting in 3D falls back to the image.
+            if ( p.view_mode == MatrixPanel::ViewMode::Surface3D )
+                p.view_mode = MatrixPanel::ViewMode::Image2D;
+            // Nothing was captured (no valid registry row): the panel has no
+            // data to re-transform, so pin it to its rendered image.
+            if ( p.result_N_c == 0 || p.result_N_r == 0 )
+                p.view_mode = MatrixPanel::ViewMode::Image2D;
 
             // These read LIVE SystemParameters state, which a later run replaces.
             // The panel keeps its own copy of the box size instead.
             p.result_L_x = (float)sys.p.L_x;
             p.result_L_y = (float)sys.p.L_y;
+            // Same reason as the box size: the PNG filename stamps the run's
+            // time, and the live one belongs to the NEXT run after a relaunch.
+            p.result_t   = (double)sys.p.t;
             p.history_region_pick = false;
             p.show_history_region = false;
 
@@ -247,27 +398,42 @@ class GuiApp {
         }
     }
 
-    bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {
-        solver_ctl_.attachThreadState( &st );
+    // The GUI now drives itself off its CURRENT session instead of being handed
+    // one run's readouts and thread state by the caller. That is not a
+    // convenience: doFrame() can replace the session at its frame boundary, so a
+    // SolverThreadState& captured before the call may refer to a destroyed
+    // object afterwards. Every use below re-reads it through session_.
+    bool update() {
+        solver_ctl_.attachThreadState( &session_->threadState() );
 
-        bool alive = doFrame( simulation_time, elapsed_time, iterations );
-        if ( !alive ) {
-            // Window closed: stop the solver so main.cu's loop can exit.
+        if ( !doFrame() ) {
+            // Window closed: release the solver thread so the run mode's loop
+            // can exit and tear the run down.
+            auto& st = session_->threadState();
             st.paused.store( false );
             st.pause_cv.notify_all();
             return false;
         }
 
-        // Keep UI responsive while paused (solver is blocked on pause_cv)
+        // Keep the UI responsive while paused (the worker is blocked on pause_cv).
         while ( solver_ctl_.paused() && surface_.rw.window.isOpen() ) {
-            doFrame( simulation_time, elapsed_time, iterations );
+            if ( !doFrame() ) break;
             sf::sleep( sf::milliseconds( 16 ) );
         }
-        // Unblock solver on resume (handles resume via the pause loop's doFrame() toggling pause)
+
+        // Unblock the worker on resume (the pause loop's doFrame() is where the
+        // pause gets toggled off).
         if ( surface_.rw.window.isOpen() ) {
+            auto& st = session_->threadState();
             st.paused.store( false );
             st.pause_cv.notify_all();
         }
+
+        // Without a solver nothing paces this loop — there is no worker thread
+        // producing frames to keep up with — so it would spin a core flat out on
+        // the Setup workspace.
+        if ( !session_->hasSolver() )
+            sf::sleep( sf::milliseconds( 8 ) );
 
         return surface_.rw.window.isOpen();
     }
@@ -275,8 +441,15 @@ class GuiApp {
     bool paused() const { return solver_ctl_.paused(); }
 
    private:
-    // The run being displayed. Always present; its solver is not.
-    SimulationSession& session_;
+    // The run being displayed. Never null; its solver is optional, and so is its
+    // OWNERSHIP: the boot session belongs to GuiMode::run (which must outlive the
+    // GUI to destroy it last), while every session a Launch creates belongs here.
+    // session_ points at whichever is current, owned_session_ holds the ones this
+    // object made. Assigning owned_session_ is what retires the previous
+    // GUI-created session — see applyLaunch() for the ordering that makes that
+    // safe.
+    SimulationSession*                 session_ = nullptr;
+    std::unique_ptr<SimulationSession> owned_session_;
 
     // Core services
     ImGuiSurface          surface_; // main OS window + its ImGui/ImPlot contexts
@@ -297,12 +470,21 @@ class GuiApp {
     TimelineRecorder      timeline_recorder_;
     NotificationCenter    notifications_;
 
+    // Staged structural edits + launch options for the NEXT run. Owned here
+    // rather than by either window, because both the Setup window and the
+    // Developer window's structural tab edit it.
+    SetupModel            setup_;
+
     // Singleton windows
     WindowRegistry windows_;
 
     // Aggregated references handed to every render()/sample() call.
     // Must be initialized after all referenced members above.
     GuiContext ctx_;
+
+    // The default-layout auto-load is a process-level one-shot; see
+    // onSessionLaunched().
+    bool layout_autoloaded_ = false;
 
     // Load a layout file, logging any warnings once (shared by init()'s
     // auto-load and doFrame's pending-load).
@@ -316,7 +498,7 @@ class GuiApp {
             std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
     }
 
-    bool doFrame( double sim_t, double elapsed, size_t iter ) {
+    bool doFrame() {
         // --- Event handling ---
         while ( const auto event = surface_.rw.window.pollEvent() ) {
             ImGui::SFML::ProcessEvent( surface_.rw.window, *event );
@@ -343,28 +525,34 @@ class GuiApp {
         // can execute them) ---
         auto& kb = ctx_.shortcuts;
         // Snapshots read device matrices, so the shortcut is inert without a
-        // solver. There always is one today.
-        if ( kb.snapshot && session_.hasSolver() ) {
+        // solver — which is the normal state in Setup mode.
+        if ( kb.snapshot && session_->hasSolver() ) {
             // Snapshot take does a device->host read while the solver runs — park
             // it so the read is consistent and doesn't race the CUDA graph.
             ScopedSolverPause pause( solver_ctl_ );
-            snapshots_.take( *session_.solver() );
+            snapshots_.take( *session_->solver() );
         }
         if ( kb.tile )       dock_.tileViews( panels_.openTitles() );
         if ( kb.new_panel )  panels_.add( ctx_, 0 );
         if ( kb.env_editor ) env_editors_.add( ctx_ );
         kb = {};
 
-        ctx_.frame = { sim_t, elapsed, iter };
+        // Read off the CURRENT session rather than being passed in: a Launch
+        // replaces the session at the frame boundary below, and the readouts must
+        // follow it without the caller having to know.
+        {
+            auto& st   = session_->threadState();
+            ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load() };
+        }
 
         // --- Update texture data and tracked series (skip when paused) ---
         // Also skipped without a solver: there is no new data after a stop, and
         // sampling anyway would keep appending frames at a frozen t — which for
         // the envelope histories (no per-t de-duplication) would push the run's
         // real history out of its fixed-size buffers within seconds.
-        if ( !solver_ctl_.paused() && session_.hasSolver() ) {
+        if ( !solver_ctl_.paused() && session_->hasSolver() ) {
             panels_.updateAll( ctx_ );
-            env_histories_.sample( session_.system(), solver_ctl_ );
+            env_histories_.sample( session_->system(), solver_ctl_ );
             tracked_points_.sample( ctx_ );
             tracked_cuts_.sample( ctx_ );
         }
@@ -378,10 +566,13 @@ class GuiApp {
 
         // --- Update window title ---
         {
-            auto& sys = session_.system();
+            auto& sys = session_->system();
             char title_buf[80];
-            snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %.2f / %.2f ps",
-                      (double)sys.p.t, (double)sys.t_max );
+            if ( ctx_.mode == AppMode::Setup )
+                snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  Setup" );
+            else
+                snprintf( title_buf, sizeof( title_buf ), "PHOENIX  |  t = %.2f / %.2f ps",
+                          (double)sys.p.t, (double)sys.t_max );
             surface_.rw.window.setTitle( title_buf );
         }
 
@@ -436,12 +627,24 @@ class GuiApp {
         // Natural end-of-run funnels through the very same request, so a run
         // that reaches t_max leaves the GUI in exactly the state an explicit
         // Stop does: results retained, window open.
-        if ( session_.hasSolver() && session_.threadFinished() )
+        if ( session_->hasSolver() && session_->threadFinished() )
             ctx_.pending_stop = true;
         if ( ctx_.pending_stop ) {
             ctx_.pending_stop = false;
-            if ( session_.hasSolver() ) // ignore a stale request; nothing to stop
+            if ( session_->hasSolver() ) // ignore a stale request; nothing to stop
                 onSessionStopped();
+        }
+
+        // --- Consume the pending launch request ---------------------------
+        // Same boundary, and after the stop: a request raised in the same frame
+        // as a stop should act on the already-stopped state. applyLaunch()
+        // REPLACES the session, so every reference a window holds into the old
+        // SystemParameters dies here — which is only safe because no ImGui frame
+        // is open on any surface at this point.
+        if ( ctx_.pending_launch ) {
+            const std::string runstring = *ctx_.pending_launch;
+            ctx_.pending_launch.reset();
+            applyLaunch( runstring );
         }
         return true;
     }
@@ -469,9 +672,15 @@ void PhoenixGUI::init() {
     impl_->init();
 }
 
-bool PhoenixGUI::update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st ) {
+bool PhoenixGUI::update() {
     if ( !impl_ ) return true;
-    return impl_->update( simulation_time, elapsed_time, iterations, st );
+    return impl_->update();
+}
+
+SimulationSession& PhoenixGUI::activeSession() {
+    // Without a GuiApp (--disableRender) there is nothing that could have
+    // replaced the session, so the boot one is still the active one.
+    return impl_ ? impl_->session() : session_;
 }
 
 bool PhoenixGUI::is_paused() const {
@@ -493,8 +702,12 @@ PhoenixGUI::~PhoenixGUI() = default;
 
 void PhoenixGUI::init() {}
 
-bool PhoenixGUI::update( double, double, size_t, SolverThreadState& ) {
+bool PhoenixGUI::update() {
     return true;
+}
+
+SimulationSession& PhoenixGUI::activeSession() {
+    return session_;
 }
 
 bool PhoenixGUI::is_paused() const {

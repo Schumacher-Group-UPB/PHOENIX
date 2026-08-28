@@ -35,6 +35,13 @@ class SimulationSession {
 
     explicit SimulationSession( SystemParameters& external );      // adopts caller-owned params
     explicit SimulationSession( std::vector<std::string> tokens ); // owns params parsed from tokens
+
+    // Adopts an ALREADY-PARSED parameter set. The GUI's launch validation has to
+    // construct one anyway (parsing is what catches a malformed envelope), and
+    // parsing the same runstring a second time would re-print the whole startup
+    // banner and re-create the workspace directory for nothing.
+    explicit SimulationSession( std::unique_ptr<SystemParameters> owned );
+
     ~SimulationSession();                                          // stop(), then destroy solver
 
     SimulationSession( const SimulationSession& ) = delete;
@@ -62,9 +69,24 @@ class SimulationSession {
     bool initializeSolver();      // cudaSetDevice, clear global stores, create + initialize solver
     void startThread();           // precondition: hasSolver()
     void join();                  // join the worker thread
-    void stop();                  // signal stop, join, then destroy the solver
-    bool threadFinished() const;  // non-blocking poll (for a future GUI frame loop)
+
+    // Stop the worker and wait for it, but KEEP the solver. finish() (finalize +
+    // benchmark export + summary) needs a live solver and must not run against a
+    // thread that is still iterating, so every caller that wants to end a run
+    // cleanly does halt() -> finish() -> stop(). Idempotent.
+    void halt();
+
+    void stop();                  // halt(), then destroy the solver
+    bool threadFinished() const;  // non-blocking poll (for the GUI frame loop)
     void finish();                // finalize + benchmark export + summary (shared with headless)
+
+    // Opt-in per-launch output suffixing: when enabled, initializeSolver()
+    // redirects the run's output into <workspace>/run_NNN/ before the solver (and
+    // therefore any file) is created. PROCESS-WIDE and off by default, so
+    // --harness, scripts and every headless invocation keep writing straight into
+    // --path; only the GUI run mode turns it on.
+    static void setOutputAutoSuffix( bool enabled );
+    static bool outputAutoSuffix();
 
    private:
     // The worker body. Advances the simulation, applies timeline events, and
@@ -79,6 +101,8 @@ class SimulationSession {
     std::atomic<bool>                 thread_done_{ false };
     State                             state_ = State::Configuring;
     std::string                       error_;
+
+    static bool output_auto_suffix_;
 };
 
 } // namespace PHOENIX

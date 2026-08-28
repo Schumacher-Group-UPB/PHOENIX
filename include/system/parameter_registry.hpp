@@ -158,6 +158,13 @@ struct ParameterDescriptor {
      *  that are not structural at all. */
     bool structural = false;
 
+    /** Describes how to START the process, not what simulation to run: it is a
+     *  launch directive rather than configuration. Never shown in the parameter
+     *  table (in either edit context) and never emitted by toRunstring(), so a
+     *  relaunch is unaffected by how the current process happened to be started.
+     *  Such entries still need a setter, because the CLI parser writes them. */
+    bool launch_directive = false;
+
     bool is_flag = false;               // CLI arg carries no value (e.g. -adaptive)
     bool multi_value = false;             // CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load
     bool gpu_only = false;                // Only meaningful in GPU builds (block_size, cuda_device)
@@ -168,7 +175,7 @@ struct ParameterDescriptor {
     std::optional<Type::real> min;
     std::optional<Type::real> max;
     Type::real step = 0;
-    const char* choices = nullptr;        // "v1 v2 ..." enum for Int editors (rendered as combo)
+    const char* choices = nullptr;        // "v1 v2 ..." enum for Int/String editors (rendered as combo)
 
     const char* aliases = nullptr;
 
@@ -1049,9 +1056,10 @@ inline const std::vector<ParameterDescriptor>& all() {
 
         // A launch directive, not configuration: it says how the process was
         // started, not what is simulated, so toRunstring() deliberately never
-        // emits it and a relaunched run is unaffected by it. Modes keeps it out
-        // of the GUI Parameters window, which lists the editable (runtime or
-        // restart-required) physics/solver rows.
+        // emits it and a relaunched run is unaffected by it. `launch_directive`
+        // is what keeps it out of the GUI Parameters window — the category
+        // alone no longer would, since Setup mode surfaces every descriptor
+        // that has a setter, and this one needs a setter for -start to parse.
         { .cli_key = "-start",
           .display_name = "Start immediately",
           .tooltip = "Skip the launcher/setup workspace and construct the solver straight from the parsed command line.",
@@ -1061,6 +1069,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           .get = getB( &S::start_immediately ),
           .set = setB( &S::start_immediately ),
           .requires_restart = true,
+          .launch_directive = true,
           .is_flag = true,
           .arg_signature = "no arguments" },
 

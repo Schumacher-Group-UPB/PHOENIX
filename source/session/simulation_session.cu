@@ -38,11 +38,29 @@ std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& to
 
 } // namespace
 
+// Process-wide opt-in; see the header. Deliberately NOT per-session state: the
+// question "does this process suffix its output directories?" is a property of
+// the run mode, and a headless session constructed by the GUI's own code paths
+// (there are none today) must not accidentally inherit GUI behaviour from a
+// constructor argument someone forgot to pass.
+bool SimulationSession::output_auto_suffix_ = false;
+
+void SimulationSession::setOutputAutoSuffix( bool enabled ) {
+    output_auto_suffix_ = enabled;
+}
+bool SimulationSession::outputAutoSuffix() {
+    return output_auto_suffix_;
+}
+
 SimulationSession::SimulationSession( SystemParameters& external ) : owned_system_( nullptr ), system_( external ) {
 }
 
+SimulationSession::SimulationSession( std::unique_ptr<SystemParameters> owned )
+    : owned_system_( std::move( owned ) ), system_( *owned_system_ ) {
+}
+
 SimulationSession::SimulationSession( std::vector<std::string> tokens )
-    : owned_system_( makeSystem( tokens ) ), system_( *owned_system_ ) {
+    : SimulationSession( makeSystem( tokens ) ) {
 }
 
 SimulationSession::~SimulationSession() {
@@ -53,6 +71,14 @@ SimulationSession::~SimulationSession() {
 
 bool SimulationSession::initializeSolver() {
     try {
+        // BEFORE anything creates a file: give this run its own output folder
+        // under the workspace when the run mode asked for it (the GUI does; the
+        // headless paths do not, so --harness and existing scripts keep writing
+        // straight into --path). Layouts and configs stay at the workspace root,
+        // which is why FileHandler keeps workspacePath separate from outputPath.
+        if ( output_auto_suffix_ )
+            system_.filehandler.useRunSubdirectory();
+
         cudaSetDevice( system_.cuda_device );
 
         // The process-global instrumentation stores are not per-solver, so a
@@ -198,12 +224,17 @@ bool SimulationSession::threadFinished() const {
     return thread_done_.load();
 }
 
-void SimulationSession::stop() {
+void SimulationSession::halt() {
     // Signal, then wake the worker: it may be blocked in the pause handshake's
     // condition variable, where the stop flag alone would never reach it.
+    // The solver stays alive on purpose — finish() still needs it for finalize().
     thread_state_.stop.store( true );
     thread_state_.pause_cv.notify_all();
     join();
+}
+
+void SimulationSession::stop() {
+    halt();
 
     // Join BEFORE destroying: the worker holds raw references to the solver and
     // its matrices, so tearing the solver down under a still-running thread is a

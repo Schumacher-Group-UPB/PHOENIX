@@ -45,6 +45,12 @@ class BenchmarkWindow {
     // is gone for good. Called by GuiApp::onSessionStopped().
     void captureStoppedTimings( GuiContext& ctx );
 
+    // True once a stopped run's timings have been copied in. The window listing
+    // (core/window_dispatch.cu) needs this: without it the window would be
+    // dropped from the table at exactly the moment its data was preserved, and
+    // the capture above would be pointless.
+    [[nodiscard]] bool hasStoppedTimings() const { return stopped_.valid; }
+
    private:
     // The captured copy. Used by the live-sampling tab in place of the global
     // stores whenever the session has no solver.

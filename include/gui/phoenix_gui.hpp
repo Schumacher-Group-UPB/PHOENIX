@@ -38,7 +38,18 @@ class PhoenixGUI {
     // Per-frame entry point driven by the main loop. Returns false when the
     // window was closed and the application should shut down. [[nodiscard]]:
     // ignoring the result silently keeps the solver running with a closed GUI.
-    [[nodiscard]] bool update( double simulation_time, double elapsed_time, size_t iterations, SolverThreadState& st );
+    //
+    // Takes no arguments any more. The GUI owns the run lifecycle: it can start
+    // a session (Launch) and end one (Stop), so it — not the caller — knows
+    // which SolverThreadState is current and which display values to read. A
+    // SolverThreadState& handed in from outside would refer to a destroyed
+    // session the moment a Launch replaced it.
+    [[nodiscard]] bool update();
+
+    // The session currently displayed, which is NOT necessarily the one this
+    // facade was constructed with: a Launch builds a new one, owned by the GUI.
+    // The run mode uses this for its end-of-application teardown.
+    SimulationSession& activeSession();
 
     bool is_paused() const;
 

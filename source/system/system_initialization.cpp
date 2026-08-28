@@ -5,6 +5,7 @@
 #include <ranges>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <limits>
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
@@ -86,12 +87,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // run at an fp64 device ceiling (D-5/D-39). Runtime decision: the ceiling
     // is --precision; an explicit fp64 request on such a backend is refused,
     // lower ceilings demote on the device side instead.
+    //
+    // THROWS rather than exit()s: the GUI builds a candidate SystemParameters
+    // from a Launch runstring while a window is open, and killing the process
+    // there would take the whole session (and its unsaved results) with it. The
+    // CLI catches it in main() and still ends with a non-zero exit code; the
+    // GUI's launch validation turns it into a line in the Setup report.
     if ( precision == DSL::PrecisionCeiling::FP64 ) {
         if ( const auto* backend_info = BackendRegistry::find( backend );
              backend_info && !backend_info->supports_fp64 ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Backend '" + backend + "' does not support double precision (fp64).", PHOENIX::CLIO::Control::FullError ) << std::endl;
-            std::cout << PHOENIX::CLIO::prettyPrint( "Re-run with --precision fp32 (or lower) to use this backend.", PHOENIX::CLIO::Control::FullError ) << std::endl;
-            exit( 1 );
+            throw std::runtime_error( "Backend '" + backend + "' does not support double precision (fp64). "
+                                      "Re-run with --precision fp32 (or lower) to use this backend." );
         }
 #ifdef PHOENIX_BACKEND_VULKAN
         // Second stage of the same refusal, one level down: the registry says
@@ -100,9 +106,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         if ( backend == "vulkan" ) {
             // cuda_device is the --gpu index, which selects the Vulkan device too.
             if ( const std::string reason = PHOENIX::VK::refuseFp64Message( cuda_device, {} ); !reason.empty() ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( reason, PHOENIX::CLIO::Control::FullError ) << std::endl;
-                std::cout << PHOENIX::CLIO::prettyPrint( "Re-run with --precision fp32 (or lower) to use this device.", PHOENIX::CLIO::Control::FullError ) << std::endl;
-                exit( 1 );
+                throw std::runtime_error( reason + " Re-run with --precision fp32 (or lower) to use this device." );
             }
         }
 #endif
@@ -856,8 +860,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
 
     // Files and output. FileHandler appends the trailing '/' to --path while
     // parsing, so the emitted value already carries one and re-parses unchanged.
-    if ( filehandler.outputPath != "data/" )
-        ss << "--path " << filehandler.outputPath << "\n";
+    // The WORKSPACE, not the resolved run directory: a GUI run redirects its
+    // output into <workspace>/run_NNN/, and emitting that would make the next
+    // relaunch nest another run_NNN inside it. workspacePath is the --path the
+    // user actually chose and re-parses to the same workspace every time.
+    if ( filehandler.workspacePath != "data/" )
+        ss << "--path " << filehandler.workspacePath << "\n";
     if ( !filehandler.outputName.empty() )
         ss << "--name " << filehandler.outputName << "\n";
     // FileHandler normalises the alias spellings (phoenix/numpy/text/matlab) and

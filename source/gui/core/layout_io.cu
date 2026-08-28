@@ -24,6 +24,11 @@ namespace {
 // captureless lambda converted to a function pointer.
 constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = {
     { "parameters",       []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
+    // The three windows split out of the Control window. A layout saved before
+    // the split has no key for them, which leaves them at their default (open).
+    { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
+    { "recording",        []( WindowRegistry& w ) -> bool& { return w.recording.open; } },
+    { "output",           []( WindowRegistry& w ) -> bool& { return w.output.open; } },
     { "plots",            []( WindowRegistry& w ) -> bool& { return w.plots.open; } },
     { "envelope_plots",   []( WindowRegistry& w ) -> bool& { return w.envelope_plots.open; } },
     { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
@@ -303,6 +308,19 @@ std::string pickLayoutOpenPath( const std::string& default_dir ) {
     NFD::UniquePathN out;
     const nfdnfilteritem_t filter = { "PHOENIX layout", "layout" };
     const nfdresult_t res = NFD::OpenDialog( out, &filter, 1, default_dir.c_str() );
+#endif
+    if ( res != NFD_OKAY || !out ) return {};
+    return std::string( out.get() );
+}
+
+std::string pickDirectoryPath( const std::string& default_dir ) {
+    NFD::Guard guard;
+#ifdef _WIN32
+    NFD::UniquePathU8 out;
+    const nfdresult_t res = NFD::PickFolder( out, default_dir.empty() ? nullptr : default_dir.c_str() );
+#else
+    NFD::UniquePathN out;
+    const nfdresult_t res = NFD::PickFolder( out, default_dir.empty() ? nullptr : default_dir.c_str() );
 #endif
     if ( res != NFD_OKAY || !out ) return {};
     return std::string( out.get() );

@@ -31,6 +31,22 @@ class SnapshotManager;
 struct WindowRegistry;
 class PopoutManager;
 struct Popout;
+struct SetupModel;
+
+// What the application is doing right now.
+//
+// Setup  - no solver: the Setup workspace configures the next run.
+// Running - a solver exists (or has just been stopped and its results retained);
+//           the Control window drives it.
+//
+// A `Launcher` value (a home page with recents) is planned for a later stage and
+// is deliberately NOT here yet.
+enum class AppMode { Setup, Running };
+
+// Which set of parameters is editable right now. Pre-launch, `requires_restart`
+// is vacuous — there is nothing to restart — so the only question is whether the
+// registry can write the value at all. Mid-run the stricter rule applies.
+enum class ParamEditContext { Setup, Running };
 
 // Per-frame solver readouts, set once by GuiApp so every window's render()
 // keeps the uniform render(GuiContext&) signature the dispatch table needs.
@@ -67,10 +83,9 @@ struct GuiContext {
     SystemParameters&       system();
     const SystemParameters& system() const;
 
-    // Is a solver currently alive in this session? Today this is always true —
-    // GuiMode::run initializes the solver before constructing the GUI — but the
-    // next stage introduces a setup mode in which it is false, so every
-    // device-backed call site is already written to tolerate that.
+    // Is a solver currently alive in this session? FALSE in Setup mode — which
+    // is the state the GUI boots into unless -start was given, and the state a
+    // Stop returns to — so every device-backed call site must check it.
     bool hasSolver() const;
 
     // Precondition: hasSolver(). Dereferencing without that check is a null
@@ -97,9 +112,22 @@ struct GuiContext {
     WindowRegistry&        windows;
     PopoutManager&         popouts;
 
+    // Staged structural edits + launch options for the NEXT run. Shared by the
+    // Setup window and the Developer window's structural tab so the two can
+    // never show different staging.
+    SetupModel&            setup;
+
     // Solver readouts for the frame being rendered.
     FrameStats       frame;
     PendingShortcuts shortcuts;
+
+    // What the application is doing. Set by GuiApp; read by buildWindowTable()
+    // (which windows exist at all) and by paramEditContext().
+    AppMode mode = AppMode::Setup;
+
+    ParamEditContext paramEditContext() const {
+        return mode == AppMode::Running ? ParamEditContext::Running : ParamEditContext::Setup;
+    }
 
     // Non-null while a popped-out OS window is being rendered; names the one
     // window that surface hosts. beginWindow() uses it to decide whether to
@@ -119,6 +147,13 @@ struct GuiContext {
     // panels, detaches the matrix registry and destroys the solver, none of
     // which may happen while windows are still rendering against them.
     bool pending_stop = false;
+
+    // Pending "launch this runstring" request, raised by the Setup window's
+    // Launch button and consumed at the SAME frame boundary as pending_stop.
+    // Honouring it inline would be worse than a stop: it replaces the session
+    // (and therefore the SystemParameters every window is holding a reference
+    // into) while those windows are mid-render.
+    std::optional<std::string> pending_launch;
 };
 
 } // namespace PHOENIX::Gui

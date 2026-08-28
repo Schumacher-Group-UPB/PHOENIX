@@ -30,6 +30,7 @@
 
 #include <cstdio>
 #include <exception>
+#include <memory>
 
 // Temporary diagnostic: surface the exception that drives std::terminate (an
 // uncaught exception in any thread) before abort.
@@ -53,7 +54,20 @@ static void phoenixTerminate() {
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto config = PHOENIX::readConfigFromFile( argc, argv );
-    auto system = PHOENIX::SystemParameters( config.size(), config.data() );
+
+    // Parsing REJECTS by throwing (the fp64 capability refusal and
+    // validateInputs used to call exit(1); the GUI now builds a candidate
+    // SystemParameters from a Launch runstring with a window open, where killing
+    // the process is not acceptable). The CLI's contract is unchanged: message
+    // on stderr, non-zero exit code.
+    std::unique_ptr<PHOENIX::SystemParameters> system_ptr;
+    try {
+        system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)config.size(), config.data() );
+    } catch ( const std::exception& e ) {
+        std::fprintf( stderr, "PHOENIX: %s\n", e.what() );
+        return 1;
+    }
+    PHOENIX::SystemParameters& system = *system_ptr;
 
     // Developer hook: serialize the parsed system, re-parse that runstring and
     // serialize again. toRunstring() is how a run is rebuilt (the GUI relaunch

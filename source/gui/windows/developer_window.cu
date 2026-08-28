@@ -15,6 +15,7 @@
 #include "dsl/jit_cache.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/launch_runstring.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
@@ -67,46 +68,10 @@ std::string debugDumpDirFor( SystemParameters& sys ) {
     return sys.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.debug.path;
 }
 
-// Structural parameters -> runstring
-
-// The two structural entries that are bare flags rather than key + values.
-bool isStructuralFlag( const std::string& key ) {
-    return key == "-tetm" || key == "-dense";
-}
-
-bool truthy( const std::string& v ) {
-    return v == "true" || v == "1" || v == "on" || v == "yes";
-}
-
-// The text the staging edit field starts from. For most keys the descriptor's
-// default_fn already prints a runstring-shaped value ("400 400", "zero zero",
-// "true"), so it is used verbatim. --L is the exception: its default_fn prints
-// the human form "x: 40 y: 40", which is not valid after "--L".
-std::string stagedSeed( const ParameterDescriptor& d, SystemParameters& sys ) {
-    const std::string key = d.cli_key ? d.cli_key : "";
-    if ( key == "--L" )
-        return std::to_string( (double)sys.p.L_x ) + " " + std::to_string( (double)sys.p.L_y );
-    if ( d.default_fn ) return d.default_fn( sys );
-    return {};
-}
-
-// One staged structural setting as a config line ("" = emit nothing).
-std::string structuralLine( const std::string& key, const std::string& value ) {
-    if ( isStructuralFlag( key ) ) return truthy( value ) ? key + "\n" : std::string();
-    if ( value.empty() ) return {};
-    return key + " " + value + "\n";
-}
-
-// True when a runstring line sets one of the six structural parameters, so the
-// staged values can replace it instead of appearing twice.
-bool lineIsStructural( const std::string& line ) {
-    static const char* kKeys[] = { "--N", "--L", "--subgrids", "--boundary", "-tetm", "-dense" };
-    const auto end = line.find_first_of( " \t\r" );
-    const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
-    for ( const char* k : kKeys )
-        if ( tok == k ) return true;
-    return false;
-}
+// The structural staging mechanism this tab pioneered now lives in
+// gui/core/launch_runstring.{hpp,cu}: the staging map is owned by GuiApp's
+// SetupModel and shared with the Setup window, and composeLaunchRunstring() is
+// the single serializer both use.
 
 } // namespace
 
@@ -581,12 +546,10 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
-    // Seed each staging field from the live value, once.
-    if ( !staged_synced_ ) {
-        for ( const auto& d : ParameterRegistry::all() )
-            if ( d.structural && d.cli_key ) staged_[d.cli_key] = stagedSeed( d, sys );
-        staged_synced_ = true;
-    }
+    // The staging map is SHARED with the Setup window (GuiApp owns it), so a
+    // value staged here is the value the next Launch uses, and vice versa.
+    ctx.setup.ensureSeeded( sys );
+    auto& staged = ctx.setup.staged;
 
     ImGui::TextDisabled( "Fixed at startup: these change the allocation shape or the codegen flags." );
     attachTooltip( "Grid, system size, subgrid layout, boundaries, TE/TM twin mode and dense\n"
@@ -633,47 +596,38 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
                 ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "[restart]" );
             }
             if ( ImGui::TableSetColumnIndex( 3 ) ) {
-                std::string& staged = staged_[key];
+                std::string& value = staged[key];
                 char buf[256];
-                std::strncpy( buf, staged.c_str(), sizeof( buf ) - 1 );
+                std::strncpy( buf, value.c_str(), sizeof( buf ) - 1 );
                 buf[sizeof( buf ) - 1] = '\0';
                 ImGui::SetNextItemWidth( -1.f );
-                if ( ImGui::InputText( "##staged", buf, sizeof( buf ) ) ) staged = buf;
-                if ( isStructuralFlag( key ) )
+                if ( ImGui::InputText( "##staged", buf, sizeof( buf ) ) ) value = buf;
+                if ( isStructuralFlagKey( key ) )
                     attachTooltip( "Flag: \"true\" emits it, anything else omits it." );
                 else
                     attachTooltip( "Written verbatim after the flag in the runstring below." );
             }
 
-            if ( staged_[key] != stagedSeed( d, sys ) ) staged_differs = true;
+            if ( staged[key] != stagedStructuralSeed( d, sys ) ) staged_differs = true;
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
 
-    if ( ImGui::Button( "Reset staging##dev_reset" ) ) staged_synced_ = false;
-    attachTooltip( "Re-seed every staging field from the running configuration." );
+    if ( ImGui::Button( "Reset staging##dev_reset" ) ) ctx.setup.seedFrom( sys );
+    attachTooltip( "Re-seed every staging field from the running configuration.\n"
+                   "Shared with the Setup window: this resets what the next Launch would use." );
 
     // ---- The runstring these settings produce ---------------------------- //
     //
-    // Built by taking the live runstring and swapping its structural lines for
-    // the staged ones. Substitution rather than a copied-and-edited
+    // composeLaunchRunstring() takes the live runstring and swaps its structural
+    // lines for the staged ones. Substitution rather than a copied-and-edited
     // SystemParameters on purpose: toRunstring() stays the single serializer, so
-    // this box cannot drift from what a config save would write, and no part of
-    // the live system is touched.
+    // this box cannot drift from what a config save (or a Launch) would write,
+    // and no part of the live system is touched.
     ImGui::SeparatorText( "Runstring for these settings" );
 
-    std::string out;
-    for ( const auto& d : ParameterRegistry::all() ) {
-        if ( !d.structural || !d.cli_key ) continue;
-        out += structuralLine( d.cli_key, staged_[d.cli_key] );
-    }
-    {
-        std::istringstream iss( sys.toRunstring() );
-        std::string line;
-        while ( std::getline( iss, line ) )
-            if ( !lineIsStructural( line ) ) out += line + "\n";
-    }
+    const std::string out = composeLaunchRunstring( sys, staged );
 
     if ( out != runstring_cache_ ) {
         runstring_cache_ = out;

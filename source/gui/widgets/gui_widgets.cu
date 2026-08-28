@@ -104,6 +104,26 @@ bool toggleButton( const char* label_off, const char* label_on, bool& state, ImV
     return clicked;
 }
 
+namespace {
+// Shared tinted-button implementation for accentButton/dangerButton.
+bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
+    ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( base.x, base.y, base.z, 0.85f ) );
+    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( base.x * 1.20f, base.y * 1.20f, base.z * 1.20f, 0.95f ) );
+    ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( base.x * 0.80f, base.y * 0.80f, base.z * 0.80f, 1.00f ) );
+    const bool clicked = ImGui::Button( label, size );
+    ImGui::PopStyleColor( 3 );
+    return clicked;
+}
+} // namespace
+
+bool accentButton( const char* label, const ImVec2& size ) {
+    return tintedButton( label, size, ImVec4( 0.20f, 0.55f, 0.35f, 1.f ) );
+}
+
+bool dangerButton( const char* label, const ImVec2& size ) {
+    return tintedButton( label, size, ImVec4( 0.62f, 0.18f, 0.18f, 1.f ) );
+}
+
 bool toggleSwitch( const char* id, bool& v ) {
     const ImVec2  p       = ImGui::GetCursorScreenPos();
     ImDrawList*   draw    = ImGui::GetWindowDrawList();
@@ -243,6 +263,25 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
         }
         case ParamType::String: {
             const std::string cur = std::get<std::string>( d.get( sys ) );
+
+            // An enumerated string parameter (--precision, ...) must never be a
+            // free-text box: its setter rejects anything off the list and falls
+            // back silently, so a typo only surfaces at launch. Same structure
+            // as the Int case above, except the current value is matched
+            // literally — the choices ARE the values here, not decimal
+            // renderings of them.
+            if ( d.choices && d.choices[0] != '\0' ) {
+                const auto& opts = choicesList( d.choices );
+                int sel = -1;
+                for ( int i = 0; i < (int)opts.size(); ++i )
+                    if ( cur == opts[i] ) { sel = i; break; }
+                ImGui::SetNextItemWidth( -1.f );
+                if ( ImGui::Combo( id.c_str(), &sel, opts.data(), (int)opts.size() ) &&
+                     sel >= 0 && sel < (int)opts.size() )
+                    return ParamValue{ std::string{ opts[sel] } };
+                break;
+            }
+
             char buf[512];
             std::strncpy( buf, cur.c_str(), sizeof( buf ) - 1 );
             buf[sizeof( buf ) - 1] = '\0';

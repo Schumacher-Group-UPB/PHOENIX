@@ -10,14 +10,44 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
+#include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+// Everything that feeds the transform + colormap pipeline. A result panel
+// re-renders from its retained host buffer, which is a full pass over N^2
+// values — far too expensive per frame — so it is repeated only when one of
+// these actually changed during this frame's toolbar.
+struct ColorizeKey {
+    int    mode = 0, cmap = 0, stride = 0;
+    bool   log = false, manual = false, shift = false;
+    double mn = 0.0, mx = 0.0;
+    bool operator==( const ColorizeKey& ) const = default;
+};
+
+ColorizeKey colorizeKey( const MatrixPanel& p ) {
+    return ColorizeKey{ (int)p.display_mode, p.colormap_idx, p.subsample_3d,
+                        p.log_scale, p.use_manual_range, p.fft_shift,
+                        p.manual_min, p.manual_max };
+}
+} // namespace
 
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( !p.open ) return;
 
     auto& sys = ctx.system();
+
+    const ColorizeKey key_before = colorizeKey( p );
+
+    // Whether the displayed values are complex. A result panel answers from
+    // what it captured, never from the registry: its row is detached and a
+    // later run may not even have that matrix.
+    const bool src_is_complex =
+        p.is_result ? p.result_is_complex
+                    : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
+    const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
 
     ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
     if ( p.saved_dock_id != 0 )
@@ -61,8 +91,10 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     }
     ImGui::EndDisabled();
 
-    // Display mode selector (complex matrices only) - Row 1
-    if ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() ) {
+    // Display mode selector (complex matrices only) - Row 1.
+    // Enabled on result panels too: the retained buffer holds the raw complex
+    // values, so every mode is still reachable after the run has ended.
+    if ( src_is_complex ) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 80.f );
         int mode_int = static_cast<int>( p.display_mode );
@@ -72,31 +104,37 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
 
     ImGui::SameLine();
     {
-        // Line-cut and 3D read the matrix live every frame and keep nothing of
-        // their own, so they have no data on a result panel. Only the 2D image
-        // survives a stop (the PixelImage is the panel's own copy), so a result
-        // panel is pinned to it.
-        ImGui::BeginDisabled( p.is_result );
+        // The 2D image and the line cut both resample the panel's retained
+        // buffer, so both work on a result panel. The 3D surface still walks
+        // the registry every frame and keeps nothing of its own, so it stays
+        // disabled once the run is gone.
         static const char* view_labels[] = { "Image", "Line cut", "3D" };
         int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
         ImGui::SetNextItemWidth( 90.f );
         if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
             for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
+                const bool item_disabled =
+                    p.is_result && ( i == (int)MatrixPanel::ViewMode::Surface3D
+                                     || ( i == (int)MatrixPanel::ViewMode::LineCut && !has_result_data ) );
+                if ( item_disabled ) ImGui::BeginDisabled();
                 bool sel = ( vm == i );
                 if ( ImGui::Selectable( view_labels[i], sel ) )
                     p.view_mode = static_cast<MatrixPanel::ViewMode>( i );
                 if ( sel ) ImGui::SetItemDefaultFocus();
+                if ( item_disabled ) ImGui::EndDisabled();
             }
             ImGui::EndCombo();
         }
-        ImGui::EndDisabled();
         attachTooltip( "Switch between 2D image, 1D line-cut, and 3D surface views" );
     }
 
     ImGui::SameLine();
     if ( ImGui::Button( "Save##ss" ) ) {
         std::string fname = "phoenix_" + stripImGuiId( p.title );
-        fname += "_t" + std::to_string( (int)sys.p.t );
+        // A result panel is stamped with the time of the run it froze, not with
+        // the live one — after a relaunch those are different runs.
+        const double t_stamp = p.is_result ? p.result_t : (double)sys.p.t;
+        fname += "_t" + std::to_string( (int)t_stamp );
         bool ok = false;
         std::string saved_path;
         if ( p.view_mode == MatrixPanel::ViewMode::Image2D && p.image.tex ) {
@@ -123,8 +161,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     }
 
     // ---- Line-cut component visibility / legend (only in 1D mode, complex matrices) ----
-    if ( p.view_mode == MatrixPanel::ViewMode::LineCut
-         && ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() ) {
+    if ( p.view_mode == MatrixPanel::ViewMode::LineCut && src_is_complex ) {
         ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 1.f, 1.f, 1.f ) );
         ImGui::Checkbox( "abs##slck", &p.show_abs_curve );
         ImGui::PopStyleColor();
@@ -152,13 +189,18 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 80.f );
+    // Download cadence only means something while a solver is producing frames.
+    ImGui::BeginDisabled( p.is_result );
     ImGui::SliderInt( "DL rate##dl", &p.download_every, 1, 32 );
+    ImGui::EndDisabled();
     p.download_every = std::max( 1, p.download_every );
     attachTooltip( "GPU->CPU refresh rate: update display every N-th simulation frame.\n"
                    "1 = every frame (smoothest), higher = lower bandwidth overhead." );
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 100.f );
+    // Colormap stays live on a result panel: recolorizing only needs the
+    // retained values.
     ctx.colormaps.combo( "##cmap", p.colormap_idx );
 
     ImGui::SameLine();
@@ -237,9 +279,41 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         ImGui::InputDouble( "Max##mx", &p.manual_max, 0, 0, "%.4e" );
     }
 
+    // ---- Re-render a result panel when a colorize control changed ----
+    // Done here rather than in PanelManager::updateAll(): once the run is
+    // stopped the frame loop skips updateAll() entirely (no solver, no new
+    // data), so the panel itself has to drive its own re-transform.
+    if ( p.is_result ) {
+        if ( !( colorizeKey( p ) == key_before ) ) p.result_dirty = true;
+        ctx.panels.refreshResultIfDirty( ctx, p );
+    }
+
     // ---- Range info (always visible when data is available) ----
-    if ( !p.hist_min.empty() )
+    // A result panel that re-rendered reports the range of the mode it is
+    // showing NOW; hist_min/hist_max are the run's time series and still hold
+    // the mode it was stopped in.
+    if ( p.is_result && p.result_range_valid )
+        ImGui::TextDisabled( "range: %.3e  \xe2\x80\x94  %.3e", p.result_vmin, p.result_vmax );
+    else if ( !p.hist_min.empty() )
         ImGui::TextDisabled( "range: %.3e  \xe2\x80\x94  %.3e", p.hist_min.back(), p.hist_max.back() );
+    else if ( p.is_result )
+        ImGui::TextDisabled( "range: n/a" ); // keeps the SameLine() below anchored
+
+    // ---- Retained-memory readout (result panels only) ----
+    // Result panels hold a full host copy of the run's matrix (~16 MB at
+    // 1024^2 complex). Make that visible, and say how to get it back.
+    if ( p.is_result && p.retainedBytes() > 0 ) {
+        ImGui::SameLine();
+        const double mb_self  = (double)p.retainedBytes() / ( 1024.0 * 1024.0 );
+        const double mb_total = (double)ctx.panels.retainedResultBytes() / ( 1024.0 * 1024.0 );
+        ImGui::TextDisabled( "| retained: %.1f MB", mb_self );
+        attachTooltip( "Result data kept in host memory: %d\xc3\x97%d %s\n"
+                       "This panel: %.1f MB   All result panels: %.1f MB\n"
+                       "Close this panel to release it.",
+                       p.result_N_c, p.result_N_r,
+                       p.result_is_complex ? "complex" : "real",
+                       mb_self, mb_total );
+    }
 
     // ---- View mode dispatch ----
     const ImVec2 avail = ImGui::GetContentRegionAvail();

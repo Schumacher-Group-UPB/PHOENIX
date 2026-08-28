@@ -21,7 +21,12 @@ namespace PHOENIX {
 class FileHandler {
    public:
     std::map<std::string, std::ofstream> files;
-    std::string outputPath, outputName, outputFiletype;
+    // outputPath is where THIS RUN writes. workspacePath is the --path the user
+    // chose and is what toRunstring() emits. They are identical for every
+    // headless run; the GUI calls useRunSubdirectory() to point outputPath at
+    // <workspace>/run_NNN/ so successive launches do not overwrite each other,
+    // while layouts and configs stay at the workspace root.
+    std::string outputPath, workspacePath, outputName, outputFiletype;
     int fileout_precision = -1; // -1 = full precision (default); otherwise sets significant digits for txt output
 
     FileHandler();
@@ -102,6 +107,13 @@ class FileHandler {
     void outputListToFile( const std::string& path, std::vector<std::vector<Type::real>>& data, const std::string& name );
 
     void init( int argc, char** argv );
+
+    // Redirect this run's output into <workspacePath>/run_NNN/, picking the
+    // first free three-digit index, and create the directory. Opt-in: only the
+    // GUI calls it (via SimulationSession::setOutputAutoSuffix), so --harness,
+    // scripts and every existing headless invocation keep writing straight into
+    // --path. Returns the new outputPath.
+    std::string useRunSubdirectory();
 
     void processQueue();
     void waitForCompletion();

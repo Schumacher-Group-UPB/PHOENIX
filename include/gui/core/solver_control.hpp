@@ -28,6 +28,13 @@ class SolverControl {
     // solver-touching method below is already written to tolerate a null one.
     void attachSolver( Solver* solver ) { solver_ = solver; }
     void detachSolver() { solver_ = nullptr; }
+
+    // Rebind the parameter set as well. A relaunch builds a FRESH
+    // SystemParameters (init() is only a partial reset, so a session never
+    // reuses one), which means the old pointer dangles the moment the previous
+    // session is destroyed. Only markParametersDirtyDebounced() reads it, but
+    // that is enough.
+    void attachSystem( SystemParameters& system ) { system_ = &system; }
     bool hasSolver() const { return solver_ != nullptr; }
 
     // The thread state arrives with the first update() call, not at construction.

@@ -32,8 +32,38 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     // Ids must match each window's beginWindow() id exactly. The lambdas
     // capture nothing and reach everything through their GuiContext argument,
     // so an entry stays valid on whichever surface invokes it.
-    table.push_back( { "Control##ctrl", "Control", []( GuiContext& c ) { c.windows.control.render( c ); } } );
+    //
+    // Three tiers of availability:
+    //
+    //  1. MODE-EXCLUSIVE - Control drives a run, Setup configures the next one.
+    //     Exactly one of them exists at a time. Both are non-closable, so they
+    //     must not both be submitted.
+    //  2. PARAMS-ONLY - everything that reads SystemParameters and its own
+    //     models. These exist in BOTH modes; they were already written to
+    //     tolerate a missing solver (ctx.hasSolver() guards inside them).
+    //  3. SOLVER-BACKED - windows whose entire content comes off a live solver.
+    //     Listing them without one would give the user an empty shell, so they
+    //     are dropped from the table instead.
+    //
+    // "Never rename an existing ImGui window ID" applies here: the ids below are
+    // the strings users' imgui.ini dock layouts reference. Only "Setup##setup"
+    // is new.
+    if ( ctx.mode == AppMode::Running )
+        table.push_back( { "Control##ctrl", "Control", []( GuiContext& c ) { c.windows.control.render( c ); } } );
+    else
+        table.push_back( { "Setup##setup", "Setup", []( GuiContext& c ) { c.windows.setup.render( c ); } } );
+
     table.push_back( { "Parameters", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); } } );
+
+    // Tier 2. The three concerns split out of the old flat Control window.
+    // They are listed in BOTH modes on purpose: after a Stop the snapshot list
+    // (host copies) and the recorded timeline are still worth reading, and the
+    // output cadence is worth setting before the next launch. The actions that
+    // genuinely need a live solver are disabled inside each window with
+    // BeginDisabled( !ctx.hasSolver() ) rather than the window being hidden.
+    table.push_back( { "Snapshots##snap", "Snapshots", []( GuiContext& c ) { c.windows.snapshots.render( c ); } } );
+    table.push_back( { "Recording##rec", "Recording", []( GuiContext& c ) { c.windows.recording.render( c ); } } );
+    table.push_back( { "Output##out", "Output", []( GuiContext& c ) { c.windows.output.render( c ); } } );
 
     appendPanels( table, ctx.panels.panels, []( GuiContext& c, size_t i ) {
         renderMatrixPanelWindow( c, c.panels.panels[i] );
@@ -46,12 +76,24 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Envelope Temporal", "Envelope Temporal", []( GuiContext& c ) { c.windows.envelope_plots.render( c ); } } );
     table.push_back( { "Time Evolution##tev", "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
-    table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );
-    table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );
     table.push_back( { "History Viewer", "History Viewer", []( GuiContext& c ) { c.windows.history_viewer.render( c ); } } );
+
+    // Tier 3: nothing to show without a solver. The snapshot preview renders
+    // device-captured wavefunctions, so it goes with the run.
+    //
+    // Benchmarking is the exception: GuiApp::onSessionStopped() copies the
+    // finished run's timings into the window precisely so they outlive the run
+    // (the TimeIt/KernelCostStore globals are cleared by the next launch).
+    // Dropping the window the moment that copy exists would throw away the
+    // numbers it was taken for, so it stays listed while it holds one — both
+    // its tabs already fall back to the frozen copy without a solver.
+    if ( ctx.hasSolver() || ctx.windows.benchmark.hasStoppedTimings() )
+        table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
+    if ( ctx.hasSolver() )
+        table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );
 
     return table;
 }

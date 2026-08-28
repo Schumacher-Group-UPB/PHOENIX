@@ -3,11 +3,12 @@
 #include "misc/escape_sequences.hpp"
 #include "misc/simple_binary.hpp"
 #include <algorithm>
+#include <cstdio>
 #include "omp.h"
 
 // MARK: Constructor and Destructor
 
-PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), outputName( "" ), stopWorker( false ) {
+PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), workspacePath( "data/" ), outputName( "" ), stopWorker( false ) {
     const auto max_threads = omp_get_max_threads();
     workerThreads.reserve( max_threads );
     std::cout << PHOENIX::CLIO::prettyPrint( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads...", PHOENIX::CLIO::Control::Info ) << std::endl;
@@ -39,6 +40,9 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         outputPath = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
     if ( outputPath.back() != '/' )
         outputPath += "/";
+    // The workspace is whatever --path resolved to. useRunSubdirectory() may
+    // later move outputPath into a subfolder of it; workspacePath never moves.
+    workspacePath = outputPath;
 
     if ( ( index = PHOENIX::CLIO::findInArgv( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
@@ -87,6 +91,34 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
             std::cout << PHOENIX::CLIO::prettyPrint( "Error creating directory '" + outputPath + "timeoutput'", PHOENIX::CLIO::Control::FullError ) << std::endl;
         }
     }
+}
+
+std::string PHOENIX::FileHandler::useRunSubdirectory() {
+    // First free run_NNN. The scan is bounded only so a corrupted workspace
+    // cannot spin forever; past 999 the index simply keeps counting with more
+    // digits, which still sorts correctly for everything below it.
+    for ( int i = 1; i < 100000; i++ ) {
+        char idx[16];
+        std::snprintf( idx, sizeof( idx ), "run_%03d/", i );
+        const std::string candidate = workspacePath + idx;
+        if ( std::filesystem::exists( candidate ) )
+            continue;
+        try {
+            std::filesystem::create_directories( candidate );
+        } catch ( const std::filesystem::filesystem_error& ) {
+            // Leave outputPath at the workspace root rather than pointing it at
+            // a directory that does not exist: a run that cannot make its own
+            // folder should still be able to write.
+            std::cout << PHOENIX::CLIO::prettyPrint( "Could not create run directory '" + candidate + "'; writing into '" + workspacePath + "'", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            outputPath = workspacePath;
+            return outputPath;
+        }
+        outputPath = candidate;
+        std::cout << PHOENIX::CLIO::prettyPrint( "Run output directory: '" + outputPath + "'", PHOENIX::CLIO::Control::Info ) << std::endl;
+        return outputPath;
+    }
+    outputPath = workspacePath;
+    return outputPath;
 }
 
 // MARK: Asynchronous Matrix output Queue

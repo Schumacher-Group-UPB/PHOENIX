@@ -45,6 +45,13 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 // label_on may be nullptr to reuse label_off in both states.
 [[nodiscard]] bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color );
 
+// Buttons that carry an action's weight, so every window styles the same verb
+// the same way: `accentButton` is a window's PRIMARY action, `dangerButton` a
+// destructive one (stop, delete, reset). Both size to their label unless a size
+// is passed; behaviour is otherwise exactly ImGui::Button.
+bool accentButton( const char* label, const ImVec2& size = ImVec2( 0, 0 ) );
+bool dangerButton( const char* label, const ImVec2& size = ImVec2( 0, 0 ) );
+
 // ON/OFF switch widget (drawn switch, not a checkbox). Returns true on click;
 // `v` already reflects the new state when it returns true.
 [[nodiscard]] bool toggleSwitch( const char* id, bool& v );

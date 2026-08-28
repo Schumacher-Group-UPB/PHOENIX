@@ -66,9 +66,20 @@ void ParametersWindow::render( GuiContext& ctx ) {
     bool section_open = false;
     bool any_invalid = false;
 
+    // In Setup mode the run does not exist yet, so "can this be applied to a
+    // live solver?" is the wrong question — the only one that matters is whether
+    // the registry can write it at all. That is what unlocks --precision,
+    // --backend, --gpu, --iterator and --seed for pre-launch editing without a
+    // single registry change. See editableIn() in gui/core/parameter_registry.hpp.
+    const ParamEditContext edit_ctx = ctx.paramEditContext();
+
     for ( const auto& d : ParameterRegistry::all() ) {
-        if ( !d.runtime_updatable ) continue;
+        if ( !editableIn( d, edit_ctx ) ) continue;
         if ( d.cpu_only ) continue;
+        // Launch directives (-start) say how the process was started, not what
+        // to simulate. They only have a setter so the CLI can parse them, which
+        // in Setup mode would otherwise surface them here as editable rows.
+        if ( d.launch_directive ) continue;
 
         if ( d.category != current_cat ) {
             if ( section_open ) ImGui::Separator();
@@ -137,8 +148,13 @@ void ParametersWindow::render( GuiContext& ctx ) {
             bool invalid = false;
             newval = editParameterValue( d, sys, invalid );
             if ( newval ) {
-                if ( d.requires_restart ) {
+                if ( d.requires_restart && edit_ctx == ParamEditContext::Running ) {
+                    // Mid-run: cannot be applied, so say so instead of pretending.
                     pending_restart_ = { d.display_name, paramValueToString( *newval ) };
+                } else if ( edit_ctx == ParamEditContext::Setup ) {
+                    // Pre-launch there is nothing to restart and nothing to pause;
+                    // the value is simply what the next launch is built from.
+                    d.set( sys, *newval );
                 } else {
                     ScopedSolverPause pause( ctx.solver_ctl );
                     d.set( sys, *newval );
@@ -227,6 +243,14 @@ void ParametersWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
+void ParametersWindow::applyRestartParam( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v ) {
+    if ( ctx.paramEditContext() == ParamEditContext::Running ) {
+        pending_restart_ = { d.display_name, paramValueToString( v ) };
+        return;
+    }
+    if ( d.set ) d.set( ctx.system(), v );
+}
+
 void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
@@ -245,7 +269,7 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel >= 0 && keys[sel] != sys.iterator )
-            pending_restart_ = { d.display_name, keys[sel] };
+            applyRestartParam( ctx, d, ParamValue{ keys[sel] } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
@@ -272,7 +296,7 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, items.data(), (int)items.size() ) ) {
         if ( sel >= 0 && backends[sel].name != sys.backend )
-            pending_restart_ = { d.display_name, backends[sel].name };
+            applyRestartParam( ctx, d, ParamValue{ std::string( backends[sel].name ) } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
@@ -364,7 +388,7 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel != cur )
-            pending_restart_ = { d.display_name, std::to_string( sel ) };
+            applyRestartParam( ctx, d, ParamValue{ sel } );
     }
     if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );

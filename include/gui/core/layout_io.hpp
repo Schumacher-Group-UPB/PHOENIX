@@ -79,6 +79,12 @@ std::string loadLayout( const std::string& path, GuiContext& ctx );
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name );
 std::string pickLayoutOpenPath( const std::string& default_dir );
 
+// Native folder picker (the Setup window's workspace browse button). Lives here
+// with the other NFD-backed dialogs rather than in a window's anonymous
+// namespace, so a second caller does not have to copy it. Returns "" when
+// cancelled.
+std::string pickDirectoryPath( const std::string& default_dir );
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER
