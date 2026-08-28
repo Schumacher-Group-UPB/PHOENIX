@@ -10,7 +10,6 @@
 #include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
-#include "gui/windows/output_window.hpp"
 #include "gui/windows/parameters_window.hpp"
 #include "gui/windows/plots_window.hpp"
 #include "gui/windows/runstring_window.hpp"
@@ -32,10 +31,9 @@ struct WindowRegistry {
     // one of them per frame (see source/gui/core/window_dispatch.cu).
     ControlWindow       control;
     SetupWindow         setup;
-    // The three concerns split out of the flat Control window. Unlike Control
+    // The two concerns split out of the flat Control window. Unlike Control
     // they are ordinary closable windows and exist in BOTH modes.
     SnapshotsWindow     snapshots;
-    OutputWindow        output;
     ParametersWindow    parameters;
     PlotsWindow         plots;
     EnvelopePlotWindow  envelope_plots;

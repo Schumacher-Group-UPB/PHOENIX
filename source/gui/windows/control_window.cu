@@ -2,13 +2,17 @@
 
 #include "gui/windows/control_window.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <optional>
+#include <variant>
 #include <vector>
 #include "imgui.h"
 #include "imspinner.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/parameter_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
@@ -31,6 +35,8 @@ void ControlWindow::render( GuiContext& ctx ) {
 
     renderRetainedMemory( ctx );
 
+    renderOutput( ctx );
+
     ImGui::Separator();
     ImGui::TextDisabled( "[Space] Pause / Resume" );
 
@@ -51,9 +57,11 @@ void ControlWindow::renderRunState( GuiContext& ctx ) {
     } else if ( paused ) {
         ImGui::TextColored( ImVec4( 0.95f, 0.65f, 0.25f, 1.f ), "\xe2\x9d\x9a  paused" ); // ❚
     } else {
-        // Same spinner style/size as the history-output spinner in the
-        // Parameters window.
-        ImSpinner::SpinnerDots( "##run_spinner", nullptr, 8.f, 3.f,
+        // Same spinner style/size as the history-output spinner in the History
+        // Matrix window. The ImSpinner animation phase is advanced every frame
+        // so the thickness wave travels (a nullptr phase renders a static ring).
+        spinner_nextdot_ -= 0.07f;
+        ImSpinner::SpinnerDots( "##run_spinner", &spinner_nextdot_, 8.f, 3.f,
                                 ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
@@ -207,6 +215,64 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
     attachTooltip( "Result panels keep the raw matrix values of the run they froze,\n"
                    "which is what lets them keep switching display mode and colormap.\n"
                    "Closing a result panel releases its share." );
+}
+
+// Output section, merged from the former "Output" window. --outEvery simply
+// controls how often the solver thread downloads matrix data from the device;
+// the manual "Save matrices now" verb writes the current device matrices once.
+void ControlWindow::renderOutput( GuiContext& ctx ) {
+    auto& sys = ctx.system();
+
+    ImGui::SeparatorText( "Output" );
+
+    // outputMatrices writes the shared device_data_full staging buffer that the
+    // solver thread also uses — must run with the solver parked.
+    // Disabled without a solver: the matrices to write are device-owned and do
+    // not exist yet.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
+    if ( accentButton( "Save matrices now" ) && ctx.hasSolver() ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+    }
+    ImGui::EndDisabled();
+    attachTooltip( "Write every output matrix once, right now, with a \"_manual\" suffix." );
+
+    const auto* d = ParameterRegistry::findParameter( "--outEvery" );
+    if ( d && d->get && d->set ) {
+        double out_every_d = 0.0;
+        const ParamValue cur = d->get( sys );
+        if ( auto* v = std::get_if<Type::real>( &cur ) )
+            out_every_d = (double)*v;
+        std::optional<double> new_val;
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Download every (ps)" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 110.f );
+        // Apply on Enter/de-focus only, so typing a multi-digit value doesn't
+        // pause the solver (and recapture CUDA graphs) per keystroke.
+        if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g",
+                                 ImGuiInputTextFlags_EnterReturnsTrue ) )
+            new_val = out_every_d;
+        attachTooltip( "Download matrix data from the device every N ps (0 = disabled)." );
+        ImGui::SameLine();
+        if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
+            if ( out_every_d == 0.0 ) out_every_d = (double)sys.p.dt;
+            new_val = out_every_d * 2.0;
+        }
+        ImGui::SameLine();
+        if ( ImGui::Button( "\xc3\xb7 2##out" ) )
+            new_val = std::max( (double)sys.p.dt, out_every_d / 2.0 );
+
+        if ( out_every_d == 0.0 )
+            ImGui::TextDisabled( "Automatic output disabled." );
+
+        if ( new_val ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            d->set( sys, ParamValue{ (Type::real)*new_val } );
+            ctx.solver_ctl.markParametersDirty();
+        }
+    }
 }
 
 } // namespace PHOENIX::Gui

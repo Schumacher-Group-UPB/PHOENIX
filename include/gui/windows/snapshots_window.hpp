@@ -16,7 +16,7 @@ struct GuiContext;
 // Stop; only the actions that touch device state are disabled without a solver.
 class SnapshotsWindow {
    public:
-    bool open = true;
+    bool open = false;
 
     void render( GuiContext& ctx );
 

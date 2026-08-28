@@ -46,7 +46,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
             ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );
-            ImGui::MenuItem( "Output",        nullptr, &w.output.open );
             ImGui::MenuItem( "Plots",          nullptr, &w.plots.open );
             ImGui::MenuItem( "Envelopes",      nullptr, &w.envelope_plots.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );

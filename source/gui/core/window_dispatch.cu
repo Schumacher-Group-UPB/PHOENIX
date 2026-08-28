@@ -62,7 +62,6 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     // genuinely need a live solver are disabled inside each window with
     // BeginDisabled( !ctx.hasSolver() ) rather than the window being hidden.
     table.push_back( { "Snapshots##snap", "Snapshots", []( GuiContext& c ) { c.windows.snapshots.render( c ); } } );
-    table.push_back( { "Output##out", "Output", []( GuiContext& c ) { c.windows.output.render( c ); } } );
 
     appendPanels( table, ctx.panels.panels, []( GuiContext& c, size_t i ) {
         renderMatrixPanelWindow( c, c.panels.panels[i] );

@@ -33,10 +33,17 @@ class ControlWindow {
     std::deque<RateSample> rate_history_;
     static constexpr int kRateHistMax = 100;
 
+    // Animation phase for the ImSpinner "running" spinner. ImSpinner's SpinnerDots
+    // takes a float* it reads and wraps (negative -> dots); the caller advances it
+    // every frame so the thickness wave travels around the dots instead of sitting
+    // still at phase 0.
+    float spinner_nextdot_ = 0.f;
+
     void renderRunState( GuiContext& ctx );
     void renderRunButtons( GuiContext& ctx );
     void renderSimulationStats( GuiContext& ctx );
     void renderRetainedMemory( GuiContext& ctx );
+    void renderOutput( GuiContext& ctx );
 };
 
 } // namespace PHOENIX::Gui
