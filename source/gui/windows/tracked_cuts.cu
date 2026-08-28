@@ -14,7 +14,7 @@ namespace PHOENIX::Gui {
 void TrackedCutSeries::sample( GuiContext& ctx ) {
     if ( cuts.empty() ) return;
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const float t   = (float)sys.p.t;
     const int   N_c = (int)sys.p.N_c;
     const int   N_r = (int)sys.p.N_r;

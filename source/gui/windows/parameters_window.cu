@@ -44,7 +44,7 @@ void ParametersWindow::renderParamLabel( const ParameterDescriptor& d ) {
 void ParametersWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     ImGui::SetNextWindowSize( ImVec2( 380, 580 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Parameters", &open );
@@ -145,8 +145,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     // Debounced: rapid edits / slider drags coalesce into a
                     // single re-bake + recompile + graph re-capture.
                     ctx.solver_ctl.markParametersDirtyDebounced();
-                    if ( std::strcmp( d.cli_key, "--seed" ) == 0 )
-                        ctx.solver.reseedRandomNumberGenerator( sys.random_seed );
+                    // The seed lives in SystemParameters and has just been set;
+                    // re-seeding the device RNG is only meaningful when one
+                    // exists. Without a solver the new seed is simply picked up
+                    // when the RNG is first created. (Always taken today.)
+                    if ( std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
+                        ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
                     ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
                                                   paramValueToString( *newval ),
                                                   sys.iteration, sys.p.t );
@@ -224,7 +228,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
 }
 
 void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     const auto solvers = SolverFactory::available_solvers(); // sorted by key
     std::vector<std::string> keys;
@@ -248,7 +252,7 @@ void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDesc
 }
 
 void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     // Compile-time-activated backends, straight from BackendRegistry::all() --
     // so a build with -DPHOENIX_BACKEND_VULKAN=ON lists Vulkan here with no GUI
@@ -275,7 +279,7 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
 }
 
 void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     // Whatever the ACTIVE backend can actually build — so Vulkan does not offer
     // curand, which it has no way to construct. Same list the --rngEngine
@@ -292,7 +296,14 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
         const std::string chosen = engines[sel];
         if ( chosen != sys.rng_engine ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            ctx.solver.setRngEngine( chosen );
+            // Solver::setRngEngine writes system.rng_engine and then rebuilds the
+            // device RNG from it. With no solver only the first half applies —
+            // the RNG is built from system.rng_engine when the solver is created.
+            // (The solver always exists today, so this takes the first branch.)
+            if ( ctx.hasSolver() )
+                ctx.solver().setRngEngine( chosen );
+            else
+                sys.rng_engine = chosen;
             ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
                                           sys.iteration, sys.p.t );
         }
@@ -302,7 +313,7 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
 }
 
 void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     static const char* values[] = { "gauss", "random", "perlin" };
     static const char* labels[] = { "Gauss", "Random", "Perlin" };
@@ -327,7 +338,7 @@ void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDes
 }
 
 void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     // The SELECTED backend's devices, not CUDA's. Under --backend vulkan this
     // lists what the Vulkan loader sees, which may be a different set and a
@@ -360,7 +371,7 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
 }
 
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     ImGui::TextDisabled( "dt schedule: trigger time (ps) -> dt (ps)" );
     ImGui::SameLine();

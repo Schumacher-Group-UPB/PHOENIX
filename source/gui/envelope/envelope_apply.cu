@@ -26,7 +26,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
 
     const auto& desc = ctx.envelopes[p.selected_target];
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     Envelope::Dimensions dim{
         (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
         sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
@@ -124,7 +124,17 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         return;
     }
 
-    auto& sys = ctx.solver.system;
+    // No targets at all: the registry was rebuilt from parameters only, which is
+    // what happens after a run is stopped. `available` still describes the
+    // CONFIGURATION (use_pumps &c.), not the presence of device memory, so this
+    // is the check that catches it. Falling through would land in the host-size
+    // check below and report a misleading "buffer smaller than the grid".
+    if ( !desc.host_target && !desc.real_target && !desc.cmplx_target ) {
+        p.last_apply_status = "Error: no live run to apply to";
+        return;
+    }
+
+    auto& sys = ctx.system();
 
     // Save current state as a revision before overwriting (skipped during live apply)
     if ( push_revision ) {

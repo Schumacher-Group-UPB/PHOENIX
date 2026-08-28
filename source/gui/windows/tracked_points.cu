@@ -24,9 +24,9 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
 
     auto lock = ctx.solver_ctl.displayLock();
 
-    const float t = (float)ctx.solver.system.p.t;
-    const int   W = (int)ctx.solver.system.p.N_c;
-    const int   H = (int)ctx.solver.system.p.N_r;
+    const float t = (float)ctx.system().p.t;
+    const int   W = (int)ctx.system().p.N_c;
+    const int   H = (int)ctx.system().p.N_r;
 
     for ( auto& tp : points ) {
         if ( !tp.enabled ) continue;

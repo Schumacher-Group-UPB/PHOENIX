@@ -23,7 +23,7 @@ namespace {
 // Kymograph window. Shared by the Track button and the right-click menu.
 void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
     if ( !ctx.matrices.validIndex( p.selected ) ) return;
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const auto& tdesc = ctx.matrices[p.selected];
 
     TrackedCut tc;
@@ -45,7 +45,7 @@ void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
 } // namespace
 
 void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const int N_c = (int)sys.p.N_c;
     const int N_r = (int)sys.p.N_r;
 

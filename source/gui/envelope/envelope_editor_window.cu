@@ -52,8 +52,8 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
 } // namespace
 
 void EnvelopeEditorManager::add( GuiContext& ctx ) {
-    const int W  = (int)ctx.solver.system.p.N_c;
-    const int H  = (int)ctx.solver.system.p.N_r;
+    const int W  = (int)ctx.system().p.N_c;
+    const int H  = (int)ctx.system().p.N_r;
     const int id = next_id_++;
 
     EnvelopeEditorPanel p;
@@ -214,7 +214,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                     ctx.timeline_recorder.record(
                         EventCategory::Envelope, key,
                         desc.source_env->toRunstring( key ),
-                        ctx.solver.system.iteration, ctx.solver.system.p.t );
+                        ctx.system().iteration, ctx.system().p.t );
                 }
             }
         }

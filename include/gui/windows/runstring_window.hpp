@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace PHOENIX {
-class Solver;
+class SystemParameters;
 }
 
 namespace PHOENIX::Gui {
@@ -20,7 +20,7 @@ class RunstringWindow {
     bool open = false;
 
     // Re-cache the runstring from the current system state.
-    void refresh( Solver& solver );
+    void refresh( SystemParameters& system );
 
     void render( GuiContext& ctx );
 

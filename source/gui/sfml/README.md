@@ -121,6 +121,7 @@ Design rules:
 | `windows/tracked_cuts.hpp` | `TrackedCut` data + per-frame sampling |
 | `windows/tracked_cuts_window.hpp` | Kymograph window (heatmaps, k-FFT, spectrogram, CSV) |
 | `windows/benchmark_window.hpp` | Kernel timing breakdown (TimeIt) |
+| `windows/developer_window.hpp` | `--jit` / `--autotune` / `--debug kernels` config + structural parameters |
 | `windows/runstring_window.hpp` | Read-only runstring viewer |
 | `windows/config_dialogs.hpp` | Config save/load modals |
 | `windows/snapshot_manager.hpp` | Wavefunction snapshots (take/restore/reset) |
@@ -196,7 +197,11 @@ stays responsive while the solver thread blocks on `pause_cv`.
    `source/gui/windows/my_window.cu` with a class holding `bool open` and
    `void render( GuiContext& ctx )`. Guard both files with `#ifdef SFML_RENDER`.
 2. Add a member to `WindowRegistry` (`include/gui/windows/window_registry.hpp`).
-3. Call `ctx.windows.my_window.render( ctx )` from `GuiApp::doFrame`.
+3. Add a row to `buildWindowTable()` in `source/gui/core/window_dispatch.cu`:
+   `table.push_back( { "My Title##myid", "My Title", []( GuiContext& c ) { c.windows.my_window.render( c ); } } );`
+   That table — **not** `GuiApp::doFrame` — is what invokes windows, exactly once
+   per frame, on the main surface or on the popout hosting them. The id string
+   must match the one passed to `beginWindow` character for character.
 4. Add a toggle in `MenuBar::render`.
 5. Give the ImGui window a **stable ID** (`"My Title##myid"`). Never rename
    existing IDs — `imgui.ini` persists the dock layout by title string.

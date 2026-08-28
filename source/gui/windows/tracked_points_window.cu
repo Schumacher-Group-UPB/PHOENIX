@@ -378,7 +378,7 @@ void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
 void TrackedPointsWindow::exportCsv( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    std::string fname = "tracked_t" + std::to_string( (int)ctx.solver.system.p.t ) + ".csv";
+    std::string fname = "tracked_t" + std::to_string( (int)ctx.system().p.t ) + ".csv";
     FILE* f = std::fopen( fname.c_str(), "w" );
     if ( !f ) return;
 

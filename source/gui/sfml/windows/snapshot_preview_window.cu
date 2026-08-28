@@ -34,8 +34,8 @@ void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
     preview_.init( W, H );
 
     // Downsample wf_plus abs2 into the preview pixels.
-    const size_t Nc = ctx.solver.system.p.N_c;
-    const size_t Nr = ctx.solver.system.p.N_r;
+    const size_t Nc = ctx.system().p.N_c;
+    const size_t Nr = ctx.system().p.N_r;
     if ( Nc == 0 || Nr == 0 ) return;
     // The snapshot may have been captured on a different grid — never index
     // beyond the loaded data.

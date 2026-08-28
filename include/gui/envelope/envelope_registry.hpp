@@ -10,6 +10,7 @@
 
 namespace PHOENIX {
 class Solver;
+class SystemParameters;
 }
 
 namespace PHOENIX::Gui {
@@ -29,8 +30,18 @@ struct EnvelopeDescriptor {
 
 class EnvelopeRegistry {
    public:
+    // The parameter-only half: the row set, its labels, polarizations,
+    // complexity and source envelopes, with every device/host target left null.
+    // Everything here is derivable from SystemParameters alone, so it is valid
+    // with no solver — which is what a future setup workspace needs in order to
+    // let the user stage envelope edits before a solver exists.
+    // Not called on its own yet; build() below is its only caller today.
+    void buildFromSystem( SystemParameters& system );
+
     // Populate from all targetable matrices the solver exposes. Plus and
-    // minus polarizations come from one shared row table.
+    // minus polarizations come from one shared row table. Calls
+    // buildFromSystem() first, then fills in the device/host targets, so the
+    // two paths can never disagree on the row set.
     void build( Solver& solver );
 
     int  count() const { return (int)items_.size(); }

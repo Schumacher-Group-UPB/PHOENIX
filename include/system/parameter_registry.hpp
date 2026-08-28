@@ -265,6 +265,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           .category = ParamCategory::Files,
           .type = ParamType::String,
           .get = []( S& s ) { return ParamValue{ s.filehandler.outputPath }; },
+          .aliases = "workspace outputPath",
           .arg_signature = "<string>",
           .details = "Target working folder for PHOENIX generated data. If this folder does not yet exist, PHOENIX will try to create it.",
           .examples = "--path 'path/to/folder'",
@@ -1045,6 +1046,23 @@ inline const std::vector<ParameterDescriptor>& all() {
           .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
           .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
+
+        // A launch directive, not configuration: it says how the process was
+        // started, not what is simulated, so toRunstring() deliberately never
+        // emits it and a relaunched run is unaffected by it. Modes keeps it out
+        // of the GUI Parameters window, which lists the editable (runtime or
+        // restart-required) physics/solver rows.
+        { .cli_key = "-start",
+          .display_name = "Start immediately",
+          .tooltip = "Skip the launcher/setup workspace and construct the solver straight from the parsed command line.",
+          .category = ParamCategory::Modes,
+          .type = ParamType::Bool,
+          .runtime_updatable = false,
+          .get = getB( &S::start_immediately ),
+          .set = setB( &S::start_immediately ),
+          .requires_restart = true,
+          .is_flag = true,
+          .arg_signature = "no arguments" },
 
         // ---- Structural (runtime_updatable = false) ----
         { .cli_key = "--N",

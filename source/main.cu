@@ -25,6 +25,7 @@
 #include "system/filehandler.hpp"
 #include "bench_harness.hpp"
 #include "bench_kernels.hpp"
+#include "gui_mode.hpp"
 #include "harness.hpp"
 
 #include <cstdio>
@@ -45,13 +46,21 @@ static void phoenixTerminate() {
 
 // Entry point: parse the command line and dispatch to a run mode. Everything
 // else lives in the mode modules:
-//   - PHOENIX::Harness::runSimulation (source/harness.cu)   — regular run
+//   - PHOENIX::Harness::runSimulation (source/harness.cu)   — headless run
+//   - PHOENIX::GuiMode::run (source/gui_mode.cu)            — interactive run
 //   - PHOENIX::BenchHarness::run (source/bench_harness.cu)  — --harness matrix
 //   - PHOENIX::BenchKernels::run (source/bench_kernels.cu)  — --benchmark kernels
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto config = PHOENIX::readConfigFromFile( argc, argv );
     auto system = PHOENIX::SystemParameters( config.size(), config.data() );
+
+    // Developer hook: serialize the parsed system, re-parse that runstring and
+    // serialize again. toRunstring() is how a run is rebuilt (the GUI relaunch
+    // path, --harness), so it must be a fixed point. Checked before every run
+    // mode because it needs neither a device nor a solver.
+    if ( system.test_runstring_roundtrip )
+        return PHOENIX::runstringRoundtripTest( system );
 
     // Isolated kernel benchmark: builds the system from the runstring, measures
     // each kernel on its own and exits without simulating. First, because it is
@@ -64,6 +73,13 @@ int main( int argc, char* argv[] ) {
     // Takes precedence over the normal simulation/GUI path.
     if ( !system.harness.spec.empty() )
         return PHOENIX::BenchHarness::run( system );
+
+    // GUI vs headless is decided by the single disableRender switch (compile-time
+    // SFML_RENDER plus the runtime -norender/-nosfml flags, resolved in
+    // system_initialization.cpp). Both benchmark modes above are headless by
+    // definition and therefore take precedence.
+    if ( !system.disableRender )
+        return PHOENIX::GuiMode::run( system );
 
     return PHOENIX::Harness::runSimulation( system );
 }

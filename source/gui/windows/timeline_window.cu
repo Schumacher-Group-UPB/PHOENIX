@@ -32,7 +32,12 @@ void TimelineWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     auto& rec = ctx.timeline_recorder;
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
+
+    // The recorder points at SystemParameters::timeline, which the session
+    // always owns — so this is never taken today. It exists because the recorder
+    // became rebindable in preparation for sessions that swap their timeline.
+    if ( !rec.attached() ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 700, 400 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, "Timeline##timeline", &open ) ) {
@@ -51,11 +56,11 @@ void TimelineWindow::render( GuiContext& ctx ) {
         nfdfilteritem_t filter = { "Timeline", "json" };
         if ( NFD_OpenDialog( &out, &filter, 1, nullptr ) == NFD_OKAY ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            if ( rec.timeline.loadFromFile( out ) ) {
+            if ( rec.timeline->loadFromFile( out ) ) {
                 selected_event_ = -1;
                 // Treat the import exactly like --timeline on the CLI: enable
                 // backend replay from this instance (shared with main.cu).
-                rec.timeline.resetReplay();
+                rec.timeline->resetReplay();
                 sys.timeline_filepath = out;
             }
             NFD_FreePath( out );
@@ -64,11 +69,11 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::SameLine();
     if ( ImGui::Button( "Clear##tlclear" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        rec.timeline.events.clear();
+        rec.timeline->events.clear();
         selected_event_ = -1;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled( "%zu events", rec.timeline.eventCount() );
+    ImGui::TextDisabled( "%zu events", rec.timeline->eventCount() );
 
     ImGui::Separator();
 
@@ -89,8 +94,8 @@ void TimelineWindow::render( GuiContext& ctx ) {
             ImGui::TableSetupColumn( "Value", ImGuiTableColumnFlags_WidthStretch );
             ImGui::TableHeadersRow();
 
-            for ( int i = 0; i < (int)rec.timeline.events.size(); ++i ) {
-                const auto& e = rec.timeline.events[i];
+            for ( int i = 0; i < (int)rec.timeline->events.size(); ++i ) {
+                const auto& e = rec.timeline->events[i];
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
                 ImGui::TextUnformatted( e.applied ? "\xe2\x9c\x93" : "\xe2\x9c\x97" );
@@ -116,10 +121,10 @@ void TimelineWindow::render( GuiContext& ctx ) {
     // ---- Right panel: edit selected event ----
     ImGui::BeginChild( "##tl_edit", ImVec2( 0, 0 ), true );
     {
-        if ( selected_event_ >= 0 && selected_event_ < (int)rec.timeline.events.size() ) {
+        if ( selected_event_ >= 0 && selected_event_ < (int)rec.timeline->events.size() ) {
             // NOTE: a copy, not a reference, because resort() below reorders the
             // vector in place and would invalidate any held reference/index.
-            TimelineEvent e = rec.timeline.events[selected_event_];
+            TimelineEvent e = rec.timeline->events[selected_event_];
 
             ImGui::TextUnformatted( "Edit Event" );
             ImGui::Separator();
@@ -137,10 +142,10 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 if ( ImGui::InputDouble( "t [ps]##tltime", &t_val, 0.0, 0.0, "%.6g" ) ) {
                     ScopedSolverPause pause( ctx.solver_ctl );
                     e.sim_time = (Type::real)t_val;
-                    rec.timeline.resort();
+                    rec.timeline->resort();
                     selected_event_ = -1;
-                    for ( int i = 0; i < (int)rec.timeline.events.size(); ++i ) {
-                        const auto& cand = rec.timeline.events[i];
+                    for ( int i = 0; i < (int)rec.timeline->events.size(); ++i ) {
+                        const auto& cand = rec.timeline->events[i];
                         if ( cand.sim_time == e.sim_time && cand.iteration == e.iteration &&
                              cand.category == e.category && cand.key == e.key &&
                              cand.value == e.value ) {
@@ -159,7 +164,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 ImGui::SetNextItemWidth( -1.f );
                 if ( ImGui::InputText( "Key##tlkey", key_buf, sizeof( key_buf ) ) ) {
                     ScopedSolverPause pause( ctx.solver_ctl );
-                    rec.timeline.events[selected_event_].key = key_buf;
+                    rec.timeline->events[selected_event_].key = key_buf;
                 }
             }
             {
@@ -169,7 +174,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 ImGui::SetNextItemWidth( -1.f );
                 if ( ImGui::InputText( "Value##tlval", val_buf, sizeof( val_buf ) ) ) {
                     ScopedSolverPause pause( ctx.solver_ctl );
-                    rec.timeline.events[selected_event_].value = val_buf;
+                    rec.timeline->events[selected_event_].value = val_buf;
                 }
             }
 
@@ -177,15 +182,15 @@ void TimelineWindow::render( GuiContext& ctx ) {
 
             if ( ImGui::Button( "Delete Event", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
-                rec.timeline.events.erase( rec.timeline.events.begin() + selected_event_ );
-                if ( selected_event_ >= (int)rec.timeline.events.size() )
-                    selected_event_ = (int)rec.timeline.events.size() - 1;
+                rec.timeline->events.erase( rec.timeline->events.begin() + selected_event_ );
+                if ( selected_event_ >= (int)rec.timeline->events.size() )
+                    selected_event_ = (int)rec.timeline->events.size() - 1;
             }
 
             ImGui::Separator();
             if ( ImGui::Button( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
-                PHOENIX::applyTimelineEvent( ctx.solver.system, rec.timeline.events[selected_event_] );
+                PHOENIX::applyTimelineEvent( ctx.system(), rec.timeline->events[selected_event_] );
             }
         } else {
             ImGui::TextDisabled( "Select an event to edit" );
@@ -210,16 +215,16 @@ void TimelineWindow::render( GuiContext& ctx ) {
             }
         }
         if ( ImGui::Button( "Export" ) ) {
-            rec.timeline.meta.dt              = sys.p.dt;
-            rec.timeline.meta.t_max           = sys.t_max;
-            rec.timeline.meta.N_c             = (int)sys.p.N_c;
-            rec.timeline.meta.N_r             = (int)sys.p.N_r;
-            rec.timeline.meta.L_x             = sys.p.L_x;
-            rec.timeline.meta.L_y             = sys.p.L_y;
-            rec.timeline.meta.iterator_name   = sys.iterator;
-            rec.timeline.meta.phoenix_version = "v0.4.0-pre";
-            rec.timeline.meta.precision       = DSL::precisionCeilingName( sys.precision );
-            if ( rec.timeline.saveToFile( export_path_buf_ ) )
+            rec.timeline->meta.dt              = sys.p.dt;
+            rec.timeline->meta.t_max           = sys.t_max;
+            rec.timeline->meta.N_c             = (int)sys.p.N_c;
+            rec.timeline->meta.N_r             = (int)sys.p.N_r;
+            rec.timeline->meta.L_x             = sys.p.L_x;
+            rec.timeline->meta.L_y             = sys.p.L_y;
+            rec.timeline->meta.iterator_name   = sys.iterator;
+            rec.timeline->meta.phoenix_version = "v0.4.0-pre";
+            rec.timeline->meta.precision       = DSL::precisionCeilingName( sys.precision );
+            if ( rec.timeline->saveToFile( export_path_buf_ ) )
                 ImGui::CloseCurrentPopup();
             else
                 ImGui::OpenPopup( "Export failed##tlfail" );

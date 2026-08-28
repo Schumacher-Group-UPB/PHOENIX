@@ -25,7 +25,7 @@ namespace {
 // fft_shift, clamped to the grid) and write it into the global history-matrix
 // region under a solver pause. The region end indices are exclusive.
 void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, ImVec2 img_size ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     if ( p.image.width <= 0 || p.image.height <= 0 ) return;
 
     const float uv_size = 1.0f / p.zoom_scale;
@@ -62,7 +62,7 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
 } // namespace
 
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     const float full_w = avail.x;
     const float full_h = std::max( 10.f, avail.y );
@@ -125,7 +125,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- History matrix region: drag a rectangle on the image ----
-    if ( p.history_region_pick && in_image ) {
+    // (Result panels can never arm this — the toolbar button is disabled and the
+    // flag is cleared at stop — but the drag commits into the live system, so it
+    // is guarded here too rather than relying on that.)
+    if ( !p.is_result && p.history_region_pick && in_image ) {
         if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             p.region_anchor   = mouse;
             p.region_current  = mouse;
@@ -148,7 +151,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- History region overlay (global region; drawn on every 2D panel) ----
-    if ( p.show_history_region || p.history_region_pick ) {
+    // Not on a result panel: the region lives in the LIVE SystemParameters, so
+    // drawing it over a finished run's image would place another run's rectangle
+    // on this one's pixels.
+    if ( !p.is_result && ( p.show_history_region || p.history_region_pick ) ) {
         const int w = p.image.width, h = p.image.height;
         if ( w > 0 && h > 0 ) {
             const float reg_uv = 1.0f / p.zoom_scale;
@@ -221,7 +227,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- Right-click: add pixel to time-evolution tracker ----
-    if ( is_hovered && in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
+    // validIndex() is not optional here: the block indexes ctx.matrices[p.selected]
+    // unconditionally below, and a result panel carries selected == -1.
+    if ( is_hovered && in_image && ctx.matrices.validIndex( p.selected )
+         && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
         const ImVec2 rmouse  = ImGui::GetMousePos();
         const float  rfrac_c = ( rmouse.x - img_cursor.x ) / img_size.x;
         const float  rfrac_r = ( rmouse.y - img_cursor.y ) / img_size.y;
@@ -354,10 +363,16 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     }
 
     // ---- Physical axis tick overlays ----
-    if ( p.show_axis_ticks && p.image.width > 0 && p.image.height > 0 )
+    // A result panel labels its axes with the extent of the run it came from,
+    // captured at stop. Reading the live sys.p.L_* here would relabel a kept
+    // result with a later run's box size.
+    if ( p.show_axis_ticks && p.image.width > 0 && p.image.height > 0 ) {
+        const float axis_L_x = p.is_result ? p.result_L_x : (float)sys.p.L_x;
+        const float axis_L_y = p.is_result ? p.result_L_y : (float)sys.p.L_y;
         drawAxisTicks( dl, img_cursor, img_p1, img_size,
                        p.zoom_scale, p.pan_u, p.pan_v,
-                       (float)sys.p.L_x, (float)sys.p.L_y );
+                       axis_L_x, axis_L_y );
+    }
 }
 
 } // namespace PHOENIX::Gui

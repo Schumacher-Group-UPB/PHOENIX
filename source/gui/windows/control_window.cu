@@ -45,7 +45,7 @@ void ControlWindow::render( GuiContext& ctx ) {
 }
 
 void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
-    auto&        sys     = ctx.solver.system;
+    auto&        sys     = ctx.system();
     const double sim_t   = ctx.frame.simulation_time;
     const double elapsed = ctx.frame.elapsed_time;
     const size_t iter    = ctx.frame.iterations;
@@ -127,7 +127,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
 }
 
 void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
-    auto& sys       = ctx.solver.system;
+    auto& sys       = ctx.system();
     auto& snapshots = ctx.snapshots;
 
     const bool paused = ctx.solver_ctl.paused();
@@ -143,6 +143,21 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     if ( ImGui::Button( paused ? "Resume##ctrl" : "Pause##ctrl" ) )
         ctx.solver_ctl.togglePaused();
     ImGui::PopStyleColor( 3 );
+
+    ImGui::SameLine();
+    // Stop: end the run, keep everything it produced. Only a REQUEST is raised
+    // here. The teardown freezes every panel, detaches the matrix registry and
+    // destroys the solver — none of which may happen mid-frame, with this and
+    // every other window still rendering against exactly those objects. GuiApp
+    // consumes the flag at a frame boundary, the same deferral the layout
+    // save/load requests use.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
+    if ( ImGui::Button( "Stop##ctrl" ) )
+        ctx.pending_stop = true;
+    ImGui::EndDisabled();
+    attachTooltip( "End the run: finalize output, then destroy the solver.\n"
+                   "Panels, plots, tracked points/cuts and snapshots are kept as results.\n"
+                   "The window stays open." );
 
     ImGui::Separator();
 
@@ -218,27 +233,34 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
     // or the GUI thread races the solver thread on host_data + CUDA graph memory.
     // Only pause when a snapshot action actually fired — pausing every frame
     // would thrash the solver and break the display update cadence.
-    const bool snap_action = take_snap || restore_snap || restore_initial || delete_snap;
+    //
+    // Snapshots are device state, so every one of these needs a live solver.
+    // Today there always is one; the guard is what lets the next stage show this
+    // window in a solver-less setup mode without dereferencing a null solver.
+    const bool snap_action = ( take_snap || restore_snap || restore_initial || delete_snap ) && ctx.hasSolver();
     if ( snap_action ) {
+        Solver& solver = ctx.solver();
         ScopedSolverPause pause( ctx.solver_ctl );
-        if ( take_snap )         snapshots.take( ctx.solver );
-        if ( delete_snap )       snapshots.removeSelected( ctx.solver );
-        if ( restore_snap )      snapshots.restoreSelected( ctx.solver, reset_flags_ );
-        if ( restore_initial )   snapshots.restoreInitial( ctx.solver, reset_flags_ );
+        if ( take_snap )         snapshots.take( solver );
+        if ( delete_snap )       snapshots.removeSelected( solver );
+        if ( restore_snap )      snapshots.restoreSelected( solver, reset_flags_ );
+        if ( restore_initial )   snapshots.restoreInitial( solver, reset_flags_ );
 
         // Restore/reset may have re-initialized matrices (device pointers
         // changed) or rebuilt envelopes/params — force a CUDA graph recapture.
         if ( restore_snap || restore_initial ) {
-            ctx.solver.parameters_are_dirty.store( true );
+            solver.parameters_are_dirty.store( true );
         }
     }
 
-    if ( take_snap && !snapshots.snapshots.empty() )
+    // Gated on snap_action, not on the raw button flags: without a solver the
+    // action above did not run, so there is nothing to record.
+    if ( snap_action && take_snap && !snapshots.snapshots.empty() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "snapshot",
             snapshots.snapshots.back().label,
             sys.iteration, sys.p.t );
-    if ( restore_snap && snapshots.hasSelection() )
+    if ( snap_action && restore_snap && snapshots.hasSelection() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "restore",
             snapshots.snapshots[snapshots.selected].label,
@@ -258,17 +280,23 @@ void ControlWindow::renderSimulationControls( GuiContext& ctx ) {
             rec.toggleRecording();
         if ( rec.recording ) ImGui::PopStyleColor( 3 );
         ImGui::SameLine();
-        ImGui::Text( "%zu events", rec.timeline.eventCount() );
+        // attached() is always true here (the recorder is bound to the session's
+        // SystemParameters::timeline); guarded because the binding is rebindable.
+        ImGui::Text( "%zu events", rec.attached() ? rec.timeline->eventCount() : (size_t)0 );
     }
 
     ImGui::Separator();
 
     // outputMatrices writes the shared device_data_full staging buffer that the
     // solver thread also uses (see comment above) — must run with the solver parked.
-    if ( ImGui::Button( "Save matrices now" ) ) {
+    // Disabled without a solver: the matrices to write are device-owned and do
+    // not exist yet. Always enabled today.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
+    if ( ImGui::Button( "Save matrices now" ) && ctx.hasSolver() ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
     }
+    ImGui::EndDisabled();
 
     {
         const auto* d = ParameterRegistry::findParameter( "--outEvery" );

@@ -51,12 +51,12 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             if ( ImGui::MenuItem( "View Runstring", nullptr, w.runstring.open ) ) {
                 w.runstring.open = !w.runstring.open;
                 if ( w.runstring.open )
-                    w.runstring.refresh( ctx.solver );
+                    w.runstring.refresh( ctx.system() );
             }
             ImGui::EndMenu();
         }
         if ( ImGui::BeginMenu( "Layout" ) ) {
-            const std::string out_dir = ctx.solver.system.filehandler.outputPath;
+            const std::string out_dir = ctx.system().filehandler.outputPath;
             if ( ImGui::MenuItem( "Save Layout..." ) ) {
                 const std::string p = pickLayoutSavePath( out_dir, "workspace.layout" );
                 if ( !p.empty() ) ctx.pending_save_layout = p;

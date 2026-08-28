@@ -32,7 +32,10 @@ PHOENIX::FileHandler::~FileHandler() {
 
 void PHOENIX::FileHandler::init( int argc, char** argv ) {
     int index = 0;
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "path", "outputPath" }, argc, argv, 0, "--" ) ) != -1 )
+    // --workspace is the forward-looking spelling (the GUI calls this folder the
+    // workspace); --path/--outputPath keep working unchanged -- every example,
+    // notebook and baseline uses --path.
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "path", "workspace", "outputPath" }, argc, argv, 0, "--" ) ) != -1 )
         outputPath = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
     if ( outputPath.back() != '/' )
         outputPath += "/";

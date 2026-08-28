@@ -98,10 +98,59 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
+void BenchmarkWindow::captureStoppedTimings( GuiContext& ctx ) {
+    const auto& sys = ctx.system();
+
+    // Everything here is read out of PROCESS-GLOBAL stores that outlive no run:
+    // SimulationSession::initializeSolver() calls TimeIt::clear() and
+    // KernelCostStore::clear(), so the moment a next run is launched these
+    // numbers are gone. Copying them into the window is the only thing that
+    // makes the finished run's timings survive it.
+    stopped_.times = PHOENIX::TimeIt::snapshot();
+
+    // The aggregate is frozen with the warmup that was configured at stop and
+    // with NO sample window, so the copy holds the whole run rather than
+    // whatever the slider happened to show. Re-aggregating later is impossible:
+    // aggregateKernels() reads the globals, not this copy.
+    PHOENIX::BenchmarkExport::AggregateOptions opts;
+    opts.warmup = sys.benchmark.warmup;
+    stopped_.stats = PHOENIX::BenchmarkExport::aggregateKernels( opts );
+
+    stopped_.peak_gbs     = PHOENIX::KernelCostStore::peakBandwidthGBs();
+    stopped_.wall_s       = PHOENIX::TimeIt::totalRuntime();
+    stopped_.memory_bytes = PHOENIX::TimeIt::memoryBytes();
+    stopped_.iterations   = (size_t)sys.iteration;
+    stopped_.warmup       = sys.benchmark.warmup;
+
+    // An empty store means the run never recorded anything; keeping valid=false
+    // then leaves the tab showing its ordinary "no timing data yet" message
+    // instead of an empty frozen view.
+    stopped_.valid = !stopped_.times.empty();
+}
+
 void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
-    // Thread-safe copy of the solver-thread-written instrumentation store.
-    const auto all_times = PHOENIX::TimeIt::snapshot();
+    auto& sys = ctx.system();
+
+    // Live sampling reads the process-global instrumentation store. That store
+    // belongs to the PROCESS, not to the run, so once this session has no solver
+    // we show the copy taken at stop instead — otherwise a relaunch (which
+    // clears the globals) would blank out the finished run's numbers.
+    const bool live        = ctx.hasSolver();
+    const bool frozen_view = !live && stopped_.valid;
+    // Named local, not a temporary: `all_times` binds a reference to it.
+    const std::map<std::string, std::vector<double>> live_times =
+        live ? PHOENIX::TimeIt::snapshot() : std::map<std::string, std::vector<double>>{};
+    const auto& all_times = frozen_view ? stopped_.times : live_times;
+
+    if ( frozen_view ) {
+        ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ),
+                            "Stopped run — frozen timings (%zu iterations, %.2f s wall).",
+                            stopped_.iterations, stopped_.wall_s );
+        attachTooltip( "The run has ended. These are the timings copied out of the global\n"
+                       "instrumentation store when it stopped; the sample window below still\n"
+                       "slices the per-kernel detail plot, but the table is fixed at the\n"
+                       "aggregate taken at that moment." );
+    }
 
     // ---- Control bar ----
     // What this tab is, and what it is not. The distinction matters enough to
@@ -119,7 +168,11 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                            "'Isolated kernels' tab." );
 
     bool& bench_on = sys.benchmark.enabled;
-    if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) ) {
+    // Live sampling instruments the running execution plan, so the toggle only
+    // has an effect with a solver. There always is one today; the guard is for
+    // the solver-less setup mode the next stage adds.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
+    if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) && ctx.hasSolver() ) {
         // The solver thread reads sys.benchmark.* every step — park it around
         // the write; clear() is itself mutex-guarded.
         ScopedSolverPause pause( ctx.solver_ctl );
@@ -135,7 +188,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         // this flag is set. Re-recording is what actually turns sampling on and
         // off — and switching it off matters just as much, since it is what
         // stops paying for the nodes.
-        ctx.solver.dispatcher().invalidate();
+        ctx.solver().dispatcher().invalidate();
 
         // The device bandwidth is probed at startup only when the run began
         // with --benchmark, so a run that enables it here has none and every
@@ -143,15 +196,17 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         if ( bench_on && PHOENIX::KernelCostStore::peakBandwidthGBs() <= 0.0 ) {
             const double gbs = sys.benchmark.peak_gbs > 0.0
                                    ? sys.benchmark.peak_gbs
-                                   : PHOENIX::measureBandwidthGBs( ctx.solver.dispatcher(), sys.precision, sys.block_size );
+                                   : PHOENIX::measureBandwidthGBs( ctx.solver().dispatcher(), sys.precision, sys.block_size );
             PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
         }
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     {
         const bool cache_full = bench_on && !sys.benchmarkingActive() &&
                                 PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
-        ImGui::TextDisabled( sys.benchmarkingActive() ? "recording  (one sync/step)"
+        ImGui::TextDisabled( !live                    ? "run stopped  (no recording)"
+                            : sys.benchmarkingActive() ? "recording  (one sync/step)"
                             : cache_full            ? "cache full — recording stopped"
                             : bench_on              ? "outside record window"
                                                     : "off  (no overhead)" );
@@ -160,7 +215,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     if ( ImGui::Button( "Export JSON+CSV..." ) ) {
         nfdchar_t* out = nullptr;
         if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
-            const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.solver.system, out );
+            const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
             export_status_ = run_id.empty()
                                  ? "ERROR: benchmark export failed"
                                  : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
@@ -296,10 +351,17 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         return;
     }
 
-    PHOENIX::BenchmarkExport::AggregateOptions opts;
-    opts.warmup      = sys.benchmark.warmup;
-    opts.max_samples = hist_window_;
-    auto stats = PHOENIX::BenchmarkExport::aggregateKernels( opts ); // unfiltered for display
+    // aggregateKernels() reads the global store, so it can only be re-run while
+    // a run owns it. The frozen view serves the aggregate captured at stop.
+    std::vector<PHOENIX::BenchmarkExport::KernelStats> stats;
+    if ( frozen_view ) {
+        stats = stopped_.stats;
+    } else {
+        PHOENIX::BenchmarkExport::AggregateOptions opts;
+        opts.warmup      = sys.benchmark.warmup;
+        opts.max_samples = hist_window_;
+        stats = PHOENIX::BenchmarkExport::aggregateKernels( opts ); // unfiltered for display
+    }
 
     if ( stats.empty() ) {
         ImGui::TextDisabled( "No kernel timing data yet." );
@@ -311,10 +373,12 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     // The measured device bandwidth and the whole-step roofline, from the same
     // aggregate the table shows — so the header and the rows can never disagree.
-    const double peak_gbs = PHOENIX::KernelCostStore::peakBandwidthGBs();
+    // Each of these three is a global read, so each has a frozen counterpart.
+    const double peak_gbs = frozen_view ? stopped_.peak_gbs : PHOENIX::KernelCostStore::peakBandwidthGBs();
     // Same definition the control window shows, so the two panels agree.
-    const double wall_s = PHOENIX::TimeIt::totalRuntime();
-    const double run_it_s = wall_s > 0.0 ? double( sys.iteration ) / wall_s : 0.0;
+    const double wall_s   = frozen_view ? stopped_.wall_s : PHOENIX::TimeIt::totalRuntime();
+    const size_t iters    = frozen_view ? stopped_.iterations : (size_t)sys.iteration;
+    const double run_it_s = wall_s > 0.0 ? double( iters ) / wall_s : 0.0;
     const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats, run_it_s );
 
     std::vector<Row> rows;
@@ -360,9 +424,12 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         char kpi[384];
         int len = std::snprintf( kpi, sizeof( kpi ),
                                  "avg per step: %.1f us   current: %.1f us   cumulative wall: %.2f s   samples: %lld   [units: us]",
-                                 total_mean, cur_step, PHOENIX::TimeIt::totalRuntime(), calls_total );
-        if ( sys.benchmark.warmup > 0 )
-            std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", sys.benchmark.warmup );
+                                 total_mean, cur_step, wall_s, calls_total );
+        // The frozen aggregate was built with the warmup configured AT STOP, so
+        // that is the number to report — the live field may have been edited since.
+        const int shown_warmup = frozen_view ? stopped_.warmup : sys.benchmark.warmup;
+        if ( shown_warmup > 0 )
+            std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", shown_warmup );
         ImGui::TextUnformatted( kpi );
 
         // ---- roofline strip ----
@@ -387,7 +454,8 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         }
 
         // Cache budget: how much of the max-space cap is used.
-        const double used_mb = PHOENIX::TimeIt::memoryBytes() / ( 1024.0 * 1024.0 );
+        const double used_mb = ( frozen_view ? (double)stopped_.memory_bytes
+                                             : (double)PHOENIX::TimeIt::memoryBytes() ) / ( 1024.0 * 1024.0 );
         const double max_mb  = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
         char cache[128];
         std::snprintf( cache, sizeof( cache ), "benchmark cache: %.1f MB / %.1f MB", used_mb, max_mb );
@@ -590,7 +658,9 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         if ( it != all_times.end() && !it->second.empty() ) {
             const auto& raw = it->second;
             const int total = (int)raw.size();
-            int start = std::min( sys.benchmark.warmup, total );
+            // Same warmup the table's aggregate used (frozen or live), so the
+            // detail plot and the row it belongs to describe the same samples.
+            int start = std::min( frozen_view ? stopped_.warmup : sys.benchmark.warmup, total );
             int n = total - start;
             n = std::min( n, hist_window_ );
             const int off = total - n;
@@ -803,7 +873,7 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
 } // namespace
 
 void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     // Edited without a ScopedSolverPause, unlike the live-sampling tab's fields:
     // nothing on the solver's step path reads benchmark.kernels. It is consumed
     // only by BenchKernels::measure, which runs below with the solver parked.
@@ -862,7 +932,11 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    if ( ImGui::Button( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) ) {
+    // BenchKernels::measure drives the live dispatcher, so it needs a solver.
+    // One always exists today; disabling is the no-solver path the next stage
+    // relies on.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
+    if ( ImGui::Button( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
         // Park the solver for the whole measurement. This drives the dispatcher
         // directly — recording plans, submitting batches, tearing them down —
         // so nothing else may touch the device while it runs. ScopedSolverPause
@@ -871,7 +945,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
         const auto t0 = std::chrono::steady_clock::now();
         {
             ScopedSolverPause pause( ctx.solver_ctl );
-            isolated_ = PHOENIX::BenchKernels::measure( ctx.solver, sys );
+            isolated_ = PHOENIX::BenchKernels::measure( ctx.solver(), sys );
         }
         isolated_elapsed_s_ =
             std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
@@ -880,6 +954,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
                                ? ""
                                : "No kernels measured — see the console for why.";
     }
+    ImGui::EndDisabled();
     attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
                    "Takes a few seconds; longer with the cold column on." );
 
@@ -937,8 +1012,13 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
         // The cross-check that gives these numbers meaning: the live per-step
         // wall time. The hot total must sit below it, since a step also does
         // host work and submission that this measurement excludes.
-        const double wall_s = PHOENIX::TimeIt::totalRuntime();
-        const double step_us = ( wall_s > 0.0 && sys.iteration > 0 ) ? wall_s * 1.0e6 / double( sys.iteration ) : 0.0;
+        // Same frozen-copy rule as the live-sampling tab: TimeIt is global, so
+        // once this session has no solver the run's own wall time is the copy
+        // taken at stop, not whatever the store holds by then.
+        const bool   frozen_view = !ctx.hasSolver() && stopped_.valid;
+        const double wall_s = frozen_view ? stopped_.wall_s : PHOENIX::TimeIt::totalRuntime();
+        const size_t iters  = frozen_view ? stopped_.iterations : (size_t)sys.iteration;
+        const double step_us = ( wall_s > 0.0 && iters > 0 ) ? wall_s * 1.0e6 / double( iters ) : 0.0;
         if ( step_us > 0.0 ) {
             const bool sane = hot < step_us;
             ImGui::TextColored( sane ? ImVec4( 0.5f, 0.8f, 0.5f, 1.f ) : ImVec4( 0.9f, 0.5f, 0.4f, 1.f ),

@@ -51,7 +51,7 @@ void HistoryViewerWindow::rebuildPreview( GuiContext& ctx ) {
 
 void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
     if ( !image_.valid() ) return;
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     char fname[256];
     std::snprintf( fname, sizeof( fname ), "history_%s_%.4f.png", loaded_.key.c_str(), (double)loaded_.t );
     const std::string path = sys.filehandler.outputPath + fname;
@@ -61,7 +61,7 @@ void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
 }
 
 void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const HistoryFrame* f = index_.frameAt( key_, frame_idx_ );
     if ( !f ) return;
 
@@ -87,7 +87,7 @@ void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
 }
 
 void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const std::string dir = sys.filehandler.historyOutputDir();
     int removed = 0;
     {
@@ -111,7 +111,7 @@ void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
 
 void HistoryViewerWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     const std::string dir = sys.filehandler.historyOutputDir();
     if ( dir != dir_ ) {

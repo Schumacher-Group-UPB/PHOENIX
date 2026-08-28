@@ -2,10 +2,13 @@
 
 #ifdef SFML_RENDER
 
+#include <cstddef>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "bench_kernels.hpp"
+#include "misc/benchmark_export.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -33,7 +36,30 @@ class BenchmarkWindow {
 
     void render( GuiContext& ctx );
 
+    // Copy the process-global timing stores into this window, so the run's
+    // numbers survive the run.
+    //
+    // TimeIt and KernelCostStore are process-global and NOT owned by the solver:
+    // SimulationSession::initializeSolver() clears both, so a relaunch wipes
+    // them. Anything not copied out while the stopping run's data is still there
+    // is gone for good. Called by GuiApp::onSessionStopped().
+    void captureStoppedTimings( GuiContext& ctx );
+
    private:
+    // The captured copy. Used by the live-sampling tab in place of the global
+    // stores whenever the session has no solver.
+    struct StoppedTimings {
+        bool                                       valid = false;
+        std::map<std::string, std::vector<double>> times;   // TimeIt::snapshot()
+        std::vector<BenchmarkExport::KernelStats>  stats;   // aggregated at capture time
+        double                                     peak_gbs = 0.0;
+        double                                     wall_s = 0.0;    // TimeIt::totalRuntime()
+        size_t                                     memory_bytes = 0;
+        size_t                                     iterations = 0;  // sys.iteration at capture
+        int                                        warmup = 0;      // warmup the stats used
+    };
+    StoppedTimings stopped_;
+
     // ---- tabs ---- //
     void renderRuntimeTab( GuiContext& ctx );
     void renderIsolatedTab( GuiContext& ctx );

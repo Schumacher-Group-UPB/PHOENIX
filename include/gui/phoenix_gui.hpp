@@ -6,6 +6,7 @@
 namespace PHOENIX {
 
 class Solver;
+class SimulationSession;
 struct SolverThreadState;
 
 namespace Gui {
@@ -21,10 +22,13 @@ class GuiApp;
 // returns true immediately so the solver runs headless.
 class PhoenixGUI {
    public:
-    explicit PhoenixGUI( Solver& solver );
+    // Takes the SESSION, not the solver: the session always exists, while its
+    // solver is optional (none yet, or already stopped). Everything the GUI
+    // needs unconditionally — the parameter set — comes off the session.
+    explicit PhoenixGUI( SimulationSession& session );
     ~PhoenixGUI();
 
-    // Non-copyable/non-movable: holds a reference to the solver plus a pimpl
+    // Non-copyable/non-movable: holds a reference to the session plus a pimpl
     // unique_ptr. Deleting explicitly for clarity.
     PhoenixGUI( const PhoenixGUI& ) = delete;
     PhoenixGUI& operator=( const PhoenixGUI& ) = delete;
@@ -44,11 +48,11 @@ class PhoenixGUI {
     // ImGui/SFML contexts and rebuild them behind the solver's back.
     void init();
 
-    Solver& solver_;
+    SimulationSession& session_;
 
 // Without SFML (SFML_RENDER undefined) Gui::GuiApp is never defined, so a
 // pimpl unique_ptr to it cannot be destroyed. Drop the member entirely; the
-// headless PhoenixGUI is then just the solver reference + no-op update().
+// headless PhoenixGUI is then just the session reference + no-op update().
 #ifdef SFML_RENDER
     std::unique_ptr<Gui::GuiApp> impl_;
 #endif

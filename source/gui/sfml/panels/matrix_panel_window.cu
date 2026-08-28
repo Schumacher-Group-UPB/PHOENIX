@@ -17,7 +17,7 @@ namespace PHOENIX::Gui {
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( !p.open ) return;
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
     if ( p.saved_dock_id != 0 )
@@ -35,6 +35,11 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         ? ctx.matrices[p.selected].label.c_str()
         : "---";
 
+    // A result panel is not bound to the registry any more (selected == -1), so
+    // the selector is disabled rather than offering to re-bind it to a matrix of
+    // some later run — that would silently turn a kept result back into a live
+    // view of different data.
+    ImGui::BeginDisabled( p.is_result );
     if ( ImGui::BeginCombo( "##matsel", combo_preview ) ) {
         for ( int i = 0; i < ctx.matrices.count(); i++ ) {
             const auto& d = ctx.matrices[i];
@@ -54,6 +59,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         }
         ImGui::EndCombo();
     }
+    ImGui::EndDisabled();
 
     // Display mode selector (complex matrices only) - Row 1
     if ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() ) {
@@ -66,6 +72,11 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
 
     ImGui::SameLine();
     {
+        // Line-cut and 3D read the matrix live every frame and keep nothing of
+        // their own, so they have no data on a result panel. Only the 2D image
+        // survives a stop (the PixelImage is the panel's own copy), so a result
+        // panel is pinned to it.
+        ImGui::BeginDisabled( p.is_result );
         static const char* view_labels[] = { "Image", "Line cut", "3D" };
         int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
         ImGui::SetNextItemWidth( 90.f );
@@ -78,6 +89,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
             }
             ImGui::EndCombo();
         }
+        ImGui::EndDisabled();
         attachTooltip( "Switch between 2D image, 1D line-cut, and 3D surface views" );
     }
 
@@ -181,9 +193,15 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         ImGui::SameLine();
     }
     {
-        // Freeze button (color turns orange when frozen)
+        // Freeze button (color turns orange when frozen). A result panel is
+        // frozen permanently — there is no run left to resume it against — so
+        // the toggle is disabled rather than lying about what unfreezing does.
+        ImGui::BeginDisabled( p.is_result );
         toggleButton( "Freeze##frz", "Unfreeze##frz", p.frozen, ImVec4( 0.75f, 0.45f, 0.10f, 0.9f ) );
-        attachTooltip( p.frozen
+        ImGui::EndDisabled();
+        attachTooltip( p.is_result
+                       ? "Result panel: the run that produced it has ended."
+                       : p.frozen
                        ? "Panel frozen: GPU updates paused. Click to resume."
                        : "Freeze this panel at its current state while others keep updating" );
         ImGui::SameLine();
@@ -196,7 +214,10 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
         ImGui::SameLine();
         // Two independent controls: pick a region by drawing a rectangle, and
-        // show/hide the current region overlay.
+        // show/hide the current region overlay. Both act on the LIVE system's
+        // history-matrix region, which a result panel's grid no longer matches —
+        // so they are disabled there.
+        ImGui::BeginDisabled( p.is_result );
         if ( ImGui::Button( p.history_region_pick ? "Cancel Pick##hr" : "Pick Region##hr" ) )
             p.history_region_pick = !p.history_region_pick;
         attachTooltip( "Drag a rectangle on the image to choose the history-matrix output region" );
@@ -204,6 +225,7 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         if ( ImGui::Button( p.show_history_region ? "Hide Region##hr" : "Show Region##hr" ) )
             p.show_history_region = !p.show_history_region;
         attachTooltip( "Show/hide the history-matrix output region overlay" );
+        ImGui::EndDisabled();
     }
 
     // ---- Manual range inputs (Row 4, only when Fix range is active) ----

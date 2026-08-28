@@ -59,6 +59,16 @@ void MatrixRegistry::build( Solver& solver ) {
     add( "Debug: RK error", nullptr, &mat.rk_error, false );
 }
 
+void MatrixRegistry::detach() {
+    // Labels survive so a panel bound to "Psi+" keeps its identity across a
+    // stop/relaunch; only the device-backed part goes away.
+    for ( auto& d : items_ ) {
+        d.complex_mat = nullptr;
+        d.real_mat    = nullptr;
+        d.available   = false;
+    }
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

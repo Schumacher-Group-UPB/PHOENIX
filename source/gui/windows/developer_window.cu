@@ -149,7 +149,7 @@ void DeveloperWindow::render( GuiContext& ctx ) {
 // JIT  (--jit)
 
 void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     auto& jit = sys.jit;
 
     ImGui::TextDisabled( "What the solver does while a kernel recompiles." );
@@ -250,8 +250,14 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
 
     // ---- Status ---------------------------------------------------------- //
     ImGui::SeparatorText( "Status" );
-    {
-        auto& runtime = ctx.solver.dispatcher().kernels();
+    // The status figures come from the live dispatcher's KernelRuntime, which
+    // only exists alongside a solver. Always present today; the else-branch is
+    // what the next stage's solver-less setup mode will show.
+    if ( !ctx.hasSolver() ) {
+        ImGui::TextDisabled( "PTX cache: no solver running" );
+        ImGui::TextDisabled( "Compile queue: no solver running" );
+    } else {
+        auto& runtime = ctx.solver().dispatcher().kernels();
         if ( DSL::JitCache* cache = runtime.cache() )
             ImGui::Text( "PTX cache: %s", cache->dir().c_str() );
         else
@@ -274,7 +280,7 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
 // Autotune  (--autotune)
 
 void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     auto& at  = sys.autotune;
 
     if ( !autotune_synced_ ) {
@@ -430,7 +436,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
 // Debug  (--debug kernels)
 
 void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     auto& dbg = sys.debug;
 
     if ( !debug_synced_ ) {
@@ -468,8 +474,11 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.dump_kernels = dump_kernels;
             // Force the execution plan to be re-recorded so that anything the
-            // new plan has to compile passes the (now enabled) dump gate.
-            ctx.solver.dispatcher().invalidate();
+            // new plan has to compile passes the (now enabled) dump gate. With
+            // no solver there is no plan yet; the flag is honoured by the first
+            // one that gets recorded. (Always taken today.)
+            if ( ctx.hasSolver() )
+                ctx.solver().dispatcher().invalidate();
         }
         attachTooltip( "Write <family>_s<stage>_<entry>.slang plus an index.txt line per kernel." );
 
@@ -499,7 +508,9 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     // either while a compile is in flight is a real std::string tear - SSO
     // buffer or heap pointer swapped under a concurrent reader. Gate on the
     // runtime's own answer instead.
-    const bool jit_idle = ctx.solver.dispatcher().kernels().compileQueueIdle();
+    // No solver means no compile workers exist to race, so the strings are
+    // trivially safe to edit then. (There is always a solver today.)
+    const bool jit_idle = !ctx.hasSolver() || ctx.solver().dispatcher().kernels().compileQueueIdle();
 
     ImGui::SeparatorText( "Filter and output path" );
     if ( !jit_idle ) {
@@ -542,7 +553,9 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
             dbg.dump_kernels = true;
             // Re-record the plan: the dump gate sits on the COMPILE path, so
             // this only produces files for kernels the new plan has to build.
-            ctx.solver.dispatcher().invalidate();
+            // Nothing to re-record without a solver. (Always taken today.)
+            if ( ctx.hasSolver() )
+                ctx.solver().dispatcher().invalidate();
         }
         debug_synced_ = false; // pick the checkbox state back up next frame
         debug_status_ = "Dumping enabled; writing to " + debugDumpDirFor( sys );
@@ -566,7 +579,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 // Structural parameters
 
 void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     // Seed each staging field from the live value, once.
     if ( !staged_synced_ ) {

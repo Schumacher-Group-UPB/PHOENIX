@@ -30,6 +30,17 @@ class MatrixRegistry {
     // dependent entries included but flagged unavailable where appropriate).
     void build( Solver& solver );
 
+    // Null every device pointer and mark every row unavailable, KEEPING the
+    // labels so panels and combos still have something to show.
+    //
+    // Must be called before the solver is destroyed. The descriptors point
+    // straight at DeviceMatrix objects owned by Solver::matrix, and
+    // PanelManager::update blits from whatever they point at every frame — a
+    // dangling descriptor is a read of freed memory, not a blank panel.
+    // Unused at this stage (the solver outlives the GUI); it exists for the
+    // stop/relaunch path the next stage adds.
+    void detach();
+
     int  count() const { return (int)items_.size(); }
     bool validIndex( int i ) const { return i >= 0 && i < count(); }
 

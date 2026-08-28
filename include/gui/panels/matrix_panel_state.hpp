@@ -77,6 +77,17 @@ struct MatrixPanel {
     // ---- Freeze: stop updating this panel while others continue ----
     bool frozen = false;
 
+    // ---- Result panel: the run this panel showed has been stopped ----
+    //
+    // Set by GuiApp::onSessionStopped(). A result panel is frozen for good, its
+    // registry binding is cleared (selected = -1, so nothing can dereference a
+    // detached descriptor) and it renders exclusively from state it OWNS: its
+    // PixelImage, its hist_max/hist_min, and the physical extent captured below.
+    // That last part is what lets a result panel outlive a relaunch at a
+    // different --N: nothing on its render path reads the live grid any more.
+    bool  is_result  = false;
+    float result_L_x = 0.f, result_L_y = 0.f; // L_x/L_y of the run it came from
+
     // ---- Linked zoom/pan: propagate view changes to other linked panels ----
     bool linked_zoom = false;
 

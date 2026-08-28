@@ -4,6 +4,8 @@
 
 namespace PHOENIX {
 class Solver;
+class SystemParameters;
+class SimulationSession;
 }
 
 #include <optional>
@@ -53,7 +55,31 @@ struct PendingShortcuts {
 // windows stay decoupled from each other (cross-window interaction happens
 // through these models and through WindowRegistry open-flags).
 struct GuiContext {
-    Solver&                solver;
+    // The run being displayed. Never null: GuiApp is constructed from a session
+    // and the session object outlives it. Its *solver*, however, is optional —
+    // a session may exist with no solver yet (or with one already destroyed),
+    // which is what the accessors below exist to express.
+    SimulationSession* session = nullptr;
+
+    // The run's parameter set. Always valid, with or without a live solver — which is why
+    // parameter-only windows need no null handling when the GUI later gains a solver-less
+    // setup mode. Prefer this over reaching through `solver()` for anything under `.system`.
+    SystemParameters&       system();
+    const SystemParameters& system() const;
+
+    // Is a solver currently alive in this session? Today this is always true —
+    // GuiMode::run initializes the solver before constructing the GUI — but the
+    // next stage introduces a setup mode in which it is false, so every
+    // device-backed call site is already written to tolerate that.
+    bool hasSolver() const;
+
+    // Precondition: hasSolver(). Dereferencing without that check is a null
+    // dereference once the solver becomes optional.
+    Solver& solver();
+
+    // Null-tolerant variant for code that wants to branch on presence itself.
+    Solver* solverOrNull();
+
     RenderWindow&          window;
     SolverControl&         solver_ctl;
     ColormapStore&         colormaps;
@@ -86,6 +112,13 @@ struct GuiContext {
     // (imgui.ini is consumed there).
     std::optional<std::string> pending_save_layout;
     std::optional<std::string> pending_load_layout;
+
+    // Pending "stop this run" request, raised by the Control window's Stop
+    // button and consumed by GuiApp at the same frame boundary as the layout
+    // requests above. It must NOT be honoured inline: the teardown freezes
+    // panels, detaches the matrix registry and destroys the solver, none of
+    // which may happen while windows are still rendering against them.
+    bool pending_stop = false;
 };
 
 } // namespace PHOENIX::Gui

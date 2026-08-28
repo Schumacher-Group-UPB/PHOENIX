@@ -62,7 +62,7 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
 void EnvelopePlotWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     ImGui::SetNextWindowSize( ImVec2( 500, 420 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Envelope Temporal", &open );

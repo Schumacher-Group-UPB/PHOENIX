@@ -18,7 +18,7 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     const auto& desc = ctx.matrices[p.selected];
     if ( !desc.available ) return;
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const int W = p.image.width, H = p.image.height;
     if ( W == 0 || H == 0 ) return;
 

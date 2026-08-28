@@ -22,7 +22,7 @@ namespace PHOENIX::Gui {
 void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     ImGui::BeginChild( "##enved_right", ImVec2( 0, 0 ), false );
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
     const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
                                    ? ctx.envelopes[p.selected_target].is_complex : false;
 
@@ -106,7 +106,7 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
 }
 
 void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     // Determine time range
     float t_lo = p.temporal_t_lo, t_hi = p.temporal_t_hi;
@@ -225,7 +225,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
 }
 
 void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p ) {
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
     const float full_w = std::max( 1.f, avail.x );

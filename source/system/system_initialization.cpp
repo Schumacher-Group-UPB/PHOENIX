@@ -1,6 +1,7 @@
 #include <memory>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ranges>
 #include <random>
 #include <sstream>
@@ -71,6 +72,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 )
         test_backend_migration = true;
+
+    if ( PHOENIX::CLIO::findInArgv( "--test-runstring-roundtrip", argc, argv ) != -1 )
+        test_runstring_roundtrip = true;
 
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
     // drives CLI startup, the GUI, config load, and timeline replay (DRY). Only
@@ -207,8 +211,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     do_output_history_matrix = false;
     output_history_matrix_every = 1;
     output_history_start_time = 0.0;
-    output_history_end_time = 0.0;
-    history_interval_ps = 0.0;
+    // output_history_end_time / history_interval_ps are deliberately NOT reset here.
+    // They are registry keys (--historyEndTime / --historyInterval) applied by
+    // applyParametersFromArgv() above, so resetting them here threw away whatever
+    // the command line asked for. Their defaults now live at their declaration in
+    // system_parameters.hpp. Everything else in this block is either multi_value
+    // (--historyMatrix) or cli_arg=false, i.e. only reachable through the dedicated
+    // parsers below, so those resets are still the correct defaults.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM" }, argc, argv, 0, "--" ) ) != -1 ) {
         history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", ++index );
         history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
@@ -705,9 +714,37 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
     process( pump );
     process( pulse );
     process( potential );
-    // Re-sort after merging envelope-derived entries with explicit --dt-adaptive entries
+    // Re-sort after merging envelope-derived entries with explicit --dt-adaptive entries.
+    // Sorting on the full pair (not just the trigger time) makes the order of
+    // same-time entries deterministic and puts duplicates next to each other.
     if ( !dt_schedule.empty() ) {
-        std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+        std::sort( dt_schedule.begin(), dt_schedule.end(),
+                   []( const auto& a, const auto& b ) { return a.first != b.first ? a.first < b.first : a.second < b.second; } );
+
+        // Drop duplicate (trigger_time, dt) pairs. An entry means "at t, set dt to
+        // this value", so a second identical entry is a pure no-op and removing it
+        // cannot change the simulation.
+        //
+        // Why this matters: toRunstring() emits the MERGED dt_schedule as one
+        // --dt-adaptive line, and the GUI relaunch path rebuilds a run by
+        // serializing to a runstring and re-parsing it (SystemParameters is
+        // non-copyable and init() is only a partial reset). On re-parse the
+        // envelope-derived entries come back as explicit ones and this function
+        // then derives them AGAIN, so without this the schedule grew on every
+        // Stop->Launch cycle. The dedupe makes serialize->parse->serialize a fixed
+        // point instead.
+        //
+        // Tolerance rather than ==: the re-derived values go through a decimal
+        // round trip (max_digits10 out, stod back in) and a little arithmetic
+        // (sigma/10, t0 +- 5*sigma), so relying on bit equality would be fragile.
+        const auto nearly_equal = []( PHOENIX::Type::real a, PHOENIX::Type::real b ) {
+            const PHOENIX::Type::real scale = std::max<PHOENIX::Type::real>( { PHOENIX::Type::real( 1 ), std::fabs( a ), std::fabs( b ) } );
+            return std::fabs( a - b ) <= PHOENIX::Type::real( 1e-12 ) * scale;
+        };
+        dt_schedule.erase( std::unique( dt_schedule.begin(), dt_schedule.end(),
+                                        [&]( const auto& a, const auto& b ) { return nearly_equal( a.first, b.first ) && nearly_equal( a.second, b.second ); } ),
+                           dt_schedule.end() );
+
         std::cout << PHOENIX::CLIO::prettyPrint( "Final dt schedule has " + std::to_string( dt_schedule.size() ) + " entries", PHOENIX::CLIO::Control::Info ) << std::endl;
     }
 }
@@ -746,6 +783,23 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( backend != BackendRegistry::defaultBackend().name )
         ss << "--backend " << backend << "\n";
 
+    // Device and codegen selection. All of these change what the JIT compiles or
+    // where it runs, so a relaunch that dropped them would run a different thing.
+    if ( precision != DSL::PrecisionCeiling::FP32 )
+        ss << "--precision " << DSL::precisionCeilingName( precision ) << "\n";
+    if ( cuda_device != 0 )
+        ss << "--gpu " << cuda_device << "\n";
+    // Only an EXPLICIT block size is emitted. --blocksize's setter also raises
+    // block_size_explicit, which freezes that axis for the autotuner, so emitting
+    // an autotuner-chosen value would silently turn a tuned run into a pinned one.
+    // Same reasoning as --subgrids above, which the parser treats identically.
+    if ( block_size_explicit )
+        ss << "--blocksize " << block_size << "\n";
+    if ( omp_max_threads != Type::uint32( 4 ) ) // init() default, not the ctor's omp_get_max_threads()
+        ss << "--threads " << omp_max_threads << "\n";
+    if ( bake_parameters )
+        ss << "-bake\n";
+
     // Physics
     ss << "--gammaC " << p.gamma_c << "\n";
     ss << "--gammaR " << p.gamma_r << "\n";
@@ -759,21 +813,84 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( use_twin_mode )
         ss << "-tetm\n";
 
+    // Allocation shape: -dense forces every matrix to exist regardless of which
+    // envelopes were given, so a run that relied on it must keep it.
+    if ( use_dense )
+        ss << "-dense\n";
+
     // Physical constants
     ss << "--meff " << p.m_eff << "\n";
     ss << "--hbarscaled " << p.h_bar_s << "\n";
 
-    // Stochastic
-    if ( p.stochastic_amplitude > 0 ) {
-        ss << "--dw " << p.stochastic_amplitude;
-        if ( noise_type != "gauss" ) ss << " " << noise_type;
-        if ( noise_type == "perlin" ) ss << " " << noise_correlation_length;
-        ss << "\n";
-    }
+    // SI scalings, only when overridden. --hbarscaled and --meff above already
+    // pin what they would otherwise be used to derive, but calculateAuto() also
+    // builds the magic timestep from m_e/e_e, so dropping these would change dt
+    // on any run that did not pin --tstep. Defaults are the ones the default
+    // constructor writes (source/system/system.cpp).
+    if ( p.h_bar != 1.0545718E-34 )
+        ss << "--hbar " << p.h_bar << "\n";
+    if ( p.e_e != 1.60217662E-19 )
+        ss << "--e " << p.e_e << "\n";
+    if ( p.m_e != 9.10938356E-31 )
+        ss << "--m_e " << p.m_e << "\n";
+
+    // Stochastic. --dw carries the amplitude only: the parser accepts an optional
+    // distribution (and, for perlin, a correlation length) directly after it, but
+    // both have their own registry keys, and those also cover the amplitude == 0
+    // case where no --dw line is written at all. Emitting the bare amplitude also
+    // means the token that follows can never be mistaken for a distribution
+    // keyword — the parser only consumes it when it is one of random/gauss/perlin.
+    if ( p.stochastic_amplitude > 0 )
+        ss << "--dw " << p.stochastic_amplitude << "\n";
+    if ( noise_type != "gauss" )
+        ss << "--noiseType " << noise_type << "\n";
+    if ( noise_correlation_length != Type::real( 1 ) )
+        ss << "--noiseCorrLength " << noise_correlation_length << "\n";
+    // The engine is validated against the ACTIVE backend by its setter, and the
+    // registry pass applies --backend before everything else, so this survives
+    // the round trip regardless of where the two land in the emitted argv.
+    if ( rng_engine != "philox" )
+        ss << "--rngEngine " << rng_engine << "\n";
     if ( imag_time_amplitude != 0 )
         ss << "--imagTime " << imag_time_amplitude << "\n";
 
-    // History matrix window / interval (the region itself is emitted via --historyMatrix above)
+    // Files and output. FileHandler appends the trailing '/' to --path while
+    // parsing, so the emitted value already carries one and re-parses unchanged.
+    if ( filehandler.outputPath != "data/" )
+        ss << "--path " << filehandler.outputPath << "\n";
+    if ( !filehandler.outputName.empty() )
+        ss << "--name " << filehandler.outputName << "\n";
+    // FileHandler normalises the alias spellings (phoenix/numpy/text/matlab) and
+    // falls back to 'txt' when the flag is absent, so 'txt' is the value that
+    // needs no flag — not the 'ash' the help text advertises.
+    if ( filehandler.outputFiletype != "txt" )
+        ss << "--outputFileType " << filehandler.outputFiletype << "\n";
+    if ( filehandler.fileout_precision != -1 )
+        ss << "--fileoutPrecision " << filehandler.fileout_precision << "\n";
+    // An empty key list has no CLI spelling (--output would swallow the next
+    // flag as its value), so it is left to fall back to the default.
+    if ( !output_keys.empty() && joinComma( output_keys ) != "mat,scalar" )
+        ss << "--output " << joinComma( output_keys ) << "\n";
+
+    // History matrix. The region is the --historyMatrix argument list, in the
+    // parser's order (start_x, end_x, start_y, end_y, increment); passing the flag
+    // is also what sets do_output_history_matrix, so it is gated on exactly that.
+    if ( do_output_history_matrix )
+        ss << "--historyMatrix " << history_matrix_start_x << " " << history_matrix_end_x << " "
+           << history_matrix_start_y << " " << history_matrix_end_y << " "
+           << history_matrix_output_increment << "\n";
+    // --historyTime is a pair (start time, outEvery multiple) and the parser reads
+    // both tokens, so it is emitted whole as soon as either half is off default.
+    if ( output_history_start_time > 0.0 || output_history_matrix_every != Type::uint32( 1 ) )
+        ss << "--historyTime " << output_history_start_time << " " << output_history_matrix_every << "\n";
+    // KNOWN DEFECT:
+    // these two parse into their registry setters at the top of init(), and are
+    // then unconditionally reset by the history block ~130 lines further down, so
+    // they currently have no effect from the command line — only from the GUI /
+    // timeline, which call the setters at runtime. They are emitted anyway: a
+    // relaunch loses them either way, and emitting makes the loss visible (a
+    // --test-runstring-roundtrip FAIL) instead of silent. Fixing it means moving
+    // that reset above the registry pass, which is a parsing change.
     if ( output_history_end_time > 0.0 )
         ss << "--historyEndTime " << output_history_end_time << "\n";
     if ( history_interval_ps > 0.0 )
@@ -784,12 +901,20 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
        << ( p.periodic_boundary_x ? "periodic" : "zero" ) << " "
        << ( p.periodic_boundary_y ? "periodic" : "zero" ) << "\n";
 
-    // Random initialization
+    // Random initialization. --initRandom carries the seed as its second argument
+    // and is parsed AFTER the registry pass, so it wins over --seed; both are
+    // written from the same member, so the two can never disagree. A seed drawn
+    // by --initRandom's `random` keyword is emitted as the concrete number it
+    // resolved to, which is what makes a relaunch reproduce the run.
+    if ( random_seed != 0 )
+        ss << "--seed " << random_seed << "\n";
     if ( randomly_initialize_system )
         ss << "--initRandom " << random_system_amplitude << " " << random_seed << "\n";
 
-    // Reservoir suppression
-    if ( !use_reservoir && pump.size() > 0 )
+    // Reservoir suppression. -noReservoir is only distinguishable from the
+    // automatic suppression when something would otherwise have enabled the
+    // reservoir — a pump OR an initial reservoir envelope.
+    if ( !use_reservoir && ( pump.size() > 0 || initial_reservoir.size() > 0 ) )
         ss << "-noReservoir\n";
 
     // Envelopes
@@ -875,4 +1000,74 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--timeline-offset " << timeline.time_offset << "\n";
 
     return ss.str();
+}
+
+int PHOENIX::runstringRoundtripTest( const SystemParameters& system ) {
+    const std::string a = system.toRunstring();
+
+    std::cout << EscapeSequence::BOLD
+              << "--------------------------- Runstring Round Trip (A) -----------------------------"
+              << EscapeSequence::RESET << std::endl;
+    std::cout << a << std::flush;
+
+    // Tokenized exactly the way readConfigFromFile() flattens a config file:
+    // whitespace-split, '#' starts a comment, and every line contributes one
+    // trailing " " separator token. That separator is what the keyword blocks
+    // (--jit / --autotune / --debug) rely on to know where their line ended, so
+    // dropping it here would test a grammar the real config path never sees.
+    std::vector<std::string> tokens;
+    tokens.push_back( "phoenix" ); // dummy argv[0]
+    {
+        std::istringstream lines( a );
+        std::string line;
+        while ( std::getline( lines, line ) ) {
+            std::istringstream iss( line );
+            std::string word;
+            while ( iss >> word ) {
+                if ( word[0] == '#' ) break;
+                tokens.push_back( word );
+            }
+            tokens.push_back( " " );
+        }
+    }
+    std::vector<char*> argv;
+    argv.reserve( tokens.size() );
+    for ( auto& t : tokens ) argv.push_back( t.data() );
+
+    // The full argv constructor, exactly as a relaunch would build it. --test-
+    // runstring-roundtrip is not emitted by toRunstring(), so this does not recurse.
+    SystemParameters reparsed( (int)argv.size(), argv.data() );
+    const std::string b = reparsed.toRunstring();
+
+    std::cout << EscapeSequence::BOLD
+              << "--------------------------- Runstring Round Trip (B) -----------------------------"
+              << EscapeSequence::RESET << std::endl;
+    std::cout << b << std::flush;
+
+    const auto split = []( const std::string& s ) {
+        std::vector<std::string> out;
+        std::istringstream iss( s );
+        std::string line;
+        while ( std::getline( iss, line ) ) out.push_back( line );
+        return out;
+    };
+    const auto la = split( a );
+    const auto lb = split( b );
+
+    std::vector<std::string> diffs;
+    for ( size_t i = 0; i < std::max( la.size(), lb.size() ); i++ ) {
+        const std::string x = i < la.size() ? la[i] : std::string( "<missing>" );
+        const std::string y = i < lb.size() ? lb[i] : std::string( "<missing>" );
+        if ( x != y )
+            diffs.push_back( "line " + std::to_string( i + 1 ) + ":  A: '" + x + "'  B: '" + y + "'" );
+    }
+
+    if ( diffs.empty() ) {
+        std::cout << PHOENIX::CLIO::prettyPrint( "Runstring round trip PASS (" + std::to_string( la.size() ) + " lines, A == B)", PHOENIX::CLIO::Control::FullSuccess ) << std::endl;
+        return 0;
+    }
+    std::cout << PHOENIX::CLIO::prettyPrint( "Runstring round trip FAIL: " + std::to_string( diffs.size() ) + " differing line(s)", PHOENIX::CLIO::Control::FullError ) << std::endl;
+    for ( const auto& d : diffs )
+        std::cout << PHOENIX::CLIO::prettyPrint( d, PHOENIX::CLIO::Control::Error ) << std::endl;
+    return 1;
 }

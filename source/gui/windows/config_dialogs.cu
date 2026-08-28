@@ -35,7 +35,12 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
     ImGui::Separator();
 
     ImGui::InputText( "File path##savepath", save_.filepath, sizeof( save_.filepath ) );
+    // The matrices are device state, so this option only means anything with a
+    // live solver. Always available today; the guard is for the solver-less
+    // setup mode the next stage adds.
+    ImGui::BeginDisabled( !ctx.hasSolver() );
     ImGui::Checkbox( "Also save matrices now", &save_include_matrices_ );
+    ImGui::EndDisabled();
     ImGui::TextDisabled( "(config can be reloaded with: --config <path>)" );
 
     ImGui::Separator();
@@ -46,18 +51,18 @@ void ConfigDialogs::renderSaveDialog( GuiContext& ctx ) {
             f << "# PHOENIX config — saved from GUI\n";
             // An explicitly staged runstring wins over the live one; see
             // openSaveDialog( std::string ).
-            f << ( save_content_.empty() ? ctx.solver.system.toRunstring() : save_content_ );
+            f << ( save_content_.empty() ? ctx.system().toRunstring() : save_content_ );
             f.close();
             save_.status_msg = std::string( "Saved: " ) + save_.filepath;
         } else {
             save_.status_msg = "ERROR: could not open file for writing";
         }
-        if ( save_include_matrices_ ) {
+        if ( save_include_matrices_ && ctx.hasSolver() ) {
             // outputMatrices writes the shared device_data_full staging buffer —
             // must run with the solver parked (see control_window.cu comment).
             ScopedSolverPause pause( ctx.solver_ctl );
-            auto& sys = ctx.solver.system;
-            ctx.solver.outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_config_save" );
+            auto& sys = ctx.system();
+            ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_config_save" );
             save_.status_msg += "  + matrices saved";
         }
         ImGui::CloseCurrentPopup();
@@ -139,12 +144,15 @@ void ConfigDialogs::applyUpdatableParamsFromFile( GuiContext& ctx, const char* f
         argv.push_back( s.data() );
     int argc = static_cast<int>( argv.size() );
 
-    auto& sys = ctx.solver.system;
+    auto& sys = ctx.system();
 
-    // Detect structural (non-updatable) params → generate warning
+    // Detect structural params → generate warning. The test is `structural`, not
+    // `!runtime_updatable`: the latter is also true for the documentation-only
+    // entries and for launch directives like -start, none of which change the
+    // allocation shape (see the flag's comment in parameter_registry.hpp).
     bool has_structural = false;
     for ( const auto& d : ParameterRegistry::all() ) {
-        if ( d.runtime_updatable ) continue;
+        if ( !d.structural ) continue;
         if ( d.cli_key && CLIO::findInArgv( d.cli_key, argc, argv.data() ) != -1 ) {
             has_structural = true;
             break;

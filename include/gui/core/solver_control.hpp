@@ -18,7 +18,17 @@ namespace PHOENIX::Gui {
 // safely. Use ScopedSolverPause for any such mutation.
 class SolverControl {
    public:
-    explicit SolverControl( Solver& solver ) : solver_( &solver ) {}
+    // `system` is the session's parameter set and is always valid; `solver` is
+    // optional because a session may exist before its solver does (setup mode,
+    // next stage). Everything that only needs parameters keeps working either way.
+    SolverControl( SystemParameters& system, Solver* solver ) : system_( &system ), solver_( solver ) {}
+
+    // Rebind when a session gains or loses its solver. Nothing calls these yet —
+    // today the solver exists for the GUI's whole lifetime — but every
+    // solver-touching method below is already written to tolerate a null one.
+    void attachSolver( Solver* solver ) { solver_ = solver; }
+    void detachSolver() { solver_ = nullptr; }
+    bool hasSolver() const { return solver_ != nullptr; }
 
     // The thread state arrives with the first update() call, not at construction.
     void attachThreadState( SolverThreadState* st ) { st_ = st; }
@@ -44,6 +54,11 @@ class SolverControl {
     // Returns false when no solver thread is attached or idleness could not be confirmed.
     [[nodiscard]] bool pauseForUpdate() {
         if ( !st_ ) return false;
+        // No solver -> no worker thread to park, and nothing it could be racing
+        // us for. Without this the spin below would wait out its full 500 ms
+        // timeout on every edit after a stop, since solver_actually_paused is
+        // left false by the thread that exited.
+        if ( !solver_ ) return false;
         const bool was_paused = paused_;
         if ( !was_paused ) {
             paused_ = true;
@@ -72,7 +87,12 @@ class SolverControl {
     }
 
     // Tell the solver that kernel parameters changed (call under ScopedSolverPause).
-    void markParametersDirty() { solver_->parameters_are_dirty = true; }
+    // No-op without a solver: there is no execution plan to re-record, and the
+    // edited parameters are picked up when one is next created.
+    void markParametersDirty() {
+        if ( !solver_ ) return;
+        solver_->parameters_are_dirty = true;
+    }
 
     // Debounced variant: while a baked parameter is being edited (slider drag /
     // rapid edits) a recompile per change would be a recompile storm. With
@@ -80,8 +100,10 @@ class SolverControl {
     // with baking off a re-record is cheap, so it fires immediately. The settle
     // check runs from the GUI frame loop (pollDebouncedDirty). Call under
     // ScopedSolverPause like markParametersDirty.
+    // bake_parameters is read off the session's SystemParameters rather than off
+    // the solver, so the debounce policy is well-defined with no solver attached.
     void markParametersDirtyDebounced() {
-        if ( !solver_->system.bake_parameters ) {
+        if ( !system_->bake_parameters ) {
             markParametersDirty();
             return;
         }
@@ -95,12 +117,16 @@ class SolverControl {
         if ( !dirty_pending_ ) return false;
         if ( std::chrono::steady_clock::now() - last_edit_ < kDebounceDelay ) return false;
         dirty_pending_ = false;
+        // Clear the pending flag either way: without a solver there is nothing
+        // to mark dirty, and leaving it set would fire against a later solver.
+        if ( !solver_ ) return false;
         solver_->parameters_are_dirty.store( true );
         return true;
     }
 
    private:
-    Solver*            solver_ = nullptr;
+    SystemParameters*  system_ = nullptr; // always valid
+    Solver*            solver_ = nullptr; // null while a session has no solver
     SolverThreadState* st_     = nullptr;
     bool               paused_ = false;
 

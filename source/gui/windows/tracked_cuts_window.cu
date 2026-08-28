@@ -25,7 +25,7 @@ using namespace PHOENIX::Analysis;
 void TrackedCutsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    auto& sys  = ctx.solver.system;
+    auto& sys  = ctx.system();
     auto& cuts = ctx.tracked_cuts.cuts;
     int&  max_hist = ctx.tracked_cuts.max_hist;
 

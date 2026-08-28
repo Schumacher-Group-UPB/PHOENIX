@@ -120,6 +120,13 @@ class SystemParameters {
     // vector-loaded and edits need no recompile.
     bool bake_parameters = false;
 
+    // Launch directive (`-start`): skip the GUI launcher/setup workspace and
+    // construct the solver straight from the parsed command line. It describes
+    // HOW the run was started, not WHAT is simulated, so toRunstring() never
+    // emits it. Currently parsed but inert -- the setup workspace it will switch
+    // off does not exist yet, so the GUI run mode always launches immediately.
+    bool start_immediately = false;
+
     // Stochastic noise distribution: "gauss" (default) | "random" (uniform) |
     // "perlin" (spatially correlated Gaussian). Consumed by the RNG backend.
     std::string noise_type = "gauss";
@@ -133,8 +140,13 @@ class SystemParameters {
     bool do_output_history_matrix;
     Type::uint32 output_history_matrix_every; // Scales outEvery for the history matrices with this value
     Type::real output_history_start_time;     // Only output history matrices after this time
-    Type::real output_history_end_time;       // Stop outputting history matrices after this time (0 = until simulation end)
-    Type::real history_interval_ps;           // History interval in ps; 0 = fall back to output_history_matrix_every (steps)
+    // These two are registry-owned (--historyEndTime / --historyInterval) and are
+    // therefore initialised HERE rather than in init(): the registry pass
+    // (applyParametersFromArgv) runs before init()'s history block, so a default
+    // assigned in that block would clobber a value given on the command line.
+    // Keep the registry the only writer for anything with a cli_arg key.
+    Type::real output_history_end_time = 0.0; // Stop outputting history matrices after this time (0 = until simulation end)
+    Type::real history_interval_ps = 0.0;     // History interval in ps; 0 = fall back to output_history_matrix_every (steps)
     Type::real output_every;
 
     bool do_overwrite_dt;
@@ -155,6 +167,11 @@ class SystemParameters {
     // Test hook: exercise the backend-migration scaffold (drain -> re-record ->
     // restore round-trip) before the simulation starts.
     bool test_backend_migration = false;
+
+    // Test hook: check that toRunstring() is a fixed point (see
+    // runstringRoundtripTest below). Set by --test-runstring-roundtrip; never
+    // emitted by toRunstring(), so the re-parsed system does not re-run the test.
+    bool test_runstring_roundtrip = false;
 
     // The run-mode configuration structs now live at PHOENIX namespace scope in
     // include/system/config/ (BenchmarkConfig, DebugConfig, JitConfig,
@@ -272,5 +289,20 @@ class SystemParameters {
     void printCMD( double complete_duration, double complete_iterations );
     void finishCMD();
 };
+
+/**
+ * @brief Developer hook behind --test-runstring-roundtrip.
+ *
+ * toRunstring() is the only way a run is rebuilt (SystemParameters is
+ * non-copyable and init() is a partial reset), so it has to be a FIXED POINT:
+ * serializing, re-parsing and serializing again must produce the identical
+ * string. This runs exactly that and reports the differing lines if it does not.
+ * It does NOT catch a value that is never emitted at all — only an emission that
+ * fails to parse back to the value it came from.
+ *
+ * Runs no simulation and needs no device. Returns a process exit code
+ * (0 = round trip is a fixed point).
+ */
+int runstringRoundtripTest( const SystemParameters& system );
 
 } // namespace PHOENIX

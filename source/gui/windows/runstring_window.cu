@@ -3,14 +3,14 @@
 #include "gui/windows/runstring_window.hpp"
 
 #include "imgui.h"
-#include "solver/solver.hpp"
+#include "system/system_parameters.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
 
 namespace PHOENIX::Gui {
 
-void RunstringWindow::refresh( Solver& solver ) {
-    cache_ = solver.system.toRunstring();
+void RunstringWindow::refresh( SystemParameters& system ) {
+    cache_ = system.toRunstring();
     buf_.assign( cache_.begin(), cache_.end() );
     buf_.push_back( '\0' );
 }
@@ -26,10 +26,10 @@ void RunstringWindow::render( GuiContext& ctx ) {
 
     // Populate on first open so the Copy button never copies an empty cache.
     if ( buf_.empty() )
-        refresh( ctx.solver );
+        refresh( ctx.system() );
 
     if ( ImGui::Button( "Refresh" ) )
-        refresh( ctx.solver );
+        refresh( ctx.system() );
     ImGui::SameLine();
     if ( ImGui::Button( "Copy to Clipboard" ) )
         ImGui::SetClipboardText( cache_.c_str() );

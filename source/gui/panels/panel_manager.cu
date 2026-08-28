@@ -16,8 +16,8 @@
 namespace PHOENIX::Gui {
 
 void PanelManager::add( GuiContext& ctx, int initial_selected ) {
-    const int W = static_cast<int>( ctx.solver.system.p.N_c );
-    const int H = static_cast<int>( ctx.solver.system.p.N_r );
+    const int W = static_cast<int>( ctx.system().p.N_c );
+    const int H = static_cast<int>( ctx.system().p.N_r );
 
     const int id = next_panel_id_++;
     const std::string label = ctx.matrices.validIndex( initial_selected )
@@ -49,8 +49,8 @@ bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state 
     }
     if ( idx < 0 ) return false;
 
-    const int W = static_cast<int>( ctx.solver.system.p.N_c );
-    const int H = static_cast<int>( ctx.solver.system.p.N_r );
+    const int W = static_cast<int>( ctx.system().p.N_c );
+    const int H = static_cast<int>( ctx.system().p.N_r );
 
     MatrixPanel p;
     p.selected      = idx;
