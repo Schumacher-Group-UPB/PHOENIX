@@ -3,11 +3,10 @@
 // Host-compiler-safe access to the handful of Solver members the backend-neutral
 // KernelRuntime needs.
 //
-// solver/solver.hpp is an nvcc-only header — it names cudaEvent_t and dim3
-// directly — so source/backend/kernel_runtime.cpp, which is compiled by the
-// HOST compiler, cannot include it. The six accessors below are the complete
-// Solver surface KernelRuntime touches; they are defined out of line in
-// source/backend/cuda/solver/solver.cu, which sees the full Solver definition.
+// solver/solver.hpp is now host-safe itself, but the backend-neutral KernelRuntime
+// must still not name the Solver type (its header stays CUDA/Vulkan-free), so the
+// accessors below are the complete Solver surface it touches; they are defined
+// out of line in source/solver/solver.cpp, which sees the full Solver definition.
 // Everything else the runtime reads comes from SystemParameters, which is
 // host-safe on its own.
 

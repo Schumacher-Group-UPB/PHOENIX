@@ -22,8 +22,13 @@
 // Compile definitions: PHOENIX_SLANGC, PHOENIX_PRELUDE_DIR, PHOENIX_FIXTURES_DIR,
 // PHOENIX_TEST_DIR, PHOENIX_SPIKE_REF_CU (see cmake/target_dsl_parser_test.cmake).
 
-#include <cuda.h>
-#include <cuda_runtime_api.h>
+// The device round-trips need the CUDA runtime + driver (NVRTC, cuLaunchKernel).
+// They are gated on PHOENIX_BACKEND_CUDA so the host-only unit checks still
+// build and run in a Vulkan-only build.
+#ifdef PHOENIX_BACKEND_CUDA
+    #include <cuda.h>
+    #include <cuda_runtime_api.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -41,17 +46,23 @@
 
 #include "dsl/emitter.hpp"
 #include "dsl/jit_cache.hpp"
-#include "dsl/jit_compiler.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/slang_frontend.hpp"
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
-#include "dsl/nvrtc/nvrtc.hpp"
 #include "backend/device_arguments.hpp"
 
-namespace NVRTC = PHOENIX::DSL::NVRTC;
+#ifdef PHOENIX_BACKEND_CUDA
+    #include "backend/cuda/jit_compiler.hpp"
+    #include "backend/cuda/nvrtc/nvrtc.hpp"
+#endif
+
 namespace fs = std::filesystem;
+
+#ifdef PHOENIX_BACKEND_CUDA
+    namespace NVRTC = PHOENIX::DSL::NVRTC;
+#endif
 
 // ---------------------------------------------------------------------------
 // Minimal check harness (hard unit checks -> exit code)
@@ -584,7 +595,9 @@ static void unitJitCache() {
 
 // ---------------------------------------------------------------------------
 // Device round-trips
-// ---------------------------------------------------------------------------// Emit -> slangc -> NVRTC a DSL source into a module + entry.
+// ---------------------------------------------------------------------------
+#ifdef PHOENIX_BACKEND_CUDA
+// Emit -> slangc -> NVRTC a DSL source into a module + entry.
 struct CompiledKernel {
     std::string cu_source;
     NVRTC::CudaModule module;
@@ -1861,6 +1874,7 @@ static void roundTripHalo( const Device& dev ) {
     cudaFree( full_out_dev );
     cudaFree( map_dev );
 }
+#endif // PHOENIX_BACKEND_CUDA
 
 // ---------------------------------------------------------------------------
 // main
@@ -1882,6 +1896,7 @@ int main( int argc, char** argv ) {
     unitDeviceArguments();
     unitJitCache();
 
+#ifdef PHOENIX_BACKEND_CUDA
     try {
         Device dev;
         dev.init();
@@ -1917,6 +1932,7 @@ int main( int argc, char** argv ) {
         ++g_failures;
         std::printf( "FAIL: exception: %s\n", e.what() );
     }
+#endif // PHOENIX_BACKEND_CUDA
 
     std::printf( "\n%d/%d checks passed.\n", g_checks - g_failures, g_checks );
     if ( g_failures == 0 )

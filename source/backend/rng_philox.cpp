@@ -1,8 +1,8 @@
 // Backend-neutral Philox RNG (include/backend/rng_philox.hpp).
 //
 // Every kernel here is a DSL kernel launched through KernelRuntime, so this file
-// contains no backend API calls at all. nvcc-compiled only because
-// TaggedDeviceBuffer (its scratch) lives in a thrust-backed header.
+// contains no backend API calls at all. Host-compiled; TaggedDeviceBuffer (its
+// scratch) is backend-neutral and CUDA-free.
 
 #include "backend/rng_philox.hpp"
 

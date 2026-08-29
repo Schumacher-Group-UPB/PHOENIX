@@ -66,6 +66,19 @@ endif()
 # resolves it at runtime.
 option(PHOENIX_BACKEND_VULKAN "Build the headless Vulkan compute backend" OFF)
 
+# The CUDA compute backend. Default ON so existing invocations build CUDA
+# unchanged; set -DPHOENIX_BACKEND_CUDA=OFF for a Vulkan-only build (requires
+# PHOENIX_BACKEND_VULKAN=ON). OFF means no nvcc and no CUDA toolkit at all: the
+# CUDA sources under source/backend/cuda/ are excluded and the DSL JIT runs the
+# slangc -> SPIR-V path only.
+option(PHOENIX_BACKEND_CUDA "Build the CUDA compute backend" ON)
+
+if(NOT PHOENIX_BACKEND_CUDA AND NOT PHOENIX_BACKEND_VULKAN)
+    message(FATAL_ERROR
+        "\nConfig error: no compute backend enabled.\n"
+        "Enable at least one of -DPHOENIX_BACKEND_CUDA=ON or -DPHOENIX_BACKEND_VULKAN=ON.\n")
+endif()
+
 # Verification executables (PHOENIX_dsl_parser_test, PHOENIX_vulkan_*, ...). OFF
 # by default so a production build produces the solver and nothing else; each
 # target is ALSO gated by the feature it exercises, so -DENABLE_TESTS=ON alone

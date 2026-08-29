@@ -68,7 +68,7 @@ void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
         // ---- Initial state (writes host buffer AND re-seeds running wavefunction) ----
         // source_env is deliberately null, NOT an oversight. The obvious value
         // is &sys.initial_state — that is exactly the envelope
-        // solver_initialization.cu evaluates into matrix.initial_state_± before
+        // solver_initialization.cpp evaluates into matrix.initial_state_± before
         // seeding the wavefunction from it — and a setup workspace will need it
         // there so init± edits have somewhere to be staged. It cannot be switched
         // on until that path exists, because three sites branch on the pointer:

@@ -1,9 +1,9 @@
-// JitCompiler implementation (include/dsl/jit_compiler.hpp).
+// JitCompiler implementation (include/backend/cuda/jit_compiler.hpp).
 // The CUDA half of the JIT pipeline: CUDA C++ -> NVRTC -> PTX -> CUmodule. The
-// Slang -> CUDA C++ step it used to own lives in dsl/slang_frontend.hpp, which
-// the Vulkan backend shares.
+// Slang -> CUDA C++ step it drives lives in dsl/slang_frontend.hpp, which the
+// Vulkan backend shares.
 
-#include "dsl/jit_compiler.hpp"
+#include "backend/cuda/jit_compiler.hpp"
 
 #include "dsl/slang_frontend.hpp"
 

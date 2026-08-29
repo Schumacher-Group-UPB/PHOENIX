@@ -35,11 +35,8 @@ target_link_libraries(PHOENIX_vulkan_kernel_test PRIVATE
     phoenix_dsl_parser
 )
 
-find_package(CUDAToolkit REQUIRED)
-target_link_libraries(PHOENIX_vulkan_kernel_test PRIVATE CUDA::cudart)
+# Host-compiled only: no CUDA toolkit needed even in a Vulkan-only build.
 target_compile_definitions(PHOENIX_vulkan_kernel_test PRIVATE
-    THRUST_DISABLE_ABI_NAMESPACE
-    THRUST_IGNORE_ABI_NAMESPACE_ERROR
     PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
     PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
     PHOENIX_TEST_DIR="${CMAKE_BINARY_DIR}/vulkan_kernel_test"

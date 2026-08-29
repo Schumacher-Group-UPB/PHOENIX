@@ -7,7 +7,6 @@
 #include "backend/autotuner.hpp"
 #include "backend/bandwidth_probe.hpp"
 #include "misc/kernel_cost.hpp"
-#include "backend/cuda/dispatcher_cuda.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
 #include "compute/host/rng.hpp"
@@ -192,13 +191,13 @@ void Solver::initializeMatricesFromSystem() {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
         matrix.fft_mask_plus.fromHost( buffer.data() );
         // Shift the filter (JIT path: the DSL fft_shift kernel).
-        auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
+        const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
         auto shift = [&]( const char* name, void* data ) {
             KernelRuntime::Key key;
             key.family = KernelRuntime::Family::FftShift;
             KernelRuntime::MatrixBindings m;
             m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
-            dispatcher().jit().launch( key, m, 0, toShape( grid_size, block_size ), name, 0, 0 );
+            dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
         };
         shift( "FFT Shift Plus", matrix.fft_mask_plus.devicePtr() );
         if ( system.use_twin_mode ) {

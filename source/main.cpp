@@ -47,10 +47,10 @@ static void phoenixTerminate() {
 
 // Entry point: parse the command line and dispatch to a run mode. Everything
 // else lives in the mode modules:
-//   - PHOENIX::Harness::runSimulation (source/harness.cu)   — headless run
-//   - PHOENIX::GuiMode::run (source/gui_mode.cu)            — interactive run
-//   - PHOENIX::BenchHarness::run (source/bench_harness.cu)  — --harness matrix
-//   - PHOENIX::BenchKernels::run (source/bench_kernels.cu)  — --benchmark kernels
+//   - PHOENIX::Harness::runSimulation (source/harness.cpp)   — headless run
+//   - PHOENIX::GuiMode::run (source/gui_mode.cpp)            — interactive run
+//   - PHOENIX::BenchHarness::run (source/bench_harness.cpp)  — --harness matrix
+//   - PHOENIX::BenchKernels::run (source/bench_kernels.cpp)  — --benchmark kernels
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto config = PHOENIX::readConfigFromFile( argc, argv );

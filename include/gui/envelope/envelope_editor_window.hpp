@@ -17,7 +17,7 @@ struct GuiContext;
 //   envelope_editor_window.cu - window frame + left column (target, list,
 //                               component editor, apply, revisions)
 //   envelope_preview.cu       - right column (spatial drag canvas, temporal plot)
-//   envelope_apply.cu         - preview rebuild + apply-to-matrix
+//   envelope_apply.cpp         - preview rebuild + apply-to-matrix
 class EnvelopeEditorManager {
    public:
     std::vector<EnvelopeEditorPanel> panels;
@@ -47,7 +47,7 @@ class EnvelopeEditorManager {
     void renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p );
     void renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p );
 
-    // envelope_apply.cu
+    // envelope_apply.cpp
     void rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p );
     void applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision = true );
 };

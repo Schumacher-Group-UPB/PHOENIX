@@ -5,7 +5,8 @@
 #   1. unit checks: metadata parse, precision resolution (incl. demotion-floor
 #      refusal), textually safe substitution, bake-literal validation, binding
 #      indices, emitted-source structure (hard PASS/FAIL, exit code);
-#   2. device round-trips (informal agreement, no gate): one gp_scalar variant
+#   2. device round-trips (informal agreement, no gate; CUDA-only, gated behind
+#      PHOENIX_BACKEND_CUDA in the test source): one gp_scalar variant
 #      (baked + unbaked scalars) and one summation kernel,
 #      DSL -> parser -> emitted Slang -> slangc -> CUDA C++ -> NVRTC ->
 #      cuLaunchKernel, outputs compared against references.
@@ -24,7 +25,7 @@ set(_spike_slang    "${PROJECT_SOURCE_DIR}/tests/dsl/spike/gp_scalar.slang")
 
 # --- reference emission: the spike gp_scalar body, vector-loads variant ---
 # Geometry from kernel params, physics from a params buffer (vector-load path).
-# NVRTC'd at runtime.
+# NVRTC'd at runtime (CUDA round-trips only).
 set(_ref_defs
     SPIKE_N_C=geom_N_c
     SPIKE_N_R=geom_N_r
@@ -47,8 +48,6 @@ add_custom_target(PHOENIX_dsl_parser_ref_emit
     DEPENDS "${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu")
 
 # --- the harness executable (host-only) ---
-find_package(CUDAToolkit REQUIRED)
-
 add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
 )
@@ -57,9 +56,6 @@ target_include_directories(PHOENIX_dsl_parser_test PRIVATE
     "${PROJECT_SOURCE_DIR}/include"
 )
 
-# CUDAToolkit_INCLUDE_DIRS is a `;`-list (CUDA >= 13 adds include/cccl), which
-# would split the preprocessor macro; use only the primary include directory.
-list(GET CUDAToolkit_INCLUDE_DIRS 0 _phoenix_cuda_include)
 target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
     PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
     PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
@@ -67,7 +63,6 @@ target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
     PHOENIX_KERNELS_DIR="${PROJECT_SOURCE_DIR}/kernels/dsl"
     PHOENIX_TEST_DIR="${CMAKE_BINARY_DIR}/dsl_parser_test"
     PHOENIX_SPIKE_REF_CU="${_dsl_gen_dir}/parser_ref_gp_scalar_generated.cu"
-    PHOENIX_CUDA_INCLUDE="${_phoenix_cuda_include}"
 )
 
 set_target_properties(PHOENIX_dsl_parser_test PROPERTIES
@@ -77,10 +72,30 @@ set_target_properties(PHOENIX_dsl_parser_test PROPERTIES
 
 target_link_libraries(PHOENIX_dsl_parser_test PRIVATE
     phoenix_dsl_parser
-    CUDA::cudart
-    CUDA::cuda_driver
-    CUDA::nvrtc
 )
+
+# The CUDA device round-trips (NVRTC + cuLaunchKernel) need the toolkit, the
+# moved-out CUDA JIT compiler and the arch-tagged-thrust ABI fix. A Vulkan-only
+# build still builds the test: the unit checks run, the round-trips are skipped
+# (the test main guards them with PHOENIX_BACKEND_CUDA).
+if(PHOENIX_BACKEND_CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    # CUDAToolkit_INCLUDE_DIRS is a `;`-list (CUDA >= 13 adds include/cccl), which
+    # would split the preprocessor macro; use only the primary include directory.
+    list(GET CUDAToolkit_INCLUDE_DIRS 0 _phoenix_cuda_include)
+    target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
+        PHOENIX_BACKEND_CUDA
+        PHOENIX_CUDA_INCLUDE="${_phoenix_cuda_include}"
+    )
+    target_sources(PHOENIX_dsl_parser_test PRIVATE
+        "${PROJECT_SOURCE_DIR}/source/backend/cuda/jit_compiler.cpp"
+    )
+    target_link_libraries(PHOENIX_dsl_parser_test PRIVATE
+        CUDA::cudart
+        CUDA::cuda_driver
+        CUDA::nvrtc
+    )
+endif()
 
 add_dependencies(PHOENIX_dsl_parser_test PHOENIX_dsl_parser_ref_emit)
 

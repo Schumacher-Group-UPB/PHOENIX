@@ -10,9 +10,9 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <cuda_runtime.h>
 
 #include "backend/kernel_timing.hpp"
+#include "compute/device.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/commandline_io.hpp"
@@ -141,7 +141,7 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         for ( auto& a : args ) argv.push_back( a.data() );
 
         SystemParameters system( (int)argv.size(), argv.data() );
-        cudaSetDevice( system.cuda_device );
+        Compute::Device::select( system.backend, system.cuda_device );
 
         TimeIt::clear();
         // The cost model is per-configuration (bytes depend on the grid), so it

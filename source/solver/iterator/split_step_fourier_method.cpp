@@ -1,14 +1,10 @@
 #include <omp.h>
 #include "core/types.hpp"
-#include "backend/cuda/cuda_macro.cuh"
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/iterator/ssfm.cuh"
 #include "solver/solver_factory.hpp"
 #include "backend/dispatcher_steps.hpp"
-// SSFM launches the full-grid DSL kernels itself, so it needs the dim3 ->
-// LaunchShape convertor the neutral step verbs no longer use.
-#include "backend/cuda/launch_shape_cuda.hpp"
 
 namespace PHOENIX {
 
@@ -30,7 +26,7 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
  * layout per kernel.
  */
 void SSFM::step( bool variable_time_step ) {
-    auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
+    const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
     MatrixContainer::Pointers dp = matrix.pointers( 0 );
     auto& jit = dispatcher().jit();
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
@@ -106,28 +102,28 @@ void SSFM::step( bool variable_time_step ) {
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, toShape( grid_size, block_size ), "linear_half_step", 0, 0 );
+    jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
 
     // Nonlinear Full Step
-    jit.launch( nonlinearKey(), nonlinearBindings(), 0, toShape( grid_size, block_size ), "nonlinear_full_step", 0, 0 );
+    jit.launch( nonlinearKey(), nonlinearBindings(), 0, shape, "nonlinear_full_step", 0, 0 );
     // WF now holds the nonlinearly evolved wavefunction.
 
     // Linear Half Step
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    jit.launch( linearKey(), linearBindings(), 0, toShape( grid_size, block_size ), "linear_half_step", 0, 0 );
+    jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
     if ( system.use_twin_mode )
         fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
 
     // Independent pulse / stochastic step (and reservoir swap)
-    jit.launch( independentKey(), independentBindings(), 0, toShape( grid_size, block_size ), "independent", 0, 0 );
+    jit.launch( independentKey(), independentBindings(), 0, shape, "independent", 0, 0 );
     // WF now holds the new result
 }
 

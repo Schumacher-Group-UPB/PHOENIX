@@ -1,5 +1,5 @@
 // Vulkan half of the autotuner (include/backend/vulkan/autotuner_vulkan.hpp).
-// Two overrides; everything else is in source/backend/autotuner.cu.
+// Two overrides; everything else is in source/backend/autotuner.cpp.
 
 #include "backend/vulkan/autotuner_vulkan.hpp"
 

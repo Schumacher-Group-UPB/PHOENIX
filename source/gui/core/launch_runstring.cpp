@@ -113,7 +113,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
 
     // ---- Parse ------------------------------------------------------------
     // argv[0] is the (ignored) program name, exactly as SimulationSession's
-    // token constructor and bench_harness.cu build it.
+    // token constructor and bench_harness.cpp build it.
     std::vector<std::string> args;
     args.reserve( tokens.size() + 1 );
     args.push_back( "phoenix" );

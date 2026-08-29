@@ -3,11 +3,10 @@
 // Definitions of the backend-neutral Dispatcher step verbs.
 //
 // Split out of include/backend/dispatcher.hpp because these bodies need
-// solver/solver.hpp, solver/device_matrix.hpp and MatrixContainer,
-// none of which the HOST compiler can parse — and dispatcher.hpp is included by
-// source/backend/kernel_runtime.cpp, which cl.exe/g++ compiles. Include this
-// header only from nvcc-side translation units: the iterators and
-// backend/cuda/dispatcher_cuda.hpp.
+// solver/solver.hpp, solver/device_matrix.hpp and MatrixContainer. Both are
+// host-compiler safe now (nothing in them pulls a CUDA or Vulkan header), so
+// this header compiles everywhere; it is included by the iterators under
+// source/solver/iterator/ and by backend/cuda/dispatcher_cuda.hpp.
 //
 // Nothing here is CUDA-specific: the bodies only build matrix bindings, derive a
 // LaunchShape and call kernels().launch(...). A Vulkan dispatcher inherits them

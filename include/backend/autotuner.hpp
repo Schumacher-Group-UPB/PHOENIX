@@ -1,7 +1,7 @@
 #pragma once
 
 // The launch-shape autotuner (include/backend/autotuner.hpp +
-// source/backend/autotuner.cu, subplan 19; made backend-agnostic in subplan 21).
+// source/backend/autotuner.cpp, subplan 19; made backend-agnostic in subplan 21).
 //
 // Single responsibility: for the current {device, driver, precision, grid,
 // feature flags} pick the fastest {block size, subgrid layout} and persist it

@@ -28,9 +28,9 @@ using StreamHandle = void*;
 
 // PHOENIX's standard launch geometry: a 1-D grid of 1-D blocks covering
 // `N_c * N_r` elements at the run's block size. This is the single source of
-// truth for that formula — Solver::getLaunchParameters returns the same shape
-// as a {block, grid} dim3 pair, and the backend-neutral dispatcher verbs call
-// this directly so they never have to name dim3.
+// truth for that formula — Solver::getLaunchParameters returns this shape
+// directly, and the backend-neutral dispatcher verbs call this helper so they
+// never have to name dim3.
 inline LaunchShape defaultLaunchShape( std::uint32_t block_size, std::uint32_t N_c, std::uint32_t N_r = 1 ) {
     LaunchShape shape;
     shape.bx = block_size;

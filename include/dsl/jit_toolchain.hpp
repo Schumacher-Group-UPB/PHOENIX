@@ -3,9 +3,9 @@
 // The JIT toolchain identity: where the compilers live, what device they target
 // and which cache generation they belong to.
 //
-// Split out of dsl/jit_compiler.hpp so a backend-neutral, host-compiled
-// translation unit (KernelRuntime) can name a JitToolchain without pulling in
-// <nvrtc.h> / <cuda.h> through the compiler header.
+// Split out of the CUDA JIT compiler (backend/cuda/jit_compiler.hpp) so a
+// backend-neutral, host-compiled translation unit (KernelRuntime) can name a
+// JitToolchain without pulling in <nvrtc.h> / <cuda.h> through that header.
 
 #include <string>
 

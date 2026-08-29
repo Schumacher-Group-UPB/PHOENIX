@@ -3,7 +3,7 @@
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
 #include "backend/dispatcher_steps.hpp"
-#include "solver/iterator/cash_karp.cuh"
+#include "solver/iterator/nystroem.cuh"
 #include "solver/solver_factory.hpp"
 
 namespace PHOENIX {

@@ -2,9 +2,8 @@
 
 #include <iostream>
 
-#include <cuda_runtime.h> // cudaSetDevice
-
 #include "core/types.hpp"
+#include "compute/device.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/kernel_cost.hpp"
@@ -19,7 +18,7 @@ namespace PHOENIX {
 
 namespace {
 
-// Builds a SystemParameters from a runstring, the way bench_harness.cu builds
+// Builds a SystemParameters from a runstring, the way bench_harness.cpp builds
 // one per spec line: argv[0] is the (ignored) program name, the tokens follow.
 // A relaunch always goes through here rather than re-initializing an existing
 // instance, because SystemParameters::init() is only a partial reset.
@@ -79,13 +78,13 @@ bool SimulationSession::initializeSolver() {
         if ( output_auto_suffix_ )
             system_.filehandler.useRunSubdirectory();
 
-        cudaSetDevice( system_.cuda_device );
+        Compute::Device::select( system_.backend, system_.cuda_device );
 
         // The process-global instrumentation stores are not per-solver, so a
         // second run in the same process would otherwise report the previous
         // run's samples. The cost model is per-configuration as well (bytes
         // depend on the grid), so it must not bleed across runs either. Same
-        // clearing bench_harness.cu does between spec lines.
+        // clearing bench_harness.cpp does between spec lines.
         TimeIt::clear();
         KernelCostStore::clear();
 
@@ -115,7 +114,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     PHOENIX::SystemParameters&  system = system_;
     PHOENIX::SolverThreadState& st     = thread_state_;
 
-    cudaSetDevice( cuda_device );
+    Compute::Device::select( system.backend, cuda_device );
 
     double complete_duration = 0.0;
     PHOENIX::Type::uint32 out_every_iterations = 1;

@@ -53,6 +53,12 @@ int vulkanSelected( int hint_index ) {
     return VK::selectDevice( hint_index, {} );
 }
 
+// No-op: the Vulkan context selects its device when it is created (from the
+// same --gpu index), so there is nothing to make "current" up front.
+void vulkanSelect( int hint_index ) {
+    (void)hint_index;
+}
+
 } // namespace PHOENIX::Compute::Device::Backends
 
 #endif // PHOENIX_BACKEND_VULKAN

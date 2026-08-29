@@ -16,12 +16,14 @@ namespace PHOENIX::Compute::Device::Backends {
 int  cudaCount();
 Info cudaInfo( int index );
 int  cudaSelected( int hint_index );
+void cudaSelect( int hint_index );
 #endif
 
 #ifdef PHOENIX_BACKEND_VULKAN
 int  vulkanCount();
 Info vulkanInfo( int index );
 int  vulkanSelected( int hint_index );
+void vulkanSelect( int hint_index );
 #endif
 
 } // namespace PHOENIX::Compute::Device::Backends

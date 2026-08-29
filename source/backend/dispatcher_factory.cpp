@@ -1,7 +1,9 @@
 // Dispatcher factory (include/backend/dispatcher_factory.hpp).
 //
-// nvcc-compiled: it has to name the concrete backend dispatchers, and
-// DispatcherCUDA's header is CUDA-only. The selection logic itself is trivial —
+// Host-compiled: it names the concrete backend dispatchers through their
+// headers, each under its own PHOENIX_BACKEND_* guard (DispatcherCUDA's header
+// is CUDA-only, so the include is `#ifdef`-protected and a Vulkan-only build
+// compiles without the CUDA toolkit). The selection logic itself is trivial —
 // the point of the file is that there is exactly ONE place where a backend name
 // becomes an object.
 

@@ -4,7 +4,7 @@
 //
 // FNV-1a is deterministic, cheap and good enough for kernel-identity hashes
 // (the JIT entry-name derivation and the disk-cache key). Single home so the
-// solver (jit_runtime.cu) and the cache/compiler (jit_cache.cpp /
+// solver (kernel_runtime_cuda.cu) and the cache/compiler (jit_cache.cpp /
 // jit_compiler.cpp) derive identical hashes instead of each carrying a copy.
 
 #include <cstdint>

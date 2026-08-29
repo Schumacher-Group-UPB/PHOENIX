@@ -46,4 +46,15 @@ int selected( const std::string& backend, int hint_index ) {
     return -1;
 }
 
+void select( const std::string& backend, int hint_index ) {
+#ifdef PHOENIX_BACKEND_CUDA
+    if ( backend == "cuda" ) { Backends::cudaSelect( hint_index ); return; }
+#endif
+#ifdef PHOENIX_BACKEND_VULKAN
+    if ( backend == "vulkan" ) { Backends::vulkanSelect( hint_index ); return; }
+#endif
+    (void)backend;
+    (void)hint_index;
+}
+
 } // namespace PHOENIX::Compute::Device

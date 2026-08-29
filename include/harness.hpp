@@ -5,8 +5,8 @@
 // is PHOENIX::GuiMode::run (include/gui_mode.hpp). main() only parses the
 // command line and dispatches between these and the benchmark harnesses.
 //
-// The implementation lives in source/harness.cu (nvcc) because it drives Solver
-// (solver.hpp is not host-compiler-safe).
+// The implementation lives in source/harness.cpp; it drives Solver
+// (solver.hpp is host-compiler safe).
 
 namespace PHOENIX {
 class SystemParameters;

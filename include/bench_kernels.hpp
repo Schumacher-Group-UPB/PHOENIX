@@ -35,8 +35,8 @@
 // re-runs individual kernels on whatever the buffers happen to hold. The values
 // are meaningless and nothing is written but the report.
 //
-// The implementation lives in source/bench_kernels.cu (nvcc) because it drives
-// Solver (solver.hpp is not host-compiler-safe).
+// The implementation lives in source/bench_kernels.cpp; it drives Solver
+// (solver.hpp is host-compiler safe).
 
 #include <cstdint>
 #include <string>

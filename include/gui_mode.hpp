@@ -4,8 +4,8 @@
 // benchmark auto-export, final summaries). main() only parses the command line
 // and dispatches between this, the headless harness and the benchmark modes.
 //
-// The implementation lives in source/gui_mode.cu (nvcc) because it drives Solver
-// through SimulationSession (solver.hpp is not host-compiler-safe).
+// The implementation lives in source/gui_mode.cpp; it drives Solver
+// through SimulationSession (solver.hpp is host-compiler safe).
 
 namespace PHOENIX {
 class SystemParameters;

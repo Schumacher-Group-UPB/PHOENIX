@@ -8,9 +8,8 @@
 // inside Solver::initialize BEFORE the subgrid geometry derivation so the
 // winning layout flows into the real matrix allocation and halo map.
 //
-// nvcc-compiled, not because anything here is CUDA, but because it drives the
-// Solver and MatrixContainer (thrust) — the same reason source/backend/
-// dispatcher.cu is. The backend-specific parts are the TWO virtuals declared in
+// Host-compiled (solver.hpp and MatrixContainer are host-safe). The
+// backend-specific parts are the TWO virtuals declared in
 // the header; see backend/cuda/autotuner_cuda.hpp for the CUDA ones. Timing is
 // not one of them any more — it is shared (backend/kernel_timing.hpp).
 

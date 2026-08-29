@@ -1,21 +1,23 @@
 #pragma once
 
-// The runtime JIT compile pipeline: one DslKernel (complete Slang source,
-// geometry + feature flags baked) -> slangc (Slang -> CUDA C++) -> NVRTC
+// The runtime JIT compile pipeline, CUDA half: one DslKernel (complete Slang
+// source, geometry + feature flags baked) -> slangc (Slang -> CUDA C++) -> NVRTC
 // (CUDA C++ -> PTX) -> CudaModule, ready for cuLaunchKernel through a
-// KernelArgList.
+// KernelArgList. The Slang -> CUDA C++ step is shared with the Vulkan backend
+// (dsl/slang_frontend.hpp); everything from NVRTC on is CUDA-only, which is why
+// this lives in backend/cuda rather than the shared phoenix_dsl_parser library.
 //
-// Toolchain paths are injected via JitToolchain so the library stays decoupled
+// Toolchain paths are injected via JitToolchain so the compiler stays decoupled
 // from the build's compile definitions; the solver and the tests fill them
 // from PHOENIX_SLANGC / PHOENIX_PRELUDE_DIR / CUDA device properties.
 
 #include <string>
 #include <vector>
 
+#include "backend/cuda/nvrtc/nvrtc.hpp"
 #include "dsl/jit_cache.hpp"
 #include "dsl/jit_toolchain.hpp"
 #include "dsl/kernel_format.hpp"
-#include "dsl/nvrtc/nvrtc.hpp"
 
 namespace PHOENIX::DSL {
 

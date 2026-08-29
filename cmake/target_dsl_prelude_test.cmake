@@ -5,10 +5,12 @@
 # thrust::complex reference and runs the correctness + perf comparison
 # (tests/dsl/prelude/complex_test_main.cu).
 #
-# Built only when PHOENIX_DSL=ON and ENABLE_TESTS=ON (see cmake/dsl.cmake). Lives entirely under
-# tests/ so the source/ glob of the main PHOENIX executable is unaffected.
+# Built only when PHOENIX_DSL=ON, ENABLE_TESTS=ON and the CUDA backend is on
+# (the harness is nvcc-compiled and links cudart; see cmake/dsl.cmake). Lives
+# entirely under tests/ so the source/ glob of the main PHOENIX executable is
+# unaffected.
 
-if(PHOENIX_DSL AND ENABLE_TESTS)
+if(PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA)
 
 set(_prelude_slang "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
 set(_test_slang   "${PROJECT_SOURCE_DIR}/tests/dsl/prelude/complex_test.slang")
@@ -87,4 +89,4 @@ set_target_properties(PHOENIX_dsl_prelude_test PROPERTIES
 
 add_dependencies(PHOENIX_dsl_prelude_test PHOENIX_dsl_spirv_check)
 
-endif() # PHOENIX_DSL AND ENABLE_TESTS
+endif() # PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA

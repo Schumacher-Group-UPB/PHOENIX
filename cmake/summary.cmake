@@ -1,5 +1,18 @@
 string(TIMESTAMP BUILD_TIME "%Y-%m-%d %H:%M:%S")
 
+# The compiled-in backend set, for the build summary. Mirrors
+# BackendRegistry::all() (include/backend/backend.hpp): cuda behind
+# PHOENIX_BACKEND_CUDA, vulkan behind PHOENIX_BACKEND_VULKAN. The first in the
+# list is the runtime default; at least one must be enabled.
+set(_SUMMARY_BACKENDS "")
+if(PHOENIX_BACKEND_CUDA)
+    list(APPEND _SUMMARY_BACKENDS "cuda")
+endif()
+if(PHOENIX_BACKEND_VULKAN)
+    list(APPEND _SUMMARY_BACKENDS "vulkan")
+endif()
+string(JOIN ", " _SUMMARY_BACKENDS_STR ${_SUMMARY_BACKENDS})
+
 add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo ""
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
@@ -7,14 +20,13 @@ add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
     COMMAND ${CMAKE_COMMAND} -E echo "==  Version        : ${PHOENIX_VERSION}"
     COMMAND ${CMAKE_COMMAND} -E echo "==  Build Type     : $<CONFIG>"
-    COMMAND ${CMAKE_COMMAND} -E echo "==  Architecture   : ${BUILD_ARCH}"
-    COMMAND ${CMAKE_COMMAND} -E echo "==  Output Path    : ${RUNTIME_DIR}/${BUILD_ARCH}"
+    COMMAND ${CMAKE_COMMAND} -E echo "==  Backends       : ${_SUMMARY_BACKENDS_STR}"
+    COMMAND ${CMAKE_COMMAND} -E echo "==  Output Path    : ${RUNTIME_DIR}"
     COMMAND ${CMAKE_COMMAND} -E echo "==  Built At       : ${BUILD_TIME}"
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
     COMMAND ${CMAKE_COMMAND} -E echo ">> Summary:"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : host fp64, device runtime --precision"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI (SFML+ImGui): ${SFML} $<$<BOOL:${SFML_STATIC}>:[static]>"
-    COMMAND ${CMAKE_COMMAND} -E echo "   -  Backends        : cuda$<$<BOOL:${PHOENIX_BACKEND_VULKAN}>:, vulkan>"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Test targets    : ${ENABLE_TESTS}"
     COMMAND ${CMAKE_COMMAND} -E echo "Phoenix is now ready!"
     COMMENT "Final build summary"

@@ -14,7 +14,7 @@ namespace PHOENIX::Harness {
 
 int runSimulation( SystemParameters& system ) {
     // Headless run mode. The interactive counterpart is PHOENIX::GuiMode::run
-    // (source/gui_mode.cu); everything they share -- solver lifetime, worker
+    // (source/gui_mode.cpp); everything they share -- solver lifetime, worker
     // thread, end-of-run exports -- lives in SimulationSession, so this mode only
     // owns what is specific to it (the test hook and the timeline load).
     PHOENIX::SimulationSession session( system );

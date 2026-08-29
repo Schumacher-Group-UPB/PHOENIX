@@ -13,10 +13,12 @@
 # slangc defines and the generated spike_params.h consumed by the harness — a
 # single source of truth.
 #
-# Built only when PHOENIX_DSL=ON and ENABLE_TESTS=ON (see cmake/dsl.cmake). Lives entirely under
-# tests/ so the source/ glob of the main PHOENIX executable is unaffected.
+# Built only when PHOENIX_DSL=ON, ENABLE_TESTS=ON and the CUDA backend is on
+# (it NVRTC-compiles at runtime and links the CUDA driver; see cmake/dsl.cmake).
+# Lives entirely under tests/ so the source/ glob of the main PHOENIX executable
+# is unaffected.
 
-if(PHOENIX_DSL AND ENABLE_TESTS)
+if(PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA)
 
 set(_spike_slang    "${PROJECT_SOURCE_DIR}/tests/dsl/spike/gp_scalar.slang")
 set(_prelude_slang  "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
@@ -176,4 +178,4 @@ set_target_properties(PHOENIX_dsl_nvrtc_spike PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_spike_runtime_dir}"
 )
 
-endif() # PHOENIX_DSL AND ENABLE_TESTS
+endif() # PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA

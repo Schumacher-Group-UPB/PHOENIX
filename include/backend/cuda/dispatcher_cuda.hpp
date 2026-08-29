@@ -55,7 +55,7 @@ class DispatcherCUDA final : public Dispatcher {
     // Reduction verbs: two-pass block reduction over the buffer's device side
     // (DSL kernels). Element type selected by `elem` (the authoritative device
     // VectorType). Kernel/geometry selection comes from Reduce::makePlan;
-    // implemented in dispatcher.cu.
+    // implemented in dispatcher_cuda.cu.
     Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
     std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
     Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;

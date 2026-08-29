@@ -19,7 +19,7 @@
  * host-safe. They are therefore DECLARED here and DEFINED out-of-class in
  * include/backend/dispatcher_steps.hpp, which is included only by nvcc-side
  * translation units (the iterators under
- * source/backend/cuda/solver/iterator/ and backend/cuda/dispatcher_cuda.hpp).
+ * source/solver/iterator/ and backend/cuda/dispatcher_cuda.hpp).
  * Adding a step verb means touching both headers.
  */
 
@@ -68,7 +68,7 @@ enum class KInput : int { Wavefunction, BufferWavefunction, Reservoir, BufferRes
  * to WRAP to 2^32-1 and hand a nonsense launch geometry to the kernel with no
  * diagnostic at all. Ralston4 (halo 3, dispatching calculateK<4>) and Heun2
  * (halo 2, dispatching finalSumK<3>) both did exactly that; see the post-mortem
- * comment in source/backend/cuda/solver/iterator/ralston.cu.
+ * comment in source/solver/iterator/ralston.cpp.
  *
  * @param halo_size  the iterator's declared `halo_size_` (Solver::halo_size()).
  * @param index      the stage index being dispatched, i.e. the step verb's
@@ -138,7 +138,7 @@ class Dispatcher {
      * record/replay decision -> teardown on dirty -> prepare pass -> halo sync ->
      * per-subgrid content -> finish) lives on this class; the four plan
      * primitives (beginPlanRecord / endPlanRecord / replayPlan / teardownPlan)
-     * are what a backend supplies. Defined in source/backend/dispatcher.cu
+     * are what a backend supplies. Defined in source/backend/dispatcher.cpp
      * (nvcc-side: the halo-sync block touches MatrixContainer).
      *
      * Re-records when the plan is invalidated (Solver::parameters_are_dirty) or
@@ -668,7 +668,7 @@ class Dispatcher {
 
     /**
      * The solver this dispatcher serves. Reachable directly from the nvcc-side
-     * definitions (dispatcher_steps.hpp, source/backend/dispatcher.cu); neutral
+     * definitions (dispatcher_steps.hpp, source/backend/dispatcher.cpp); neutral
      * host-compiled code cannot include solver.hpp and goes through
      * solver/solver_access.hpp instead.
      */

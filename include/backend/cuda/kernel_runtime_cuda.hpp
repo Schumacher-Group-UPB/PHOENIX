@@ -14,8 +14,8 @@
 //     and the CudaKernelProgram that cuLaunchKernel's the resulting CUfunction.
 
 #include "backend/kernel_runtime.hpp"
+#include "backend/cuda/nvrtc/nvrtc.hpp"
 #include "core/types.hpp"
-#include "dsl/nvrtc/nvrtc.hpp"
 
 namespace PHOENIX {
 

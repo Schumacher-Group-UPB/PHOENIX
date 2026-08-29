@@ -169,7 +169,7 @@ struct DslSource {
 // Emit configuration
 
 // Subgrid geometry (baked into the skeleton). Values follow the
-// solver's KernelParameters naming (solver_initialization.cu): row_offset =
+// solver's KernelParameters naming (solver_initialization.cpp): row_offset =
 // N_c + 2*halo, N2_with_halo = row_offset * (N_r + 2*halo).
 //
 // The `subgrid_*` / `subgrids_*` fields are only set for the cross-subgrid

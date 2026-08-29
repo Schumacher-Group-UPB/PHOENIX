@@ -48,4 +48,11 @@ Info info( const std::string& backend, int index );
 // bufferDeviceAddress requirement, so the answer may differ from `hint_index`.
 int selected( const std::string& backend, int hint_index );
 
+// Make device `hint_index` the current device for the process, if the backend
+// has such a notion. CUDA: cudaSetDevice(index). Vulkan: no-op — the device is
+// chosen when the VK context is created, from the same index. Unknown or
+// uncompiled backends do nothing. Called right before a Solver is created so
+// the backend's context lands on the user's `--gpu` selection.
+void select( const std::string& backend, int hint_index );
+
 } // namespace PHOENIX::Compute::Device

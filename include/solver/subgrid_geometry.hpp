@@ -1,7 +1,7 @@
 #pragma once
 
 // Single source of truth for the subgrid geometry math that used to live
-// inline in Solver::initialize (solver_initialization.cu):
+// inline in Solver::initialize (solver_initialization.cpp):
 //   - deriveSubgridGeometry: fill the derived subgrid dimensions from the
 //     grid + chosen subgrid layout + halo.
 //   - buildHaloMap: the cross-subgrid halo copy map (6 ints per halo cell:

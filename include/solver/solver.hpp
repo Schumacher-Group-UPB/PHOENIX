@@ -4,10 +4,11 @@
  * @file solver.hpp
  * @brief The Solver: owner of the device state and driver of the time stepping.
  *
- * NVCC-SIDE ONLY. This header pulls in matrix_container.cuh and names `dim3`, so
- * unlike include/backend/dispatcher.hpp it is not host-compiler safe. Neutral
- * host-compiled code that needs Solver data goes through
- * include/solver/solver_access.hpp instead.
+ * HOST-COMPILER SAFE. The device state lives in backend-neutral DeviceMatrices
+ * and the time stepping drives the backend-neutral Dispatcher's step verbs, so
+ * nothing here pulls in a CUDA or Vulkan header — a Vulkan-only build compiles
+ * this with the host compiler. Code that needs Solver data without even naming
+ * the Solver type goes through include/solver/solver_access.hpp.
  */
 
 #include <iostream>
@@ -17,7 +18,6 @@
 #include <memory>
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
-#include "backend/cuda/cuda_macro.cuh"
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "solver/matrix_container.cuh"
@@ -36,11 +36,11 @@ namespace PHOENIX {
  *
  * Holds the matrices, the backend Dispatcher and the FFT/RNG facilities, and
  * drives whichever time-stepping scheme was selected with --iterator. The
- * schemes themselves live in source/backend/cuda/solver/iterator/ and register
- * themselves via REGISTER_SOLVER: fixed-step and embedded adaptive Runge-Kutta
- * variants, a Newton stepper, and the Split-Step Fourier Method. The Solver
- * itself contains no physics: the iterators drive the Dispatcher's step verbs,
- * which launch the JIT-compiled DSL kernels.
+ * schemes themselves live in source/solver/iterator/ and register themselves
+ * via REGISTER_SOLVER: fixed-step and embedded adaptive Runge-Kutta variants, a
+ * Newton stepper, and the Split-Step Fourier Method. The Solver itself contains
+ * no physics: the iterators drive the Dispatcher's step verbs, which launch the
+ * JIT-compiled DSL kernels.
  *
  * @par Threading
  * The Solver runs on the solver thread. The GUI may only touch it inside a
@@ -453,18 +453,12 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief Derive the launch geometry for an execution range from the
      *        user-specified system.block_size.
      *
-     * The formula itself lives in defaultLaunchShape (backend/launch_types.hpp)
-     * so the backend-neutral dispatcher verbs derive the identical geometry
-     * without naming dim3 — keep the two in sync by not duplicating the formula
-     * here.
-     *
      * @param N_c  number of columns in the execution range.
      * @param N_r  number of rows; 1 for a linear range.
-     * @return     {block dimensions, grid dimensions}, in that order.
+     * @return     the launch shape ({block, grid}).
      */
-    std::pair<dim3, dim3> getLaunchParameters( const Type::uint32 N_c, const Type::uint32 N_r = 1 ) {
-        const LaunchShape shape = defaultLaunchShape( system.block_size, N_c, N_r );
-        return { dim3{ shape.bx, shape.by, shape.bz }, dim3{ shape.gx, shape.gy, shape.gz } };
+    LaunchShape getLaunchParameters( const Type::uint32 N_c, const Type::uint32 N_r = 1 ) {
+        return defaultLaunchShape( system.block_size, N_c, N_r );
     }
 
    public:
@@ -551,7 +545,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * currentHaloFor() (backend/dispatcher.hpp) throws at dispatch time, and
      * before that check existed the underflow wrapped to 2^32-1 and produced
      * silently wrong results. See the post-mortem in
-     * source/backend/cuda/solver/iterator/ralston.cu.
+     * source/solver/iterator/ralston.cpp.
      */
     uint32_t halo_size_{ 0 };
 

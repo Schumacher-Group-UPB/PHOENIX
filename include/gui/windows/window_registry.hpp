@@ -28,7 +28,7 @@ namespace PHOENIX::Gui {
 struct WindowRegistry {
     MenuBar             menu_bar;
     // Control and Setup are mode-exclusive: buildWindowTable() submits exactly
-    // one of them per frame (see source/gui/core/window_dispatch.cu).
+    // one of them per frame (see source/gui/core/window_dispatch.cpp).
     ControlWindow       control;
     SetupWindow         setup;
     // The two concerns split out of the flat Control window. Unlike Control

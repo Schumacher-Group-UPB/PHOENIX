@@ -1,13 +1,11 @@
 #include <omp.h>
 #include <limits>
 
-// Include Cuda Kernel headers
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
 #include "misc/kernel_cost.hpp"
-#include "backend/cuda/dispatcher_cuda.hpp"
 #include "backend/backend.hpp"
 #include "backend/dispatcher_factory.hpp"
 #include "misc/commandline_io.hpp"

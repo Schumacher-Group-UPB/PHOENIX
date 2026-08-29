@@ -79,6 +79,13 @@ int cudaSelected( int hint_index ) {
     return ( hint_index >= 0 && hint_index < n ) ? hint_index : 0;
 }
 
+// Make `hint_index` the current device for the process. The --gpu validator
+// (system_initialization.cpp) has already clamped the index; cudaSetDevice is
+// what the solver thread and the harness used to call directly.
+void cudaSelect( int hint_index ) {
+    if ( hint_index >= 0 ) cudaSetDevice( hint_index );
+}
+
 } // namespace PHOENIX::Compute::Device::Backends
 
 #endif // PHOENIX_BACKEND_CUDA

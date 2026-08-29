@@ -43,7 +43,7 @@
 #include <string>
 #include <vector>
 
-#include "dsl/nvrtc/nvrtc.hpp"
+#include "backend/cuda/nvrtc/nvrtc.hpp"
 #include "spike_aot_reference.hpp"
 #include "spike_params.h" // generated: kSpikeParams[7] (physics constants, shared with the baked slangc defines)
 

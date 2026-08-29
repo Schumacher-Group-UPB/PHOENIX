@@ -15,7 +15,9 @@
 #include <string>
 #include <vector>
 
-#include <cuda_runtime.h>
+#ifdef PHOENIX_BACKEND_CUDA
+    #include <cuda_runtime.h> // the L2-capacity query in evictionBytes()
+#endif
 
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
@@ -74,11 +76,14 @@ std::size_t evictionBytes( const SystemParameters& system ) {
 
     // 2x the device's L2 so a full sweep certainly displaces it. The query is
     // CUDA's; a Vulkan run has no standard equivalent, and on the machines this
-    // targets it names the same physical device anyway. When it fails, 64 MB is
-    // larger than any consumer L2 by a wide margin.
+    // targets it names the same physical device anyway. When it fails or the
+    // backend is not CUDA, 64 MB is larger than any consumer L2 by a wide margin.
     int l2_bytes = 0;
+#ifdef PHOENIX_BACKEND_CUDA
     if ( cudaDeviceGetAttribute( &l2_bytes, cudaDevAttrL2CacheSize, system.cuda_device ) == cudaSuccess && l2_bytes > 0 )
         return std::size_t( l2_bytes ) * 2;
+#endif
+    (void)l2_bytes;
     return 64ull * 1024 * 1024;
 }
 

@@ -12,7 +12,7 @@
 //
 // This header is host-compiler safe: SystemParameters and Solver are only
 // forward-declared, so nothing device-side leaks into includers. The
-// implementation lives in source/session/simulation_session.cu (nvcc) because it
+// implementation lives in source/session/simulation_session.cpp because it
 // constructs Solver via SolverFactory.
 
 namespace PHOENIX {
@@ -27,7 +27,7 @@ class Solver;
 //
 // SystemParameters is non-copyable and SystemParameters::init() is only a
 // PARTIAL reset, so a relaunch never reuses an instance: it serializes to a
-// runstring and constructs a fresh one, exactly as source/bench_harness.cu does
+// runstring and constructs a fresh one, exactly as source/bench_harness.cpp does
 // per spec line.
 class SimulationSession {
    public:

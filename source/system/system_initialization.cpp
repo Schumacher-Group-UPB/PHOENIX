@@ -357,7 +357,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     //   the RUNTIME benchmark: in-situ sampling of a live simulation.
     //
     // --benchmark kernels [reps <n>] [batch <n>] [warmup <n>] [maxorder <n>] [flushmb <n>] [nocold] [filter <glob>] [path <dir>]
-    //   the ISOLATED kernel benchmark: a separate run mode (source/bench_kernels.cu).
+    //   the ISOLATED kernel benchmark: a separate run mode (source/bench_kernels.cpp).
     //
     // `kernels` must be the FIRST token of the block, and it selects a different
     // keyword vocabulary rather than adding to this one. The two modes measure

@@ -10,11 +10,11 @@
 #include <sstream>
 #include <string>
 #include <nlohmann/json.hpp>
+#include "compute/device.hpp"
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/timeit.hpp"
 #include "misc/kernel_cost.hpp"
-#include <cuda_runtime.h>
 
 #ifndef PHOENIX_VERSION
     #define PHOENIX_VERSION "unknown"
@@ -72,20 +72,20 @@ Metadata collectMetadata( const SystemParameters& system ) {
     // cumulative wall time.
     //
     // NOTE totalRuntime() sums EVERY recorded timing, not wall time. That works
-    // for a normal run only because the "Main-Loop" timer (harness.cu) wraps the
+    // for a normal run only because the "Main-Loop" timer (harness.cpp) wraps the
     // solver loop and dominates the sum. A driver that runs the solver without
     // that timer -- the --harness config matrix -- gets the sum of kernel times
     // instead and must override this field with its own measurement.
     if ( const double wall = TimeIt::totalRuntime(); wall > 0.0 )
         m.measured_it_s = double( system.iteration ) / wall;
 
-    int device = system.cuda_device;
-    cudaGetDevice( &device );
-    cudaDeviceProp prop;
-    if ( cudaGetDeviceProperties( &prop, device ) == cudaSuccess )
-        m.gpu_name = prop.name;
-    else
-        m.gpu_name = "Unknown CUDA device";
+    // The GPU name through the backend seam: the backend knows which device is
+    // actually in use (the --gpu index may have been clamped) and how to
+    // describe it — CUDA and Vulkan report different facts, and neither the
+    // harness nor the export writer should care which.
+    const int device = Compute::Device::selected( system.backend, system.cuda_device );
+    const auto dev   = Compute::Device::info( system.backend, device );
+    m.gpu_name = dev.name.empty() ? "Unknown device" : dev.name;
     return m;
 }
 

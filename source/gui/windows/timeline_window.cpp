@@ -82,7 +82,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
             if ( rec.timeline->loadFromFile( out ) ) {
                 selected_event_ = -1;
                 // Treat the import exactly like --timeline on the CLI: enable
-                // backend replay from this instance (shared with main.cu).
+                // backend replay from this instance (shared with main.cpp).
                 rec.timeline->resetReplay();
                 sys.timeline_filepath = out;
             }

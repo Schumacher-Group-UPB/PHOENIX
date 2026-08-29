@@ -1,7 +1,6 @@
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
-#include "backend/cuda/dispatcher_cuda.hpp"
 
 /*
  * This function calculates the Fast Fourier Transformation of Psi+ and Psi-
@@ -17,7 +16,7 @@
  */
 
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
-    auto [block_size, grid_size] = getLaunchParameters( system.p.N_c, system.p.N_r );
+    const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
 
     matrix.wavefunction_plus.toFull( matrix.fft_plus.devicePtr() );
@@ -40,7 +39,7 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
         KernelRuntime::MatrixBindings m;
         m.emplace( "data", DSL::SlangBuffer{ data, full } );
         m.emplace( "mask", DSL::SlangBuffer{ mask_data, full } );
-        dispatcher().jit().launch( key, m, 0, toShape( grid_size, block_size ), name, 0, 0 );
+        dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
     };
     mask( "FFT Mask Plus", matrix.fft_plus.devicePtr(), matrix.fft_mask_plus.devicePtr() );
     if ( system.use_twin_mode )

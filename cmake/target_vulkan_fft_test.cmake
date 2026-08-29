@@ -36,20 +36,12 @@ if(TARGET fftw3-build)
 endif()
 
 # include/core/types.hpp reaches this target through compute/device/fft.hpp.
-# It is host-compiler safe, but it still needs the CUDA headers and the same
-# thrust ABI setting the main binary uses (see target_gpu.cmake).
-find_package(CUDAToolkit REQUIRED)
-target_link_libraries(PHOENIX_vulkan_fft_test PRIVATE CUDA::cudart)
-target_compile_definitions(PHOENIX_vulkan_fft_test PRIVATE
-    THRUST_DISABLE_ABI_NAMESPACE
-    THRUST_IGNORE_ABI_NAMESPACE_ERROR
-)
+# It is host-compiler safe (CUDA-free), so a Vulkan-only build needs no CUDA
+# toolkit and no thrust ABI defines here.
 add_prettycmd_definitions(PHOENIX_vulkan_fft_test)
 
 target_compile_features(PHOENIX_vulkan_fft_test PRIVATE cxx_std_20)
 if(MSVC)
-    # /Zc:preprocessor mirrors the Release flags in cmake/options.cmake: CUDA
-    # >= 13 CCCL headers require the conforming preprocessor.
     target_compile_options(PHOENIX_vulkan_fft_test PRIVATE /EHsc /Zc:preprocessor)
 endif()
 

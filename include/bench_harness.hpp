@@ -10,8 +10,8 @@
 // it drives the solver, times each step, and reduces the existing TimeIt
 // instrumentation.
 //
-// The implementation lives in source/bench_harness.cu (nvcc) because it drives
-// Solver (solver.hpp is not host-compiler-safe).
+// The implementation lives in source/bench_harness.cpp; it drives Solver
+// (solver.hpp is host-compiler safe).
 
 #include <string>
 #include "system/system_parameters.hpp"

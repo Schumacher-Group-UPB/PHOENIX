@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "dsl/jit_compiler.hpp"
+#include "backend/cuda/jit_compiler.hpp"
 #include "solver/solver.hpp"
 
 namespace PHOENIX {

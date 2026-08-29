@@ -390,7 +390,7 @@ class GuiApp {
             // Only the VISIBLE label changes; the "##view_N" suffix is rebuilt
             // byte-identically from the same panel_id. This is the exact same
             // retitling the matrix selector already does when the user picks a
-            // different matrix (matrix_panel_window.cu), and it is why panels
+            // different matrix (matrix_panel_window.cpp), and it is why panels
             // carry saved_dock_id: the window re-appears under the new title and
             // SetNextWindowDockID puts it back in the node it came from. No
             // window ID that imgui.ini pins for a NON-panel window is touched.
