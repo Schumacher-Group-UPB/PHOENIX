@@ -117,12 +117,11 @@ Design rules:
 | `windows/output_window.hpp` | Manual matrix write + `--outEvery` cadence (`"Output##out"`) |
 | `windows/menu_bar.hpp` | Windows/Config menus |
 | `windows/parameters_window.hpp` | Live physics/time parameter editing |
-| `windows/plots_window.hpp` | Per-panel max-value histories |
-| `windows/envelope_plot_window.hpp` | Temporal envelope amplitudes (+ `EnvelopeHistorySet`) |
+| `windows/overview_window.hpp` | Merged "Overview": envelope temporal histories, per-panel max/min histories, per-matrix max/min/mean stats (`EnvelopeHistorySet`, `MatrixStatsSeries`) |
 | `windows/tracked_points.hpp` | `TrackedPoint` data + per-frame sampling |
 | `windows/tracked_points_window.hpp` | Time Evolution window (series, FFT, peaks, CSV) |
 | `windows/tracked_cuts.hpp` | `TrackedCut` data + per-frame sampling |
-| `windows/tracked_cuts_window.hpp` | Kymograph window (heatmaps, k-FFT, spectrogram, CSV) |
+| `windows/tracked_cuts_window.hpp` | Kymograph window (heatmaps, per-cut Auto-Axes, minimap, max-track + now-cursor overlays) + poppable k-FFT/f-FFT sub-windows (abs/abs²/re/im filters, log scale) |
 | `windows/benchmark_window.hpp` | Kernel timing breakdown (TimeIt) |
 | `windows/developer_window.hpp` | `--jit` / `--autotune` / `--debug kernels` config + structural parameters |
 | `windows/runstring_window.hpp` | Read-only runstring viewer |

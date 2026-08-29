@@ -1,0 +1,390 @@
+#ifdef SFML_RENDER
+
+#include "gui/widgets/plot_controls.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iterator>
+#include <limits>
+#include <system_error>
+
+#include "imgui.h"
+#include "imgui_internal.h" // SeparatorEx / ImGuiSeparatorFlags_Vertical (not exposed in imgui.h)
+#include "implot.h"
+
+#include "system/system_parameters.hpp" // sys.filehandler.outputPath
+#include "gui/core/colormap_store.hpp"  // ColormapStore::combo
+
+namespace PHOENIX::Gui {
+
+namespace {
+
+// Colour used by the "Auto X" / "Auto Y" buttons when a follow is armed —
+// same green as the retired "Autoscale TS" button in the Time Evolution window.
+constexpr ImVec4 kFollowColor{ 0.20f, 0.60f, 0.20f, 0.90f };
+
+// Full-word tooltip for each standard component, in CompBits order.
+const char* componentTooltip( int idx ) {
+    static const char* s_tooltips[] = {
+        "|z| magnitude",
+        "|z|\xc2\xb2 intensity",
+        "Re real part",
+        "Im imaginary part",
+        "arg phase",
+        "z complex-input FFT",
+    };
+    return s_tooltips[ std::clamp( idx, 0, (int)std::size( s_tooltips ) - 1 ) ];
+}
+
+// Single-letter label for the compact variant, in CompBits order.
+const char* componentShortLabel( int idx ) {
+    static const char* s_short[] = { "a", "\xc2\xb2", "R", "I", "\xcf\x86", "z" };
+    return s_short[ std::clamp( idx, 0, (int)std::size( s_short ) - 1 ) ];
+}
+
+// "drag to change · double-click to edit" tooltip attached to every
+// dragOrEdit* widget.
+void attachDragTooltip() {
+    attachTooltip( "drag to change \xc2\xb7 double-click to edit" );
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// 1. Per-axis autoscale
+// ---------------------------------------------------------------------------
+
+bool autoscaleButtons( const char* id, AxisFollow& f ) {
+    ImGui::PushID( id );
+    const bool x_changed = toggleButton( "Auto X", "Auto X", f.x, kFollowColor );
+    attachTooltip( "Auto-fit the X axis to the newest data" );
+    ImGui::SameLine();
+    const bool y_changed = toggleButton( "Auto Y", "Auto Y", f.y, kFollowColor );
+    attachTooltip( "Auto-fit the Y axis to the newest data" );
+    ImGui::PopID();
+    return x_changed || y_changed;
+}
+
+void applyAxisFollow( const AxisFollow& f, ImPlotAxisFlags& x_flags, ImPlotAxisFlags& y_flags ) {
+    if ( f.x ) x_flags |= ImPlotAxisFlags_AutoFit;
+    if ( f.y ) y_flags |= ImPlotAxisFlags_AutoFit;
+}
+
+void breakFollowOnInteraction( AxisFollow& f ) {
+    const auto& io = ImGui::GetIO();
+    const bool interacting = io.MouseWheel != 0.f ||
+                             ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ||
+                             ImGui::IsMouseDragging( ImGuiMouseButton_Right );
+    if ( !interacting ) {
+        // A double-click on the plot body resets the view (ImPlot behaviour);
+        // re-arm both axes to match, so follow resumes with the reset.
+        if ( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) && ImPlot::IsPlotHovered() )
+            f.x = f.y = true;
+        return;
+    }
+    const bool hx = ImPlot::IsAxisHovered( ImAxis_X1 );
+    const bool hy = ImPlot::IsAxisHovered( ImAxis_Y1 );
+    if ( hx && !hy )        f.x = false;           // X-axis region only
+    else if ( hy && !hx )   f.y = false;           // Y-axis region only
+    else if ( ImPlot::IsPlotHovered() ) f.x = f.y = false; // 2-D body pan/zoom
+}
+
+// ---------------------------------------------------------------------------
+// 2. Scale controls: log / fixed range / colormap
+// ---------------------------------------------------------------------------
+
+bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleControls& s,
+                       unsigned show_mask ) {
+    bool changed = false;
+    bool first   = true;
+    ImGui::PushID( id );
+
+    if ( show_mask & ScaleShowLog ) {
+        changed |= ImGui::Checkbox( "Log##log", &s.log );
+        attachTooltip( "Display values on a log10 scale" );
+        first = false;
+    }
+
+    if ( show_mask & ScaleShowFixRange ) {
+        if ( !first ) ImGui::SameLine();
+        changed |= ImGui::Checkbox( "Fix range##fr", &s.fix_range );
+        attachTooltip( "Lock the scale to a fixed min/max instead of auto-fitting" );
+        first = false;
+        if ( s.fix_range ) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            changed |= dragOrEditFloat( "##min", &s.vmin, 0.f, 0.f, 0.f, "%.3e" );
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            changed |= dragOrEditFloat( "##max", &s.vmax, 0.f, 0.f, 0.f, "%.3e" );
+        }
+    }
+
+    if ( show_mask & ScaleShowColormap ) {
+        if ( !first ) ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        changed |= colormaps.combo( "##cmap", s.colormap );
+    }
+
+    ImGui::PopID();
+    return changed;
+}
+
+// ---------------------------------------------------------------------------
+// 3. History-window control
+// ---------------------------------------------------------------------------
+
+bool historyWindowRow( const char* id, HistoryWindowControl& h, int hard_cap ) {
+    constexpr int kMinWindow  = 10;  // shared lower clamp (both call sites use 10)
+    constexpr int kMinMaxDiv2 = 16;  // floor for the ÷2 button
+    h.max    = std::clamp( h.max, kMinWindow, hard_cap );
+    h.window = std::clamp( h.window, kMinWindow, h.max );
+
+    bool changed = false;
+    ImGui::PushID( id );
+
+    char wlabel[32];
+    if ( h.window >= h.max ) std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
+    else                     std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", h.window );
+    ImGui::SetNextItemWidth( -205.f );
+    changed |= ImGui::SliderInt( "##win", &h.window, kMinWindow, h.max, wlabel );
+    attachTooltip( "Samples shown in the plot and used for the FFT" );
+
+    const int old_max = h.max;
+
+    ImGui::SameLine();
+    ImGui::TextUnformatted( "Max" );
+    attachTooltip( "Ring-buffer capacity per tracked series" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 70.f );
+    changed |= dragOrEditInt( "##max", &h.max, 0.f, kMinWindow, hard_cap );
+
+    ImGui::SameLine();
+    if ( h.max >= hard_cap ) ImGui::BeginDisabled();
+    if ( ImGui::SmallButton( "\xc3\x972##dbl" ) ) h.max = std::min( h.max * 2, hard_cap );
+    if ( h.max >= hard_cap ) ImGui::EndDisabled();
+    attachTooltip( "Double the buffer capacity" );
+
+    ImGui::SameLine();
+    if ( h.max <= kMinMaxDiv2 ) ImGui::BeginDisabled();
+    if ( ImGui::SmallButton( "\xc3\xb72##hlf" ) ) h.max = std::max( h.max / 2, kMinMaxDiv2 );
+    if ( h.max <= kMinMaxDiv2 ) ImGui::EndDisabled();
+    attachTooltip( "Halve the buffer capacity" );
+
+    // If the user was at "All" (window == old max) and grew or shrank the
+    // buffer, keep them at "All" — the intuitive behaviour when doubling.
+    if ( h.max != old_max ) {
+        changed = true;
+        if ( h.window >= old_max ) h.window = h.max;
+        h.window = std::clamp( h.window, kMinWindow, h.max );
+    }
+
+    ImGui::PopID();
+    return changed;
+}
+
+// ---------------------------------------------------------------------------
+// 4. FFT recompute cadence
+// ---------------------------------------------------------------------------
+
+bool fftCadenceRow( const char* id, FftCadence& c ) {
+    bool changed = false;
+    ImGui::PushID( id );
+
+    changed |= ImGui::Checkbox( "Every frame##evfr", &c.every_frame );
+    attachTooltip( "Recomputes the transform on every rendered frame \xe2\x80\x94 "
+                   "accurate but costly on large windows." );
+
+    ImGui::SameLine();
+    char lbl[32];
+    std::snprintf( lbl, sizeof( lbl ), "Recompute: %.2f s", (double)c.interval_s );
+    ImGui::SetNextItemWidth( 170.f );
+    changed |= ImGui::SliderFloat( "##ivl", &c.interval_s, 0.05f, 10.0f, lbl,
+                                   ImGuiSliderFlags_Logarithmic );
+
+    ImGui::PopID();
+    return changed;
+}
+
+bool fftCadenceDue( const FftCadence& c, FftTimePoint& last, bool force ) {
+    if ( force || c.every_frame ||
+         std::chrono::duration<float>( FftClock::now() - last ).count() >= c.interval_s ) {
+        last = FftClock::now();
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Colour-coded component toggles
+// ---------------------------------------------------------------------------
+
+std::span<const CompInfo> standardComponents() {
+    static const CompInfo s_comps[] = {
+        { "|z|",          { 1.00f, 1.00f, 1.00f, 1.f } }, // CompAbs
+        { "|z|\xc2\xb2",  { 0.75f, 0.75f, 0.75f, 1.f } }, // CompAbs2
+        { "Re",           { 0.30f, 1.00f, 0.30f, 1.f } }, // CompRe
+        { "Im",           { 1.00f, 0.50f, 0.10f, 1.f } }, // CompIm
+        { "arg",          { 0.40f, 0.80f, 1.00f, 1.f } }, // CompArg
+        { "z",            { 1.00f, 0.80f, 0.20f, 1.f } }, // CompZ (complex FFT input)
+    };
+    return s_comps;
+}
+
+bool componentToggleRow( const char* id, unsigned& mask, unsigned allowed_mask, const char* prefix ) {
+    bool changed = false;
+    bool first   = true;
+    ImGui::PushID( id );
+    if ( prefix && prefix[0] ) {
+        ImGui::TextDisabled( "%s", prefix );
+        first = false;
+    }
+    const auto comps = standardComponents();
+    for ( int i = 0; i < (int)comps.size(); ++i ) {
+        const unsigned bit = 1u << i;
+        if ( !( allowed_mask & bit ) ) continue;
+        if ( !first ) ImGui::SameLine();
+        first = false;
+        bool on = ( mask & bit ) != 0;
+        ImGui::PushID( i );
+        ImGui::PushStyleColor( ImGuiCol_Text, comps[i].col );
+        if ( ImGui::Checkbox( comps[i].suffix, &on ) ) {
+            changed = true;
+            if ( on ) mask |= bit;
+            else      mask &= ~bit;
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+        attachTooltip( "%s", componentTooltip( i ) );
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed_mask ) {
+    bool changed = false;
+    bool first   = true;
+    ImGui::PushID( id );
+    const auto comps = standardComponents();
+    for ( int i = 0; i < (int)comps.size(); ++i ) {
+        const unsigned bit = 1u << i;
+        if ( !( allowed_mask & bit ) ) continue;
+        if ( !first ) ImGui::SameLine();
+        first = false;
+        bool on = ( mask & bit ) != 0;
+        ImGui::PushID( i );
+        ImGui::PushStyleColor( ImGuiCol_Text, comps[i].col );
+        if ( ImGui::Checkbox( componentShortLabel( i ), &on ) ) {
+            changed = true;
+            if ( on ) mask |= bit;
+            else      mask &= ~bit;
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+        attachTooltip( "%s", componentTooltip( i ) );
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Toolbar grouping
+// ---------------------------------------------------------------------------
+
+void toolbarGroupBreakIfNeeded( float estimated_width ) {
+    if ( ImGui::GetContentRegionAvail().x < estimated_width )
+        ImGui::NewLine();
+}
+
+void beginToolbarGroup( const char* label ) {
+    // Rough width estimate: the caption plus room for at least one control.
+    toolbarGroupBreakIfNeeded( ImGui::CalcTextSize( label ? label : "" ).x + 60.f );
+    ImGui::BeginGroup();
+    if ( label && label[0] ) {
+        const ImVec2 base = ImGui::GetCursorPos();
+        // Caption uses TextDisabled at normal size (the project has no small
+        // font helper); the controls sit on one line beneath it.
+        ImGui::TextDisabled( "%s", label );
+        ImGui::SetCursorPos( ImVec2( base.x, base.y + ImGui::GetTextLineHeightWithSpacing() ) );
+    }
+}
+
+void endToolbarGroup() {
+    ImGui::EndGroup();
+    ImGui::SameLine();
+}
+
+void toolbarSeparator() {
+    ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
+    ImGui::SeparatorEx( ImGuiSeparatorFlags_Vertical );
+    ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
+}
+
+// ---------------------------------------------------------------------------
+// 7. Drag-or-edit numeric inputs
+// ---------------------------------------------------------------------------
+
+bool dragOrEditFloat( const char* label, float* v, float speed, float min, float max,
+                      const char* fmt ) {
+    if ( speed == 0.f ) speed = std::max( std::fabs( *v ), 1.f ) * 0.01f;
+    const float lo = ( min == max ) ? -std::numeric_limits<float>::max() : min;
+    const float hi = ( min == max ) ?  std::numeric_limits<float>::max() : max;
+    const bool changed = ImGui::DragFloat( label, v, speed, lo, hi, fmt,
+                                           ImGuiSliderFlags_AlwaysClamp );
+    attachDragTooltip();
+    return changed;
+}
+
+bool dragOrEditDouble( const char* label, double* v, float speed, double min, double max,
+                       const char* fmt ) {
+    if ( speed == 0.f ) speed = (float)( std::max( std::fabs( *v ), 1.0 ) * 0.01 );
+    const bool changed = ImGui::DragScalar( label, ImGuiDataType_Double, v, speed,
+                                            ( min == max ) ? nullptr : &min,
+                                            ( min == max ) ? nullptr : &max,
+                                            fmt, ImGuiSliderFlags_AlwaysClamp );
+    attachDragTooltip();
+    return changed;
+}
+
+bool dragOrEditInt( const char* label, int* v, float speed, int min, int max, const char* fmt ) {
+    if ( speed == 0.f ) speed = (float)std::max( std::abs( *v ), 1 ) * 0.01f;
+    const int lo = ( min == max ) ? std::numeric_limits<int>::min() : min;
+    const int hi = ( min == max ) ? std::numeric_limits<int>::max() : max;
+    const bool changed = ImGui::DragInt( label, v, speed, lo, hi, fmt,
+                                         ImGuiSliderFlags_AlwaysClamp );
+    attachDragTooltip();
+    return changed;
+}
+
+// ---------------------------------------------------------------------------
+// 8. Export path helper (shared with subplan 10)
+// ---------------------------------------------------------------------------
+
+std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {
+    // TODO(subplan 10): forward to FileHandler::exportDir once it lands; this
+    // direct outputPath+subfolder implementation is the placeholder.
+    const char* sub = ( kind == ExportKind::Screenshot ) ? "screenshots"
+                    : ( kind == ExportKind::Plot )       ? "plots"
+                    :                                       "csv";
+    const std::string dir = sys.filehandler.outputPath + "/" + sub;
+    std::error_code ec;
+    std::filesystem::create_directories( dir, ec );
+    return dir;
+}
+
+std::string exportFileName( const std::string& window, const std::string& matrix,
+                            double t, const char* kind, const char* ext ) {
+    std::string fname = stripImGuiId( window );
+    if ( !matrix.empty() ) fname += "_" + stripImGuiId( matrix );
+    fname += "_t" + std::to_string( (int)t ) + "_" + ( kind && kind[0] ? kind : "out" ) + ".";
+    fname += ( ext && ext[0] ) ? ext : "dat";
+    return fname;
+}
+
+} // namespace PHOENIX::Gui
+
+#endif // SFML_RENDER

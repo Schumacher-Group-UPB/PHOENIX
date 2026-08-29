@@ -22,6 +22,11 @@ void ImGuiSurface::create( unsigned width, unsigned height, const char* title, C
     imgui = ImGui::GetCurrentContext();
 
     ImGui::GetIO().IniFilename = ini_filename;
+    // DragXxx widgets (see dragOrEdit* in plot_controls.hpp) turn a plain
+    // click-release into a text input; double-click-to-type is native. Set for
+    // every per-surface context so the envelope editor and the shared plot
+    // controls behave the same on popouts.
+    ImGui::GetIO().ConfigDragClickToInputText = true;
     if ( docking )
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 

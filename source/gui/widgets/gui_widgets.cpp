@@ -11,6 +11,7 @@
 #include <sstream>
 #include <unordered_map>
 #include "system/system_parameters.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -37,6 +38,17 @@ std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.min ) return std::string( "\xE2\x89\xA5 " ) + std::to_string( (double)*d.min );
     if ( d.max ) return std::string( "\xE2\x89\xA4 " ) + std::to_string( (double)*d.max );
     return "";
+}
+
+// Parameters that keep a plain typed input even though drag-or-edit is now the
+// default for numeric fields (see the exclusion list in plot_controls.hpp):
+// dragging is meaningless or dangerous for exact structural values, restart
+// directives, enum-like integers (rendered as combos anyway) and the RNG seed.
+bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
+    if ( d.structural || d.requires_restart ) return true;
+    if ( d.choices && d.choices[0] != '\0' ) return true;
+    if ( d.cli_key && std::strcmp( d.cli_key, "--seed" ) == 0 ) return true;
+    return false;
 }
 
 // Split a descriptor "v1 v2 ..." choices string into a stable C-string array.
@@ -83,13 +95,16 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
 bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );
-    return ImGui::InputFloat( id, &v, 0.f, 0.f, format );
+    // Delegates to the drag-or-edit primitive so every existing call site (the
+    // Envelope Editor's numeric fields, ...) gains drag-to-change and
+    // double-click-to-type without a source change. Unbounded, auto speed.
+    return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f, format );
 }
 
 bool labeledInt( const char* label, const char* id, int& v ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );
-    return ImGui::InputInt( id, &v );
+    return dragOrEditInt( id, &v, 0.f, 0, 0 );
 }
 
 bool toggleButton( const char* label_off, const char* label_on, bool& state, ImVec4 base_color ) {
@@ -199,8 +214,19 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             const bool was_invalid = buffer_it != g_param_edits.end();
             if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
 
-            ImGui::SetNextItemWidth( -1.f );
-            const bool edited = ImGui::InputDouble( id.c_str(), &v, 0.0, 0.0, "%.6g" );
+            bool edited;
+            if ( keepsPlainInput( d ) ) {
+                ImGui::SetNextItemWidth( -1.f );
+                edited = ImGui::InputDouble( id.c_str(), &v, 0.0, 0.0, "%.6g" );
+            } else {
+                // Drag-or-edit with the registry's [min, max] as the widget
+                // clamp; validation below still runs for unbounded ranges.
+                const bool bounded = d.min && d.max;
+                ImGui::SetNextItemWidth( -1.f );
+                edited = dragOrEditDouble( id.c_str(), &v, 0.f,
+                                           bounded ? (double)*d.min : 0.0,
+                                           bounded ? (double)*d.max : 0.0, "%.6g" );
+            }
 
             if ( was_invalid ) ImGui::PopStyleColor();
             if ( was_invalid && ImGui::IsItemHovered() )
@@ -236,7 +262,14 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                     v = (int)std::strtol( opts[sel], nullptr, 10 );
             } else {
                 ImGui::SetNextItemWidth( -1.f );
-                edited = ImGui::InputInt( id.c_str(), &v );
+                if ( keepsPlainInput( d ) ) {
+                    edited = ImGui::InputInt( id.c_str(), &v );
+                } else {
+                    const bool bounded = d.min && d.max;
+                    edited = dragOrEditInt( id.c_str(), &v, 0.f,
+                                            bounded ? (int)*d.min : 0,
+                                            bounded ? (int)*d.max : 0 );
+                }
             }
 
             if ( was_invalid ) ImGui::PopStyleColor();
