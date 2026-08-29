@@ -3,7 +3,6 @@
 #include "gui/windows/tracked_cuts_window.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -18,20 +17,12 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
-
-// Whether the user is zooming/panning this frame (any plot). Used to switch a
-// heatmap's axis from "follow newest data" to "manual zoom" on first contact.
-bool userInteracting() {
-    const auto& io = ImGui::GetIO();
-    return io.MouseWheel != 0.f ||
-           ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ||
-           ImGui::IsMouseDragging( ImGuiMouseButton_Right );
-}
 
 // Which recorded component deque a display selection reads, and whether |z|²
 // is applied on top.
@@ -103,17 +94,19 @@ inline float hannCoeff( int i, int n ) {
 }
 
 // Shared heatmap renderer for the kymograph family (main, k-FFT, f-FFT):
-// colormap scale + follow-aware plot + corner minimap. `follow` pins the axes
-// to the current data window; off leaves the user's zoom/pan alone. `overlays`
-// (optional) runs inside the plot, after the heatmap, for markers/lines. The
-// caller supplies a per-plot ID scope (ImGui::PushID in the main window).
+// colormap scale + follow-aware plot + corner minimap. `follow` pins each axis
+// (independently) to the current data window via AutoFit; a per-axis zoom/pan
+// clears that axis's flag inside breakFollowOnInteraction, so the user can
+// hold e.g. a frequency band while time keeps scrolling. `overlays` (optional)
+// runs inside the plot, after the heatmap, for markers/lines. The caller
+// supplies a per-plot ID scope (ImGui::PushID in the main window).
 using HeatmapOverlays = std::function<void()>;
 void renderHeatmap( const char* id, const char* xlab, const char* ylab,
                     const float* data, int rows, int cols,
                     double vmin, double vmax,
                     double x0, double x1, double y0, double y1,
                     ImPlotColormap cmap, float plot_h, float bar_w,
-                    bool follow, bool show_minimap, bool& hovered,
+                    AxisFollow& follow, bool show_minimap,
                     const HeatmapOverlays& overlays = {} ) {
     ImPlot::PushColormap( cmap );
     ImPlot::ColormapScale( "##ks", vmin, vmax, ImVec2( bar_w, plot_h ) );
@@ -122,13 +115,17 @@ void renderHeatmap( const char* id, const char* xlab, const char* ylab,
     double vp[4] = { x0, x1, y0, y1 };
     ImVec2 plot_pos, plot_size;
     if ( ImPlot::BeginPlot( id, ImVec2( -1.f, plot_h ) ) ) {
-        ImPlot::SetupAxes( xlab, ylab );
-        ImPlot::SetupAxisLimits( ImAxis_X1, x0, x1, follow ? ImPlotCond_Always : ImPlotCond_Once );
-        ImPlot::SetupAxisLimits( ImAxis_Y1, y0, y1, follow ? ImPlotCond_Always : ImPlotCond_Once );
+        ImPlotAxisFlags xf = 0, yf = 0;
+        applyAxisFollow( follow, xf, yf );
+        ImPlot::SetupAxes( xlab, ylab, xf, yf );
+        // Seed the initial view once; following is AutoFit (per-axis), manual
+        // zoom is left alone (ImPlotCond_Once only applies on first render).
+        ImPlot::SetupAxisLimits( ImAxis_X1, x0, x1, ImPlotCond_Once );
+        ImPlot::SetupAxisLimits( ImAxis_Y1, y0, y1, ImPlotCond_Once );
         ImPlot::PlotHeatmap( "##hm", data, rows, cols, vmin, vmax, nullptr,
                              ImPlotPoint( x0, y0 ), ImPlotPoint( x1, y1 ) );
         if ( overlays ) overlays();
-        if ( ImPlot::IsPlotHovered() ) hovered = true;
+        breakFollowOnInteraction( follow );
         const auto lims   = ImPlot::GetPlotLimits();
         vp[0] = lims.X.Min; vp[1] = lims.X.Max; vp[2] = lims.Y.Min; vp[3] = lims.Y.Max;
         plot_pos  = ImPlot::GetPlotPos();
@@ -151,6 +148,15 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     auto& cuts = ctx.tracked_cuts.cuts;
     int&  max_hist = ctx.tracked_cuts.max_hist;
 
+    // Seed freshly created cuts' FFT cadences from the window default. The
+    // FftCadence struct default (0.5 s) is the fallback for cuts created
+    // elsewhere; once seeded, the per-popout controls own the values.
+    for ( auto& tc : cuts )
+        if ( !tc.cadence_seeded ) {
+            tc.sfft_cadence.interval_s = tc.tfft_cadence.interval_s = fft_interval_s_;
+            tc.cadence_seeded = true;
+        }
+
     ImGui::SetNextWindowSize( ImVec2( 820, 640 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Kymograph##kymo", &open );
 
@@ -159,21 +165,30 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         cuts.clear();
     ImGui::SameLine();
     {
-        histWindowSlider( "##kymo_win", hist_window_, 10, max_hist );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 120.f );
-        ImGui::InputInt( "Max##kymo_mxh", &max_hist, 64, 256 );
-        max_hist = std::clamp( max_hist, 10, TrackedCut::kMaxHist );
+        HistoryWindowControl h{ hist_window_, max_hist };
+        if ( historyWindowRow( "##kymo_win", h, TrackedCut::kMaxHist ) ) {
+            hist_window_ = h.window;
+            max_hist     = h.max;
+        }
     }
     ImGui::SameLine();
     {
         char fft_lbl[32];
-        std::snprintf( fft_lbl, sizeof( fft_lbl ), "FFT: %.1fs", (double)fft_interval_s_ );
-        ImGui::SetNextItemWidth( 130.f );
+        std::snprintf( fft_lbl, sizeof( fft_lbl ), "Default FFT rate: %.1fs", (double)fft_interval_s_ );
+        ImGui::SetNextItemWidth( 190.f );
         ImGui::SliderFloat( "##kymo_fftiv", &fft_interval_s_, 0.1f, 10.0f, fft_lbl );
         if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Minimum wall-clock interval between FFT recomputes\n"
-                               "(FFT is CPU-only and can be expensive for large cuts)" );
+            ImGui::SetTooltip( "Default interval between FFT recomputes, seeded into every\n"
+                               "newly tracked cut. Each FFT popout has its own rate control;\n"
+                               "the transform is always recomputed immediately when the\n"
+                               "displayed window changes." );
+        ImGui::SameLine();
+        if ( ImGui::Button( "Apply to all##kymo_fft_all" ) )
+            for ( auto& tc : cuts ) {
+                tc.sfft_cadence.interval_s = fft_interval_s_;
+                tc.tfft_cadence.interval_s = fft_interval_s_;
+            }
+        attachTooltip( "Write this rate into the k-FFT and f-FFT of every existing cut" );
     }
     ImGui::SameLine();
     if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
@@ -228,7 +243,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         if ( ImGui::SmallButton( "x##kymo_del" ) ) to_delete = i;
 
         ImGui::Indent( 22.f );
-        // Row A: source component + colormap + fixed range.
+        // Row A: source component + shared colormap / fixed-range row. No Log
+        // here — the main heatmap has no log toggle today.
         static const char* comp_names[] = { "|z|", "|z|^2", "Re", "Im", "arg" };
         int comp_int = (int)tc.display_comp;
         ImGui::SetNextItemWidth( 72.f );
@@ -242,17 +258,21 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 80.f );
-        ctx.colormaps.combo( "##cmap", tc.colormap_idx );
-        ImGui::SameLine();
-        ImGui::Checkbox( "Fix range##fr", &tc.use_manual_range );
-        if ( tc.use_manual_range ) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            ImGui::InputDouble( "##kymin", &tc.manual_min, 0.0, 0.0, "%.3e" );
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            ImGui::InputDouble( "##kymax", &tc.manual_max, 0.0, 0.0, "%.3e" );
+        {
+            // The cut keeps its own serialized fields; the widget is a local
+            // ScaleControls view over them (same pattern as the Matrix View).
+            ScaleControls sc;
+            sc.fix_range = tc.use_manual_range;
+            sc.vmin      = (float)tc.manual_min;
+            sc.vmax      = (float)tc.manual_max;
+            sc.colormap  = tc.colormap_idx;
+            if ( scaleControlsRow( "##kymo_scale", ctx.colormaps, sc,
+                                   ScaleShowFixRange | ScaleShowColormap ) ) {
+                tc.use_manual_range = sc.fix_range;
+                tc.manual_min       = (double)sc.vmin;
+                tc.manual_max       = (double)sc.vmax;
+                tc.colormap_idx     = sc.colormap;
+            }
         }
         // Row B: FFT windows + per-heatmap toggles, on their own line aligned
         // with row A's indent.
@@ -268,10 +288,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             ImGui::SetTooltip( "Open the spectrogram: temporal Fourier transform of each column,\n"
                                "showing the oscillation spectrum at every position along the cut." );
         ImGui::SameLine();
-        ImGui::Checkbox( "Auto-Axes##kymo_auto", &tc.main_follow );
-        if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Auto-fit the main heatmap axes to the newest data.\n"
-                               "Off lets you zoom/pan freely (any scroll/drag also switches it off)." );
+        (void)autoscaleButtons( "##kymo_auto_N", tc.main_follow );
         ImGui::SameLine();
         ImGui::Checkbox( "Mini##kymo_mini", &tc.main_minimap );
         if ( ImGui::IsItemHovered() )
@@ -302,13 +319,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     const float avail_h = ImGui::GetContentRegionAvail().y;
     const float plot_h  = std::max( 100.f, avail_h / (float)n_active - 6.f );
     const float bar_w   = 55.f;
-
-    // Any interaction with a cut's main heatmap last frame turns that cut's
-    // auto-axes off.
-    for ( auto& tc : cuts ) {
-        if ( tc.main_follow && tc.main_hovered && userInteracting() ) tc.main_follow = false;
-        tc.main_hovered = false;
-    }
 
     // ---- Main heatmaps ----
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
@@ -376,7 +386,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             std::snprintf( plot_id, sizeof( plot_id ), "##kymo_%d", i );
             renderHeatmap( plot_id, xlab, "Time (ps)", flat.data(), v.n_frames, v.n_cols,
                            vmin, vmax, x_min, x_max, t_lo, t_hi, cmap, plot_h, bar_w,
-                           tc.main_follow, tc.main_minimap, tc.main_hovered, overlays );
+                           tc.main_follow, tc.main_minimap, overlays );
         }
 
         ImGui::PopID();
@@ -409,11 +419,11 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
     const float bar_w  = 55.f;
 
     // Per-FFT display filters + view state.
-    bool&                  follow  = spatial ? tc.sfft_follow  : tc.tfft_follow;
+    AxisFollow&            follow = spatial ? tc.sfft_follow : tc.tfft_follow;
     bool&                  minimap = spatial ? tc.sfft_minimap : tc.tfft_minimap;
-    bool&                  hovered = spatial ? tc.sfft_hovered : tc.tfft_hovered;
     TrackedCut::FftComponent& comp = spatial ? tc.sfft_comp : tc.tfft_comp;
     bool&                  log     = spatial ? tc.sfft_log    : tc.tfft_log;
+    FftCadence&            cadence = spatial ? tc.sfft_cadence : tc.tfft_cadence;
 
     // What this window does, in one line.
     ImGui::TextDisabled( "%s", spatial
@@ -423,13 +433,9 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
           "the oscillation spectrum at every position along the cut." );
     ImGui::Separator();
 
-    // Controls row: Auto-Axes | Minimap | component | Log
+    // Controls: per-axis autoscale | Minimap | component | Log | FFT cadence.
     {
-        const bool was = follow;
-        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.6f, 0.2f, 0.9f ) );
-        if ( ImGui::Button( "Auto-Axes##fft_auto" ) ) follow = !follow;
-        if ( was ) ImGui::PopStyleColor();
-        attachTooltip( "Auto-fit the axes to the newest data; off leaves zoom/pan free." );
+        (void)autoscaleButtons( "##fft_auto", follow );
         ImGui::SameLine();
         ImGui::Checkbox( "Minimap##fft_mini", &minimap );
         ImGui::SameLine();
@@ -450,15 +456,20 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
                        "  Re    real part of the complex FFT (signed)\n"
                        "  Im    imaginary part of the complex FFT (signed)" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Log##fft_log", &log );
-        attachTooltip( "Log-scale the displayed values (sign-preserving)." );
+        ScaleControls sc;
+        sc.log = log;
+        (void)scaleControlsRow( "##fft_log", ctx.colormaps, sc, ScaleShowLog );
+        log = sc.log;
+        // The cadence row goes on its own line: combined with the controls
+        // above it would overflow the popout's default width.
+        ImGui::NewLine();
+        (void)fftCadenceRow( spatial ? "##sfft_rate" : "##tfft_rate", cadence );
+        attachTooltip( "How often this transform is recomputed. The transform is always\n"
+                       "recomputed immediately when the displayed window changes." );
     }
     ImGui::Separator();
 
     if ( v.n_frames < 1 ) { endWindow(); return; }
-
-    if ( follow && hovered && userInteracting() ) follow = false;
-    hovered = false;
 
     char plot_id[64];
 
@@ -469,11 +480,13 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
             endWindow();
             return;
         }
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        const float elapsed_s = std::chrono::duration<float>( now - tc.sfft_last_time ).count();
+        // data_changed forces an immediate recompute regardless of cadence — a
+        // slow rate must not leave the FFT showing a window the user scrolled
+        // away from. fftCadenceDue updates tc.sfft_last_time itself.
         const bool data_changed = ( tc.sfft_cache_offset != v.frame_offset ||
                                     tc.sfft_cache_n     != v.n_frames );
-        if ( tc.sfft_cmplx.empty() || data_changed || elapsed_s >= fft_interval_s_ ) {
+        if ( fftCadenceDue( tc.sfft_cadence, tc.sfft_last_time,
+                            tc.sfft_cmplx.empty() || data_changed ) ) {
             int N_sfft = 1;
             while ( N_sfft < v.n_cols ) N_sfft <<= 1;
             const int half_s = N_sfft / 2 + 1;
@@ -488,7 +501,6 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
                     tc.sfft_cmplx[(size_t)r * (size_t)half_s + k] = buf[k] / (float)v.n_cols;
             }
             tc.sfft_k_max = ( 2.0 * 3.14159265358979 / phys_len ) * (double)( half_s - 1 );
-            tc.sfft_last_time    = now;
             tc.sfft_cache_offset = v.frame_offset;
             tc.sfft_cache_n      = v.n_frames;
         }
@@ -505,7 +517,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
         renderHeatmap( plot_id, "k (1/um)", "Time (ps)",
                        disp.data(), v.n_frames, tc.sfft_half_s,
                        vmin, vmax, 0.0, tc.sfft_k_max, t_lo, t_hi,
-                       cmap, plot_h, bar_w, follow, minimap, hovered );
+                       cmap, plot_h, bar_w, follow, minimap );
     } else {
         // ---- temporal spectrogram (per-column FFT across time) ----
         if ( v.n_frames < 4 ) {
@@ -513,11 +525,12 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
             endWindow();
             return;
         }
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        const float elapsed_s = std::chrono::duration<float>( now - tc.tfft_last_time ).count();
+        // Same cadence rule as the k-FFT: data_changed always wins over the
+        // rate; fftCadenceDue updates tc.tfft_last_time itself.
         const bool data_changed = ( tc.tfft_cache_offset != v.frame_offset ||
                                     tc.tfft_cache_n     != v.n_frames );
-        if ( tc.tfft_cmplx.empty() || data_changed || elapsed_s >= fft_interval_s_ ) {
+        if ( fftCadenceDue( tc.tfft_cadence, tc.tfft_last_time,
+                            tc.tfft_cmplx.empty() || data_changed ) ) {
             const float mean_dt = ( v.n_frames >= 2 )
                 ? ( tc.times[v.frame_offset + v.n_frames - 1] - tc.times[v.frame_offset] ) / (float)( v.n_frames - 1 )
                 : 1.f;
@@ -539,7 +552,6 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
             tc.tfft_f_max = ( mean_dt > 0.f )
                 ? (double)( half_t - 1 ) / ( (double)N_tfft * (double)mean_dt )
                 : 1.0;
-            tc.tfft_last_time    = now;
             tc.tfft_cache_offset = v.frame_offset;
             tc.tfft_cache_n      = v.n_frames;
         }
@@ -557,7 +569,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
         renderHeatmap( plot_id, xlab, "Freq (1/ps)",
                        disp.data(), tc.tfft_half_t, tc.tfft_n_cols,
                        vmin, vmax, x_min, x_max, 0.0, tc.tfft_f_max,
-                       cmap, plot_h, bar_w, follow, minimap, hovered );
+                       cmap, plot_h, bar_w, follow, minimap );
     }
 
     endWindow();

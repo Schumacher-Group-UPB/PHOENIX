@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "gui/widgets/plot_controls.hpp" // AxisFollow / FftCadence
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
@@ -52,18 +54,26 @@ struct TrackedCut {
     bool tfft_log = false;
 
     // Per-heatmap view state (each kymograph heatmap zooms independently).
-    bool main_follow = true;  // main heatmap axes follow the newest data
-    bool sfft_follow = true;  // k-FFT axes follow the newest data
-    bool tfft_follow = true;  // f-FFT axes follow the newest data
+    // x = horizontal axis, y = vertical axis. Follow is cleared per-axis by
+    // breakFollowOnInteraction when the user zooms/pans that axis; the shared
+    // Kymograph uses Auto Y (time, scrolling) + Auto X (position, constant).
+    AxisFollow main_follow; // main heatmap axes follow the newest data
+    AxisFollow sfft_follow; // k-FFT axes follow the newest data
+    AxisFollow tfft_follow; // f-FFT axes follow the newest data
     bool main_minimap = true; // corner minimap on the main heatmap
     bool sfft_minimap = true; // corner minimap on the k-FFT heatmap
     bool tfft_minimap = true; // corner minimap on the f-FFT heatmap
     // Main-heatmap overlays
     bool main_track = true;   // position of the maximum |value| per frame, as a line
     bool main_now   = true;   // horizontal cursor at the current simulation time
-    // Last frame's plot-hover state: used to detect a user zoom/pan and switch
-    // the matching axis from "follow" to "manual".
-    bool main_hovered = false, sfft_hovered = false, tfft_hovered = false;
+
+    // ---- Per-transform recompute cadence (each FFT popout owns its own) ----
+    // Seeded from the Kymograph's "Default FFT rate" on first sight
+    // (cadence_seeded); the FftCadence default (0.5 s) is the fallback for
+    // cuts created outside the Kymograph.
+    FftCadence sfft_cadence; // k-FFT: spatial transform of each frame
+    FftCadence tfft_cadence; // f-FFT: temporal transform of each column
+    bool cadence_seeded = false;
 
     // ---- FFT caches (each rebuilt at most once per fft interval) ----
     // The cached data is the COMPLEX spectrum; the displayed component (abs /

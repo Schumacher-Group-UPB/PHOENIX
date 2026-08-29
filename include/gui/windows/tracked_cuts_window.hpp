@@ -35,7 +35,7 @@ class TrackedCutsWindow {
 
    private:
     int   hist_window_    = 256;
-    float fft_interval_s_ = 1.0f; // wall-clock seconds between FFT recomputes
+    float fft_interval_s_ = 0.5f; // "Default FFT rate": seeded into each cut's cadences on first sight
 };
 
 } // namespace PHOENIX::Gui
