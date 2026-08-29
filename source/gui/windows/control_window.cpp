@@ -27,7 +27,6 @@ void ControlWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Control##ctrl", nullptr );
 
-    renderRunState( ctx );
     renderRunButtons( ctx );
 
     ImGui::SeparatorText( "Progress" );
@@ -37,47 +36,93 @@ void ControlWindow::render( GuiContext& ctx ) {
 
     renderOutput( ctx );
 
-    ImGui::Separator();
-    ImGui::TextDisabled( "[Space] Pause / Resume" );
-
     endWindow();
 }
 
-// One line saying what the solver is doing, with a spinner while it is actually
-// stepping. No solver -> no spinner at all; paused -> the spinner stops.
-void ControlWindow::renderRunState( GuiContext& ctx ) {
-    const bool live   = ctx.hasSolver();
-    const bool paused = ctx.solver_ctl.paused();
-
-    ImGui::AlignTextToFramePadding();
-    if ( !live ) {
-        // Control is only listed in Running mode, so "no solver" here means the
-        // run was stopped and its results are being kept.
-        ImGui::TextDisabled( "\xe2\x97\x8b  stopped" ); // ○
-    } else if ( paused ) {
-        ImGui::TextColored( ImVec4( 0.95f, 0.65f, 0.25f, 1.f ), "\xe2\x9d\x9a  paused" ); // ❚
-    } else {
-        // Same spinner style/size as the history-output spinner in the History
-        // Matrix window. The ImSpinner animation phase is advanced every frame
-        // so the thickness wave travels (a nullptr phase renders a static ring).
-        spinner_nextdot_ -= 0.07f;
-        ImSpinner::SpinnerDots( "##run_spinner", &spinner_nextdot_, 8.f, 3.f,
-                                ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored( ImVec4( 0.40f, 0.80f, 0.50f, 1.f ), "running" );
-    }
-}
-
+// One row: [spinner] [run/pause toggle] [Stop]. The spinner is ALWAYS drawn —
+// fast and white while the solver steps, slow and amber while it is parked — so
+// the row's geometry never changes with the run state and nothing can shift.
 void ControlWindow::renderRunButtons( GuiContext& ctx ) {
-    const bool paused = ctx.solver_ctl.paused();
+    const bool paused  = ctx.solver_ctl.paused();
+    const bool live    = ctx.hasSolver();
+    const bool running = live && !paused;
 
-    ImGui::BeginDisabled( !ctx.hasSolver() );
-    // The primary action of this window: sized to its label, not stretched.
-    if ( accentButton( paused ? "Resume##ctrl" : "Pause##ctrl", ImVec2( 90.f, 0.f ) ) )
+    // Stop width estimated from its label (dangerButton keeps the default frame
+    // padding), so the primary button can fill the rest of the row.
+    const float stop_w = ImGui::CalcTextSize( "Stop" ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float frame_h = ImGui::GetFrameHeight();
+
+    // The spinner: its own slot at the head of the row. Positioned with explicit
+    // screen coordinates rather than SameLine() — SameLine() would anchor the
+    // toggle to the spinner item's (shorter) line box.
+    constexpr float kSpinR = 7.f;
+    const float     spin_w = 2.f * kSpinR;
+    const ImVec2    row    = ImGui::GetCursorScreenPos();
+
+    // SpinnerDots centres its ring on pos + (radius, radius + FramePadding.y),
+    // so the vertical offset has to subtract that padding as well to land the
+    // ring on the buttons' centre line.
+    ImGui::SetCursorScreenPos(
+        ImVec2( row.x, row.y + frame_h * 0.5f - kSpinR - ImGui::GetStyle().FramePadding.y ) );
+    // Phase advance and colour are the whole state readout: brisk white while
+    // stepping, a slow amber idle while paused or stopped.
+    spinner_nextdot_ -= running ? 0.07f : 0.010f;
+    const ImColor spin_col = running ? ImColor( 1.f, 1.f, 1.f, 0.95f )
+                             : live  ? ImColor( 0.95f, 0.68f, 0.20f, 1.f )
+                                     : ImColor( 0.60f, 0.60f, 0.60f, 0.8f );
+
+    // Integrate the rotation phase, then pass the speed that makes SpinnerDots'
+    // own `GetTime() * speed` land on it. Rotating the rate instead of the phase
+    // would jump the ring the moment the run state flips.
+    spinner_phase_ += ImGui::GetIO().DeltaTime * ( running ? 2.f : 0.35f );
+    const double now   = ImGui::GetTime();
+    const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
+    ImSpinner::SpinnerDots( "##run_spinner", &spinner_nextdot_, kSpinR, 2.f, spin_col, speed, 8 );
+
+    // Back to the row's top-left, one slot to the right, for the toggle.
+    ImGui::SetCursorScreenPos( ImVec2( row.x + spin_w + spacing, row.y ) );
+
+    // Colour carries the state, so the toggle is styled by hand rather than via
+    // accentButton: green while stepping, amber while paused.
+    const ImVec4 base = !live    ? ImVec4( 0.35f, 0.35f, 0.35f, 1.f )
+                        : running ? ImVec4( 0.20f, 0.55f, 0.32f, 1.f )
+                                  : ImVec4( 0.72f, 0.52f, 0.14f, 1.f );
+    const ImVec4 hovered( base.x * 1.25f, base.y * 1.25f, base.z * 1.25f, 1.f );
+    const ImVec4 active( base.x * 0.82f, base.y * 0.82f, base.z * 0.82f, 1.f );
+    ImGui::PushStyleColor( ImGuiCol_Button, base );
+    ImGui::PushStyleColor( ImGuiCol_ButtonHovered, hovered );
+    ImGui::PushStyleColor( ImGuiCol_ButtonActive, active );
+
+    ImGui::BeginDisabled( !live );
+    // Button id stays "##ctrl"; the label is drawn by hand so a spinner can sit
+    // inside it while the solver is running, plus a dim "Space" shortcut hint.
+    if ( ImGui::Button( "##ctrl", ImVec2( -stop_w - spacing, 0 ) ) )
         ctx.solver_ctl.togglePaused();
     ImGui::EndDisabled();
+    ImGui::PopStyleColor( 3 );
     attachTooltip( paused ? "Resume stepping the solver." : "Park the solver between iterations." );
+
+    {
+        const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+        const float  cx = mn.x + ( mx.x - mn.x ) * 0.5f;
+        const float  cy = mn.y + ( mx.y - mn.y ) * 0.5f;
+        ImDrawList*  dl = ImGui::GetWindowDrawList();
+
+        // The action label, centred. Drawn by hand (the button carries an empty
+        // "##ctrl" label) so the "Space" hint below can share the same frame.
+        const char*  action = running ? "Pause" : "Resume";
+        const ImVec2 ah     = ImGui::CalcTextSize( action );
+        const ImU32  txt = live ? IM_COL32( 255, 255, 255, 255 ) : IM_COL32( 255, 255, 255, 120 );
+        dl->AddText( ImVec2( cx - ah.x * 0.5f, cy - ah.y * 0.5f ), txt, action );
+
+        // Dim "Space" shortcut hint, right-aligned inside the button (the key
+        // binding itself lives in gui_app.cpp, untouched).
+        const char*  hint = "Space";
+        const ImVec2 hs   = ImGui::CalcTextSize( hint );
+        dl->AddText( ImVec2( mx.x - hs.x - 8.f, cy - hs.y * 0.5f ),
+                     live ? IM_COL32( 255, 255, 255, 110 ) : IM_COL32( 255, 255, 255, 60 ), hint );
+    }
 
     ImGui::SameLine();
     // Stop: end the run, keep everything it produced. Only a REQUEST is raised
@@ -86,7 +131,7 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
     // every other window still rendering against exactly those objects. GuiApp
     // consumes the flag at a frame boundary, the same deferral the layout
     // save/load requests use.
-    ImGui::BeginDisabled( !ctx.hasSolver() );
+    ImGui::BeginDisabled( !live );
     if ( dangerButton( "Stop##ctrl" ) )
         ctx.pending_stop = true;
     ImGui::EndDisabled();
@@ -105,16 +150,26 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
     dt_history_.push_back( (float)sys.p.dt );
     trimFront( dt_history_, kDtHistMax );
 
-    // Two-column layout: labels left, dt mini-plot right
+    // Two-column: [progress bar + dt line] | [dt mini-plot]
     if ( ImGui::BeginTable( "##sim_stats", 2, ImGuiTableFlags_None ) ) {
-        ImGui::TableSetupColumn( "labels", ImGuiTableColumnFlags_WidthStretch, 0.55f );
-        ImGui::TableSetupColumn( "plot",   ImGuiTableColumnFlags_WidthStretch, 0.45f );
+        ImGui::TableSetupColumn( "bar",  ImGuiTableColumnFlags_WidthStretch, 0.55f );
+        ImGui::TableSetupColumn( "plot", ImGuiTableColumnFlags_WidthStretch, 0.45f );
         ImGui::TableNextRow();
 
         ImGui::TableSetColumnIndex( 0 );
-        ImGui::Text( "t     = %.4f ps", (double)sys.p.t );
-        ImGui::Text( "t_max = %.4f ps", (double)sys.t_max );
-        ImGui::Text( "dt    = %.4e ps", (double)sys.p.dt );
+        {
+            // The percentage and the time pair live INSIDE the bar, replacing
+            // the old separate "t = …" / "t_max = …" label rows.
+            const double frac = ( sys.t_max > 0.0 ) ? (double)sys.p.t / sys.t_max : 0.0;
+            char overlay[80];
+            std::snprintf( overlay, sizeof( overlay ), "%.0f%%  \xc2\xb7  %.1f / %.1f ps",
+                           frac * 100.0, (double)sys.p.t, (double)sys.t_max );
+            ImGui::PushStyleColor( ImGuiCol_PlotHistogram, ImVec4( 0.537f, 0.706f, 0.980f, 0.85f ) );
+            ImGui::ProgressBar( (float)frac, ImVec2( -1, ImGui::GetFrameHeight() ), overlay );
+            ImGui::PopStyleColor();
+            // dt is a number a user reads precisely, not a progress indicator.
+            ImGui::Text( "dt = %.4e ps", (double)sys.p.dt );
+        }
 
         ImGui::TableSetColumnIndex( 1 );
         if ( (int)dt_history_.size() >= 2 ) {
@@ -122,10 +177,11 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
             ImDrawList*  dl    = ImGui::GetWindowDrawList();
             const ImVec2 p0    = ImGui::GetCursorScreenPos();
             const float  col_w = ImGui::GetContentRegionAvail().x;
-            const float  col_h = 3.f * ImGui::GetTextLineHeightWithSpacing();
+            // Bar height + the dt line below it, so the plot mirrors the left column.
+            const float  col_h = ImGui::GetFrameHeight() + ImGui::GetTextLineHeightWithSpacing();
             const ImVec2 p1( p0.x + col_w, p0.y + col_h );
             char overlay[32];
-            snprintf( overlay, sizeof( overlay ), "dt=%.2e", dtv.back() );
+            std::snprintf( overlay, sizeof( overlay ), "dt=%.2e", dtv.back() );
             drawMiniHistPlot( dl, p0, p1, dtv.data(), (int)dtv.size(),
                               IM_COL32( 137, 224, 180, 220 ), overlay );
             ImGui::Dummy( ImVec2( col_w, col_h ) );
@@ -134,64 +190,90 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
         ImGui::EndTable();
     }
 
-    ImGui::PushStyleColor( ImGuiCol_PlotHistogram, ImVec4( 0.537f, 0.706f, 0.980f, 0.85f ) );
-    ImGui::ProgressBar( (float)( sys.p.t / sys.t_max ), ImVec2( -1, 0 ) );
-    ImGui::PopStyleColor();
+    // ---- Rate readouts: a compact two-column table ----
     if ( elapsed > 0.0 ) {
         // Update rolling-average history
         rate_history_.push_back( { sim_t, elapsed, iter } );
         trimFront( rate_history_, kRateHistMax );
+    }
 
-        ImGui::Text( "iter : %zu", iter );
-        ImGui::Text( "ps/s : %.1f", sim_t / elapsed );
-        ImGui::Text( "it/s : %.0f", (double)iter / elapsed );
+    // ms per iteration over the rolling window (falls back to the run average
+    // until two samples exist).
+    double ms_per_it = ( elapsed > 0.0 && iter > 0 ) ? elapsed * 1000.0 / (double)iter : -1.0;
+    if ( rate_history_.size() >= 2 ) {
+        const auto&  oldest  = rate_history_.front();
+        const auto&  newest  = rate_history_.back();
+        const double d_wall  = newest.elapsed - oldest.elapsed;
+        const double d_iters = (double)( newest.iterations - oldest.iterations );
+        if ( d_wall > 1e-9 && d_iters > 0.0 )
+            ms_per_it = d_wall * 1000.0 / d_iters;
+    }
 
-        // ms per iteration over the rolling window (falls back to the run
-        // average until two samples exist).
-        double ms_per_it = iter > 0 ? elapsed * 1000.0 / (double)iter : -1.0;
-        if ( rate_history_.size() >= 2 ) {
-            const auto&  oldest  = rate_history_.front();
-            const auto&  newest  = rate_history_.back();
-            const double d_wall  = newest.elapsed - oldest.elapsed;
-            const double d_iters = (double)( newest.iterations - oldest.iterations );
-            if ( d_wall > 1e-9 && d_iters > 0.0 )
-                ms_per_it = d_wall * 1000.0 / d_iters;
+    // Rolling-average ETA
+    double eta_s = -1.0;
+    if ( rate_history_.size() >= 2 ) {
+        const auto& oldest = rate_history_.front();
+        const auto& newest = rate_history_.back();
+        double dt_wall = newest.elapsed - oldest.elapsed;
+        double dt_sim  = newest.sim_t - oldest.sim_t;
+        if ( dt_wall > 1e-9 && dt_sim > 0.0 ) {
+            double rate  = dt_sim / dt_wall;
+            double t_rem = (double)sys.t_max - sim_t;
+            if ( t_rem > 0.0 )
+                eta_s = t_rem / rate;
         }
-        if ( ms_per_it >= 0.0 )
-            ImGui::Text( "ms/it: %.3f", ms_per_it );
-        else
-            ImGui::TextDisabled( "ms/it: --" );
+    }
 
-        ImGui::Text( "FPS  : %d", ctx.window.fps );
+    if ( ImGui::BeginTable( "##ctrl_rates", 2, ImGuiTableFlags_SizingStretchProp ) ) {
+        const auto row = [&]( const char* label, const char* tip, const std::string& value ) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextDisabled( "%s", label );
+            if ( tip ) attachTooltip( "%s", tip );
+            ImGui::TableSetColumnIndex( 1 );
+            // Values right-aligned in the value column.
+            const float tw    = ImGui::CalcTextSize( value.c_str() ).x;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, avail - tw ) );
+            ImGui::TextUnformatted( value.c_str() );
+        };
 
-        // Rolling-average ETA
-        double eta_s = -1.0;
-        if ( rate_history_.size() >= 2 ) {
-            const auto& oldest = rate_history_.front();
-            const auto& newest = rate_history_.back();
-            double dt_wall = newest.elapsed - oldest.elapsed;
-            double dt_sim  = newest.sim_t - oldest.sim_t;
-            if ( dt_wall > 1e-9 && dt_sim > 0.0 ) {
-                double rate  = dt_sim / dt_wall;
-                double t_rem = (double)sys.t_max - sim_t;
-                if ( t_rem > 0.0 )
-                    eta_s = t_rem / rate;
-            }
-        }
+        char buf[32];
+        std::snprintf( buf, sizeof( buf ), "%zu", iter );
+        row( "iter", "Total solver iterations completed.", buf );
 
+        std::snprintf( buf, sizeof( buf ),
+                       elapsed > 0.0 ? "%.1f" : "--", elapsed > 0.0 ? sim_t / elapsed : 0.0 );
+        row( "ps/s", "Simulated picoseconds per wall-clock second", buf );
+
+        std::snprintf( buf, sizeof( buf ),
+                       elapsed > 0.0 ? "%.0f" : "--", elapsed > 0.0 ? (double)iter / elapsed : 0.0 );
+        row( "it/s", "Solver iterations per second", buf );
+
+        std::snprintf( buf, sizeof( buf ),
+                       ms_per_it >= 0.0 ? "%.3f" : "--", ms_per_it >= 0.0 ? ms_per_it : 0.0 );
+        row( "ms/it", "Milliseconds per iteration", buf );
+
+        std::snprintf( buf, sizeof( buf ), "%d", ctx.window.fps );
+        row( "FPS", "GUI frames per second", buf );
+
+        std::string eta_str = "--";
         if ( eta_s >= 0.0 ) {
-            int h = (int)eta_s / 3600;
-            int m = ( (int)eta_s % 3600 ) / 60;
-            int s = (int)eta_s % 60;
+            const int h = (int)eta_s / 3600;
+            const int m = ( (int)eta_s % 3600 ) / 60;
+            const int s = (int)eta_s % 60;
+            char ebuf[32];
             if ( h > 0 )
-                ImGui::Text( "ETA  : %dh %02dm", h, m );
+                std::snprintf( ebuf, sizeof( ebuf ), "%dh %02dm", h, m );
             else if ( m > 0 )
-                ImGui::Text( "ETA  : %dm %02ds", m, s );
+                std::snprintf( ebuf, sizeof( ebuf ), "%dm %02ds", m, s );
             else
-                ImGui::Text( "ETA  : %ds", s );
-        } else {
-            ImGui::TextDisabled( "ETA  : --" );
+                std::snprintf( ebuf, sizeof( ebuf ), "%ds", s );
+            eta_str = ebuf;
         }
+        row( "ETA", "Estimated wall-clock time to t_max at the current rate", eta_str );
+
+        ImGui::EndTable();
     }
 }
 

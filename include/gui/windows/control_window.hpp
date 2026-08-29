@@ -33,13 +33,19 @@ class ControlWindow {
     std::deque<RateSample> rate_history_;
     static constexpr int kRateHistMax = 100;
 
-    // Animation phase for the ImSpinner "running" spinner. ImSpinner's SpinnerDots
-    // takes a float* it reads and wraps (negative -> dots); the caller advances it
-    // every frame so the thickness wave travels around the dots instead of sitting
-    // still at phase 0.
+    // Animation phase for the ImSpinner dot ring at the head of the control row.
+    // ImSpinner's SpinnerDots takes a float* it reads and wraps (negative -> dots);
+    // the caller advances it every frame — briskly while the solver steps, slowly
+    // while it is paused, so the spinner idles instead of stopping.
     float spinner_nextdot_ = 0.f;
 
-    void renderRunState( GuiContext& ctx );
+    // Accumulated rotation phase of that ring. SpinnerDots derives its angle as
+    // GetTime() * speed — an absolute function of wall time — so handing it a
+    // different speed when the run state flips would teleport the ring. We
+    // integrate the phase ourselves and back out the speed that reproduces it,
+    // which keeps the rotation continuous across a pause/resume.
+    float spinner_phase_ = 0.f;
+
     void renderRunButtons( GuiContext& ctx );
     void renderSimulationStats( GuiContext& ctx );
     void renderRetainedMemory( GuiContext& ctx );
