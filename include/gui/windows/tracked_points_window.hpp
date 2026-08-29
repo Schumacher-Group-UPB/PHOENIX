@@ -77,6 +77,10 @@ class TrackedPointsWindow {
         bool       cadence_seeded = false;
         FftTimePoint last_time {};
 
+        // Height of the sub-plot stack in px; the user drags the splitter line
+        // between the graphs and the Peaks/Cursor/Window tabs to change it.
+        float subplot_h = 280.f;
+
         // ---- cached spectra per point, rebuilt on cadence/data change ----
         struct Cache {
             // Primary spectrum: the highest-priority enabled component. Raw
@@ -112,6 +116,10 @@ class TrackedPointsWindow {
     void renderWindowFnPanel(); // shown inside the FFT popout's "Window" tab
     void renderPeaksTab( GuiContext& ctx );
     void renderCursorTab( GuiContext& ctx );
+
+    // Trim every point's history + peak track to `cap` under the display lock
+    // (buffer shrink). Shared by the main window and the FFT popout's window row.
+    void trimHistoryLocked( GuiContext& ctx, int cap );
 
     // Analyse the cached primary spectrum of point `idx` (empty if none).
     std::vector<PHOENIX::Analysis::SpectralPeak> pointPeaks( int idx ) const;

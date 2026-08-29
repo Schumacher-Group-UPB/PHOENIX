@@ -118,7 +118,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
     if ( points.empty() ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 720, 540 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 760, 620 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, kTimeEvolutionFftWindowId, &show_fft_ ) ) {
         endWindow();
         return;
@@ -156,10 +156,39 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         ImGui::Checkbox( "Band##tevfft_band", &fft_ui_.show_band );
         attachTooltip( "Drag the two band lines on the spectrum; the Cursor tab\n"
                        "reports the integrated band power per point" );
-        // The cadence row goes on its own line — the toggles above already fill
-        // the row.
-        ImGui::NewLine();
-        (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
+    }
+    // ---- Per-subplot autoscale (only the sub-plots that are shown) ----
+    {
+        ImGui::TextDisabled( "Spectrum" );
+        ImGui::SameLine();
+        (void)autoscaleButtons( "##fft_auto_spec", fft_ui_.fft_follow );
+        if ( fft_ui_.show_peak_track ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Track" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_trk", fft_ui_.peak_follow );
+        }
+        if ( fft_ui_.show_peak_track_fft ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Peak FFT" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_pfft", fft_ui_.peakfft_follow );
+        }
+    }
+    // FFT recompute cadence on its own line.
+    (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
+    // Sliding window for the spectra — how many samples the FFT runs over.
+    // "Window: All" means the full recorded history, up to the buffer cap.
+    {
+        int& max_hist = ctx.tracked_points.max_hist;
+        HistoryWindowControl h{ hist_window_, max_hist };
+        const int old_max = max_hist;
+        if ( historyWindowRow( "##tevfft_win", h, TrackedPoint::kMaxHist ) ) {
+            hist_window_ = h.window;
+            max_hist     = h.max;
+            if ( h.max < old_max )
+                trimHistoryLocked( ctx, h.max );
+        }
     }
     ImGui::Separator();
 
@@ -190,7 +219,11 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     const int   n_rows = 1 + ( fft_ui_.show_peak_track ? 1 : 0 )
                            + ( fft_ui_.show_peak_track_fft ? 1 : 0 );
     const float avail_h = ImGui::GetContentRegionAvail().y;
-    const float sub_h   = std::max( 100.f, std::min( avail_h * 0.55f, 340.f ) );
+    // The stack height is user-draggable via the splitter below; clamped so the
+    // tabs keep at least ~8 % of the window.
+    const float max_sub = std::max( 120.f, avail_h * 0.92f );
+    fft_ui_.subplot_h   = std::clamp( fft_ui_.subplot_h, 100.f, max_sub );
+    const float sub_h   = fft_ui_.subplot_h;
 
     if ( ImPlot::BeginSubplots( "##tevfft_sub", n_rows, 1, ImVec2( -1.f, sub_h ) ) ) {
         // Row 1: spectrum
@@ -327,6 +360,20 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         ImPlot::EndSubplots();
     }
 
+    // ---- Splitter: drag the line to resize the graphs vs the tabs ----
+    ImGui::InvisibleButton( "##tevfft_split", ImVec2( -1.f, 6.f ) );
+    if ( ImGui::IsItemActive() )
+        fft_ui_.subplot_h += ImGui::GetIO().MouseDelta.y;
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
+    {
+        const ImVec2 sp_min = ImGui::GetItemRectMin();
+        const ImVec2 sp_max = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddLine(
+            ImVec2( sp_min.x, sp_min.y + 3.f ), ImVec2( sp_max.x, sp_min.y + 3.f ),
+            ImGui::GetColorU32( ImGuiCol_Separator ), 1.f );
+    }
+
     ImGui::Separator();
 
     // ---- Tabs: Peaks | Cursor | Window ----
@@ -381,7 +428,8 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
         ImGui::TextDisabled( "Detect at least two peaks to see their spacing." );
 
     if ( ImGui::BeginTable( "##pk_tbl", 6,
-            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY ) ) {
+            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_ScrollX ) ) {
         ImGui::TableSetupScrollFreeze( 0, 1 );
         ImGui::TableSetupColumn( "Point" );
         ImGui::TableSetupColumn( "Freq (1/ps)" );
@@ -414,7 +462,8 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     ImGui::Separator();
 
     if ( ImGui::BeginTable( "##cur_tbl", 7,
-            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY ) ) {
+            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_ScrollX ) ) {
         ImGui::TableSetupScrollFreeze( 0, 1 );
         ImGui::TableSetupColumn( "Point" );
         ImGui::TableSetupColumn( "|F| @ f" );

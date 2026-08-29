@@ -171,7 +171,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             max_hist     = h.max;
         }
     }
-    ImGui::SameLine();
+    // Second row: the FFT default rate + Apply to all + Export — kept off the
+    // history row so nothing runs off the right edge.
     {
         char fft_lbl[32];
         std::snprintf( fft_lbl, sizeof( fft_lbl ), "Default FFT rate: %.1fs", (double)fft_interval_s_ );
@@ -189,9 +190,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                 tc.tfft_cadence.interval_s = fft_interval_s_;
             }
         attachTooltip( "Write this rate into the k-FFT and f-FFT of every existing cut" );
-    }
-    ImGui::SameLine();
-    if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
+        ImGui::SameLine();
+        if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
         for ( auto& tc : cuts ) {
             if ( !tc.enabled || tc.times.empty() ) continue;
             char fname[256];
@@ -222,6 +222,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     }
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
+    }
 
     ImGui::Separator();
 

@@ -53,10 +53,11 @@ std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_win
     return buf;
 }
 
-// Trim every point's recorded history to `cap` under the display lock. sample()
-// also caps on push, but a paused solver would leave the oversized deques until
-// the next push — a buffer reduction must trim now.
-void trimHistoryLocked( GuiContext& ctx, int cap ) {
+} // namespace
+
+void TrackedPointsWindow::trimHistoryLocked( GuiContext& ctx, int cap ) {
+    // sample() also caps on push, but a paused solver would leave the oversized
+    // deques until the next push — a buffer reduction must trim now.
     auto lock = ctx.solver_ctl.displayLock();
     const size_t c = (size_t)std::max( 10, cap );
     for ( auto& tp : ctx.tracked_points.points ) {
@@ -71,8 +72,6 @@ void trimHistoryLocked( GuiContext& ctx, int cap ) {
     }
 }
 
-} // namespace
-
 void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
@@ -83,7 +82,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     renderControlsRow( ctx );
 
-    // ---- Buffer row: Window | Max | ×2 / ÷2, plus live Δf readout ----
+    // ---- Buffer row: Window | Max | ×2 / ÷2 ----
     int& max_hist = ctx.tracked_points.max_hist;
     {
         HistoryWindowControl h{ hist_window_, max_hist };
@@ -95,7 +94,8 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
                 trimHistoryLocked( ctx, h.max );
             autoscale_ts_.x = autoscale_ts_.y = true; // re-follow after a window change
         }
-        ImGui::SameLine();
+        // Δf readout on its own line — beside the greedy history slider it ran
+        // off the right edge of the window.
         ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_ ).c_str() );
     }
 
@@ -383,9 +383,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
 
         // Label, truncated to the space left before the trailing controls.
         // pop_back removes bytes; back up to a character boundary afterwards so
-        // a multi-byte glyph (e.g. t₀) is never split.
-        const float trailing_w = 175.f; // compact toggles + delete + spacing
-        const float label_w    = std::max( 40.f, card_w - trailing_w );
+        // a multi-byte glyph (e.g. t₀) is never split. The pre-label items
+        // (caret/check/swatch) have already consumed `pre_label` px of the card,
+        // so the label and the trailing toggles+delete together exactly fill the
+        // remaining width — this keeps the last compact toggle (φ) on screen.
+        const float pre_label  = ImGui::GetCursorPos().x;
+        const float trailing_w = 235.f; // compact toggles (5 × ~35 px) + delete + spacing
+        const float label_w    = std::max( 20.f, card_w - pre_label - trailing_w );
         std::string lbl = tp.label;
         while ( !lbl.empty() && ImGui::CalcTextSize( lbl.c_str() ).x > label_w )
             lbl.pop_back();
@@ -445,7 +449,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         }
 
         // Right-aligned compact component toggles + delete.
-        ImGui::SameLine( std::max( 0.f, card_w - trailing_w ) );
+        ImGui::SameLine( pre_label + label_w );
         (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
         ImGui::SameLine();
         if ( ImGui::SmallButton( "x##tev_del" ) ) to_delete = i;

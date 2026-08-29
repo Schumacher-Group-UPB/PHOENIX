@@ -30,7 +30,7 @@ struct TrackedCut {
     std::deque<std::vector<float>> frames_im;
     std::deque<std::vector<float>> frames_arg;
 
-    static constexpr int kMaxHist = 1024;
+    static constexpr int kMaxHist = 8192; // buffer ceiling (owner: "max should be ~8k")
 
     // NOTE: ordering differs from Gui::DisplayMode (Abs first) — do not merge.
     enum class DisplayComp { Abs = 0, Abs2, Re, Im, Arg } display_comp = DisplayComp::Abs;
@@ -99,7 +99,7 @@ struct TrackedCut {
 class TrackedCutSeries {
    public:
     std::vector<TrackedCut> cuts;
-    int                     max_hist = TrackedCut::kMaxHist; // FIFO depth, user-settable
+    int                     max_hist = 1024; // FIFO depth, user-settable (cap TrackedCut::kMaxHist)
 
     // Extract one spatial slice per enabled cut from the synced host matrices
     // (locks the display mutex when a solver thread is attached).
