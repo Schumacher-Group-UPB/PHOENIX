@@ -2,18 +2,21 @@
 
 #ifdef SFML_RENDER
 
+#include <complex>
 #include <map>
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "analysis/spectrum.hpp"
+#include "gui/widgets/plot_controls.hpp" // AxisFollow / FftCadence / CompBits
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 struct TrackedPoint;
 
-// "Time Evolution" window: time series and FFT spectra of all tracked
-// points, with window functions, autoscale handling and peak analysis.
+// "Time Evolution" window: time series of all tracked points, plus the FFT
+// popout ("Time Evolution FFT##tevfft") that owns the spectral analysis.
 class TrackedPointsWindow {
    public:
     bool open = false;
@@ -22,43 +25,99 @@ class TrackedPointsWindow {
     // to highlight their tracked-point markers.
     bool ts_hovered = false;
 
+    // FFT popout open flag. Doubles as the dispatch-table registration flag
+    // (window_dispatch.cpp): while true, "Time Evolution FFT##tevfft" is
+    // listed; closing that window clears it, which de-registers it next frame.
+    bool show_fft_ = false;
+
     void render( GuiContext& ctx );
 
-   private:
-    // Peak-analysis sub-window state (FFT spectra cached per tracked point).
-    struct PeakAnalysisUI {
-        bool  show      = false;
-        float threshold = 0.05f;
-        int   max_peaks = 8;
-        struct Cache { std::vector<float> freq, mag; std::string point_name; ImVec4 col; };
-        std::map<int, Cache> cache;
-    };
+    // The FFT popout (subplan 04). Registered as a dispatch-table entry only
+    // while show_fft_ is true; closing the window clears show_fft_, which
+    // de-registers it next frame — same lifecycle as the Kymo FFT popouts.
+    // Implemented in tracked_points_fft_window.cpp.
+    void renderFftWindow( GuiContext& ctx );
 
-    bool  overlay_mode_    = true; // true = all in one graph, false = individual
-    int   hist_window_     = 1024; // how many samples to show and FFT
-    bool  show_fft_        = false;
-    bool  autoscale_ts_    = true;
-    bool  autoscale_fft_   = true;
-    bool  fft_hovered_     = false;
-    bool  show_window_fn_  = false; // show the window-function panel
-    bool  apply_smoothing_ = false; // apply custom window to FFT
-    bool  smooth_preview_  = false; // also apply window to time-series line plots
+   private:
+    // Shared window-function settings: edited in the FFT popout's "Window" tab,
+    // applied to the popout spectra (apply_smoothing_) AND to the main-window
+    // time-series preview (smooth_preview_). The coupling is deliberate: the
+    // preview flag belongs to the main plot, the FFT flag to the popout.
+    bool  apply_smoothing_ = false; // apply the custom window to FFT spectra
+    bool  smooth_preview_  = false; // also multiply the time-series plots
     int   window_fn_type_  = 3;     // 0=Gaussian 1=Hann 2=Blackman 3=Flat
     float window_fn_sigma_ = 0.4f;  // Gaussian sigma (fraction of half-window)
     int   window_fn_power_ = 1;     // super-Gaussian exponent N in exp(-(x²)^N)
 
-    PeakAnalysisUI peak_ui_;
+    int  hist_window_    = 1024; // how many samples to show and FFT
+    bool overlay_mode_   = true; // true = all in one graph, false = individual
+    AxisFollow autoscale_ts_;    // was bool autoscale_ts_
 
-    // State for the point rename modal (members, not function-locals, so they
-    // are per-window and never go stale across delete/erase).
-    int    rename_idx_ = -1;
-    char   rename_buf_[256] = {};
+    // State of the FFT popout (persists while the popout is open).
+    struct FftUI {
+        // ---- display ----
+        int    db_mode         = 0; // 0 Linear, 1 Log, 2 dB
+        bool   show_band       = false;
+        double band_lo         = 0.0, band_hi = 1.0; // frequency band (drag lines)
+        double cursor_f        = 0.0;                // frequency cursor (drag line)
+        bool   show_peaks      = true;               // annotate peaks on the spectrum
+        float  peak_threshold  = 0.05f;
+        int    max_peaks       = 8;
+
+        // ---- sub-plots ----
+        bool   show_peak_track     = false;
+        bool   show_peak_track_fft = false;
+        bool   show_amplitude      = false; // peak_amp on the Y2 axis of the track
+        AxisFollow fft_follow;      // spectrum sub-plot
+        AxisFollow peak_follow;     // peak-track sub-plot
+        AxisFollow peakfft_follow;  // peak-track-FFT sub-plot
+
+        // ---- recompute cadence (same FftCadence protocol as the Kymograph) ----
+        FftCadence cadence;
+        bool       cadence_seeded = false;
+        FftTimePoint last_time {};
+
+        // ---- cached spectra per point, rebuilt on cadence/data change ----
+        struct Cache {
+            // Primary spectrum: the highest-priority enabled component. Raw
+            // complex bins drive the phase/band-power readouts; the plotted
+            // magnitude is abs(bin)/n (linear), transformed per frame by the
+            // Linear/Log/dB selector.
+            std::vector<float>               freq;
+            std::vector<std::complex<float>> bins;
+            // Every enabled component as (CompBits bit, (freq, mag)) for
+            // plotting — magnitudes are linear; display transform is per frame.
+            std::vector<std::pair<unsigned, std::pair<std::vector<float>, std::vector<float>>>> comps;
+            // FFT of the peak-frequency track (freq, mag), computed at rebuild.
+            std::vector<std::pair<float, float>> pkfft;
+            std::string point_name;
+            ImVec4      col;
+            bool        is_complex = false;
+            int         win_offset = -1, win_n = -1; // window the cache was built from
+            unsigned    mask_seen  = 0;              // point's fft_mask at build time
+        };
+        std::map<int, Cache> cache;
+        int  n_points_seen = -1; // forces a rebuild when the point list changes
+    };
+    FftUI fft_ui_;
+
+    // Point rename modal (members, not function-locals, so they are per-window
+    // and never go stale across delete/erase).
+    int  rename_idx_ = -1;
+    char rename_buf_[256] = {};
 
     void renderControlsRow( GuiContext& ctx );
-    void renderWindowFnPanel();
     void renderPointList( GuiContext& ctx );
-    void renderPeakAnalysisWindow();
     void exportCsv( GuiContext& ctx, const std::string& path );
+    void renderWindowFnPanel(); // shown inside the FFT popout's "Window" tab
+    void renderPeaksTab( GuiContext& ctx );
+    void renderCursorTab( GuiContext& ctx );
+
+    // Analyse the cached primary spectrum of point `idx` (empty if none).
+    std::vector<PHOENIX::Analysis::SpectralPeak> pointPeaks( int idx ) const;
+
+    // Recompute every enabled point's spectra + peak track (FFT popout).
+    void rebuildFftSpectra( GuiContext& ctx );
 };
 
 } // namespace PHOENIX::Gui

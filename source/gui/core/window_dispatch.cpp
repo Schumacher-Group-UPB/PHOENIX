@@ -75,6 +75,14 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
 
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); } } );
     table.push_back( { kTimeEvolutionWindowId, "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
+
+    // Time Evolution FFT popout (subplan 04): registered only while the FFT
+    // toggle is on, exactly like the per-cut kymograph FFT windows — it docks
+    // and pops like any other window and disappears when the toggle goes away.
+    if ( ctx.windows.tracked_points.show_fft_ )
+        table.push_back( { kTimeEvolutionFftWindowId, "Time Evolution FFT",
+                           []( GuiContext& c ) { c.windows.tracked_points.renderFftWindow( c ); } } );
+
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
 
     // Per-cut kymograph FFT windows: registered only while that cut's FFT

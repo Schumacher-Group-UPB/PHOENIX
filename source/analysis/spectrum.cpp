@@ -7,6 +7,49 @@
 
 namespace PHOENIX::Analysis {
 
+namespace {
+
+// Shared one-sided FFT core: window the (real and optional imaginary) samples,
+// zero-pad to the next power of two, transform, and fill the frequency axis +
+// RAW complex bins (magnitude = abs(bin)/n, phase = arg(bin)). Fails cleanly
+// (empty output) on n < 2 or a non-positive mean spacing.
+void windowedFft( const float* re_s, const float* im_s, int n, float mean_dt_ps,
+                  const float* custom_win,
+                  std::vector<float>& out_freq, std::vector<std::complex<float>>& out_bins ) {
+    out_freq.clear();
+    out_bins.clear();
+    if ( n < 2 || mean_dt_ps <= 0.f || !re_s ) return;
+    int N = 1;
+    while ( N < n ) N <<= 1;
+    std::vector<std::complex<float>> buf( N, { 0.f, 0.f } );
+    for ( int i = 0; i < n; ++i ) {
+        const float w = custom_win
+            ? custom_win[i]
+            : 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * i / (float)( n - 1 ) ) );
+        buf[i] = im_s
+            ? std::complex<float>( re_s[i] * w, im_s[i] * w )
+            : std::complex<float>( re_s[i] * w, 0.f );
+    }
+    PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N, PHOENIX::Compute::Host::FFT::Direction::forward );
+    const int half = N / 2 + 1;
+    out_freq.resize( half );
+    out_bins.resize( half );
+    const float df = 1.0f / ( (float)N * mean_dt_ps );
+    for ( int k = 0; k < half; ++k ) {
+        out_freq[k] = (float)k * df;
+        out_bins[k] = buf[k];
+    }
+}
+
+std::vector<float> magnitudes( const std::vector<std::complex<float>>& bins, int n ) {
+    std::vector<float> out( bins.size() );
+    for ( size_t k = 0; k < bins.size(); ++k )
+        out[k] = std::abs( bins[k] ) / (float)n;
+    return out;
+}
+
+} // namespace
+
 void buildWindowFn( std::vector<float>& win, int n, int type, float sigma, int power ) {
     win.resize( n );
     const float half = 0.5f * (float)( n - 1 );
@@ -34,77 +77,125 @@ void buildWindowFn( std::vector<float>& win, int n, int type, float sigma, int p
     }
 }
 
+void computeSpectrumBins( const float* samples, int n, float mean_dt_ps,
+                          std::vector<float>& out_freq, std::vector<std::complex<float>>& out_bins,
+                          const float* custom_win ) {
+    windowedFft( samples, nullptr, n, mean_dt_ps, custom_win, out_freq, out_bins );
+}
+
+void computeComplexSpectrumBins( const float* re_s, const float* im_s, int n, float mean_dt_ps,
+                                 std::vector<float>& out_freq, std::vector<std::complex<float>>& out_bins,
+                                 const float* custom_win ) {
+    windowedFft( re_s, im_s, n, mean_dt_ps, custom_win, out_freq, out_bins );
+}
+
 void computeSpectrum( const float* samples, int n, float mean_dt_ps,
                       std::vector<float>& out_freq, std::vector<float>& out_mag,
                       const float* custom_win ) {
-    if ( n < 2 || mean_dt_ps <= 0.f ) {
-        out_freq.clear();
-        out_mag.clear();
-        return;
-    }
-    int N = 1;
-    while ( N < n ) N <<= 1;
-    std::vector<std::complex<float>> buf( N, { 0.f, 0.f } );
-    for ( int i = 0; i < n; ++i ) {
-        const float w = custom_win
-            ? custom_win[i]
-            : 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * i / (float)( n - 1 ) ) );
-        buf[i] = { samples[i] * w, 0.f };
-    }
-    PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N, PHOENIX::Compute::Host::FFT::Direction::forward );
-    const int half = N / 2 + 1;
-    out_freq.resize( half );
-    out_mag.resize( half );
-    const float df = 1.0f / ( (float)N * mean_dt_ps );
-    for ( int k = 0; k < half; ++k ) {
-        out_freq[k] = (float)k * df;
-        out_mag[k]  = std::abs( buf[k] ) / (float)n;
-    }
+    std::vector<std::complex<float>> bins;
+    computeSpectrumBins( samples, n, mean_dt_ps, out_freq, bins, custom_win );
+    out_mag = magnitudes( bins, n );
 }
 
 void computeComplexSpectrum( const float* re_s, const float* im_s, int n, float mean_dt_ps,
                              std::vector<float>& out_freq, std::vector<float>& out_mag,
                              const float* custom_win ) {
-    if ( n < 2 || mean_dt_ps <= 0.f ) {
-        out_freq.clear();
-        out_mag.clear();
-        return;
+    std::vector<std::complex<float>> bins;
+    computeComplexSpectrumBins( re_s, im_s, n, mean_dt_ps, out_freq, bins, custom_win );
+    out_mag = magnitudes( bins, n );
+}
+
+std::vector<SpectralPeak> analyzeSpectralPeaks(
+    const std::vector<float>& freq, const std::vector<float>& mag,
+    float threshold_rel, int max_count ) {
+    if ( freq.empty() || mag.empty() ) return {};
+    const float gmax = *std::max_element( mag.begin(), mag.end() );
+    if ( gmax <= 0.f ) return {};
+    const float thresh = gmax * std::clamp( threshold_rel, 0.f, 1.f );
+    const float df     = ( freq.size() >= 2 ) ? ( freq[1] - freq[0] ) : 1.f;
+
+    struct Candidate { int bin; float amp; };
+    std::vector<Candidate> cands;
+    for ( int k = 1; k + 1 < (int)mag.size(); ++k ) {
+        if ( mag[k] > mag[k - 1] && mag[k] >= mag[k + 1] && mag[k] >= thresh )
+            cands.push_back( { k, mag[k] } );
     }
-    int N = 1;
-    while ( N < n ) N <<= 1;
-    std::vector<std::complex<float>> buf( N, { 0.f, 0.f } );
-    for ( int i = 0; i < n; ++i ) {
-        const float w = custom_win
-            ? custom_win[i]
-            : 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * i / (float)( n - 1 ) ) );
-        buf[i] = { re_s[i] * w, im_s[i] * w };
+    std::sort( cands.begin(), cands.end(),
+               []( const Candidate& a, const Candidate& b ) { return a.amp > b.amp; } );
+    if ( (int)cands.size() > max_count ) cands.resize( (size_t)max_count );
+
+    double total_pow = 0.0;
+    for ( float m : mag ) total_pow += (double)m * (double)m;
+
+    std::vector<SpectralPeak> out;
+    out.reserve( cands.size() );
+    for ( const auto& c : cands ) {
+        SpectralPeak p;
+        p.bin = c.bin;
+        const float y0 = mag[c.bin - 1];
+        const float y1 = mag[c.bin];
+        const float y2 = mag[c.bin + 1];
+        // Parabolic (3-point) sub-bin interpolation. Flat tops (0 denominator)
+        // fall back to the centre bin.
+        float d = 0.f;
+        const float denom = y0 - 2.f * y1 + y2;
+        if ( std::fabs( denom ) > 1e-12f ) {
+            d = std::clamp( 0.5f * ( y0 - y2 ) / denom, -0.5f, 0.5f );
+        }
+        p.freq      = freq[c.bin] + d * df;
+        p.amplitude = std::max( 0.f, y1 - 0.25f * ( y0 - y2 ) * d );
+
+        // FWHM: walk left/right from the peak until the magnitude drops below
+        // half, linearly interpolating the crossing. No crossing before the
+        // spectrum ends → fwhm stays 0 (never extrapolate).
+        const float half = p.amplitude * 0.5f;
+        auto crossing = [&]( int start, int step ) -> float {
+            int k = start;
+            while ( k >= 0 && k < (int)mag.size() ) {
+                if ( mag[k] <= half ) {
+                    const int kp = k - step; // the adjacent bin toward the peak
+                    if ( kp < 0 || kp >= (int)mag.size() ) return -1.f;
+                    const float m_hi = mag[kp], m_lo = mag[k];
+                    if ( m_hi <= m_lo ) return -1.f;
+                    const float frac = ( m_hi - half ) / ( m_hi - m_lo );
+                    return freq[kp] + frac * ( freq[k] - freq[kp] );
+                }
+                k += step;
+            }
+            return -1.f;
+        };
+        const float f_left  = crossing( c.bin - 1, -1 );
+        const float f_right = crossing( c.bin + 1, +1 );
+        if ( f_left >= 0.f && f_right >= 0.f ) {
+            p.fwhm = f_right - f_left;
+            p.q    = ( p.fwhm > 0.f ) ? p.freq / p.fwhm : 0.f;
+        }
+
+        // rel_power: Σ mag² over the FWHM band (or the 3 peak bins when the
+        // band is unresolved) over Σ mag² over the whole spectrum.
+        double band_pow = 0.0;
+        const bool have_band = ( p.fwhm > 0.f && f_left >= 0.f && f_right >= 0.f );
+        for ( int k = 0; k < (int)mag.size(); ++k ) {
+            if ( have_band ? ( freq[k] >= f_left && freq[k] <= f_right )
+                           : ( k >= c.bin - 1 && k <= c.bin + 1 ) )
+                band_pow += (double)mag[k] * (double)mag[k];
+        }
+        p.rel_power = ( total_pow > 0.0 ) ? (float)( band_pow / total_pow ) : 0.f;
+
+        out.push_back( p );
     }
-    PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N, PHOENIX::Compute::Host::FFT::Direction::forward );
-    const int half = N / 2 + 1;
-    out_freq.resize( half );
-    out_mag.resize( half );
-    const float df = 1.0f / ( (float)N * mean_dt_ps );
-    for ( int k = 0; k < half; ++k ) {
-        out_freq[k] = (float)k * df;
-        out_mag[k]  = std::abs( buf[k] ) / (float)n;
-    }
+    std::sort( out.begin(), out.end(),
+               []( const SpectralPeak& a, const SpectralPeak& b ) { return a.amplitude > b.amplitude; } );
+    return out;
 }
 
 std::vector<std::pair<float, float>> findSpectralPeaks(
     const std::vector<float>& freq, const std::vector<float>& mag,
     float threshold_frac, int max_peaks ) {
-    if ( freq.empty() || mag.empty() ) return {};
-    const float gmax   = *std::max_element( mag.begin(), mag.end() );
-    const float thresh = gmax * threshold_frac;
-    std::vector<std::pair<float, float>> peaks;
-    for ( int k = 1; k + 1 < (int)mag.size(); ++k ) {
-        if ( mag[k] > mag[k - 1] && mag[k] >= mag[k + 1] && mag[k] >= thresh )
-            peaks.push_back( { freq[k], mag[k] } );
-    }
-    std::sort( peaks.begin(), peaks.end(),
-               []( const auto& a, const auto& b ) { return a.second > b.second; } );
-    if ( (int)peaks.size() > max_peaks ) peaks.resize( (size_t)max_peaks );
-    return peaks;
+    std::vector<std::pair<float, float>> out;
+    for ( const auto& p : analyzeSpectralPeaks( freq, mag, threshold_frac, max_peaks ) )
+        out.push_back( { p.freq, p.amplitude } );
+    return out;
 }
 
 } // namespace PHOENIX::Analysis

@@ -35,7 +35,38 @@ void computeComplexSpectrum( const float* re_s, const float* im_s, int n, float 
                              std::vector<float>& out_mag,
                              const float* custom_win = nullptr );
 
-// Find local maxima above threshold_frac * global_max, sorted by magnitude descending.
+// One-sided complex spectrum, RAW (unnormalized) FFT bins: magnitude =
+// abs(bins)/n, phase = std::arg(bins). Used by the Time Evolution FFT popout
+// for phase/band-power readouts — the magnitude-only helpers above are built
+// on top of these.
+void computeSpectrumBins( const float* samples, int n, float mean_dt_ps,
+                          std::vector<float>& out_freq,
+                          std::vector<std::complex<float>>& out_bins,
+                          const float* custom_win = nullptr );
+void computeComplexSpectrumBins( const float* re_s, const float* im_s, int n, float mean_dt_ps,
+                                 std::vector<float>& out_freq,
+                                 std::vector<std::complex<float>>& out_bins,
+                                 const float* custom_win = nullptr );
+
+// A characterised spectral peak (subplan 04).
+struct SpectralPeak {
+    float freq      = 0.f; // parabolically interpolated, sub-bin
+    float amplitude = 0.f; // interpolated peak magnitude
+    int   bin       = 0;   // discrete bin the peak came from
+    float fwhm      = 0.f; // full width at half maximum (frequency units); 0 if unresolved
+    float q         = 0.f; // freq / fwhm (0 if fwhm == 0)
+    float rel_power = 0.f; // this peak's band power / total power
+};
+
+// Local maxima above threshold_rel * global_max, parabolically interpolated to
+// sub-bin precision and characterised (FWHM, Q, relative band power), sorted by
+// amplitude descending (strongest first).
+std::vector<SpectralPeak> analyzeSpectralPeaks(
+    const std::vector<float>& freq, const std::vector<float>& mag,
+    float threshold_rel, int max_count );
+
+// Legacy peak finder: sorted by magnitude descending. Implemented in terms of
+// analyzeSpectralPeaks (kept for any caller that only needs (freq, mag)).
 std::vector<std::pair<float, float>> findSpectralPeaks(
     const std::vector<float>& freq, const std::vector<float>& mag,
     float threshold_frac, int max_peaks );

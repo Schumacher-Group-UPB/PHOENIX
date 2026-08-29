@@ -6,14 +6,17 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "gui/widgets/plot_controls.hpp" // CompBits / CompAbs / ...
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// ImGui window id of the Time Evolution window (subplan 02, Task 7). Must match
-// the dispatch-table registration and beginWindow() exactly — never rename.
-constexpr const char* kTimeEvolutionWindowId = "Time Evolution##tev";
+// ImGui window ids of the Time Evolution window and its FFT popout (subplan
+// 04). Must match the dispatch-table registrations and beginWindow() calls
+// exactly — never rename.
+constexpr const char* kTimeEvolutionWindowId    = "Time Evolution##tev";
+constexpr const char* kTimeEvolutionFftWindowId = "Time Evolution FFT##tevfft";
 
 // Time-series of a single pixel across matrices.
 struct TrackedPoint {
@@ -28,22 +31,37 @@ struct TrackedPoint {
     std::deque<float> values_abs, values_re, values_im, values_arg;
     static constexpr int kMaxHist = 8192;
 
-    // Which components to show in the time-evolution plot
-    bool show_abs  = true;
-    bool show_abs2 = false;
-    bool show_re   = false;
-    bool show_im   = false;
-    bool show_arg  = false;
+    // Which components to show in the time-evolution plot / FFT popout, as
+    // CompBits masks (the legacy individual show_* bools migrated 2026-08-29;
+    // accessors below keep call sites readable).
+    unsigned ts_mask  = CompAbs;
+    unsigned fft_mask = CompAbs; // CompZ is only meaningful for complex matrices
 
-    // Which components to show in the FFT sub-plot (independent of time series)
-    bool fft_show_abs  = true;
-    bool fft_show_abs2 = false;
-    bool fft_show_z    = false; // complex FFT: |FFT(Re + i·Im)|
-    bool fft_show_re   = false;
-    bool fft_show_im   = false;
-    bool fft_show_arg  = false;
+    bool showAbs()  const { return ( ts_mask  & CompAbs  ) != 0; }
+    bool showAbs2() const { return ( ts_mask  & CompAbs2 ) != 0; }
+    bool showRe()   const { return ( ts_mask  & CompRe   ) != 0; }
+    bool showIm()   const { return ( ts_mask  & CompIm   ) != 0; }
+    bool showArg()  const { return ( ts_mask  & CompArg  ) != 0; }
+    bool fftShowAbs()  const { return ( fft_mask & CompAbs  ) != 0; }
+    bool fftShowAbs2() const { return ( fft_mask & CompAbs2 ) != 0; }
+    bool fftShowZ()    const { return ( fft_mask & CompZ    ) != 0; }
+    bool fftShowRe()   const { return ( fft_mask & CompRe   ) != 0; }
+    bool fftShowIm()   const { return ( fft_mask & CompIm   ) != 0; }
+    bool fftShowArg()  const { return ( fft_mask & CompArg  ) != 0; }
+
+    // Point-card state (subplan 04): collapsed/expanded, focus flash frames.
+    bool expanded     = false;
+    int  flash_frames = 0;
 
     ImVec4 color = { 1.f, 1.f, 1.f, 1.f }; // per-point display color; auto-assigned, user-editable
+
+    // Dominant-peak track (subplan 04): simulation time / frequency / amplitude
+    // of the strongest spectrum peak, appended on each FFT-popout recompute.
+    // A short-time Fourier readout: the spectrum is already computed over the
+    // trailing window, recording its dominant peak is nearly free.
+    std::deque<float> peak_t;
+    std::deque<float> peak_freq;
+    std::deque<float> peak_amp;
 };
 
 // All tracked points plus their per-frame sampling. Points are created from

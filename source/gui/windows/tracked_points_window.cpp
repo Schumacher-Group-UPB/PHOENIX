@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <string>
+#include <vector>
 #include "implot.h"
 #include "nfd.h"
 #include "solver/solver.hpp"
@@ -23,6 +25,54 @@ namespace PHOENIX::Gui {
 
 using namespace PHOENIX::Analysis;
 
+namespace {
+
+// Time-series components are the five magnitudes (no CompZ — that is an FFT
+// input only).
+constexpr unsigned kTsMaskAll = CompAbs | CompAbs2 | CompRe | CompIm | CompArg;
+
+// Δf / f_max / sample-count readout for the buffer row (plan 04, Task 2).
+// Δt = mean sample spacing of the first enabled point; Δf = 1/(N·Δt);
+// f_max = 1/(2·Δt) (Nyquist). Guards n < 2 and a zero span.
+std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_window ) {
+    float mean_dt = 0.f;
+    int   n_avail = 0;
+    for ( const auto& tp : points ) {
+        if ( !tp.enabled || tp.times.size() < 2 ) continue;
+        mean_dt = ( tp.times.back() - tp.times.front() ) / (float)( (int)tp.times.size() - 1 );
+        n_avail = (int)tp.times.size();
+        break;
+    }
+    if ( mean_dt <= 0.f || n_avail < 2 ) return "no data yet";
+    const int N = std::min( hist_window, n_avail );
+    char buf[160];
+    std::snprintf( buf, sizeof( buf ),
+                   "\xce\x94""f = %.3e 1/ps  \xc2\xb7  f_max = %.3e 1/ps  \xc2\xb7  %d samples",
+                   (double)( 1.f / ( (float)N * mean_dt ) ),
+                   (double)( 0.5f / mean_dt ), N );
+    return buf;
+}
+
+// Trim every point's recorded history to `cap` under the display lock. sample()
+// also caps on push, but a paused solver would leave the oversized deques until
+// the next push — a buffer reduction must trim now.
+void trimHistoryLocked( GuiContext& ctx, int cap ) {
+    auto lock = ctx.solver_ctl.displayLock();
+    const size_t c = (size_t)std::max( 10, cap );
+    for ( auto& tp : ctx.tracked_points.points ) {
+        trimFront( tp.times, c );
+        trimFront( tp.values_abs, c );
+        trimFront( tp.values_re, c );
+        trimFront( tp.values_im, c );
+        trimFront( tp.values_arg, c );
+        trimFront( tp.peak_t, c );
+        trimFront( tp.peak_freq, c );
+        trimFront( tp.peak_amp, c );
+    }
+}
+
+} // namespace
+
 void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
@@ -33,32 +83,21 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     renderControlsRow( ctx );
 
-    // ---- Sliders row: Window | Max ----
+    // ---- Buffer row: Window | Max | ×2 / ÷2, plus live Δf readout ----
     int& max_hist = ctx.tracked_points.max_hist;
-    max_hist     = std::clamp( max_hist, 10, TrackedPoint::kMaxHist );
-    hist_window_ = std::clamp( hist_window_, 10, max_hist );
     {
-        char wlabel[32];
-        std::snprintf( wlabel, sizeof( wlabel ),
-                       hist_window_ >= max_hist ? "Window: All" : "Window: %d",
-                       hist_window_ );
-        ImGui::SetNextItemWidth( -160.f );
-        const int prev_win = hist_window_;
-        ImGui::SliderInt( "##tev_win", &hist_window_, 10, max_hist, wlabel );
-        if ( hist_window_ != prev_win ) {
-            autoscale_ts_  = true;
-            autoscale_fft_ = true;
+        HistoryWindowControl h{ hist_window_, max_hist };
+        const int old_max = max_hist;
+        if ( historyWindowRow( "##tev_win", h, TrackedPoint::kMaxHist ) ) {
+            hist_window_ = h.window;
+            max_hist     = h.max;
+            if ( h.max < old_max )
+                trimHistoryLocked( ctx, h.max );
+            autoscale_ts_.x = autoscale_ts_.y = true; // re-follow after a window change
         }
-        attachTooltip( "Samples shown in the plot and used for FFT" );
-
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 80.f );
-        ImGui::InputInt( "Max##tev_mxh", &max_hist, 0, 0 );
-        attachTooltip( "Maximum samples stored per tracked point\n(FIFO depth; reducing discards oldest data)" );
+        ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_ ).c_str() );
     }
-
-    if ( show_window_fn_ )
-        renderWindowFnPanel();
 
     ImGui::Separator();
 
@@ -100,25 +139,8 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         return buf;
     };
 
-    const ImVec2 avail_tev  = ImGui::GetContentRegionAvail();
-    const float  fft_frac   = show_fft_ ? 0.38f : 0.f;
-    const float  ts_height  = std::max( 80.f, avail_tev.y * ( 1.f - fft_frac ) - 8.f );
-    const float  fft_height = std::max( 80.f, avail_tev.y * fft_frac - 8.f );
-
-    // ---- Autoscale interaction detection — disable if user drags or scrolls ----
-    {
-        const auto& io = ImGui::GetIO();
-        const bool interacting = io.MouseWheel != 0.f ||
-                                 ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ||
-                                 ImGui::IsMouseDragging( ImGuiMouseButton_Right );
-        if ( autoscale_ts_  && ts_hovered  && interacting ) autoscale_ts_  = false;
-        if ( autoscale_fft_ && fft_hovered_ && interacting ) autoscale_fft_ = false;
-    }
-    ts_hovered  = false; // reset; set inside each TS BeginPlot block
-    fft_hovered_ = false; // reset; set inside each FFT BeginPlot block
-
-    const ImPlotAxisFlags kAxisFlagsTs  = autoscale_ts_  ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-    const ImPlotAxisFlags kAxisFlagsFft = autoscale_fft_ ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
+    ts_hovered = false;
+    const float ts_height = std::max( 80.f, ImGui::GetContentRegionAvail().y - 4.f );
 
     // Plot every visible time-series component of one point. The time vector
     // and optional preview window are rebuilt per point.
@@ -138,7 +160,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             if ( (int)yv.size() < n ) return;
             ImPlotSpec _s;
             if ( use_point_color ) {
-                // Overlay: per-point color so multiple points are visually distinct
                 _s.LineColor = ImVec4( tp.color.x, tp.color.y, tp.color.z, 0.9f );
                 std::string lbl = sn + " " + ci.suffix;
                 ImPlot::PlotLine( lbl.c_str(), tv.data(), yv.data(), n, _s );
@@ -148,129 +169,31 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             }
         };
 
-        if ( tp.show_abs  ) { auto v = lastN( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[0] ); }
-        if ( tp.show_abs2 ) { auto v = sliceAbs2( tp );                           applyWin( v ); plotComp( v, standardComponents()[1] ); }
-        if ( tp.show_re   ) { auto v = lastN( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[2] ); }
-        if ( tp.show_im   ) { auto v = lastN( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[3] ); }
-        if ( tp.show_arg  ) { auto v = lastN( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[4] ); }
-    };
-
-    // Plot every enabled FFT component of one point and cache the first
-    // plotted spectrum for the peak-analysis window.
-    auto plotPointFfts = [&]( const TrackedPoint& tp, int idx, bool use_point_color, const std::string& sn ) {
-        const int fft_w = std::min( hist_window_, (int)tp.times.size() );
-        auto tv = lastN( tp.times, fft_w );
-        const int n = (int)tv.size();
-        if ( n < 2 ) return;
-        // Use full history for mean_dt so the frequency axis stays stable
-        // regardless of how the window slider is positioned.
-        float mean_dt = ( tp.times.size() >= 2 )
-            ? ( tp.times.back() - tp.times.front() ) / (float)( (int)tp.times.size() - 1 )
-            : ( n >= 2 ? ( tv.back() - tv.front() ) / (float)std::max( 1, n - 1 ) : 0.f );
-
-        std::vector<float> wfn_buf;
-        const float* wfn_ptr = nullptr;
-        if ( apply_smoothing_ && n > 0 ) {
-            buildWindowFn( wfn_buf, n, window_fn_type_, window_fn_sigma_, window_fn_power_ );
-            wfn_ptr = wfn_buf.data();
-        }
-
-        auto absv    = lastN( tp.values_abs, fft_w );
-        auto abs2src = absv; for ( auto& x : abs2src ) x *= x;
-        auto rev     = lastN( tp.values_re,  fft_w );
-        auto imv     = lastN( tp.values_im,  fft_w );
-        auto argv    = lastN( tp.values_arg, fft_w );
-
-        // Track the first plotted FFT for peak caching (highest-priority component)
-        bool cached = false;
-        auto plotSpectrum = [&]( const std::vector<float>& ffreq, const std::vector<float>& fmag, const CompInfo& ci ) {
-            ImPlotSpec _s;
-            if ( use_point_color ) {
-                _s.LineColor = ImVec4( tp.color.x, tp.color.y, tp.color.z, 0.9f );
-                std::string lbl = sn + " " + ci.suffix;
-                ImPlot::PlotLine( lbl.c_str(), ffreq.data(), fmag.data(), (int)fmag.size(), _s );
-            } else {
-                _s.LineColor = ImVec4( ci.col.x, ci.col.y, ci.col.z, 0.9f );
-                ImPlot::PlotLine( ci.suffix, ffreq.data(), fmag.data(), (int)fmag.size(), _s );
-            }
-            if ( !cached ) {
-                peak_ui_.cache[idx] = { ffreq, fmag, sn, tp.color };
-                cached = true;
-            }
-        };
-        auto doFftLine = [&]( bool show, const std::vector<float>& dat, const CompInfo& ci ) {
-            if ( !show || (int)dat.size() < 2 ) return;
-            std::vector<float> ffreq, fmag;
-            computeSpectrum( dat.data(), (int)dat.size(), mean_dt, ffreq, fmag, wfn_ptr );
-            if ( fmag.empty() ) return;
-            plotSpectrum( ffreq, fmag, ci );
-        };
-        doFftLine( tp.fft_show_abs,  absv,    standardComponents()[0] );
-        doFftLine( tp.fft_show_abs2, abs2src, standardComponents()[1] );
-        doFftLine( tp.fft_show_re,   rev,     standardComponents()[2] );
-        doFftLine( tp.fft_show_im,   imv,     standardComponents()[3] );
-        doFftLine( tp.fft_show_arg,  argv,    standardComponents()[4] );
-        if ( tp.fft_show_z && (int)rev.size() >= 2 && (int)imv.size() >= 2 ) {
-            std::vector<float> ffreq, fmag;
-            computeComplexSpectrum( rev.data(), imv.data(), (int)rev.size(), mean_dt, ffreq, fmag, wfn_ptr );
-            if ( !fmag.empty() )
-                plotSpectrum( ffreq, fmag, standardComponents()[5] );
-        }
-        // Annotate detected peaks on the plot
-        if ( peak_ui_.show && peak_ui_.cache.count( idx ) ) {
-            const auto& c = peak_ui_.cache[idx];
-            auto peaks = findSpectralPeaks( c.freq, c.mag, peak_ui_.threshold, peak_ui_.max_peaks );
-            for ( auto& [f, a] : peaks ) {
-                char ann[32]; std::snprintf( ann, sizeof( ann ), "%.3f", (double)f );
-                ImPlot::Annotation( f, a, ImVec4( c.col.x, c.col.y, c.col.z, 1.f ),
-                                    ImVec2( 0.f, -6.f ), true, "%s", ann );
-            }
-        }
-    };
-
-    // Peaks toggle button (shared shape between modes)
-    auto peaksButton = [&]( const char* id ) {
-        const bool was = peak_ui_.show;
-        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.7f, 0.5f, 0.1f, 0.9f ) );
-        if ( ImGui::Button( id ) ) peak_ui_.show = !peak_ui_.show;
-        if ( was ) ImGui::PopStyleColor();
+        if ( tp.showAbs()  ) { auto v = lastN( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[0] ); }
+        if ( tp.showAbs2() ) { auto v = sliceAbs2( tp );                       applyWin( v ); plotComp( v, standardComponents()[1] ); }
+        if ( tp.showRe()   ) { auto v = lastN( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[2] ); }
+        if ( tp.showIm()   ) { auto v = lastN( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[3] ); }
+        if ( tp.showArg()  ) { auto v = lastN( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[4] ); }
     };
 
     if ( overlay_mode_ ) {
         if ( ImPlot::BeginPlot( "##tev_ts", ImVec2( -1.f, ts_height ) ) ) {
-            ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", kAxisFlagsTs );
-            ImPlot::SetupAxis( ImAxis_Y1, "Value",     kAxisFlagsTs );
+            ImPlotAxisFlags xf = 0, yf = 0;
+            applyAxisFollow( autoscale_ts_, xf, yf );
+            ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
+            ImPlot::SetupAxis( ImAxis_Y1, "Value", yf );
             ImPlot::SetupAxisFormat( ImAxis_Y1, "%.3e" );
             if ( ImPlot::IsPlotHovered() ) ts_hovered = true;
 
             for ( int idx : active )
                 plotPointSeries( points[idx], true, shortName( points[idx] ) );
+            breakFollowOnInteraction( autoscale_ts_ );
             ImPlot::EndPlot();
         }
-
-        if ( show_fft_ ) {
-            peak_ui_.cache.clear();
-            if ( ImPlot::BeginPlot( "##tev_fft_ovl", ImVec2( -1.f, fft_height ) ) ) {
-                ImPlot::SetupAxis( ImAxis_X1, "Frequency (1/ps)", kAxisFlagsFft );
-                ImPlot::SetupAxis( ImAxis_Y1, "|Amplitude|",      kAxisFlagsFft );
-                ImPlot::SetupAxisFormat( ImAxis_Y1, "%.2e" );
-                if ( ImPlot::IsPlotHovered() ) fft_hovered_ = true;
-
-                for ( int idx : active )
-                    plotPointFfts( points[idx], idx, true, shortName( points[idx] ) );
-                ImPlot::EndPlot();
-            }
-            peaksButton( "Peaks##tev_pk_ovl" );
-            attachTooltip( "Show peak analysis window" );
-        }
-
-    // Individual mode
     } else {
+        // Individual mode: one plot per point.
         const int   n_active = (int)active.size();
-        const float each_ts  = std::max( 60.f, ts_height  / (float)n_active - 4.f );
-        const float each_fft = show_fft_
-                               ? std::max( 40.f, fft_height / (float)n_active - 4.f )
-                               : 0.f;
+        const float each_ts  = std::max( 60.f, ts_height / (float)n_active - 4.f );
 
         for ( int pi = 0; pi < n_active; ++pi ) {
             const int idx = active[pi];
@@ -278,40 +201,23 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
             ImGui::PushID( idx );
 
-            {
-                char plt_id[32]; std::snprintf( plt_id, sizeof( plt_id ), "##tev_ind_%d", idx );
-                if ( ImPlot::BeginPlot( plt_id, ImVec2( -1.f, each_ts ) ) ) {
-                    ImPlot::SetupAxis( ImAxis_X1, "Time (ps)",      kAxisFlagsTs );
-                    ImPlot::SetupAxis( ImAxis_Y1, tp.label.c_str(), kAxisFlagsTs );
-                    ImPlot::SetupAxisFormat( ImAxis_Y1, "%.3e" );
-                    if ( ImPlot::IsPlotHovered() ) ts_hovered = true;
+            char plt_id[32]; std::snprintf( plt_id, sizeof( plt_id ), "##tev_ind_%d", idx );
+            if ( ImPlot::BeginPlot( plt_id, ImVec2( -1.f, each_ts ) ) ) {
+                ImPlotAxisFlags xf = 0, yf = 0;
+                applyAxisFollow( autoscale_ts_, xf, yf );
+                ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
+                ImPlot::SetupAxis( ImAxis_Y1, tp.label.c_str(), yf );
+                ImPlot::SetupAxisFormat( ImAxis_Y1, "%.3e" );
+                if ( ImPlot::IsPlotHovered() ) ts_hovered = true;
 
-                    plotPointSeries( tp, false, {} );
-                    ImPlot::EndPlot();
-                }
-            }
-
-            if ( show_fft_ ) {
-                char fft_id[32]; std::snprintf( fft_id, sizeof( fft_id ), "##tev_ifft_%d", idx );
-                if ( ImPlot::BeginPlot( fft_id, ImVec2( -1.f, each_fft ) ) ) {
-                    ImPlot::SetupAxis( ImAxis_X1, "Frequency (1/ps)", kAxisFlagsFft );
-                    ImPlot::SetupAxis( ImAxis_Y1, "|Amplitude|",      kAxisFlagsFft );
-                    ImPlot::SetupAxisFormat( ImAxis_Y1, "%.2e" );
-                    if ( ImPlot::IsPlotHovered() ) fft_hovered_ = true;
-
-                    plotPointFfts( tp, idx, false, shortName( tp ) );
-                    ImPlot::EndPlot();
-                }
-                char pk_id[32]; std::snprintf( pk_id, sizeof( pk_id ), "Peaks##tev_pk_%d", idx );
-                peaksButton( pk_id );
+                plotPointSeries( tp, false, {} );
+                breakFollowOnInteraction( autoscale_ts_ );
+                ImPlot::EndPlot();
             }
 
             ImGui::PopID();
         }
     }
-
-    if ( peak_ui_.show )
-        renderPeakAnalysisWindow();
 
     endWindow();
 }
@@ -319,41 +225,10 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    ImGui::Checkbox( "Overlay##tev_ovl", &overlay_mode_ );
-    attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
-    ImGui::SameLine();
     ImGui::Checkbox( "FFT##tev_fft", &show_fft_ );
-    attachTooltip( "Show magnitude spectrum below time series\n"
-                   "(Hann-windowed radix-2 FFT; assumes ~uniform dt)" );
+    attachTooltip( "Open the spectral analysis window for the tracked points." );
     ImGui::SameLine();
-    if ( ImGui::Button( "Clear All##tev_clr" ) )
-        points.clear();
-    ImGui::SameLine();
-    // Autoscale buttons — highlighted green when active
-    {
-        const bool was = autoscale_ts_;
-        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.6f, 0.2f, 0.9f ) );
-        if ( ImGui::Button( "Autoscale TS##tev_as_ts" ) ) autoscale_ts_ = !autoscale_ts_;
-        if ( was ) ImGui::PopStyleColor();
-        attachTooltip( "Autoscale time-series axes (re-enable after manual zoom/pan)" );
-    }
-    ImGui::SameLine();
-    {
-        const bool was = autoscale_fft_;
-        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.6f, 0.2f, 0.9f ) );
-        if ( ImGui::Button( "Autoscale FFT##tev_as_fft" ) ) autoscale_fft_ = !autoscale_fft_;
-        if ( was ) ImGui::PopStyleColor();
-        attachTooltip( "Autoscale FFT axes (re-enable after manual zoom/pan)" );
-    }
-    ImGui::SameLine();
-    {
-        const bool was = show_window_fn_;
-        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.5f, 0.3f, 0.8f, 0.9f ) );
-        if ( ImGui::Button( "Window Fn##tev_wfn" ) ) show_window_fn_ = !show_window_fn_;
-        if ( was ) ImGui::PopStyleColor();
-        attachTooltip( "Show the windowing function panel and apply it to the FFT\n"
-                       "(replaces the default Hann window)" );
-    }
+    (void)autoscaleButtons( "##tev_as_ts", autoscale_ts_ );
     ImGui::SameLine();
     if ( ImGui::Button( "Export CSV##tev_exp" ) && !points.empty() ) {
         // Ask for a destination and write there, with the solver parked so the
@@ -406,75 +281,96 @@ void TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
     std::fclose( f );
 }
 
-void TrackedPointsWindow::renderWindowFnPanel() {
-    ImGui::Separator();
-    static const char* kWinTypeNames[] = { "Gaussian", "Hann", "Blackman", "Flat" };
-
-    // Controls row: type | sigma (Gaussian only) | power (Gaussian only) | Apply buttons
-    ImGui::SetNextItemWidth( 110.f );
-    ImGui::Combo( "##tev_wftype", &window_fn_type_, kWinTypeNames, 4 );
-    attachTooltip( "Window function shape" );
-    if ( window_fn_type_ == 0 ) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 130.f );
-        ImGui::SliderFloat( "##tev_wfsig", &window_fn_sigma_, 0.05f, 0.99f, "σ=%.2f" );
-        attachTooltip( "Gaussian width as fraction of half-window (0.4 = standard)" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 55.f );
-        ImGui::InputInt( "##tev_wfpow", &window_fn_power_, 0, 0 );
-        window_fn_power_ = std::clamp( window_fn_power_, 1, 20 );
-        attachTooltip( "Super-Gaussian order N: exp(-(x²/σ²)^N)\nN=1: standard Gaussian  N≫1: flat-top" );
-    }
-    ImGui::SameLine();
-    {
-        const bool on = apply_smoothing_;
-        if ( on ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.7f, 0.3f, 0.9f ) );
-        if ( ImGui::Button( "Apply Smoothing##tev_wfapp" ) ) apply_smoothing_ = !apply_smoothing_;
-        if ( on ) ImGui::PopStyleColor();
-        attachTooltip( "Apply this window function to the data before computing the FFT" );
-    }
-    ImGui::SameLine();
-    {
-        const bool on = smooth_preview_;
-        if ( on ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.5f, 0.8f, 0.9f ) );
-        if ( ImGui::Button( "Apply to Preview##tev_wfprev" ) ) smooth_preview_ = !smooth_preview_;
-        if ( on ) ImGui::PopStyleColor();
-        attachTooltip( "Also multiply the time-series plots by the window function" );
-    }
-
-    // Preview plot: only the window function shape
-    const int wfn_n = std::max( 2, hist_window_ );
-    std::vector<float> wfn_curve, wfn_x( wfn_n );
-    buildWindowFn( wfn_curve, wfn_n, window_fn_type_, window_fn_sigma_, window_fn_power_ );
-    for ( int i = 0; i < wfn_n; ++i ) wfn_x[i] = (float)i;
-
-    if ( ImPlot::BeginPlot( "##tev_wfn_prev", ImVec2( -1.f, 130.f ) ) ) {
-        ImPlot::SetupAxis( ImAxis_X1, "Sample index", ImPlotAxisFlags_None );
-        ImPlot::SetupAxis( ImAxis_Y1, "Weight",       ImPlotAxisFlags_None );
-        ImPlot::SetupAxisLimits( ImAxis_Y1, -0.05, 1.05, ImGuiCond_Always );
-        { ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.7f, 0.2f, 1.f ); _s.LineWeight = 2.f;
-          ImPlot::PlotLine( kWinTypeNames[window_fn_type_],
-                            wfn_x.data(), wfn_curve.data(), wfn_n, _s ); }
-        ImPlot::EndPlot();
-    }
-}
-
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
+
+    // ---- List header row: Overlay | Clear All | Clear history | Expand all ----
+    ImGui::Checkbox( "Overlay##tev_ovl", &overlay_mode_ );
+    attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Clear All##tev_clr" ) ) {
+        points.clear();
+        fft_ui_.cache.clear();
+    }
+    attachTooltip( "Remove every tracked point" );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Clear history##tev_clrh" ) ) {
+        auto lock = ctx.solver_ctl.displayLock();
+        for ( auto& tp : points ) {
+            tp.times.clear();
+            tp.values_abs.clear();
+            tp.values_re.clear();
+            tp.values_im.clear();
+            tp.values_arg.clear();
+            tp.peak_t.clear();
+            tp.peak_freq.clear();
+            tp.peak_amp.clear();
+        }
+        fft_ui_.cache.clear(); // cached spectra refer to the cleared window
+    }
+    attachTooltip( "Empty every point's recorded history but keep the points\n"
+                   "(useful after a parameter change invalidates the transient)" );
+    ImGui::SameLine();
+    {
+        bool any_collapsed = false;
+        for ( const auto& tp : points )
+            if ( !tp.expanded ) { any_collapsed = true; break; }
+        if ( ImGui::Button( any_collapsed ? "Expand all##tev_xpa" : "Collapse all##tev_xpa" ) )
+            for ( auto& tp : points ) tp.expanded = any_collapsed;
+        attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
+    }
+
+    // ---- Scrollable card list: grows with content up to 40% of the window,
+    // so the time-series plot below always keeps at least ~60%.
+    const float avail_y = ImGui::GetContentRegionAvail().y;
+    ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 6.f, 2.f ) );
+    const float row_h = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    float needed = row_h;
+    for ( const auto& tp : points )
+        needed += row_h * ( tp.expanded ? 5 : 1 ); // header line + up to 4 expanded lines
+    const float list_h = std::clamp( needed, row_h, std::max( 60.f, avail_y * 0.40f ) );
+
+    ImGui::BeginChild( "##tev_points", ImVec2( 0.f, list_h ), ImGuiChildFlags_Border );
 
     int to_delete = -1;
     for ( int i = 0; i < (int)points.size(); ++i ) {
         auto& tp = points[i];
         ImGui::PushID( i );
 
-        // "Jump To" from a matrix-view crosshair (subplan 02, Task 7): scroll
-        // this row into view. Subplan 04 expands the card and flashes its
-        // border here; for now a scroll-to is enough for the feature to work.
-        // The request is reset once the list has rendered this frame.
-        if ( ctx.tracked_points.focus_point_request == i )
+        // "Jump To" from a matrix-view crosshair (subplan 02, Task 7): expand
+        // the card, scroll it to the middle of the list and flash its border.
+        if ( ctx.tracked_points.focus_point_request == i ) {
+            tp.expanded     = true;
+            tp.flash_frames = 30;
             ImGui::SetScrollHereY( 0.5f );
+        }
 
-        ImGui::Checkbox( "##tev_en", &tp.enabled );
+        // Card background for the header line — drawn first so the text sits on
+        // top. A faint tint of the point's colour makes several cards scannable.
+        const ImVec2 rmin   = ImGui::GetCursorScreenPos();
+        const float  card_w = ImGui::GetContentRegionAvail().x;
+        const ImU32  bg     = ImGui::ColorConvertFloat4ToU32(
+            ImVec4( tp.color.x, tp.color.y, tp.color.z, 0.09f ) );
+        ImGui::GetWindowDrawList()->AddRectFilled( rmin, ImVec2( rmin.x + card_w, rmin.y + row_h ), bg );
+        if ( tp.flash_frames > 0 )
+            ImGui::GetWindowDrawList()->AddRect(
+                rmin, ImVec2( rmin.x + card_w, rmin.y + row_h ),
+                ImGui::ColorConvertFloat4ToU32( ImVec4( 1.f, 0.9f, 0.25f, 0.9f ) ), 0.f, 0, 2.f );
+
+        // ---- Header line: caret | [✓] | ■ | label ... (compact toggles) × ----
+        if ( ImGui::ArrowButton( "##tev_caret", tp.expanded ? ImGuiDir_Down : ImGuiDir_Right ) )
+            tp.expanded = !tp.expanded;
+        ImGui::SameLine();
+        const bool en_changed = ImGui::Checkbox( "##tev_en", &tp.enabled );
+        if ( en_changed && ImGui::GetIO().KeyAlt ) {
+            // Solo: alt-click a point on → only it stays enabled; alt-click it
+            // (or any point) off again → all restored.
+            if ( tp.enabled ) { for ( auto& o : points ) o.enabled = ( &o == &tp ); }
+            else              { for ( auto& o : points ) o.enabled = true; }
+        }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Show this point's series. Alt-click: solo this point\n"
+                               "(alt-click again to restore all)" );
         ImGui::SameLine();
         {
             float cw[4] = { tp.color.x, tp.color.y, tp.color.z, tp.color.w };
@@ -484,10 +380,26 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 tp.color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
         }
         ImGui::SameLine();
-        ImGui::TextUnformatted( tp.label.c_str() );
-        attachTooltip( "x=%.3f  y=%.3f  col=%d  row=%d\n%s\n\nRight-click for options",
-                       (double)tp.x_phys, (double)tp.y_phys, tp.col, tp.row,
-                       tp.is_complex ? "complex matrix" : "real matrix" );
+
+        // Label, truncated to the space left before the trailing controls.
+        // pop_back removes bytes; back up to a character boundary afterwards so
+        // a multi-byte glyph (e.g. t₀) is never split.
+        const float trailing_w = 175.f; // compact toggles + delete + spacing
+        const float label_w    = std::max( 40.f, card_w - trailing_w );
+        std::string lbl = tp.label;
+        while ( !lbl.empty() && ImGui::CalcTextSize( lbl.c_str() ).x > label_w )
+            lbl.pop_back();
+        while ( !lbl.empty() ) {
+            const unsigned char c = (unsigned char)lbl.back();
+            if ( c < 0x80 || c >= 0xC0 ) break; // ASCII or lead byte → boundary
+            lbl.pop_back();
+        }
+        if ( lbl != tp.label ) lbl += "\xe2\x80\xa6";
+        ImGui::TextUnformatted( lbl.c_str() );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "%s\n\nx=%.3f  y=%.3f  col=%d  row=%d\n%s\n\nRight-click for options",
+                               tp.label.c_str(), (double)tp.x_phys, (double)tp.y_phys,
+                               tp.col, tp.row, tp.is_complex ? "complex matrix" : "real matrix" );
 
         // Right-click context menu
         if ( ImGui::BeginPopupContextItem( "##tp_ctx" ) ) {
@@ -503,7 +415,6 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 // Focus the first panel that shows the matrix this point is from
                 for ( auto& pan : ctx.panels.panels ) {
                     if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
-                        // Pan so the tracked pixel is visible
                         const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
                         const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
                         const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
@@ -533,100 +444,59 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             }
         }
 
+        // Right-aligned compact component toggles + delete.
+        ImGui::SameLine( std::max( 0.f, card_w - trailing_w ) );
+        (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
         ImGui::SameLine();
         if ( ImGui::SmallButton( "x##tev_del" ) ) to_delete = i;
 
-        // Time-series component selectors
-        ImGui::Indent( 22.f );
-        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[0].col );
-        ImGui::Checkbox( "|z|##tc_abs",  &tp.show_abs  );  ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[1].col );
-        ImGui::Checkbox( "|z|²##tc_ab2", &tp.show_abs2 );  ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[2].col );
-        ImGui::Checkbox( "Re##tc_re",    &tp.show_re   );  ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[3].col );
-        ImGui::Checkbox( "Im##tc_im",    &tp.show_im   );  ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[4].col );
-        ImGui::Checkbox( "arg##tc_arg",  &tp.show_arg  );  ImGui::PopStyleColor();
-        ImGui::Unindent( 22.f );
-
-        // FFT component selectors (only visible when FFT sub-plot is enabled)
-        if ( show_fft_ ) {
+        // ---- Expanded card body ----
+        if ( tp.expanded ) {
             ImGui::Indent( 22.f );
-            ImGui::TextDisabled( "FFT:" );
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[0].col );
-            ImGui::Checkbox( "|z|##fft_abs",  &tp.fft_show_abs  );  ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[1].col );
-            ImGui::Checkbox( "|z|²##fft_ab2", &tp.fft_show_abs2 );  ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[5].col );
-            if ( !tp.is_complex ) ImGui::BeginDisabled();
-            ImGui::Checkbox( "z##fft_z", &tp.fft_show_z );
-            if ( !tp.is_complex ) ImGui::EndDisabled();
-            ImGui::PopStyleColor();
-            if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-                ImGui::SetTooltip( "|FFT(Re + i\xc2\xb7Im)| — complex-input FFT%s",
-                                   tp.is_complex ? "" : " (unavailable for real matrices)" );
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[2].col );
-            ImGui::Checkbox( "Re##fft_re",    &tp.fft_show_re   );  ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[3].col );
-            ImGui::Checkbox( "Im##fft_im",    &tp.fft_show_im   );  ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[4].col );
-            ImGui::Checkbox( "arg##fft_arg",  &tp.fft_show_arg  );  ImGui::PopStyleColor();
+            (void)componentToggleRow( "##tc_full", tp.ts_mask, kTsMaskAll, "Series:" );
+            {
+                const unsigned allowed = tp.is_complex
+                    ? (unsigned)( CompAbs | CompAbs2 | CompRe | CompIm | CompArg | CompZ )
+                    : kTsMaskAll;
+                (void)componentToggleRow( "##fft_full", tp.fft_mask, allowed, "FFT:" );
+            }
+            {
+                float cw[4] = { tp.color.x, tp.color.y, tp.color.z, tp.color.w };
+                if ( ImGui::ColorEdit4( "##tpcfull", cw ) )
+                    tp.color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
+                ImGui::SameLine();
+                if ( ImGui::SmallButton( "Show on matrix##tev_show" ) ) {
+                    for ( auto& pan : ctx.panels.panels ) {
+                        if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
+                            pan.view_mode = MatrixPanel::ViewMode::Image2D;
+                            const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
+                            const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
+                            const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
+                            pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
+                            pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
+                            break;
+                        }
+                    }
+                }
+                attachTooltip( "Focus the Matrix View panel showing this point and centre on the pixel" );
+            }
+            if ( !tp.times.empty() )
+                ImGui::TextDisabled( "%d samples, t = %.1f \xe2\x80\xa6 %.1f ps",
+                                     (int)tp.times.size(), (double)tp.times.front(), (double)tp.times.back() );
             ImGui::Unindent( 22.f );
         }
 
+        if ( tp.flash_frames > 0 ) --tp.flash_frames;
         ImGui::PopID();
     }
     if ( to_delete >= 0 )
         points.erase( points.begin() + to_delete );
 
-    // Consumed by the render loop above (SetScrollHereY on the matching row).
+    // Consumed by the focus request above.
     ctx.tracked_points.focus_point_request = -1;
-}
 
-void TrackedPointsWindow::renderPeakAnalysisWindow() {
-    ImGui::SetNextWindowSize( ImVec2( 340.f, 260.f ), ImGuiCond_FirstUseEver );
-    if ( ImGui::Begin( "Peak Analysis##pk_win", &peak_ui_.show ) ) {
-        ImGui::SetNextItemWidth( 180.f );
-        ImGui::SliderFloat( "Threshold##pk_thr", &peak_ui_.threshold, 0.01f, 0.5f, "%.2f x max" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 60.f );
-        ImGui::InputInt( "Max##pk_mx", &peak_ui_.max_peaks, 0, 0 );
-        peak_ui_.max_peaks = std::clamp( peak_ui_.max_peaks, 1, 32 );
-        ImGui::Separator();
-        if ( ImGui::BeginTable( "##pk_tbl", 3,
-                ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY ) ) {
-            ImGui::TableSetupScrollFreeze( 0, 1 );
-            ImGui::TableSetupColumn( "Point" );
-            ImGui::TableSetupColumn( "Freq (1/ps)" );
-            ImGui::TableSetupColumn( "|Amp|" );
-            ImGui::TableHeadersRow();
-            for ( auto& [entry_idx, c] : peak_ui_.cache ) {
-                auto peaks = findSpectralPeaks( c.freq, c.mag, peak_ui_.threshold, peak_ui_.max_peaks );
-                for ( auto& [f, a] : peaks ) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex( 0 );
-                    ImGui::PushStyleColor( ImGuiCol_Text, c.col );
-                    ImGui::TextUnformatted( c.point_name.c_str() );
-                    ImGui::PopStyleColor();
-                    ImGui::TableSetColumnIndex( 1 ); ImGui::Text( "%.5f", (double)f );
-                    ImGui::TableSetColumnIndex( 2 ); ImGui::Text( "%.3e", (double)a );
-                }
-            }
-            ImGui::EndTable();
-        }
-    }
-    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
 }
 
 } // namespace PHOENIX::Gui
