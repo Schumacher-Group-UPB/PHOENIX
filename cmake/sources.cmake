@@ -6,6 +6,16 @@
 #                  Vulkan-only build configures without enable_language(CUDA).
 file(GLOB_RECURSE HOST_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.cpp")
 
+# Binary resources (the window icon) are embedded at configure time as headers
+# under ${CMAKE_BINARY_DIR}/generated/ so the executable stays standalone. Only
+# a GUI build needs it — a headless build has no window and must not carry the
+# blob.
+include( "${PROJECT_SOURCE_DIR}/cmake/embed_resource.cmake" )
+if( SFML )
+    phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/logo.png"
+                            "resources/logo_png.hpp" "logo_png" )
+endif()
+
 # source/dsl/ is owned by the phoenix_dsl_parser static library (built only with
 # -DPHOENIX_DSL=ON, see cmake/dsl_parser.cmake); it is never part of the main
 # solver binary.
@@ -26,6 +36,8 @@ endif()
 # implot3d, implot, and imnodeflow sources added after the glob so they are not
 # wiped by GLOB_RECURSE
 if(SFML)
+    # Generated resource headers (resources/logo_png.hpp) come from the build dir.
+    include_directories("${CMAKE_BINARY_DIR}/generated")
     list(APPEND HOST_SOURCES
         "${implot3d_SOURCE_DIR}/implot3d.cpp"
         "${implot3d_SOURCE_DIR}/implot3d_items.cpp"

@@ -5,6 +5,8 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 
+#include "gui/sfml/app_icon.hpp"
+
 namespace PHOENIX::Gui {
 
 // Slim SFML window wrapper: owns the render window plus the per-frame
@@ -22,6 +24,10 @@ struct RenderWindow {
     void create( unsigned width, unsigned height, const char* title, bool vsync = true ) {
         window.create( sf::VideoMode( { width, height } ), title,
                        sf::Style::Default, sf::State::Windowed, sf::ContextSettings( 0, 0, 1, 2, 0 ) );
+        // The embedded logo becomes this window's icon. Every OS window — the
+        // main surface and each popped-out panel — goes through create(), so a
+        // single call here covers them all.
+        applyAppIcon( window );
         if ( vsync )
             window.setVerticalSyncEnabled( true );
         else
