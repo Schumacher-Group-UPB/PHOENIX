@@ -200,7 +200,7 @@ class FileHandler {
     // Default cache budget is 2 GB; the CLI (--filehandler lru) and the GUI
     // (Developer -> File I/O) can change it. Read pool defaults to 2 threads.
     mutable std::size_t                readCacheLimit = 2ull * 1024 * 1024 * 1024;
-    mutable std::size_t                readThreadCount = 2;
+    mutable std::size_t                readPoolThreadCount = 2;
     mutable std::vector<std::thread>   readThreads;
     mutable bool                       stopReadWorker = false;
 

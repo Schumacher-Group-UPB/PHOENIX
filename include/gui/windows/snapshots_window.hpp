@@ -30,8 +30,9 @@ class SnapshotsWindow {
     char rename_buf_[256] = {};
 
     // Dropdown (three checkboxes) for selecting which state parts to restore.
-    // Returns true when the user changed the selection.
-    bool renderResetFlagsPopup( const char* id );
+    // Returns true when the user changed the selection. `for_reset` selects
+    // context-appropriate tooltips (Reset to Initial vs Restore Selected).
+    bool renderResetFlagsPopup( const char* id, bool for_reset );
 };
 
 } // namespace PHOENIX::Gui

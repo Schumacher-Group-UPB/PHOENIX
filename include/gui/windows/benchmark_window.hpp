@@ -70,6 +70,12 @@ class BenchmarkWindow {
     void renderRuntimeTab( GuiContext& ctx );
     void renderIsolatedTab( GuiContext& ctx );
 
+    // Whether the ACTIVE backend supports live instrumentation
+    // (BackendCapabilities::supports_live_instrumentation). Vulkan cannot yet,
+    // so on it the live-sampling tab is disabled behind an explanation rather
+    // than reaching the throwing DispatcherVulkan::invalidate.
+    [[nodiscard]] bool liveInstrumentationSupported( GuiContext& ctx ) const;
+
     // ---- isolated kernel benchmark ---- //
     BenchKernels::Results isolated_;
     bool isolated_has_results_ = false;

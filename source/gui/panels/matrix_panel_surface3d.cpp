@@ -15,13 +15,29 @@
 namespace PHOENIX::Gui {
 
 void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
-    if ( !ctx.matrices.validIndex( p.selected ) ) return;
-    const auto& desc = ctx.matrices[p.selected];
-    if ( !desc.available ) return;
+    // A result panel (retained data — e.g. a browsed history frame) has no
+    // registry row and no solver behind it: it reads the buffer it owns and the
+    // box size captured with it. A live panel walks the registry, like before.
+    const bool is_result = p.is_result;
+    if ( is_result ) {
+        if ( p.result_N_c <= 0 || p.result_N_r <= 0 ) return;
+    } else {
+        if ( !ctx.matrices.validIndex( p.selected ) ) return;
+        const auto& desc = ctx.matrices[p.selected];
+        if ( !desc.available ) return;
+    }
 
     auto& sys = ctx.system();
     const int W = p.image.width, H = p.image.height;
     if ( W == 0 || H == 0 ) return;
+
+    // Geometry: a result panel pins to its captured extent; a live panel to the
+    // current run's box.
+    const double L_x = is_result ? (double)p.result_L_x : (double)sys.p.L_x;
+    const double L_y = is_result ? (double)p.result_L_y : (double)sys.p.L_y;
+    const bool is_cmplx = is_result ? p.result_is_complex
+                                    : ctx.matrices[p.selected].isComplex();
+    const bool matrix_is_phase = !is_result && ctx.matrices[p.selected].is_phase;
 
     int stride  = std::max( 1, p.subsample_3d );
     int cols_3d = ( W + stride - 1 ) / stride;
@@ -32,12 +48,12 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     const size_t n3d = (size_t)rows_3d * cols_3d;
     std::vector<double> xs( n3d ), ys( n3d );
 
-    const double dx_phys = (double)sys.p.L_x / W;
-    const double dy_phys = (double)sys.p.L_y / H;
+    const double dx_phys = L_x / W;
+    const double dy_phys = L_y / H;
     for ( int ri = 0; ri < rows_3d; ri++ ) {
         for ( int ci = 0; ci < cols_3d; ci++ ) {
-            xs[ri * cols_3d + ci] = ( ci * stride + 0.5 ) * dx_phys - 0.5 * (double)sys.p.L_x;
-            ys[ri * cols_3d + ci] = ( ri * stride + 0.5 ) * dy_phys - 0.5 * (double)sys.p.L_y;
+            xs[ri * cols_3d + ci] = ( ci * stride + 0.5 ) * dx_phys - 0.5 * L_x;
+            ys[ri * cols_3d + ci] = ( ri * stride + 0.5 ) * dy_phys - 0.5 * L_y;
         }
     }
 
@@ -62,26 +78,45 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     } else {
         zs.assign( (size_t)rows_3d * (size_t)cols_3d, 0.0 );
 
-        // Compute display values using the same transforms as the 2D blit. The
-        // host data is written by the solver thread under display_mutex — the
-        // blit releasing its lock does not make a later read safe, so take the
-        // lock here. The frozen path below deliberately takes no lock: it
-        // touches only this panel's cache, which no other thread writes.
-        {
+        // Data source. The live path reads the host mirror under the display
+        // lock (the solver writes it); the result path reads the retained buffer
+        // it owns, which no other thread writes, so no lock.
+        const Type::complex* cdata = nullptr;
+        const Type::real*    rdata = nullptr;
+        if ( is_result ) {
+            const std::size_t need = (std::size_t)W * (std::size_t)H;
+            if ( is_cmplx ) {
+                if ( p.result_complex.size() < need ) return;
+                cdata = p.result_complex.data();
+            } else {
+                if ( p.result_real.size() < need ) return;
+                rdata = p.result_real.data();
+            }
+        } else {
             auto lock = ctx.solver_ctl.displayLock();
-            const bool is_complex = desc.isComplex();
-            const Type::complex* cdata = is_complex && desc.complex_mat ? desc.complex_mat->getHostData().data() : nullptr;
-            const Type::real*    rdata = ( !is_complex && desc.real_mat ) ? desc.real_mat->getHostData().data() : nullptr;
-            if ( !cdata && !rdata ) return;
+            const auto& desc = ctx.matrices[p.selected];
+            if ( is_cmplx && desc.complex_mat ) {
+                const auto& hd = desc.complex_mat->getHostData();
+                if ( hd.size() < (std::size_t)W * (std::size_t)H ) return;
+                cdata = hd.data();
+            } else if ( !is_cmplx && desc.real_mat ) {
+                const auto& hd = desc.real_mat->getHostData();
+                if ( hd.size() < (std::size_t)W * (std::size_t)H ) return;
+                rdata = hd.data();
+            } else {
+                return;
+            }
+        }
+        if ( !cdata && !rdata ) return;
 
-            for ( int ri = 0; ri < rows_3d; ri++ ) {
-                for ( int ci = 0; ci < cols_3d; ci++ ) {
-                    const int src = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
-                                                   W, H, p.fft_shift );
-                    const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
-                                             : (double)rdata[src];
-                    zs[ri * cols_3d + ci] = displayValue( raw, p.log_scale, is_phase_mode );
-                }
+        // Compute display values using the same transforms as the 2D blit.
+        for ( int ri = 0; ri < rows_3d; ri++ ) {
+            for ( int ci = 0; ci < cols_3d; ci++ ) {
+                const int src = fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
+                                               W, H, p.fft_shift );
+                const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
+                                         : (double)rdata[src];
+                zs[ri * cols_3d + ci] = displayValue( raw, p.log_scale, is_phase_mode );
             }
         }
 
@@ -103,7 +138,7 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
 
     // Map the panel colormap index to a registered implot3d colormap.
     // colormap_idx < 0 means "auto": vik (index 0) for amplitude, viko (index 1) for phase.
-    const int cmap_id = ctx.colormaps.implot3dColormap( p.colormap_idx, is_phase_mode || desc.is_phase );
+    const int cmap_id = ctx.colormaps.implot3dColormap( p.colormap_idx, is_phase_mode || matrix_is_phase );
     ImPlot3DColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlot3DColormap>( cmap_id )
                                              : ImPlot3DColormap_Viridis; // fallback if not yet registered
 
@@ -117,10 +152,10 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
         // RotationCond / RangeCond are left at None so the user can rotate and
         // zoom again immediately. One frame only.
         if ( p.request_3d_reset ) {
-            const double x_min = -0.5 * (double)sys.p.L_x;
-            const double x_max =  0.5 * (double)sys.p.L_x;
-            const double y_min = -0.5 * (double)sys.p.L_y;
-            const double y_max =  0.5 * (double)sys.p.L_y;
+            const double x_min = -0.5 * L_x;
+            const double x_max =  0.5 * L_x;
+            const double y_min = -0.5 * L_y;
+            const double y_max =  0.5 * L_y;
             ImPlot3D::SetupAxisLimits( ImAxis3D_X, x_min, x_max, ImPlot3DCond_Always );
             ImPlot3D::SetupAxisLimits( ImAxis3D_Y, y_min, y_max, ImPlot3DCond_Always );
             if ( ImPlot3DPlot* plot = ImPlot3D::GetCurrentPlot() ) {

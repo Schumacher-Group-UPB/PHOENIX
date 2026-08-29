@@ -101,17 +101,11 @@ void Solver::initializeMatricesFromSystem() {
     // Initial States
     std::cout << CLIO::prettyPrint( "Initializing Host Matrices...", CLIO::Control::Info ) << std::endl;
 
-    Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
-
-    // First, check whether we should adjust the starting states to match a mask. This will initialize the buffer.
-    system.initial_state.calculate( system.filehandler, matrix.initial_state_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
-    if ( system.use_reservoir )
-        system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
-    if ( system.use_twin_mode ) {
-        system.initial_state.calculate( system.filehandler, matrix.initial_state_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
-        if ( system.use_reservoir )
-            system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
-    }
+    // Evaluate every envelope (initial state, initial reservoir, pump, pulse,
+    // potential, FFT mask) from the current SystemParameters into its device
+    // matrix. Shared with the GUI's "Reset to Initial" (under ResetEnvelopes)
+    // so the two paths can never diverge.
+    reinitializeEnvelopeMatrices( *this );
 
     // Then, check whether we should initialize the system randomly. Add that random value to the initial state.
     if ( system.randomly_initialize_system ) {
@@ -140,16 +134,42 @@ void Solver::initializeMatricesFromSystem() {
         }
     }
 
+    //////////////////////////////////////////////////
+    // Custom Envelope Initializations go here      //
+    // Just copy the one above and change the names //
+    //////////////////////////////////////////////////
+}
+
+void reinitializeEnvelopeMatrices( Solver& solver ) {
+    auto& system = solver.system;
+    auto& matrix = solver.matrix;
+
+    Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
+
+    // First, check whether we should adjust the starting states to match a mask.
+    // This initializes the initial-state HOST buffers, which "reset matrices"
+    // restores the wavefunction/reservoir from. They are inputs, not state —
+    // recomputed here so a reset-envelopes + reset-matrices is a genuinely fresh
+    // start under the current parameters.
+    system.initial_state.calculate( system.filehandler, matrix.initial_state_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
+    if ( system.use_reservoir )
+        system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
+    if ( system.use_twin_mode ) {
+        system.initial_state.calculate( system.filehandler, matrix.initial_state_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
+        if ( system.use_reservoir )
+            system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
+    }
+
     // Pump Envelopes
     std::cout << CLIO::prettyPrint( "Initializing Pump Envelopes...", CLIO::Control::Info ) << std::endl;
     for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
         system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
         matrix.pump_plus.hostToDeviceSync( pump );
-        dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ), matrix.pump_plus.deviceElemType() );
+        solver.dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ), matrix.pump_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.pump.calculate( system.filehandler, matrix.pump_minus.getHostPtr( pump ), pump, Envelope::Polarization::Minus, dim );
             matrix.pump_minus.hostToDeviceSync( pump );
-            dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ), matrix.pump_minus.deviceElemType() );
+            solver.dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ), matrix.pump_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -159,11 +179,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
         system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
         matrix.potential_plus.hostToDeviceSync( potential );
-        dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ), matrix.potential_plus.deviceElemType() );
+        solver.dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ), matrix.potential_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.potential.calculate( system.filehandler, matrix.potential_minus.getHostPtr( potential ), potential, Envelope::Polarization::Minus, dim );
             matrix.potential_minus.hostToDeviceSync( potential );
-            dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ), matrix.potential_minus.deviceElemType() );
+            solver.dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ), matrix.potential_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -173,11 +193,11 @@ void Solver::initializeMatricesFromSystem() {
     for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
         system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
         matrix.pulse_plus.hostToDeviceSync( pulse );
-        dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ), matrix.pulse_plus.deviceElemType() );
+        solver.dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ), matrix.pulse_plus.deviceElemType() );
         if ( system.use_twin_mode ) {
             system.pulse.calculate( system.filehandler, matrix.pulse_minus.getHostPtr( pulse ), pulse, Envelope::Polarization::Minus, dim );
             matrix.pulse_minus.hostToDeviceSync( pulse );
-            dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ), matrix.pulse_minus.deviceElemType() );
+            solver.dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ), matrix.pulse_minus.deviceElemType() );
         }
     }
     std::cout << CLIO::prettyPrint( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
@@ -191,13 +211,13 @@ void Solver::initializeMatricesFromSystem() {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
         matrix.fft_mask_plus.fromHost( buffer.data() );
         // Shift the filter (JIT path: the DSL fft_shift kernel).
-        const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
+        const LaunchShape shape = solver.getLaunchParameters( system.p.N_c, system.p.N_r );
         auto shift = [&]( const char* name, void* data ) {
             KernelRuntime::Key key;
             key.family = KernelRuntime::Family::FftShift;
             KernelRuntime::MatrixBindings m;
             m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
-            dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
+            solver.dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
         };
         shift( "FFT Shift Plus", matrix.fft_mask_plus.devicePtr() );
         if ( system.use_twin_mode ) {
@@ -207,11 +227,6 @@ void Solver::initializeMatricesFromSystem() {
             shift( "FFT Shift Minus", matrix.fft_mask_minus.devicePtr() );
         }
     }
-
-    //////////////////////////////////////////////////
-    // Custom Envelope Initializations go here      //
-    // Just copy the one above and change the names //
-    //////////////////////////////////////////////////
 }
 
 void Solver::initializeHaloMap() {

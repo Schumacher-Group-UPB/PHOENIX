@@ -15,6 +15,11 @@ struct GuiContext;
 // Window frame, toolbar rows and view-mode dispatch.
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p );
 
+// Toolbar + view-mode dispatch WITHOUT the OS-window frame. Called directly by
+// the history viewer (subplan 06) to embed a full 2D/1D/3D matrix plot with
+// scales and colorbars inside a tab instead of opening its own window.
+void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p );
+
 // 2D colormap image with zoom/pan, hover readout, right-click tracking and
 // overlays (matrix_panel_image2d.cpp).
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail );

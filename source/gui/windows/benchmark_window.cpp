@@ -17,6 +17,7 @@
 #include "nfd.h"
 #include "bench_kernels.hpp"
 #include "backend/bandwidth_probe.hpp"
+#include "backend/backend.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
@@ -83,6 +84,32 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    // Live sampling instruments the running execution plan (timestamp nodes via
+    // Dispatcher::invalidate) and runs the bandwidth probe. The active backend
+    // must be able to do both. On Vulkan the kernel runtime is not finished, so
+    // invalidate() still throws — gate the whole body off with an explanation
+    // rather than reach it.
+    const bool live_ok = liveInstrumentationSupported( ctx );
+    if ( !live_ok ) {
+        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.9f, 0.75f, 0.3f, 1.f ) ); // warning
+        ImGui::TextWrapped( "Live benchmarking is not available on the '%s' backend. The Vulkan kernel\n"
+                            "runtime is still being implemented (B234 subplan 21 phase B). Restart with\n"
+                            "--backend cuda for live benchmarking, or run 'PHOENIX --benchmark kernels ...'\n"
+                            "headless, which works on every backend.",
+                            ctx.system().backend.c_str() );
+        ImGui::PopStyleColor();
+        attachTooltip( "Live benchmarking = instrumenting the running execution plan with timestamp nodes\n"
+                       "(Dispatcher::invalidate) plus the bandwidth probe. The Vulkan kernel runtime is not\n"
+                       "finished, so those verbs still throw. The headless '--benchmark kernels' mode does NOT\n"
+                       "depend on this capability and works on every backend." );
+        ImGui::Separator();
+    }
+
+    // Disabled window = nothing clickable. The guard below (not the disabled UI)
+    // is what actually keeps dispatcher().invalidate() / measureBandwidthGBs()
+    // from being reached — a disabled widget cannot be clicked, but a keyboard or
+    // a future refactor still could.
+    ImGui::BeginDisabled( !live_ok );
     if ( ImGui::BeginTabBar( "##bench_tabs" ) ) {
         if ( ImGui::BeginTabItem( "Live sampling" ) ) {
             renderRuntimeTab( ctx );
@@ -94,8 +121,18 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
         }
         ImGui::EndTabBar();
     }
+    ImGui::EndDisabled();
 
     endWindow();
+}
+
+bool BenchmarkWindow::liveInstrumentationSupported( GuiContext& ctx ) const {
+    const auto& sys = ctx.system();
+    // Registry lookup, per the plan: no change to the deliberately-narrow
+    // Dispatcher seam. An unknown/disabled backend name falls back to supported,
+    // so a misconfigured name never wrongly disables the window.
+    const PHOENIX::BackendCapabilities* caps = PHOENIX::BackendRegistry::find( sys.backend );
+    return caps ? caps->supports_live_instrumentation : true;
 }
 
 void BenchmarkWindow::captureStoppedTimings( GuiContext& ctx ) {
@@ -129,6 +166,14 @@ void BenchmarkWindow::captureStoppedTimings( GuiContext& ctx ) {
 }
 
 void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
+    // The live-sampling path instruments the execution plan and runs the
+    // bandwidth probe; the active backend must support that. When it does not,
+    // render() already printed the banner and disabled the whole window — this
+    // guard is the actual fix, so a path the disabled UI does not cover (a
+    // keyboard shortcut, a future refactor) still cannot reach
+    // dispatcher().invalidate() / measureBandwidthGBs().
+    if ( !liveInstrumentationSupported( ctx ) ) return;
+
     auto& sys = ctx.system();
 
     // Live sampling reads the process-global instrumentation store. That store

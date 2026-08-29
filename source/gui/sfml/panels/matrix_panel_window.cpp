@@ -58,6 +58,25 @@ void applyMaskToBools( MatrixPanel& p, unsigned mask ) {
 void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
     if ( !p.open ) return;
 
+    ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
+    if ( p.saved_dock_id != 0 )
+        ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
+    beginWindow( ctx, p.title.c_str(), &p.open );
+    // Keep the last real dock node: a window rendered outside the main
+    // dockspace (popped out into its own OS window) reports node 0, which
+    // would otherwise erase where it should return to.
+    if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
+        p.saved_dock_id = dock_id;
+
+    // The shared toolbar + view body, factored out so the history viewer can
+    // embed the same full matrix plot inside a tab (subplan 06) without opening
+    // a window of its own.
+    renderMatrixPanelBody( ctx, p );
+
+    endWindow();
+}
+
+void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     auto& sys = ctx.system();
 
     const ColorizeKey key_before = colorizeKey( p );
@@ -69,16 +88,6 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         p.is_result ? p.result_is_complex
                     : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
     const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
-
-    ImGui::SetNextWindowSize( ImVec2( 600, 640 ), ImGuiCond_FirstUseEver );
-    if ( p.saved_dock_id != 0 )
-        ImGui::SetNextWindowDockID( p.saved_dock_id, ImGuiCond_Appearing );
-    beginWindow( ctx, p.title.c_str(), &p.open );
-    // Keep the last real dock node: a window rendered outside the main
-    // dockspace (popped out into its own OS window) reports node 0, which
-    // would otherwise erase where it should return to.
-    if ( const ImGuiID dock_id = ImGui::GetWindowDockID() )
-        p.saved_dock_id = dock_id;
 
     // ---- Toolbar: labelled groups (Source · Scale · View · History region · Export) ----
     // Groups wrap onto a new row via beginToolbarGroup when they do not fit;
@@ -133,17 +142,19 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         ImGui::SameLine();
         {
             // The 2D image and the line cut both resample the panel's retained
-            // buffer, so both work on a result panel. The 3D surface still walks
-            // the registry every frame and keeps nothing of its own, so it stays
-            // disabled once the run is gone.
+            // buffer, so both work on a result panel. The 3D surface reads the
+            // same retained buffer too since subplan 06 (renderMatrixPanelBody
+            // / the surface3d result branch), so all three are reachable on a
+            // result panel — as long as there IS retained data. A result panel
+            // with no data yet (result_N == 0) can only offer the 2D view.
             static const char* view_labels[] = { "Image", "Line cut", "3D" };
             int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
             ImGui::SetNextItemWidth( 90.f );
             if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
                 for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
                     const bool item_disabled =
-                        p.is_result && ( i == (int)MatrixPanel::ViewMode::Surface3D
-                                         || ( i == (int)MatrixPanel::ViewMode::LineCut && !has_result_data ) );
+                        p.is_result && !has_result_data &&
+                        ( i != (int)MatrixPanel::ViewMode::Image2D );
                     if ( item_disabled ) ImGui::BeginDisabled();
                     bool sel = ( vm == i );
                     if ( ImGui::Selectable( view_labels[i], sel ) )
@@ -366,8 +377,6 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         renderMatrixPanelLineCut( ctx, p, avail );
     else
         renderMatrixPanelSurface3D( ctx, p );
-
-    endWindow();
 }
 
 } // namespace PHOENIX::Gui

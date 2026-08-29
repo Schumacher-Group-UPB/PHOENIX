@@ -9,54 +9,48 @@
 #include "imgui.h"
 #include "imspinner.h"
 #include "solver/solver.hpp"
-#include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/panels/matrix_panel_window.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
-namespace {
-constexpr int kPreviewMax = 512; // downsample cap per axis for the display texture
-} // namespace
+void HistoryViewerWindow::setFrame( const HistoryFrame& f, const std::vector<Type::complex>& data ) {
+    loaded_ = f;
 
-void HistoryViewerWindow::rebuildPreview( GuiContext& ctx ) {
-    if ( data_.empty() || loaded_.Nc <= 0 || loaded_.Nr <= 0 ) return;
-
-    const int W = std::min( loaded_.Nc, kPreviewMax );
-    const int H = std::min( loaded_.Nr, kPreviewMax );
-    image_.init( W, H );
-
-    const bool is_phase = isPhase( display_mode_ );
-    ColorPalette& cp = ctx.colormaps.resolve( colormap_idx_, is_phase );
-
-    const auto valAt = [&]( size_t i ) {
-        return displayValue( complexComponent( data_[i], display_mode_ ), log_scale_, is_phase );
-    };
-    const auto [vmin, vmax] = computeValueRange( data_.size(), valAt,
-                                                 RangeOptions{ is_phase, false, 0.0, 0.0, log_scale_ } );
-
-    for ( int r = 0; r < H; r++ ) {
-        const size_t sr = (size_t)r * loaded_.Nr / H;
-        for ( int c = 0; c < W; c++ ) {
-            const size_t sc = (size_t)c * loaded_.Nc / W;
-            const double v = valAt( sr * (size_t)loaded_.Nc + sc );
-            const double t = std::clamp( ( v - vmin ) / ( vmax - vmin ), 0.0, 1.0 );
-            ColorPalette::Color& col = cp.getColor( t );
-            image_.pix[r * W + c] = sf::Vertex( sf::Vector2f( c + 0.5f, r + 0.5f ),
-                                                sf::Color( col.r, col.g, col.b ) );
-        }
-    }
-    image_.upload();
+    // Feed the frame into the embedded matrix panel as a result panel so the
+    // 2D / 1D / 3D views, scales, colormaps and colorbars behave exactly as in
+    // the Matrix View windows. result_dirty makes renderMatrixPanelBody re-blit
+    // (and re-size its image to f.Nc x f.Nr) on the next call.
+    frame_panel_.selected          = -1; // never bound to the live registry
+    frame_panel_.is_result         = true;
+    frame_panel_.result_is_complex = true;
+    frame_panel_.result_complex    = data;
+    frame_panel_.result_N_c        = f.Nc;
+    frame_panel_.result_N_r        = f.Nr;
+    frame_panel_.result_L_x        = (float)f.Lx;
+    frame_panel_.result_L_y        = (float)f.Ly;
+    frame_panel_.result_t          = f.t;
+    char tbuf[128];
+    std::snprintf( tbuf, sizeof( tbuf ), "history_%s_t%.4f##histview", f.key.c_str(), f.t );
+    frame_panel_.title = tbuf;
+    frame_panel_.result_dirty = true;
 }
 
 void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
-    if ( !image_.valid() ) return;
+    // Save the currently displayed frame. The embedded panel colourises the
+    // frame into frame_panel_.image; save that texture to the output folder.
+    if ( !frame_panel_.image.valid() ) {
+        status_ = "ERROR: no frame to export";
+        return;
+    }
     auto& sys = ctx.system();
     char fname[256];
     std::snprintf( fname, sizeof( fname ), "history_%s_%.4f.png", loaded_.key.c_str(), (double)loaded_.t );
     const std::string path = sys.filehandler.outputPath + fname;
-    status_ = image_.tex->getTexture().copyToImage().saveToFile( path )
+    status_ = frame_panel_.image.tex->getTexture().copyToImage().saveToFile( path )
         ? ( "Saved: " + path )
         : ( "ERROR: could not write " + path );
 }
@@ -86,6 +80,11 @@ void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
     status_ = buf;
     frame_idx_ = std::max( 0, frame_idx_ - 1 );
     loaded_    = {};
+    frame_panel_.result_complex.clear();
+    frame_panel_.result_real.clear();
+    frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
+    frame_panel_.result_range_valid = false;
+    frame_panel_.result_dirty = true;
     pending_   = {};
     pending_frame_ = {};
     last_frame_idx_ = frame_idx_;
@@ -112,6 +111,11 @@ void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
     key_.clear();
     frame_idx_ = 0;
     loaded_    = {};
+    frame_panel_.result_complex.clear();
+    frame_panel_.result_real.clear();
+    frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
+    frame_panel_.result_range_valid = false;
+    frame_panel_.result_dirty = true;
     pending_   = {};
     pending_frame_ = {};
     last_frame_idx_ = -1;
@@ -136,6 +140,11 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             key_ = keys.front();
         frame_idx_ = 0;
         loaded_    = {};
+        frame_panel_.result_complex.clear();
+        frame_panel_.result_real.clear();
+        frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
+        frame_panel_.result_range_valid = false;
+        frame_panel_.result_dirty = true;
         pending_   = {};
         pending_frame_ = {};
         last_frame_idx_ = -1;
@@ -149,7 +158,8 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Controls: key | rescan | display mode | colormap ----
+    // ---- Controls: key | rescan (display mode / colormap / log now live in the
+    //      embedded matrix panel's toolbar below) ----
     {
         int ki = 0;
         for ( int i = 0; i < (int)keys.size(); ++i )
@@ -161,6 +171,11 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             key_ = keys[ki];
             frame_idx_ = 0;
             loaded_ = {};
+            frame_panel_.result_complex.clear();
+            frame_panel_.result_real.clear();
+            frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
+            frame_panel_.result_range_valid = false;
+            frame_panel_.result_dirty = true;
             pending_ = {};
             pending_frame_ = {};
             last_frame_idx_ = -1;
@@ -171,20 +186,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
         attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
-
-        ImGui::SameLine();
-        int dm = (int)display_mode_;
-        ImGui::SetNextItemWidth( 80.f ); // fixed width — the combo would otherwise fill the row
-        if ( displayModeCombo( "##hview_dmode", dm ) ) {
-            display_mode_ = (DisplayMode)dm;
-            rebuildPreview( ctx ); // data_ is still valid — no reload from disk needed
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
-        if ( ctx.colormaps.combo( "##hview_cmap", colormap_idx_ ) ) rebuildPreview( ctx );
-        ImGui::SameLine();
-        if ( ImGui::Checkbox( "Log##hview_log", &log_scale_ ) ) rebuildPreview( ctx );
-        attachTooltip( "Display values on a log10 scale (same as the matrix panels)" );
     }
 
     // ---- Timeline: slider + play ----
@@ -210,6 +211,11 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Delete##hview" ) ) deleteFrame( ctx );
         attachTooltip( "Delete this snapshot (all matrices at this time) from disk" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 90.f );
+        if ( ImGui::DragFloat( "fps##hview_fps", &playback_fps_, 0.5f, 0.2f, 120.f, "%.1f" ) )
+            playback_fps_ = std::clamp( playback_fps_, 0.2f, 120.f );
+        attachTooltip( "Playback speed in frames per second (drag to change, double-click to type)" );
     }
 
     // ---- Matrix cache readout / control (subplan 06) ----
@@ -225,10 +231,9 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Drop the cached history frames (they reload from disk on demand)" );
         ImGui::SameLine();
         int limit_mb = (int)( sys.filehandler.matrixCacheLimit() >> 20 );
-        ImGui::SetNextItemWidth( 64.f );
-        if ( ImGui::InputInt( "MB##hview_cache", &limit_mb ) && limit_mb > 0 )
+        if ( ImGui::DragInt( "MB##hview_cache", &limit_mb, 128.f, 0, 16384 ) && limit_mb > 0 )
             sys.filehandler.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
-        attachTooltip( "Cache memory budget in MB (a memory budget — plain input, not a drag)" );
+        attachTooltip( "Cache memory budget in MB (drag to change, double-click to type)" );
     }
 
     // ---- "Delete All" confirmation ----
@@ -246,8 +251,9 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     // ---- Playback advance ----
     if ( playing_ && n > 1 ) {
         play_timer_ += ImGui::GetIO().DeltaTime;
-        if ( play_timer_ > 0.25 ) {
-            play_timer_ = 0.0;
+        const double interval = 1.0 / (double)std::max( 0.2f, playback_fps_ );
+        if ( play_timer_ >= interval ) {
+            play_timer_ -= interval;
             frame_idx_ = ( frame_idx_ + 1 ) % n;
         }
     }
@@ -262,12 +268,14 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             auto result = pending_.get();
             pending_ = {};
             if ( result && result->ok ) {
-                data_   = result->data;
-                loaded_ = pending_frame_;
-                rebuildPreview( ctx );
+                setFrame( pending_frame_, result->data );
             } else {
-                data_.clear();
                 loaded_ = {};
+                frame_panel_.result_complex.clear();
+                frame_panel_.result_real.clear();
+                frame_panel_.result_N_c = frame_panel_.result_N_r = 0;
+                frame_panel_.result_range_valid = false;
+                frame_panel_.result_dirty = true;
                 // Keep pending_frame_ = the failed frame so the request below
                 // does not re-read a broken file every frame; navigating away
                 // and back (or a Rescan, which clears pending_frame_) retries.
@@ -316,26 +324,19 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::TextDisabled( "loading frame %d/%d...", frame_idx_ + 1, n );
     }
 
-    if ( f )
+    // ---- Frame display: a full MatrixPanel body (2D / 1D / 3D + scales +
+    //      colormaps + colorbars), exactly like the Matrix View windows ----
+    if ( loaded_.Nc > 0 && loaded_.Nr > 0 ) {
         ImGui::TextDisabled( "%dx%d  Lx=%.3f Ly=%.3f  dx=%.5f dy=%.5f",
                              loaded_.Nc, loaded_.Nr,
                              loaded_.Lx, loaded_.Ly, loaded_.dx, loaded_.dy );
-
-    if ( image_.valid() ) {
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const float aspect = (float)image_.width / (float)std::max( 1, image_.height );
-        ImVec2 disp( avail.x, avail.x / aspect );
-        if ( disp.y > avail.y ) disp = ImVec2( avail.y * aspect, avail.y );
-        ImGui::Image( image_.imguiTextureId(), disp );
+        renderMatrixPanelBody( ctx, frame_panel_ );
+    } else {
+        ImGui::TextDisabled( loading ? "Loading frame..." : "Select a frame to display." );
     }
 
     if ( !status_.empty() )
         ImGui::TextDisabled( "%s", status_.c_str() );
-
-    // TODO: rebuildPreview downsamples on the GUI thread. For a 400x400 frame
-    // that is fine; if the frame is much larger this becomes the next
-    // bottleneck — the downsample could move into the read worker if a profile
-    // ever shows it.
 }
 
 } // namespace PHOENIX::Gui

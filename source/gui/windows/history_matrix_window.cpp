@@ -59,7 +59,14 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
         }
         if ( ImGui::BeginTabItem( "Browse", nullptr,
                                   request_browse_ ? ImGuiTabItemFlags_SetSelected : 0 ) ) {
-            if ( ImGui::IsItemClicked() ) active_tab_ = 1;
+            if ( ImGui::IsItemClicked() ) {
+                active_tab_ = 1;
+                // Refresh the index whenever the user opens the Browse tab, so a
+                // freshly recorded history set appears without hunting for the
+                // "Browse recorded frames" button. (request_browse_, set by that
+                // button on the Record tab, already triggers a rescan too.)
+                viewer_.requestRescan();
+            }
             viewer_.renderBody( ctx ); // only runs while this tab is visible
             ImGui::EndTabItem();
         }

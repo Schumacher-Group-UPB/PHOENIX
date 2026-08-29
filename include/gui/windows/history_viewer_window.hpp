@@ -7,20 +7,18 @@
 #include <vector>
 #include "core/types.hpp"
 #include "gui/history/history_index.hpp"
-#include "gui/render/pixel_image.hpp"
-#include "gui/render/value_transform.hpp"
+#include "gui/panels/matrix_panel_state.hpp"
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
 // History viewer: lazily loads the exported history matrices (the timeoutput/
-// subfolder) and shows a single frame with a playable timeline. Since subplan
-// 06 this is a TAB BODY inside HistoryMatrixWindow ("History Matrix##histmat"),
-// not a window of its own — it no longer owns a beginWindow/endWindow or an
-// `open` flag, and the container renders it only while its tab is visible.
-// The diff, derivative, and multi-frame comparison build on the same
-// HistoryIndex data layer in A2.
+// subfolder) and shows a single frame in a full 2D/1D/3D matrix panel — the same
+// renderMatrixPanelBody the Matrix View windows use, with scales, colormaps and
+// colorbars — plus a playable timeline. Since subplan 06 this is a TAB BODY
+// inside HistoryMatrixWindow ("History Matrix##histmat"), not a window of its
+// own; it no longer owns a beginWindow/endWindow or an `open` flag.
 class HistoryViewerWindow {
    public:
     void renderBody( GuiContext& ctx );
@@ -30,7 +28,11 @@ class HistoryViewerWindow {
     void requestRescan() { dirty_ = true; }
 
    private:
-    void rebuildPreview( GuiContext& ctx );
+    // Push the loaded frame into the embedded matrix panel (marked dirty so the
+    // panel re-colourises it on the next renderMatrixPanelBody call).
+    void setFrame( const HistoryFrame& f, const std::vector<Type::complex>& data );
+
+    // Save the currently displayed frame to PNG (from the embedded panel's 2D image).
     void exportPng( GuiContext& ctx );
 
     // Delete the selected frame's full time-slice (all keys at that time) from disk.
@@ -45,8 +47,12 @@ class HistoryViewerWindow {
 
     std::string   key_;
     int           frame_idx_ = 0;
-    std::vector<Type::complex> data_;
-    HistoryFrame  loaded_; // frame currently in data_/image_
+    HistoryFrame  loaded_; // frame currently in frame_panel_
+
+    // The embedded matrix panel. It renders the loaded frame as a result panel
+    // (is_result = true) from result_complex, so 2D/1D/3D views, scales,
+    // colormaps and colorbars all work exactly as in the Matrix View windows.
+    MatrixPanel   frame_panel_;
 
     // Non-blocking load state (subplan 06): pending_ is the outstanding read
     // for pending_frame_; the previously loaded frame keeps rendering while it
@@ -55,12 +61,9 @@ class HistoryViewerWindow {
     HistoryFrame  pending_frame_;
     int           last_frame_idx_ = -1;
 
-    PixelImage    image_;
-    int           colormap_idx_ = -1;
-    DisplayMode   display_mode_ = DisplayMode::Abs2;
-    bool          log_scale_ = false; // log10 display transform (like the matrix panels)
     bool          playing_ = false;
     double        play_timer_ = 0;
+    float         playback_fps_ = 5.f; // playback speed of the frame timeline
     float         loading_spinner_ = 0.f; // phase for the "loading…" spinner
     std::string   status_;
 };

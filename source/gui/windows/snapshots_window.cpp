@@ -89,7 +89,7 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::BeginDisabled( !has_selection || !live );
     const bool restore_snap = ImGui::Button( "Restore##snaprestore" );
     ImGui::SameLine();
-    renderResetFlagsPopup( "##restore_snap_opts" );
+    renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
     ImGui::EndDisabled();
     ImGui::SameLine();
     // The preview window is only listed while a solver exists (it renders
@@ -115,8 +115,18 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     const bool restore_initial = dangerButton( "Reset to Initial##snapresetinit" );
     ImGui::EndDisabled();
     ImGui::SameLine();
-    renderResetFlagsPopup( "##reset_initial_opts" );
+    renderResetFlagsPopup( "##reset_initial_opts", /*for_reset*/ true );
     attachTooltip( "Choose which parts Restore / Reset revert." );
+
+    // One-line summary of what the current flag combination will reset, so the
+    // user does not have to open the dropdown to find out.
+    {
+        std::string what;
+        if ( reset_flags_ & SystemParameters::ResetMatrices )  what += "matrices";
+        if ( reset_flags_ & SystemParameters::ResetParams )    what += ( what.empty() ? "" : ", " ) + std::string( "params" );
+        if ( reset_flags_ & SystemParameters::ResetEnvelopes ) what += ( what.empty() ? "" : ", " ) + std::string( "envelopes" );
+        ImGui::TextDisabled( "Will reset: %s", what.empty() ? "nothing" : what.c_str() );
+    }
 
     if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
         if ( ImGui::IsWindowAppearing() && has_selection ) {
@@ -180,7 +190,7 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
 // Dropdown for selecting which state parts "Reset to Initial" / "Restore
 // Selected" revert: matrices, parameters, envelopes (any combination).
 // The flag bits match SystemParameters::ResetFlag.
-bool SnapshotsWindow::renderResetFlagsPopup( const char* id ) {
+bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
     bool changed = false;
     char btn[64];
     snprintf( btn, sizeof( btn ), "\xe2\x8b\xb1##%s", id ); // ⋱
@@ -193,8 +203,19 @@ bool SnapshotsWindow::renderResetFlagsPopup( const char* id ) {
         bool p = ( reset_flags_ & SystemParameters::ResetParams )    != 0;
         bool e = ( reset_flags_ & SystemParameters::ResetEnvelopes ) != 0;
         if ( ImGui::Checkbox( "Matrices", &m ) ) { reset_flags_ ^= SystemParameters::ResetMatrices;  changed = true; }
+        attachTooltip( for_reset
+                           ? "Restore the wavefunction and reservoir to their initial state and clear the\n"
+                             "Runge-Kutta scratch buffers. Pumps, pulses, potentials and masks are left\nalone."
+                           : "Restore the wavefunction and reservoir of the selected snapshot and clear the\n"
+                             "Runge-Kutta scratch buffers. Pumps, pulses, potentials and masks are left\nalone." );
         if ( ImGui::Checkbox( "Parameters", &p ) ) { reset_flags_ ^= SystemParameters::ResetParams;    changed = true; }
+        attachTooltip( for_reset
+                           ? "Restore the physics parameters (gammaC, g_c, ...) to the values the run started with."
+                           : "Restore the physics parameters (gammaC, g_c, ...) to the selected snapshot's values." );
         if ( ImGui::Checkbox( "Envelopes", &e ) ) { reset_flags_ ^= SystemParameters::ResetEnvelopes; changed = true; }
+        attachTooltip( for_reset
+                           ? "Rebuild the pump, pulse, potential and FFT-mask matrices from the envelope\ndefinitions the run started with."
+                           : "Rebuild the pump, pulse, potential and FFT-mask matrices from the selected\nsnapshot's envelope definitions." );
         ImGui::Separator();
         if ( ImGui::Button( "All" ) ) { reset_flags_ = SystemParameters::ResetAll; changed = true; }
         ImGui::SameLine();

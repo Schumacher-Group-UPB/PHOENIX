@@ -69,6 +69,23 @@ class SnapshotManager {
     void take( Solver& solver );
     void removeSelected( Solver& solver );
     void restoreSelected( Solver& solver, int reset_flags );
+
+    /**
+     * @brief Reset the run to its initial state, touching exactly the parts named
+     *        by @p reset_flags (see SystemParameters::ResetFlag).
+     *
+     * Contract (see the truth table in snapshot_manager.cpp):
+     * - ResetMatrices  restores wavefunction/reservoir (current + buffers) from the
+     *   initial_state_* / initial_reservoir_* sources and zeros the RK / FFT
+     *   scratch; pump/pulse/potential/fft_mask are left untouched.
+     * - ResetParams    restores kernel_parameters from the startup snapshot.
+     * - ResetEnvelopes rebuilds pump/pulse/potential/fft_mask matrices (and
+     *   refreshes the initial-state host buffers) from the startup definitions.
+     * - Any flag resets t to 0 and flags the plan for re-record.
+     *
+     * Must be called with the solver parked (ScopedSolverPause at the call site);
+     * this function also touches device state and must not race the solver thread.
+     */
     void restoreInitial( Solver& solver, int reset_flags );
 
     // For a disk-backed snapshot: load its host vectors from disk into the

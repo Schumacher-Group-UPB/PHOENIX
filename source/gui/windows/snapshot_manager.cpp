@@ -211,78 +211,95 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
 }
 
 void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
+    // Truth table for "Reset to Initial":
+    //   ResetMatrices  -> restore wavefunction/reservoir (current + buffers) from
+    //                     initial_state_* / initial_reservoir_*; zero the RK / FFT
+    //                     scratch; pump/pulse/potential/fft_mask UNTOUCHED.
+    //   ResetParams    -> restore kernel_parameters from the startup snapshot.
+    //   ResetEnvelopes -> rebuild pump/pulse/potential/fft_mask matrices (and
+    //                     refresh the initial_state_* / initial_reservoir_* host
+    //                     buffers) from the startup envelope definitions.
+    //   Any flag       -> t = 0 and the execution plan is re-recorded.
     auto& sys = solver.system;
     auto& mat = solver.matrix;
 
-    // Restore params + envelopes (as flagged) from the startup snapshot.
-    if ( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) )
+    const bool do_matrices  = reset_flags & PHOENIX::SystemParameters::ResetMatrices;
+    const bool do_params    = reset_flags & PHOENIX::SystemParameters::ResetParams;
+    const bool do_envelopes = reset_flags & PHOENIX::SystemParameters::ResetEnvelopes;
+
+    if ( !do_matrices && !do_params && !do_envelopes ) return; // nothing selected
+
+    // 1. Parameters and envelope DEFINITIONS first: a rebuild must use the
+    //    restored values, not the ones the user has been editing at runtime.
+    if ( do_params || do_envelopes )
         sys.resetSimulationState( reset_flags & ( PHOENIX::SystemParameters::ResetParams | PHOENIX::SystemParameters::ResetEnvelopes ) );
 
-    // Zero EVERY device matrix and buffer first. A run that blew up to inf/NaN
-    // leaves stale values in the RK stage matrices, the error matrix, the
-    // pump/pulse/potential fields, the FFT buffers and the RNG buffer; if any of
-    // those survive the reset they re-infect the first step. zeroDevice() is
-    // device-side and covers the halo padding, and is a no-op on matrices that
-    // were never constructed (feature flag off).
-    auto zero = []( auto& m ) { m.zeroDevice(); };
-    zero( mat.wavefunction_plus );
-    zero( mat.buffer_wavefunction_plus );
-    zero( mat.k_wavefunction_plus );
-    zero( mat.pump_plus );
-    zero( mat.pulse_plus );
-    zero( mat.potential_plus );
-    zero( mat.rk_error );
-    if ( sys.use_reservoir ) {
-        zero( mat.reservoir_plus );
-        zero( mat.buffer_reservoir_plus );
-        zero( mat.k_reservoir_plus );
-    }
-    if ( mat.use_fft ) {
-        mat.fft_plus.zeroDevice();
-        mat.fft_mask_plus.zeroDevice();
-        mat.fft_display_plus.zeroDevice();
-        mat.fft_mask_display_plus.zeroDevice();
-    }
-    if ( sys.use_stochastic )
-        mat.random_number.zeroDevice();
-    if ( sys.use_twin_mode ) {
-        zero( mat.wavefunction_minus );
-        zero( mat.buffer_wavefunction_minus );
-        zero( mat.k_wavefunction_minus );
-        zero( mat.pump_minus );
-        zero( mat.pulse_minus );
-        zero( mat.potential_minus );
-        if ( sys.use_reservoir ) {
-            zero( mat.reservoir_minus );
-            zero( mat.buffer_reservoir_minus );
-            zero( mat.k_reservoir_minus );
-        }
+    // 2. Envelope MATRICES rebuilt from those definitions. Also refreshes the
+    //    initial-state / initial-reservoir host buffers, so a matrix restore that
+    //    follows produces a genuinely fresh start under the current parameters.
+    if ( do_envelopes )
+        reinitializeEnvelopeMatrices( solver );
+
+    // 3. Simulation STATE: scratch zeroed, wavefunction/reservoir restored.
+    if ( do_matrices ) {
+        auto zero = []( auto& m ) { m.zeroDevice(); };
+        // Zero SCRATCH matrices and transient buffers first. After an inf/NaN
+        // blow-up, stale values in the RK stage matrices, the error matrix, the
+        // FFT working buffers and the RNG buffer re-infect the first step; wiping
+        // them is the correct reason the old code zeroed "every device matrix".
+        // Deliberately NOT the envelope fields: pump/pulse/potential/fft_mask are
+        // INPUTS to the step, not state, and zeroing them (as the old code did)
+        // deleted the pump the run needs. zeroDevice() covers halo padding and is
+        // a no-op on matrices never constructed (feature flag off).
+        zero( mat.k_wavefunction_plus );
+        zero( mat.rk_error );
+        if ( sys.use_reservoir )
+            zero( mat.k_reservoir_plus );
         if ( mat.use_fft ) {
-            mat.fft_minus.zeroDevice();
-            mat.fft_mask_minus.zeroDevice();
-            mat.fft_display_minus.zeroDevice();
-            mat.fft_mask_display_minus.zeroDevice();
+            mat.fft_plus.zeroDevice();
+            mat.fft_display_plus.zeroDevice();
+        }
+        if ( sys.use_stochastic )
+            mat.random_number.zeroDevice();
+        if ( sys.use_twin_mode ) {
+            zero( mat.k_wavefunction_minus );
+            if ( sys.use_reservoir )
+                zero( mat.k_reservoir_minus );
+            if ( mat.use_fft ) {
+                mat.fft_minus.zeroDevice();
+                mat.fft_display_minus.zeroDevice();
+            }
+        }
+
+        // Restore the wavefunction/reservoir into BOTH the current and the buffer
+        // matrices. The buffer copy matters: the next swapBuffers() would
+        // otherwise bring stale propagated data back as the active wavefunction.
+        mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
+        mat.buffer_wavefunction_plus.setFromHost( mat.initial_state_plus );
+        if ( sys.use_reservoir ) {
+            mat.reservoir_plus.setFromHost( mat.initial_reservoir_plus );
+            mat.buffer_reservoir_plus.setFromHost( mat.initial_reservoir_plus );
+        }
+        if ( sys.use_twin_mode ) {
+            mat.wavefunction_minus.setFromHost( mat.initial_state_minus );
+            mat.buffer_wavefunction_minus.setFromHost( mat.initial_state_minus );
+            if ( sys.use_reservoir ) {
+                mat.reservoir_minus.setFromHost( mat.initial_reservoir_minus );
+                mat.buffer_reservoir_minus.setFromHost( mat.initial_reservoir_minus );
+            }
         }
     }
 
-    mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
-    // RK/adaptive buffers must be restored too, else the next swapBuffers()
-    // brings stale propagated data back as the active wavefunction.
-    mat.buffer_wavefunction_plus.setFromHost( mat.initial_state_plus );
-    if ( sys.use_reservoir ) {
-        mat.reservoir_plus.setFromHost( mat.initial_reservoir_plus );
-        mat.buffer_reservoir_plus.setFromHost( mat.initial_reservoir_plus );
-    }
-    if ( sys.use_twin_mode ) {
-        mat.wavefunction_minus.setFromHost( mat.initial_state_minus );
-        mat.buffer_wavefunction_minus.setFromHost( mat.initial_state_minus );
-        if ( sys.use_reservoir ) {
-            mat.reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-            mat.buffer_reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-        }
-    }
+    // 4. Time and plan re-record.
     sys.p.t = 0.0;
-    std::cout << CLIO::prettyPrint( "Reset to Initial!", CLIO::Control::Info ) << std::endl;
+    solver.parameters_are_dirty.store( true );
+
+    // Console summary of what the reset actually touched.
+    std::string parts;
+    if ( do_matrices )  parts += "matrices";
+    if ( do_params )    parts += ( parts.empty() ? "" : ", " ) + std::string( "params" );
+    if ( do_envelopes ) parts += ( parts.empty() ? "" : ", " ) + std::string( "envelopes" );
+    std::cout << CLIO::prettyPrint( "Reset to Initial (" + parts + ")!", CLIO::Control::Info ) << std::endl;
 }
 
 void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {

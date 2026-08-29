@@ -62,6 +62,16 @@ struct BackendCapabilities {
      * PHOENIX_NO_ANSI_COLORS makes them empty at compile time.
      */
     const std::string* accent_color = &EscapeSequence::GREEN;
+
+    /**
+     * Whether the backend can be instrumented while a simulation is running:
+     * re-recording the execution plan with timestamp nodes (Dispatcher::invalidate)
+     * and running the bandwidth probe. CUDA can; the Vulkan kernel runtime is not
+     * finished (B234 subplan 21 phase B), so its invalidate() still throws. The
+     * GUI gates live-benchmarking / bandwidth-probe UI behind this.
+     * Headless --benchmark kernels does NOT depend on this.
+     */
+    bool supports_live_instrumentation = true;
 };
 
 /**
@@ -96,14 +106,20 @@ inline const std::vector<BackendCapabilities>& all() {
     static const std::vector<BackendCapabilities> registry = {
 #ifdef PHOENIX_BACKEND_CUDA
         { "cuda", "CUDA", /*fp32*/ true, /*fp64*/ true,
-          /*rng*/ { "philox", "curand" }, &EscapeSequence::GREEN },
+          /*rng*/ { "philox", "curand" }, &EscapeSequence::GREEN,
+          /*live instrumentation*/ true },
 #endif
 #ifdef PHOENIX_BACKEND_VULKAN
         // Philox only: cuRAND is a CUDA library, and there is no Vulkan
         // equivalent to fall back on. Philox is a DSL kernel, so it costs the
         // Vulkan backend nothing and produces the same stream for a given seed.
         { "vulkan", "Vulkan", /*fp32*/ true, /*fp64*/ true,
-          /*rng*/ { "philox" }, &EscapeSequence::RED },
+          /*rng*/ { "philox" }, &EscapeSequence::RED,
+          /*live instrumentation*/ false },
+        // Live instrumentation stays false until DispatcherVulkan::invalidate
+        // stops throwing (source/backend/vulkan/dispatcher_vulkan.cpp:159-161);
+        // the GUI gates live benchmarking / the bandwidth probe behind this.
+        // Flip to true when B234 subplan 21 phase B lands.
 #endif
     };
     return registry;

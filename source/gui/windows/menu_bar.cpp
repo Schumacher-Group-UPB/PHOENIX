@@ -4,6 +4,7 @@
 
 #include "imgui.h"
 #include "solver/solver.hpp"
+#include "backend/backend.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/layout_io.hpp"
@@ -50,6 +51,14 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
             ImGui::MenuItem( "Kymograph",      nullptr, &w.tracked_cuts.open );
             ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );
+            // Leave the item enabled so the user can open the window and read
+            // WHY live benchmarking is unavailable on the active backend.
+            {
+                const PHOENIX::BackendCapabilities* caps =
+                    PHOENIX::BackendRegistry::find( ctx.system().backend );
+                if ( caps && !caps->supports_live_instrumentation )
+                    attachTooltip( "Live benchmarking requires the CUDA backend" );
+            }
             ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
             ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
             // History is one tabbed panel now (Record + Browse, subplan 06);

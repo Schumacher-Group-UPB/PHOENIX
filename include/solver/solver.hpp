@@ -553,4 +553,18 @@ class Solver : public PHOENIX::Bench::Sink {
     int dt_schedule_index_{ 0 };
 };
 
+/**
+ * @brief Re-evaluate every envelope (initial state, initial reservoir, pump,
+ *        pulse, potential, FFT mask) from the current SystemParameters into its
+ *        device matrix.
+ *
+ * Called at startup by Solver::initializeMatricesFromSystem() and by the GUI's
+ * "Reset to Initial" (under ResetEnvelopes), so the two share one code path and
+ * can never diverge. Does NOT touch the wavefunction, the reservoir STATE, or
+ * any RK / FFT scratch matrix — those are state, not inputs. The initial-state
+ * and initial-reservoir HOST buffers are refreshed here too, because a
+ * "reset matrices" restores the wavefunction from them.
+ */
+void reinitializeEnvelopeMatrices( Solver& solver );
+
 } // namespace PHOENIX
