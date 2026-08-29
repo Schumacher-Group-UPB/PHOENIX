@@ -85,8 +85,11 @@ class SystemParameters {
 
     // Compute backend selected at runtime via --backend. Must be one of
     // BackendRegistry::all(); validated by the ParameterRegistry setter.
-    // "cuda" is the only backend compiled in today (Vulkan lands in a later phase).
-    std::string backend = "cuda";
+    // The default is the registry's first compiled-in backend, applied in the
+    // SystemParameters constructor — NOT this literal, so a Vulkan-only build
+    // (PHOENIX_BACKEND_CUDA=OFF) without --backend still lands on "vulkan"
+    // instead of a CUDA name the binary cannot use.
+    std::string backend;
 
     // Device precision ceiling: the MAX element precision the run's DSL kernels
     // and device matrices may use (the host side is always fp64 and converts at

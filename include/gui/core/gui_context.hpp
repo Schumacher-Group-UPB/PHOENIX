@@ -27,6 +27,7 @@ class EnvelopeEditorManager;
 class TrackedPointSeries;
 class TrackedCutSeries;
 class EnvelopeHistorySet;
+class MatrixStatsSeries;
 class SnapshotManager;
 struct WindowRegistry;
 class PopoutManager;
@@ -106,6 +107,7 @@ struct GuiContext {
     TrackedPointSeries&    tracked_points;
     TrackedCutSeries&      tracked_cuts;
     EnvelopeHistorySet&    env_histories;
+    MatrixStatsSeries&     matrix_stats;
     SnapshotManager&       snapshots;
     TimelineRecorder&      timeline_recorder;
     NotificationCenter&    notifications;

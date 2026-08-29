@@ -30,6 +30,14 @@ void ImGuiSurface::create( unsigned width, unsigned height, const char* title, C
 
     implot   = ImPlot::CreateContext();
     implot3d = ImPlot3D::CreateContext();
+    // CreateContext() only makes the new context current when none is set, so
+    // a popout surface created while the main contexts are current would leave
+    // them current — and registerWithPlotLibs() below would then register the
+    // palettes into the MAIN context a second time ("colormap name has already
+    // been used!") and corrupt ColormapStore::implot_base_. Switch first so
+    // every surface registers into its own contexts.
+    ImPlot::SetCurrentContext( implot );
+    ImPlot3D::SetCurrentContext( implot3d );
     // Colormap ids are per-plot-context, so every surface registers its own.
     colormaps.registerWithPlotLibs();
 

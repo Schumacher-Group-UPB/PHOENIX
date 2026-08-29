@@ -338,6 +338,33 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
         }
     }
     {
+        // What EVERY compiled backend sees, not just the selected one — the
+        // same report the CLI prints at startup (printBackendDevices), so a
+        // Vulkan-only build shows its Vulkan devices here instead of leaving
+        // the impression that no device exists. Software drivers (llvmpipe
+        // and friends) are enumerated too and ranked lowest by the backends.
+        ImGui::SeparatorText( "Devices per backend" );
+        for ( const auto& b : BackendRegistry::all() ) {
+            const int  n_dev = Compute::Device::count( b.name );
+            const int  sel   = Compute::Device::selected( b.name, sys.cuda_device );
+            if ( n_dev <= 0 ) {
+                ImGui::TextDisabled( "%s: no devices visible", b.display_name );
+                continue;
+            }
+            ImGui::TextUnformatted( b.display_name );
+            ImGui::SameLine();
+            ImGui::TextDisabled( "%d device(s)", n_dev );
+            ImGui::Indent();
+            for ( int i = 0; i < n_dev; ++i ) {
+                const auto info = Compute::Device::info( b.name, i );
+                ImGui::BulletText( "%s%s", info.name.c_str(), ( i == sel ) ? "  [selected]" : "" );
+                if ( ImGui::IsItemHovered() )
+                    ImGui::SetTooltip( "%s", info.description.c_str() );
+            }
+            ImGui::Unindent();
+        }
+    }
+    {
         std::vector<std::string> keys;
         for ( const auto& entry : SolverFactory::available_solvers() ) keys.push_back( entry.first );
         registryStringCombo( "Iterator", ctx, "--iterator", keys, keys, sys.iterator );

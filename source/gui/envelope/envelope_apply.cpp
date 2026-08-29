@@ -49,6 +49,29 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     // Build envelope from non-noise-layer components (skip noise layers)
     Envelope tmp = buildEnvelopeFromPanel( p );
 
+    // Preview evaluation. Static: sum of the raw spatial parts of every temporal
+    // group (each weighted 1.0). Time: weight each group by its temporal envelope
+    // at a preview time — the superposition the simulation actually drives
+    // (solver_initialization writes one matrix per group; solver_cache multiplies
+    // group g by Re/Im(temporal_envelope[g])).
+    const bool      time_mode  = p.preview_time_mode;
+    const Type::real preview_t = (Type::real)( p.preview_follow_sim ? sys.p.t : p.preview_time );
+    const int       ng         = std::max( 1, tmp.groupSize() );
+    if ( time_mode ) {
+        // updateTemporal() writes temporal_envelope[g] directly — size it first.
+        tmp.temporal_envelope.assign( ng, Type::complex{ 1.0, 0.0 } );
+        tmp.updateTemporal( preview_t );
+    }
+    const auto groupWeight = [&]( int g ) {
+        if ( !time_mode ) return Type::complex{ 1.0, 0.0 };
+        return ( g < (int)tmp.temporal_envelope.size() ) ? tmp.temporal_envelope[g] : Type::complex{ 1.0, 0.0 };
+    };
+    // calculate() clears tmp.cache at the end of every call, so re-fill it
+    // before each per-group pass (a fresh group must never read a cleared cache).
+    // resize() default-constructs the null entries; assign() would need a
+    // copy-assignable value and unique_ptr is move-only.
+    const auto refillCache = [&]() { tmp.cache.resize( tmp.amp.size() ); };
+
     // Noise layers first, then per-component noise — both applied after
     // calculate() because calculate() zeroes the buffer unconditionally.
     auto applyAllNoise = [&]( auto* buf_ptr ) {
@@ -72,13 +95,21 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
         }
     };
 
+    const bool have_components = ( !p.components.empty() && tmp.amp.size() > 0 );
+
     if ( desc.is_complex ) {
         // Complex target: calculate into complex buffer
         std::vector<Type::complex> buf( N, Type::complex{ 0.0, 0.0 } );
 
-        if ( !p.components.empty() && tmp.amp.size() > 0 )
-            tmp.calculate( buf.data(), Envelope::AllGroups, desc.polarization, dim );
-        else if ( p.components.empty() && !p.matrix_snapshot.empty()
+        if ( have_components ) {
+            std::vector<Type::complex> slot( N );
+            for ( int g = 0; g < ng; g++ ) {
+                refillCache();
+                tmp.calculate( slot.data(), g, desc.polarization, dim );
+                const Type::complex w = groupWeight( g );
+                for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
+            }
+        } else if ( p.components.empty() && !p.matrix_snapshot.empty()
                   && (int)p.matrix_snapshot.size() == N && !any_noise )
             buf = p.matrix_snapshot; // show current device data when no components defined
 
@@ -91,9 +122,17 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
         // Real target (pump, potential): calculate into real buffer
         std::vector<Type::real> buf( N, Type::real{ 0.0 } );
 
-        if ( !p.components.empty() && tmp.amp.size() > 0 )
-            tmp.calculate( buf.data(), Envelope::AllGroups, desc.polarization, dim );
-        else if ( p.components.empty() && !p.matrix_snapshot.empty()
+        if ( have_components ) {
+            std::vector<Type::complex> slot( N );
+            for ( int g = 0; g < ng; g++ ) {
+                refillCache();
+                tmp.calculate( slot.data(), g, desc.polarization, dim );
+                // Real targets use Re(temporal_envelope[g]), mirroring
+                // solver_cache's pump/potential caching.
+                const Type::real w = Math::real( groupWeight( g ) );
+                for ( int i = 0; i < N; i++ ) buf[i] += Math::real( slot[i] ) * w;
+            }
+        } else if ( p.components.empty() && !p.matrix_snapshot.empty()
                   && (int)p.matrix_snapshot.size() == N && !any_noise ) {
             for ( int i = 0; i < N; i++ ) buf[i] = Math::real( p.matrix_snapshot[i] );
         }

@@ -6,6 +6,7 @@
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
+#include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
@@ -18,6 +19,11 @@
  *
  */
 PHOENIX::SystemParameters::SystemParameters() {
+    // The compiled-in backend set is the only valid selection set, and its
+    // first entry is the default. Hardcoding "cuda" here would break a
+    // Vulkan-only build (no CUDA backend compiled in) that omits --backend.
+    backend = BackendRegistry::defaultBackend().name;
+
     // SI Rescaling Units
     p.m_e = 9.10938356E-31;
     p.h_bar = 1.0545718E-34;

@@ -3,6 +3,7 @@
 #ifdef SFML_RENDER
 
 #include <chrono>
+#include <complex>
 #include <deque>
 #include <string>
 #include <vector>
@@ -36,25 +37,51 @@ struct TrackedCut {
     double manual_min = 0.0, manual_max = 1.0;
     int    colormap_idx = -1; // -1 = auto
 
+    // The FFT toggles double as the open flags of the k-FFT / f-FFT windows:
+    // checking one registers a dispatch-table window (dockable, poppable),
+    // closing that window (X) clears the toggle again.
     bool show_spatial_fft  = false;
     bool show_temporal_fft = false;
 
-    // ---- FFT cache (rebuilt at most once per fft interval) ----
-    std::chrono::steady_clock::time_point last_fft_time {}; // default = epoch (triggers first compute)
-    // Spatial FFT cache
-    std::vector<float> sfft_flat;
-    int                sfft_half_s = 0;
-    double             sfft_vmin = 0.0, sfft_vmax = 1.0;
-    double             sfft_k_max = 1.0;
-    // Temporal FFT cache
-    std::vector<float> tfft_flat;
-    int                tfft_half_t = 0;
-    int                tfft_n_cols = 0;
-    double             tfft_vmin = 0.0, tfft_vmax = 1.0;
-    double             tfft_f_max = 1.0;
-    // Remember which data window the caches were built from (to detect stale caches)
-    int fft_cache_frame_offset = -1;
-    int fft_cache_n_frames     = -1;
+    // What a spectrum heatmap displays for each FFT bin.
+    enum class FftComponent { Abs = 0, Abs2, Re, Im };
+    // Per-heatmap display filters for the two FFT windows.
+    FftComponent sfft_comp = FftComponent::Abs;
+    FftComponent tfft_comp = FftComponent::Abs;
+    bool sfft_log = false;
+    bool tfft_log = false;
+
+    // Per-heatmap view state (each kymograph heatmap zooms independently).
+    bool main_follow = true;  // main heatmap axes follow the newest data
+    bool sfft_follow = true;  // k-FFT axes follow the newest data
+    bool tfft_follow = true;  // f-FFT axes follow the newest data
+    bool main_minimap = true; // corner minimap on the main heatmap
+    bool sfft_minimap = true; // corner minimap on the k-FFT heatmap
+    bool tfft_minimap = true; // corner minimap on the f-FFT heatmap
+    // Main-heatmap overlays
+    bool main_track = true;   // position of the maximum |value| per frame, as a line
+    bool main_now   = true;   // horizontal cursor at the current simulation time
+    // Last frame's plot-hover state: used to detect a user zoom/pan and switch
+    // the matching axis from "follow" to "manual".
+    bool main_hovered = false, sfft_hovered = false, tfft_hovered = false;
+
+    // ---- FFT caches (each rebuilt at most once per fft interval) ----
+    // The cached data is the COMPLEX spectrum; the displayed component (abs /
+    // abs² / re / im) and log scale are applied per frame, so switching a
+    // filter never needs a re-FFT.
+    std::chrono::steady_clock::time_point sfft_last_time {}; // epoch → first compute
+    std::chrono::steady_clock::time_point tfft_last_time {};
+    // Spatial FFT cache: n_frames × sfft_half_s complex bins.
+    std::vector<std::complex<float>> sfft_cmplx;
+    int  sfft_half_s = 0;
+    int  sfft_cache_offset = -1, sfft_cache_n = -1; // window the cache was built from
+    double sfft_k_max = 1.0;
+    // Temporal FFT cache: tfft_half_t × tfft_n_cols complex bins.
+    std::vector<std::complex<float>> tfft_cmplx;
+    int  tfft_half_t = 0;
+    int  tfft_n_cols = 0;
+    int  tfft_cache_offset = -1, tfft_cache_n = -1; // window the cache was built from
+    double tfft_f_max = 1.0;
 };
 
 // All tracked cuts plus their per-frame sampling. Cuts are created from the

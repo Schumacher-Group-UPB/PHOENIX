@@ -29,8 +29,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
                 ctx.panels.add( ctx, 0 );
             if ( ImGui::MenuItem( "Tile Views", "T" ) )
                 ctx.dock.tileViews( ctx.panels.openTitles() );
-            if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
-                ctx.env_editors.add( ctx );
             ImGui::Separator();
             // Per-panel visibility, the list the Control window used to show.
             if ( ctx.panels.panels.empty() )
@@ -45,9 +43,10 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         if ( ImGui::BeginMenu( "Windows" ) ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
+            ImGui::MenuItem( "Overview",      nullptr, &w.overview.open );
+            if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
+                ctx.env_editors.add( ctx );
             ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );
-            ImGui::MenuItem( "Plots",          nullptr, &w.plots.open );
-            ImGui::MenuItem( "Envelopes",      nullptr, &w.envelope_plots.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
             ImGui::MenuItem( "Kymograph",      nullptr, &w.tracked_cuts.open );
             ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );

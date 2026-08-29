@@ -6,12 +6,11 @@
 #include "gui/windows/config_dialogs.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
-#include "gui/windows/envelope_plot_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
+#include "gui/windows/overview_window.hpp"
 #include "gui/windows/parameters_window.hpp"
-#include "gui/windows/plots_window.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/setup_window.hpp"
@@ -35,8 +34,7 @@ struct WindowRegistry {
     // they are ordinary closable windows and exist in BOTH modes.
     SnapshotsWindow     snapshots;
     ParametersWindow    parameters;
-    PlotsWindow         plots;
-    EnvelopePlotWindow  envelope_plots;
+    OverviewWindow      overview;
     TrackedPointsWindow tracked_points;
     TrackedCutsWindow   tracked_cuts;
     BenchmarkWindow     benchmark;

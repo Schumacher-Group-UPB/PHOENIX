@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "imgui.h"
+#include "implot.h"
 #include "misc/colormap.hpp"
 
 namespace PHOENIX::Gui {
@@ -43,6 +44,50 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
     dl->AddRect( vp_p0, vp_p1, IM_COL32( 255, 255, 255, 220 ), 0.f, 0, 1.5f );
 
     return { mini_p0, mini_p1, mini_dim };
+}
+
+// Corner minimap for an ImPlot heatmap (the ImPlot analogue of drawMinimap
+// above): a small nested plot in the top-right corner of the parent plot area
+// showing the FULL data extent, with a viewport rectangle over the currently
+// visible axis range. Call AFTER the parent plot's EndPlot/PopColormap, with
+// `data`/`rows`/`cols`/`vmin`/`vmax` and the physical extent of the heatmap.
+//
+// The caller must establish a unique ID scope (ImGui::PushID per plot) so the
+// nested "##minimap" plot never collides with a sibling.
+inline void drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
+                             const float* data, int rows, int cols,
+                             double vmin, double vmax, ImPlotColormap cmap,
+                             double extent_x0, double extent_x1,
+                             double extent_y0, double extent_y1,
+                             double vp_x0, double vp_x1, double vp_y0, double vp_y1 ) {
+    const float mini_dim = std::max( 60.0f, std::min( plot_size.x, plot_size.y ) * 0.22f );
+    const float margin   = 8.0f;
+    const ImVec2 mini_p0( plot_pos.x + plot_size.x - mini_dim - margin,
+                          plot_pos.y + margin );
+
+    // The minimap floats over the parent plot's corner, so it must not advance
+    // the caller's layout cursor.
+    const ImVec2 cursor_before = ImGui::GetCursorPos();
+    ImGui::SetCursorScreenPos( mini_p0 );
+    if ( ImPlot::BeginPlot( "##minimap", ImVec2( mini_dim, mini_dim ),
+                            ImPlotFlags_NoTitle | ImPlotFlags_NoLegend | ImPlotFlags_NoMenus |
+                            ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMouseText ) ) {
+        ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations );
+        ImPlot::SetupAxisLimits( ImAxis_X1, extent_x0, extent_x1, ImPlotCond_Always );
+        ImPlot::SetupAxisLimits( ImAxis_Y1, extent_y0, extent_y1, ImPlotCond_Always );
+        ImPlot::PushColormap( cmap );
+        ImPlot::PlotHeatmap( "##mini_hm", data, rows, cols, vmin, vmax, nullptr,
+                             ImPlotPoint( extent_x0, extent_y0 ),
+                             ImPlotPoint( extent_x1, extent_y1 ) );
+        ImPlot::PopColormap();
+        // Viewport rectangle: the currently visible axis range, drawn on top.
+        const double xs[5] = { vp_x0, vp_x1, vp_x1, vp_x0, vp_x0 };
+        const double ys[5] = { vp_y0, vp_y0, vp_y1, vp_y1, vp_y0 };
+        ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 0.9f ); _s.LineWeight = 1.2f;
+        ImPlot::PlotLine( "##mini_vp", xs, ys, 5, _s );
+        ImPlot::EndPlot();
+    }
+    ImGui::SetCursorPos( cursor_before );
 }
 
 // Thin vertical colorbar on the right edge of the image, annotated with

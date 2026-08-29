@@ -27,8 +27,7 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     // The three windows split out of the Control window. A layout saved before
     // the split has no key for them, which leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
-    { "plots",            []( WindowRegistry& w ) -> bool& { return w.plots.open; } },
-    { "envelope_plots",   []( WindowRegistry& w ) -> bool& { return w.envelope_plots.open; } },
+    { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
     { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
     { "tracked_cuts",     []( WindowRegistry& w ) -> bool& { return w.tracked_cuts.open; } },
     { "benchmark",        []( WindowRegistry& w ) -> bool& { return w.benchmark.open; } },

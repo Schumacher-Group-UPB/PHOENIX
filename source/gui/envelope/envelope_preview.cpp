@@ -60,6 +60,11 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
             ImGui::Checkbox( "Square##envsq", &p.square_aspect );
             attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
             ImGui::SameLine();
+            if ( ImGui::Checkbox( "Time##envptime", &p.preview_time_mode ) ) p.preview_dirty = true;
+            attachTooltip( "Preview the superposition the simulation sees: each temporal group is weighted by\n"
+                           "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
+                           "(all groups weight 1)." );
+            ImGui::SameLine();
             if ( ImGui::SmallButton( "Reset view##envrv" ) ) { p.zoom_scale = 1.f; p.pan_u = p.pan_v = 0.f; }
             attachTooltip( "Reset zoom and pan to default (double-click preview also works)" );
             if ( p.use_manual_range ) {
@@ -69,6 +74,15 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth( 70.f );
                 if ( ImGui::InputDouble( "##envpmax", &p.manual_max, 0, 0, "%.2e" ) ) p.preview_dirty = true;
+            }
+            if ( p.preview_time_mode ) {
+                if ( ImGui::Checkbox( "Follow t##envptfollow", &p.preview_follow_sim ) ) p.preview_dirty = true;
+                attachTooltip( "Use the current simulation time for the temporal weighting." );
+                if ( !p.preview_follow_sim ) {
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth( 80.f );
+                    if ( ImGui::InputFloat( "t##envpt", &p.preview_time, 0.f, 0.f, "%.2f" ) ) p.preview_dirty = true;
+                }
             }
         }
 
@@ -90,6 +104,9 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
         ImGui::Checkbox( "Re##tpre",   &p.temporal_show_re  ); ImGui::SameLine();
         ImGui::Checkbox( "Im##tpim",   &p.temporal_show_im  );
         ImGui::SameLine();
+        ImGui::Checkbox( "Σ##tpsum",   &p.temporal_show_superpos );
+        attachTooltip( "Overlay the superposition: complex sum of all components' temporal envelopes" );
+        ImGui::SameLine();
         {
             const int n_steps_max = ( sys.p.dt > 0.0 )
                 ? std::max( 200, (int)( ( sys.t_max - sys.p.t ) / sys.p.dt ) )
@@ -105,15 +122,40 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
     ImGui::EndChild(); // right column
 }
 
+namespace {
+
+// Complex temporal envelope value of a component at time tk. A constant
+// temporal component is a flat line at 1+0i; the other types evaluate their
+// analytic form directly (the same functions Envelope::updateTemporal uses).
+Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
+    switch ( t.type_idx ) {
+        case 1: return Type::complex{ (Type::real)gaussian_envelope( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq ), 0.0 };
+        case 2: return gaussian_complex_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
+        case 3: return Type::complex{ (Type::real)gaussian_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq ), 0.0 };
+        default: return Type::complex{ 1.0, 0.0 }; // constant
+    }
+}
+
+} // namespace
+
 void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     auto& sys = ctx.system();
+
+    // Every enabled non-noise layer participates, constant-temporal ones too
+    // (they plot as a flat line at 1.0 instead of being silently dropped).
+    std::vector<int> visible;
+    for ( int ci = 0; ci < (int)p.components.size(); ci++ ) {
+        const auto& comp = p.components[ci];
+        if ( !comp.is_noise_layer && comp.enabled ) visible.push_back( ci );
+    }
 
     // Determine time range
     float t_lo = p.temporal_t_lo, t_hi = p.temporal_t_hi;
     if ( p.temporal_auto_range ) {
         bool any = false;
-        for ( const auto& comp : p.components ) {
-            if ( comp.is_noise_layer || comp.temporal.type_idx == 0 ) continue;
+        for ( int ci : visible ) {
+            const auto& comp = p.components[ci];
+            if ( comp.temporal.type_idx == 0 ) continue; // constant has no extent
             const float abs_s = std::abs( comp.temporal.sigma ) < 1e-9f ? 1.f : std::abs( comp.temporal.sigma );
             const float lo = comp.temporal.t0 - 4.f * abs_s;
             const float hi = comp.temporal.t0 + 4.f * abs_s;
@@ -141,26 +183,29 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
         ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
         ImPlot::SetupAxisLimits( ImAxis_Y1, -1.15, 1.15, ImPlotCond_Always );
 
-        for ( int ci = 0; ci < (int)p.components.size(); ci++ ) {
+        // Superposition: complex sum of every visible component's temporal
+        // envelope, matching what the simulation stacks group by group.
+        std::vector<float> xs( N_plot ), s_re( N_plot ), s_im( N_plot ), s_abs( N_plot );
+        for ( int k = 0; k < N_plot; k++ ) {
+            const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
+            xs[k] = tk;
+            Type::complex acc{ 0.0, 0.0 };
+            for ( int ci : visible ) acc += temporalValueAt( p.components[ci].temporal, tk );
+            s_re[k]  = (float)Math::real( acc );
+            s_im[k]  = (float)Math::imag( acc );
+            s_abs[k] = (float)Math::sqrt( Math::abs2( acc ) );
+        }
+
+        for ( int ci : visible ) {
             auto& comp = p.components[ci];
-            if ( comp.is_noise_layer || comp.temporal.type_idx == 0 ) continue;
-            auto& t = comp.temporal;
-            std::vector<float> xs( N_plot ), yre( N_plot ), yim( N_plot ), yabs( N_plot );
+            auto& t    = comp.temporal;
+            std::vector<float> yre( N_plot ), yim( N_plot ), yabs( N_plot );
             for ( int k = 0; k < N_plot; k++ ) {
-                float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
-                xs[k] = tk;
-                if ( t.type_idx == 1 ) {
-                    float v = (float)gaussian_envelope( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
-                    yre[k] = v; yabs[k] = std::abs( v );
-                } else if ( t.type_idx == 2 ) {
-                    Type::complex v = gaussian_complex_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
-                    yre[k]  = (float)Math::real( v );
-                    yim[k]  = (float)Math::imag( v );
-                    yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
-                } else if ( t.type_idx == 3 ) {
-                    float v = (float)gaussian_oscillator( (Type::real)tk, (Type::real)t.t0, (Type::real)t.sigma, (Type::real)t.freq );
-                    yre[k] = v; yabs[k] = std::abs( v );
-                }
+                const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
+                const Type::complex v = temporalValueAt( t, tk );
+                yre[k]  = (float)Math::real( v );
+                yim[k]  = (float)Math::imag( v );
+                yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
             }
             const ImVec4& col = comp_colors[ci % n_colors];
             char lbl[40];
@@ -212,6 +257,22 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                     if ( t.sigma < 0.001f ) t.sigma = 0.001f;
                     p.preview_dirty = true;
                 }
+            }
+        }
+
+        // Superposition overlay (drawn last so it reads on top of the components)
+        if ( p.temporal_show_superpos ) {
+            if ( p.temporal_show_abs ) {
+                ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 1.f ); _s.LineWeight = 2.f;
+                ImPlot::PlotLine( "Σ |A|", xs.data(), s_abs.data(), N_plot, _s );
+            }
+            if ( p.temporal_show_re ) {
+                ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.2f, 0.9f, 1.f ); _s.LineWeight = 2.f;
+                ImPlot::PlotLine( "Σ Re", xs.data(), s_re.data(), N_plot, _s );
+            }
+            if ( p.temporal_show_im ) {
+                ImPlotSpec _s; _s.LineColor = ImVec4( 0.9f, 0.6f, 0.2f, 1.f ); _s.LineWeight = 2.f;
+                ImPlot::PlotLine( "Σ Im", xs.data(), s_im.data(), N_plot, _s );
             }
         }
 

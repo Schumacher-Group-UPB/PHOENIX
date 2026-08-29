@@ -4,23 +4,145 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <complex>
 #include <cstdio>
+#include <functional>
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
 #include "solver/solver.hpp"
-#include "analysis/spectrum.hpp"
 #include "compute/host/fft.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/image_overlays.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
 
-using namespace PHOENIX::Analysis;
+namespace {
+
+// Whether the user is zooming/panning this frame (any plot). Used to switch a
+// heatmap's axis from "follow newest data" to "manual zoom" on first contact.
+bool userInteracting() {
+    const auto& io = ImGui::GetIO();
+    return io.MouseWheel != 0.f ||
+           ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ||
+           ImGui::IsMouseDragging( ImGuiMouseButton_Right );
+}
+
+// Which recorded component deque a display selection reads, and whether |z|²
+// is applied on top.
+const std::deque<std::vector<float>>* srcFor( const TrackedCut& tc, bool& do_abs2 ) {
+    do_abs2 = ( tc.display_comp == TrackedCut::DisplayComp::Abs2 );
+    switch ( tc.display_comp ) {
+        case TrackedCut::DisplayComp::Re:  return &tc.frames_re;
+        case TrackedCut::DisplayComp::Im:  return &tc.frames_im;
+        case TrackedCut::DisplayComp::Arg: return &tc.frames_arg;
+        default: return &tc.frames_abs;
+    }
+}
+
+// The slice of the recorded history a heatmap window covers.
+struct CutView {
+    int    n_frames = 0, frame_offset = 0, n_cols = 0;
+    const std::deque<std::vector<float>>* src = nullptr;
+    bool   do_abs2 = false;
+};
+
+CutView cutView( const TrackedCut& tc, int hist_window ) {
+    CutView v;
+    v.n_cols       = tc.slice_len;
+    v.n_frames     = std::min( hist_window, (int)tc.times.size() );
+    v.frame_offset = (int)tc.times.size() - v.n_frames;
+    v.src          = srcFor( tc, v.do_abs2 );
+    return v;
+}
+
+// Value of cut `v` at frame r, spatial index c.
+float sampleAt( const CutView& v, int r, int c ) {
+    const auto& row = ( *v.src )[v.frame_offset + r];
+    const float val = ( c < (int)row.size() ) ? row[c] : 0.f;
+    return v.do_abs2 ? val * val : val;
+}
+
+// Physical extent along the cut's spatial axis.
+double cutLength( const GuiContext& ctx, const TrackedCut& tc ) {
+    return (double)( tc.slice_axis == 0 ? ctx.system().p.L_y : ctx.system().p.L_x );
+}
+
+// Displayed value of one complex FFT bin under the selected filter. Log scale
+// is sign-preserving so Re/Im (which can go negative) stay readable.
+float fftFilterValue( TrackedCut::FftComponent comp, bool log_scale, const std::complex<float>& z ) {
+    float v = 0.f;
+    switch ( comp ) {
+        case TrackedCut::FftComponent::Abs2: v = std::norm( z ); break;
+        case TrackedCut::FftComponent::Re:   v = z.real();       break;
+        case TrackedCut::FftComponent::Im:   v = z.imag();       break;
+        default:                             v = std::abs( z );  break;
+    }
+    if ( log_scale )
+        v = std::copysign( std::log10( 1.f + std::abs( v ) ), v );
+    return v;
+}
+
+// Fill a display float buffer from a cached complex spectrum + filter.
+void buildFftDisplay( const std::vector<std::complex<float>>& cmplx,
+                      int rows, int cols, TrackedCut::FftComponent comp, bool log_scale,
+                      std::vector<float>& out ) {
+    out.resize( (size_t)rows * (size_t)cols );
+    for ( size_t i = 0; i < out.size(); i++ )
+        out[i] = fftFilterValue( comp, log_scale, cmplx[i] );
+}
+
+// Hann window coefficient for sample i of n (same window computeSpectrum uses).
+inline float hannCoeff( int i, int n ) {
+    return 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * (float)i / (float)( n - 1 ) ) );
+}
+
+// Shared heatmap renderer for the kymograph family (main, k-FFT, f-FFT):
+// colormap scale + follow-aware plot + corner minimap. `follow` pins the axes
+// to the current data window; off leaves the user's zoom/pan alone. `overlays`
+// (optional) runs inside the plot, after the heatmap, for markers/lines. The
+// caller supplies a per-plot ID scope (ImGui::PushID in the main window).
+using HeatmapOverlays = std::function<void()>;
+void renderHeatmap( const char* id, const char* xlab, const char* ylab,
+                    const float* data, int rows, int cols,
+                    double vmin, double vmax,
+                    double x0, double x1, double y0, double y1,
+                    ImPlotColormap cmap, float plot_h, float bar_w,
+                    bool follow, bool show_minimap, bool& hovered,
+                    const HeatmapOverlays& overlays = {} ) {
+    ImPlot::PushColormap( cmap );
+    ImPlot::ColormapScale( "##ks", vmin, vmax, ImVec2( bar_w, plot_h ) );
+    ImGui::SameLine();
+
+    double vp[4] = { x0, x1, y0, y1 };
+    ImVec2 plot_pos, plot_size;
+    if ( ImPlot::BeginPlot( id, ImVec2( -1.f, plot_h ) ) ) {
+        ImPlot::SetupAxes( xlab, ylab );
+        ImPlot::SetupAxisLimits( ImAxis_X1, x0, x1, follow ? ImPlotCond_Always : ImPlotCond_Once );
+        ImPlot::SetupAxisLimits( ImAxis_Y1, y0, y1, follow ? ImPlotCond_Always : ImPlotCond_Once );
+        ImPlot::PlotHeatmap( "##hm", data, rows, cols, vmin, vmax, nullptr,
+                             ImPlotPoint( x0, y0 ), ImPlotPoint( x1, y1 ) );
+        if ( overlays ) overlays();
+        if ( ImPlot::IsPlotHovered() ) hovered = true;
+        const auto lims   = ImPlot::GetPlotLimits();
+        vp[0] = lims.X.Min; vp[1] = lims.X.Max; vp[2] = lims.Y.Min; vp[3] = lims.Y.Max;
+        plot_pos  = ImPlot::GetPlotPos();
+        plot_size = ImPlot::GetPlotSize();
+        ImPlot::EndPlot();
+    }
+    ImPlot::PopColormap();
+
+    if ( show_minimap )
+        drawPlotMinimap( plot_pos, plot_size, data, rows, cols, vmin, vmax, cmap,
+                         x0, x1, y0, y1, vp[0], vp[1], vp[2], vp[3] );
+}
+
+} // namespace
 
 void TrackedCutsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -29,7 +151,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     auto& cuts = ctx.tracked_cuts.cuts;
     int&  max_hist = ctx.tracked_cuts.max_hist;
 
-    ImGui::SetNextWindowSize( ImVec2( 780, 640 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 820, 640 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Kymograph##kymo", &open );
 
     // ---- Top controls ----
@@ -106,6 +228,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         if ( ImGui::SmallButton( "x##kymo_del" ) ) to_delete = i;
 
         ImGui::Indent( 22.f );
+        // Row A: source component + colormap + fixed range.
         static const char* comp_names[] = { "|z|", "|z|^2", "Re", "Im", "arg" };
         int comp_int = (int)tc.display_comp;
         ImGui::SetNextItemWidth( 72.f );
@@ -131,14 +254,37 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             ImGui::SetNextItemWidth( 90.f );
             ImGui::InputDouble( "##kymax", &tc.manual_max, 0.0, 0.0, "%.3e" );
         }
-        ImGui::SameLine();
+        // Row B: FFT windows + per-heatmap toggles, on their own line aligned
+        // with row A's indent.
+        ImGui::SetCursorPosY( ImGui::GetCursorPosY() + ImGui::GetTextLineHeightWithSpacing() );
+        ImGui::SetCursorPosX( 22.f );
         ImGui::Checkbox( "k-FFT##sfft", &tc.show_spatial_fft );
         if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Show k-space kymograph (FFT along the spatial axis)" );
+            ImGui::SetTooltip( "Open the k-space kymograph: spatial Fourier transform of each\n"
+                               "recorded frame, showing the cut's momentum/energy content vs time." );
         ImGui::SameLine();
         ImGui::Checkbox( "f-FFT##tfft", &tc.show_temporal_fft );
         if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Show spectrogram (per-column FFT across the time axis)" );
+            ImGui::SetTooltip( "Open the spectrogram: temporal Fourier transform of each column,\n"
+                               "showing the oscillation spectrum at every position along the cut." );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Auto-Axes##kymo_auto", &tc.main_follow );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Auto-fit the main heatmap axes to the newest data.\n"
+                               "Off lets you zoom/pan freely (any scroll/drag also switches it off)." );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Mini##kymo_mini", &tc.main_minimap );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Corner minimap on this cut's main heatmap" );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Track##kymo_track", &tc.main_track );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Draw the position of the maximum displayed value per frame\n"
+                               "as a line over the main heatmap" );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Now##kymo_now", &tc.main_now );
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Draw a cursor line at the current simulation time" );
         ImGui::Unindent( 22.f );
         ImGui::PopID();
     }
@@ -157,199 +303,261 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     const float plot_h  = std::max( 100.f, avail_h / (float)n_active - 6.f );
     const float bar_w   = 55.f;
 
-    // ---- Heatmap plots ----
+    // Any interaction with a cut's main heatmap last frame turns that cut's
+    // auto-axes off.
+    for ( auto& tc : cuts ) {
+        if ( tc.main_follow && tc.main_hovered && userInteracting() ) tc.main_follow = false;
+        tc.main_hovered = false;
+    }
+
+    // ---- Main heatmaps ----
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
         auto& tc = cuts[i];
         if ( !tc.enabled || tc.times.empty() ) continue;
         ImGui::PushID( 0x1000 + i );
 
-        const int total_frames = (int)tc.times.size();
-        const int n_frames     = std::min( hist_window_, total_frames );
-        const int frame_offset = total_frames - n_frames;
-        const int n_cols       = tc.slice_len;
+        const CutView v = cutView( tc, hist_window_ );
+        if ( v.n_frames >= 1 ) {
+            std::vector<float> flat( (size_t)v.n_frames * (size_t)v.n_cols, 0.f );
+            for ( int r = 0; r < v.n_frames; ++r )
+                for ( int c = 0; c < v.n_cols; ++c )
+                    flat[(size_t)r * (size_t)v.n_cols + c] = sampleAt( v, r, c );
 
-        // Select source data based on display component
-        const std::deque<std::vector<float>>* src = &tc.frames_abs;
-        switch ( tc.display_comp ) {
-            case TrackedCut::DisplayComp::Re:  src = &tc.frames_re;  break;
-            case TrackedCut::DisplayComp::Im:  src = &tc.frames_im;  break;
-            case TrackedCut::DisplayComp::Arg: src = &tc.frames_arg; break;
-            default: break;
-        }
-        const bool do_abs2 = ( tc.display_comp == TrackedCut::DisplayComp::Abs2 );
+            double vmin = tc.use_manual_range ? tc.manual_min
+                : (double)*std::min_element( flat.begin(), flat.end() );
+            double vmax = tc.use_manual_range ? tc.manual_max
+                : (double)*std::max_element( flat.begin(), flat.end() );
+            if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
 
-        // Flatten to contiguous row-major [n_frames × n_cols]  (row=time, col=space)
-        std::vector<float> flat( (size_t)n_frames * (size_t)n_cols, 0.f );
-        for ( int r = 0; r < n_frames; ++r ) {
-            const auto& row = ( *src )[frame_offset + r];
-            const int actual = std::min( n_cols, (int)row.size() );
-            for ( int c = 0; c < actual; ++c ) {
-                float v = row[c];
-                flat[(size_t)r * (size_t)n_cols + c] = do_abs2 ? v * v : v;
+            const double phys_len = cutLength( ctx, tc );
+            const double x_min    = -0.5 * phys_len;
+            const double x_max    =  0.5 * phys_len;
+            const double t_lo     = (double)tc.times[v.frame_offset];
+            const double t_hi     = (double)tc.times[v.frame_offset + v.n_frames - 1];
+            const double cur_t    = (double)sys.p.t;
+
+            // Max-value position track: argmax of the displayed component per frame.
+            std::vector<float> track_x, track_y;
+            if ( tc.main_track && v.n_frames >= 2 ) {
+                track_x.resize( (size_t)v.n_frames );
+                track_y.resize( (size_t)v.n_frames );
+                for ( int r = 0; r < v.n_frames; ++r ) {
+                    int   best = 0;
+                    float bestv = flat[(size_t)r * (size_t)v.n_cols];
+                    for ( int c = 1; c < v.n_cols; ++c ) {
+                        const float val = flat[(size_t)r * (size_t)v.n_cols + c];
+                        if ( val > bestv ) { bestv = val; best = c; }
+                    }
+                    track_x[r] = (float)( x_min + ( (double)best + 0.5 ) * phys_len / (double)v.n_cols );
+                    track_y[r] = (float)tc.times[v.frame_offset + r];
+                }
             }
-        }
+            HeatmapOverlays overlays;
+            if ( tc.main_track || tc.main_now ) {
+                overlays = [&]() {
+                    if ( tc.main_now && cur_t >= t_lo && cur_t <= t_hi ) {
+                        const double now_d = cur_t;
+                        ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 0.2f, 0.2f, 0.8f ); _s.LineWeight = 1.2f;
+                        _s.Flags = ImPlotInfLinesFlags_Horizontal;
+                        ImPlot::PlotInfLines( "##now_line", &now_d, 1, _s );
+                    }
+                    if ( tc.main_track && track_x.size() >= 2 ) {
+                        ImPlotSpec _s; _s.LineColor = ImVec4( 0.2f, 1.f, 1.f, 0.95f ); _s.LineWeight = 2.f;
+                        ImPlot::PlotLine( "##max_track", track_x.data(), track_y.data(), (int)track_x.size(), _s );
+                    }
+                };
+            }
 
-        double vmin = tc.use_manual_range ? tc.manual_min
-            : (double)*std::min_element( flat.begin(), flat.end() );
-        double vmax = tc.use_manual_range ? tc.manual_max
-            : (double)*std::max_element( flat.begin(), flat.end() );
-        if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
-
-        const double phys_len = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
-        const double x_min    = -0.5 * phys_len;
-        const double x_max    =  0.5 * phys_len;
-        const double t_lo     = (double)tc.times[frame_offset];
-        const double t_hi     = (double)tc.times[frame_offset + n_frames - 1];
-
-        // Resolve colormap (auto = vik, the first registered)
-        const int cmap_id = ctx.colormaps.implotColormap( tc.colormap_idx );
-        ImPlotColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlotColormap>( cmap_id ) : ImPlotColormap_Viridis;
-
-        // --- Main kymograph heatmap ---
-        ImPlot::PushColormap( cmap );
-        ImPlot::ColormapScale( "##ks", vmin, vmax, ImVec2( bar_w, plot_h ) );
-        ImGui::SameLine();
-        char plot_id[64];
-        std::snprintf( plot_id, sizeof( plot_id ), "##kymo_%d", i );
-        if ( ImPlot::BeginPlot( plot_id, ImVec2( -1.f, plot_h ) ) ) {
+            const int cmap_id = ctx.colormaps.implotColormap( tc.colormap_idx );
+            const ImPlotColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlotColormap>( cmap_id ) : ImPlotColormap_Viridis;
             const char* xlab = ( tc.slice_axis == 0 ) ? "y (um)" : "x (um)";
-            ImPlot::SetupAxes( xlab, "Time (ps)" );
-            ImPlot::SetupAxisLimits( ImAxis_X1, x_min, x_max, ImPlotCond_Always );
-            ImPlot::SetupAxisLimits( ImAxis_Y1, t_lo,  t_hi,  ImPlotCond_Always );
-            ImPlot::PlotHeatmap( tc.label.c_str(),
-                                 flat.data(), n_frames, n_cols,
-                                 vmin, vmax, nullptr,
-                                 ImPlotPoint( x_min, t_lo ),
-                                 ImPlotPoint( x_max, t_hi ) );
-            ImPlot::EndPlot();
-        }
-        ImPlot::PopColormap();
 
-        // Shared trigger for both FFT panels: compute once per cut so they stay in sync.
-        const bool fft_any_active = ( tc.show_spatial_fft && n_cols >= 4 ) ||
-                                    ( tc.show_temporal_fft && n_frames >= 4 );
-        bool fft_should_recompute = false;
-        std::chrono::steady_clock::time_point fft_now;
-        if ( fft_any_active ) {
-            fft_now = std::chrono::steady_clock::now();
-            const float elapsed_s = std::chrono::duration<float>( fft_now - tc.last_fft_time ).count();
-            const bool data_changed = ( tc.fft_cache_frame_offset != frame_offset ||
-                                        tc.fft_cache_n_frames     != n_frames );
-            fft_should_recompute = elapsed_s >= fft_interval_s_ || data_changed;
-        }
-
-        // --- Optional: k-space kymograph (spatial FFT per frame) ---
-        if ( tc.show_spatial_fft && n_cols >= 4 ) {
-            if ( tc.sfft_flat.empty() || fft_should_recompute ) {
-                int N_sfft = 1;
-                while ( N_sfft < n_cols ) N_sfft <<= 1;
-                const int half_s = N_sfft / 2 + 1;
-                tc.sfft_half_s = half_s;
-                tc.sfft_flat.assign( (size_t)n_frames * (size_t)half_s, 0.f );
-                for ( int r = 0; r < n_frames; ++r ) {
-                    const auto& row = ( *src )[frame_offset + r];
-                    std::vector<std::complex<float>> buf( N_sfft, { 0.f, 0.f } );
-                    const int actual = std::min( n_cols, (int)row.size() );
-                    for ( int c = 0; c < actual; ++c ) {
-                        float w = 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * (float)c / (float)( n_cols - 1 ) ) );
-                        float v = row[c];
-                        buf[c] = { ( do_abs2 ? v * v : v ) * w, 0.f };
-                    }
-                    PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_sfft, PHOENIX::Compute::Host::FFT::Direction::forward );
-                    for ( int k = 0; k < half_s; ++k )
-                        tc.sfft_flat[(size_t)r * (size_t)half_s + k] = std::abs( buf[k] ) / (float)n_cols;
-                }
-                tc.sfft_vmin = (double)*std::min_element( tc.sfft_flat.begin(), tc.sfft_flat.end() );
-                tc.sfft_vmax = (double)*std::max_element( tc.sfft_flat.begin(), tc.sfft_flat.end() );
-                if ( tc.sfft_vmax - tc.sfft_vmin < 1e-30 ) tc.sfft_vmax = tc.sfft_vmin + 1e-30;
-                tc.sfft_k_max = ( 2.0 * 3.14159265358979 / phys_len ) * (double)( half_s - 1 );
-            }
-
-            if ( !tc.sfft_flat.empty() ) {
-                ImPlot::PushColormap( cmap );
-                ImPlot::ColormapScale( "##ks2", tc.sfft_vmin, tc.sfft_vmax, ImVec2( bar_w, plot_h ) );
-                ImGui::SameLine();
-                char sfft_id[64];
-                std::snprintf( sfft_id, sizeof( sfft_id ), "##sfft_%d", i );
-                if ( ImPlot::BeginPlot( sfft_id, ImVec2( -1.f, plot_h ) ) ) {
-                    ImPlot::SetupAxes( "k (1/um)", "Time (ps)" );
-                    ImPlot::SetupAxisLimits( ImAxis_X1, 0.0,  tc.sfft_k_max, ImPlotCond_Always );
-                    ImPlot::SetupAxisLimits( ImAxis_Y1, t_lo, t_hi,           ImPlotCond_Always );
-                    ImPlot::PlotHeatmap( "##sfft_hm",
-                                         tc.sfft_flat.data(), n_frames, tc.sfft_half_s,
-                                         tc.sfft_vmin, tc.sfft_vmax, nullptr,
-                                         ImPlotPoint( 0.0, t_lo ),
-                                         ImPlotPoint( tc.sfft_k_max, t_hi ) );
-                    ImPlot::EndPlot();
-                }
-                ImPlot::PopColormap();
-            }
-        }
-
-        // --- Optional: temporal spectrogram (per-column FFT across time) ---
-        if ( tc.show_temporal_fft && n_frames >= 4 ) {
-            if ( tc.tfft_flat.empty() || fft_should_recompute ) {
-                const float mean_dt = ( n_frames >= 2 )
-                    ? ( tc.times[frame_offset + n_frames - 1] - tc.times[frame_offset] ) / (float)( n_frames - 1 )
-                    : 1.f;
-
-                int N_tfft = 1;
-                while ( N_tfft < n_frames ) N_tfft <<= 1;
-                const int half_t = N_tfft / 2 + 1;
-                tc.tfft_half_t = half_t;
-                tc.tfft_n_cols = n_cols;
-                tc.tfft_flat.assign( (size_t)half_t * (size_t)n_cols, 0.f );
-                for ( int c = 0; c < n_cols; ++c ) {
-                    std::vector<float> col_data( n_frames );
-                    for ( int r = 0; r < n_frames; ++r ) {
-                        const auto& row = ( *src )[frame_offset + r];
-                        float v = ( c < (int)row.size() ) ? row[c] : 0.f;
-                        col_data[r] = do_abs2 ? v * v : v;
-                    }
-                    std::vector<float> ffreq, fmag;
-                    computeSpectrum( col_data.data(), n_frames, mean_dt, ffreq, fmag );
-                    const int n_freq = (int)fmag.size();
-                    for ( int k = 0; k < n_freq && k < half_t; ++k )
-                        tc.tfft_flat[(size_t)k * (size_t)n_cols + c] = fmag[k];
-                }
-                tc.tfft_vmin = (double)*std::min_element( tc.tfft_flat.begin(), tc.tfft_flat.end() );
-                tc.tfft_vmax = (double)*std::max_element( tc.tfft_flat.begin(), tc.tfft_flat.end() );
-                if ( tc.tfft_vmax - tc.tfft_vmin < 1e-30 ) tc.tfft_vmax = tc.tfft_vmin + 1e-30;
-                tc.tfft_f_max = ( mean_dt > 0.f )
-                    ? (double)( half_t - 1 ) / ( (double)N_tfft * (double)mean_dt )
-                    : 1.0;
-            }
-
-            if ( !tc.tfft_flat.empty() ) {
-                ImPlot::PushColormap( cmap );
-                ImPlot::ColormapScale( "##ks3", tc.tfft_vmin, tc.tfft_vmax, ImVec2( bar_w, plot_h ) );
-                ImGui::SameLine();
-                char tfft_id[64];
-                std::snprintf( tfft_id, sizeof( tfft_id ), "##tfft_%d", i );
-                if ( ImPlot::BeginPlot( tfft_id, ImVec2( -1.f, plot_h ) ) ) {
-                    const char* xlab2 = ( tc.slice_axis == 0 ) ? "y (um)" : "x (um)";
-                    ImPlot::SetupAxes( xlab2, "Freq (1/ps)" );
-                    ImPlot::SetupAxisLimits( ImAxis_X1, x_min, x_max,         ImPlotCond_Always );
-                    ImPlot::SetupAxisLimits( ImAxis_Y1, 0.0,   tc.tfft_f_max, ImPlotCond_Always );
-                    ImPlot::PlotHeatmap( "##tfft_hm",
-                                         tc.tfft_flat.data(), tc.tfft_half_t, tc.tfft_n_cols,
-                                         tc.tfft_vmin, tc.tfft_vmax, nullptr,
-                                         ImPlotPoint( x_min, 0.0 ),
-                                         ImPlotPoint( x_max, tc.tfft_f_max ) );
-                    ImPlot::EndPlot();
-                }
-                ImPlot::PopColormap();
-            }
-        }
-
-        // Update shared cache metadata once after all FFT panels for this cut
-        if ( fft_any_active && fft_should_recompute ) {
-            tc.last_fft_time          = fft_now;
-            tc.fft_cache_frame_offset = frame_offset;
-            tc.fft_cache_n_frames     = n_frames;
+            char plot_id[64];
+            std::snprintf( plot_id, sizeof( plot_id ), "##kymo_%d", i );
+            renderHeatmap( plot_id, xlab, "Time (ps)", flat.data(), v.n_frames, v.n_cols,
+                           vmin, vmax, x_min, x_max, t_lo, t_hi, cmap, plot_h, bar_w,
+                           tc.main_follow, tc.main_minimap, tc.main_hovered, overlays );
         }
 
         ImGui::PopID();
+    }
+
+    endWindow();
+}
+
+void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spatial ) {
+    if ( cut_idx < 0 || cut_idx >= (int)ctx.tracked_cuts.cuts.size() ) return;
+    auto& tc = ctx.tracked_cuts.cuts[cut_idx];
+
+    // The FFT toggles double as the window-open flags: closing the window (X)
+    // clears the toggle, which drops the dispatch-table entry next frame.
+    bool& open_flag = spatial ? tc.show_spatial_fft : tc.show_temporal_fft;
+    if ( !open_flag || tc.times.empty() ) return;
+
+    const std::string id = kymoFftWindowId( cut_idx, spatial );
+    ImGui::SetNextWindowSize( ImVec2( 520, 380 ), ImGuiCond_FirstUseEver );
+    if ( !beginWindow( ctx, id.c_str(), &open_flag ) ) {
+        endWindow();
+        return;
+    }
+
+    const CutView v = cutView( tc, hist_window_ );
+    const double phys_len = cutLength( ctx, tc );
+    const int cmap_id = ctx.colormaps.implotColormap( tc.colormap_idx );
+    const ImPlotColormap cmap = ( cmap_id >= 0 ) ? static_cast<ImPlotColormap>( cmap_id ) : ImPlotColormap_Viridis;
+    const float plot_h = std::max( 120.f, ImGui::GetContentRegionAvail().y );
+    const float bar_w  = 55.f;
+
+    // Per-FFT display filters + view state.
+    bool&                  follow  = spatial ? tc.sfft_follow  : tc.tfft_follow;
+    bool&                  minimap = spatial ? tc.sfft_minimap : tc.tfft_minimap;
+    bool&                  hovered = spatial ? tc.sfft_hovered : tc.tfft_hovered;
+    TrackedCut::FftComponent& comp = spatial ? tc.sfft_comp : tc.tfft_comp;
+    bool&                  log     = spatial ? tc.sfft_log    : tc.tfft_log;
+
+    // What this window does, in one line.
+    ImGui::TextDisabled( "%s", spatial
+        ? "k-FFT (k-space): spatial Fourier transform of each recorded frame \xe2\x86\x92 "
+          "the cut's momentum/energy content evolving over time."
+        : "f-FFT (spectrogram): temporal Fourier transform of each column \xe2\x86\x92 "
+          "the oscillation spectrum at every position along the cut." );
+    ImGui::Separator();
+
+    // Controls row: Auto-Axes | Minimap | component | Log
+    {
+        const bool was = follow;
+        if ( was ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.6f, 0.2f, 0.9f ) );
+        if ( ImGui::Button( "Auto-Axes##fft_auto" ) ) follow = !follow;
+        if ( was ) ImGui::PopStyleColor();
+        attachTooltip( "Auto-fit the axes to the newest data; off leaves zoom/pan free." );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Minimap##fft_mini", &minimap );
+        ImGui::SameLine();
+        static const char* comp_names[] = { "|F|", "|F|\xc2\xb2", "Re", "Im" };
+        int comp_int = (int)comp;
+        ImGui::SetNextItemWidth( 55.f );
+        if ( ImGui::BeginCombo( "##fft_comp", comp_names[comp_int] ) ) {
+            for ( int m = 0; m < 4; ++m ) {
+                const bool sel = ( comp_int == m );
+                if ( ImGui::Selectable( comp_names[m], sel ) ) comp = (TrackedCut::FftComponent)m;
+                if ( sel ) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        attachTooltip( "Spectrum component to display:\n"
+                       "  |F|   magnitude spectrum\n"
+                       "  |F|\xc2\xb2  power spectrum\n"
+                       "  Re    real part of the complex FFT (signed)\n"
+                       "  Im    imaginary part of the complex FFT (signed)" );
+        ImGui::SameLine();
+        ImGui::Checkbox( "Log##fft_log", &log );
+        attachTooltip( "Log-scale the displayed values (sign-preserving)." );
+    }
+    ImGui::Separator();
+
+    if ( v.n_frames < 1 ) { endWindow(); return; }
+
+    if ( follow && hovered && userInteracting() ) follow = false;
+    hovered = false;
+
+    char plot_id[64];
+
+    if ( spatial ) {
+        // ---- k-space kymograph (spatial FFT per frame) ----
+        if ( v.n_cols < 4 ) {
+            ImGui::TextDisabled( "Cut too short for a spatial FFT." );
+            endWindow();
+            return;
+        }
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const float elapsed_s = std::chrono::duration<float>( now - tc.sfft_last_time ).count();
+        const bool data_changed = ( tc.sfft_cache_offset != v.frame_offset ||
+                                    tc.sfft_cache_n     != v.n_frames );
+        if ( tc.sfft_cmplx.empty() || data_changed || elapsed_s >= fft_interval_s_ ) {
+            int N_sfft = 1;
+            while ( N_sfft < v.n_cols ) N_sfft <<= 1;
+            const int half_s = N_sfft / 2 + 1;
+            tc.sfft_half_s = half_s;
+            tc.sfft_cmplx.assign( (size_t)v.n_frames * (size_t)half_s, std::complex<float>{ 0.f, 0.f } );
+            for ( int r = 0; r < v.n_frames; ++r ) {
+                std::vector<std::complex<float>> buf( N_sfft, { 0.f, 0.f } );
+                for ( int c = 0; c < v.n_cols; ++c )
+                    buf[c] = { sampleAt( v, r, c ) * hannCoeff( c, v.n_cols ), 0.f };
+                PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_sfft, PHOENIX::Compute::Host::FFT::Direction::forward );
+                for ( int k = 0; k < half_s; ++k )
+                    tc.sfft_cmplx[(size_t)r * (size_t)half_s + k] = buf[k] / (float)v.n_cols;
+            }
+            tc.sfft_k_max = ( 2.0 * 3.14159265358979 / phys_len ) * (double)( half_s - 1 );
+            tc.sfft_last_time    = now;
+            tc.sfft_cache_offset = v.frame_offset;
+            tc.sfft_cache_n      = v.n_frames;
+        }
+
+        std::vector<float> disp;
+        buildFftDisplay( tc.sfft_cmplx, v.n_frames, tc.sfft_half_s, comp, log, disp );
+        const double vmin = (double)*std::min_element( disp.begin(), disp.end() );
+        double       vmax = (double)*std::max_element( disp.begin(), disp.end() );
+        if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
+
+        const double t_lo = (double)tc.times[v.frame_offset];
+        const double t_hi = (double)tc.times[v.frame_offset + v.n_frames - 1];
+        std::snprintf( plot_id, sizeof( plot_id ), "##sfft_%d", cut_idx );
+        renderHeatmap( plot_id, "k (1/um)", "Time (ps)",
+                       disp.data(), v.n_frames, tc.sfft_half_s,
+                       vmin, vmax, 0.0, tc.sfft_k_max, t_lo, t_hi,
+                       cmap, plot_h, bar_w, follow, minimap, hovered );
+    } else {
+        // ---- temporal spectrogram (per-column FFT across time) ----
+        if ( v.n_frames < 4 ) {
+            ImGui::TextDisabled( "Not enough frames for a temporal FFT." );
+            endWindow();
+            return;
+        }
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const float elapsed_s = std::chrono::duration<float>( now - tc.tfft_last_time ).count();
+        const bool data_changed = ( tc.tfft_cache_offset != v.frame_offset ||
+                                    tc.tfft_cache_n     != v.n_frames );
+        if ( tc.tfft_cmplx.empty() || data_changed || elapsed_s >= fft_interval_s_ ) {
+            const float mean_dt = ( v.n_frames >= 2 )
+                ? ( tc.times[v.frame_offset + v.n_frames - 1] - tc.times[v.frame_offset] ) / (float)( v.n_frames - 1 )
+                : 1.f;
+
+            int N_tfft = 1;
+            while ( N_tfft < v.n_frames ) N_tfft <<= 1;
+            const int half_t = N_tfft / 2 + 1;
+            tc.tfft_half_t = half_t;
+            tc.tfft_n_cols = v.n_cols;
+            tc.tfft_cmplx.assign( (size_t)half_t * (size_t)v.n_cols, std::complex<float>{ 0.f, 0.f } );
+            for ( int c = 0; c < v.n_cols; ++c ) {
+                std::vector<std::complex<float>> buf( N_tfft, { 0.f, 0.f } );
+                for ( int r = 0; r < v.n_frames; ++r )
+                    buf[r] = { sampleAt( v, r, c ) * hannCoeff( r, v.n_frames ), 0.f };
+                PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_tfft, PHOENIX::Compute::Host::FFT::Direction::forward );
+                for ( int k = 0; k < half_t; ++k )
+                    tc.tfft_cmplx[(size_t)k * (size_t)v.n_cols + c] = buf[k] / (float)v.n_frames;
+            }
+            tc.tfft_f_max = ( mean_dt > 0.f )
+                ? (double)( half_t - 1 ) / ( (double)N_tfft * (double)mean_dt )
+                : 1.0;
+            tc.tfft_last_time    = now;
+            tc.tfft_cache_offset = v.frame_offset;
+            tc.tfft_cache_n      = v.n_frames;
+        }
+
+        std::vector<float> disp;
+        buildFftDisplay( tc.tfft_cmplx, tc.tfft_half_t, tc.tfft_n_cols, comp, log, disp );
+        const double vmin = (double)*std::min_element( disp.begin(), disp.end() );
+        double       vmax = (double)*std::max_element( disp.begin(), disp.end() );
+        if ( vmax - vmin < 1e-30 ) vmax = vmin + 1e-30;
+
+        const double x_min = -0.5 * phys_len;
+        const double x_max =  0.5 * phys_len;
+        const char*  xlab  = ( tc.slice_axis == 0 ) ? "y (um)" : "x (um)";
+        std::snprintf( plot_id, sizeof( plot_id ), "##tfft_%d", cut_idx );
+        renderHeatmap( plot_id, xlab, "Freq (1/ps)",
+                       disp.data(), tc.tfft_half_t, tc.tfft_n_cols,
+                       vmin, vmax, x_min, x_max, 0.0, tc.tfft_f_max,
+                       cmap, plot_h, bar_w, follow, minimap, hovered );
     }
 
     endWindow();

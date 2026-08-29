@@ -34,7 +34,7 @@
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp" // stripImGuiId (result-panel retitling)
-#include "gui/windows/envelope_plot_window.hpp"
+#include "gui/windows/overview_window.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/tracked_points.hpp"
@@ -62,7 +62,7 @@ class GuiApp {
           timeline_recorder_( session.system().timeline ),
           ctx_{ session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
-                env_histories_, snapshots_, timeline_recorder_, notifications_, windows_,
+                env_histories_, matrix_stats_, snapshots_, timeline_recorder_, notifications_, windows_,
                 popouts_, setup_ } {}
 
     // The session currently being displayed. GuiMode::run needs it for the
@@ -108,6 +108,7 @@ class GuiApp {
             matrices_.detach(); // keeps existing labels, drops every device pointer
 
         env_histories_.build( sys );
+        matrix_stats_.rebuild( ctx_ );
 
         // Auto-load a saved default layout if present — replaces the default
         // single-panel split. From the WORKSPACE root, not the run directory:
@@ -466,6 +467,7 @@ class GuiApp {
     TrackedPointSeries    tracked_points_;
     TrackedCutSeries      tracked_cuts_;
     EnvelopeHistorySet    env_histories_;
+    MatrixStatsSeries     matrix_stats_;
     SnapshotManager       snapshots_;
     TimelineRecorder      timeline_recorder_;
     NotificationCenter    notifications_;
@@ -555,6 +557,7 @@ class GuiApp {
             env_histories_.sample( session_->system(), solver_ctl_ );
             tracked_points_.sample( ctx_ );
             tracked_cuts_.sample( ctx_ );
+            matrix_stats_.sample( ctx_ );
         }
 
         // --- Remove panels the user closed via the × button ---

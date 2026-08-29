@@ -6,6 +6,8 @@
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/widgets/gui_widgets.hpp"
+#include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -70,10 +72,27 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
         c.env_editors.renderPanel( c, c.env_editors.panels[i] );
     } );
 
-    table.push_back( { "Plots", "Plots", []( GuiContext& c ) { c.windows.plots.render( c ); } } );
-    table.push_back( { "Envelope Temporal", "Envelope Temporal", []( GuiContext& c ) { c.windows.envelope_plots.render( c ); } } );
+    table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); } } );
     table.push_back( { "Time Evolution##tev", "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
+
+    // Per-cut kymograph FFT windows: registered only while that cut's FFT
+    // toggle is on, so each docks/pops like any other window and disappears
+    // when the toggle (or the cut) goes away — a popout of a removed FFT
+    // window docks back via pumpAll()'s findWindow() null-check.
+    for ( int i = 0; i < (int)ctx.tracked_cuts.cuts.size(); i++ ) {
+        const auto& tc = ctx.tracked_cuts.cuts[i];
+        if ( tc.show_spatial_fft ) {
+            const std::string id    = kymoFftWindowId( i, true );
+            const std::string label = stripImGuiId( tc.label ) + " k-FFT";
+            table.push_back( { id, label, [i]( GuiContext& c ) { c.windows.tracked_cuts.renderFftWindow( c, i, true ); } } );
+        }
+        if ( tc.show_temporal_fft ) {
+            const std::string id    = kymoFftWindowId( i, false );
+            const std::string label = stripImGuiId( tc.label ) + " f-FFT";
+            table.push_back( { id, label, [i]( GuiContext& c ) { c.windows.tracked_cuts.renderFftWindow( c, i, false ); } } );
+        }
+    }
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );

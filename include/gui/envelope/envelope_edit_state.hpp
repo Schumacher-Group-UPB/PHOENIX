@@ -97,6 +97,19 @@ struct EnvelopeEditorPanel {
     // ---- Right-panel preview tab ----
     enum class PreviewTab { Spatial = 0, Temporal = 1 };
     PreviewTab active_preview_tab = PreviewTab::Spatial;
+
+    // ---- Spatial preview evaluation ----
+    // Static: sum of the raw spatial parts of every temporal group (all groups
+    // weight 1). Time: each group is multiplied by its temporal envelope at a
+    // preview time, i.e. the superposition the simulation actually drives.
+    bool  preview_time_mode    = false; // false = static sum, true = time-weighted
+    bool  preview_follow_sim   = true;  // time mode: use the current simulation t
+    float preview_time         = 0.f;   // time mode: fixed preview time when not following
+
+    // ---- Temporal preview ----
+    // Curves are plotted per component AND as a superposition (complex sum of
+    // the components' temporal envelopes).
+    bool temporal_show_superpos = true;
     // Temporal preview time-range controls
     bool  temporal_auto_range = true;
     float temporal_t_lo = 0.f;
