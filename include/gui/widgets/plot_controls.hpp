@@ -25,6 +25,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "gui/widgets/gui_widgets.hpp"
+#include "system/filehandler.hpp" // ExportKind (subplan 10) — the definition of record
 
 namespace PHOENIX {
 struct SystemParameters;
@@ -258,16 +259,30 @@ void toolbarGroupBreakIfNeeded( float estimated_width );
 // ---------------------------------------------------------------------------
 // 9. Export path helper (shared with subplan 10)
 // ---------------------------------------------------------------------------
-enum class ExportKind { Screenshot, Plot, Csv };
+// The enum is defined once, on FileHandler (system/filehandler.hpp); this
+// using-declaration exposes it inside the GUI namespace so the existing
+// ExportKind::Screenshot / Plot / Csv spellings keep working unchanged.
+using PHOENIX::ExportKind;
 
-// Thin forwarder to FileHandler::exportDir (see subplan 10); creates the
-// directory lazily. The placeholder body below writes into
-// <outputPath>/{screenshots,plots,csv}/.
+// Thin forwarder to FileHandler::exportDir (subplan 10); creates the purpose
+// subfolder (<outputPath>/{screenshots,plots,csv}/) lazily on first call.
 std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind );
 
-// "<window>_<matrix>_t<sim-time>_<kind>.<ext>", sanitised through stripImGuiId().
+// "<window>_<matrix>_t<sim-time>_<kind>.<ext>", every component run through
+// stripImGuiId() then sanitised to [A-Za-z0-9+._-], so characters like |, @,
+// :, ( ) and spaces never reach a Windows filename. `t` is formatted "%.1f".
 std::string exportFileName( const std::string& window, const std::string& matrix,
                             double t, const char* kind, const char* ext );
+
+// "<dir>/<name>" with collision avoidance: if the target exists, "_2", "_3", …
+// is inserted before the extension, so two exports at the same simulation time
+// never silently overwrite one another.
+std::string uniqueExportPath( const std::string& dir, const std::string& fname );
+
+// Render a short-lived export-status line under the enclosing control. `age` is
+// a per-window float kept by the caller; it is advanced here each frame and the
+// message clears itself after ~5 s.
+void exportStatusLine( std::string& msg, float& age );
 
 } // namespace PHOENIX::Gui
 

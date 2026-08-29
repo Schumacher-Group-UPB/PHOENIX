@@ -111,13 +111,13 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
         };
         // Strided scan so big grids stay cheap (~128^2 samples per matrix).
         if ( desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getHostData();
+            const auto& hd = desc.complex_mat->getDisplayData();
             const size_t n  = hd.size();
             const size_t st = std::max<size_t>( 1, n / ( 128u * 128u ) );
             for ( size_t k = 0; k < n; k += st )
                 visit( (double)Math::real( hd[k] ), (double)Math::imag( hd[k] ) );
         } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getHostData();
+            const auto& hd = desc.real_mat->getDisplayData();
             const size_t n  = hd.size();
             const size_t st = std::max<size_t>( 1, n / ( 128u * 128u ) );
             for ( size_t k = 0; k < n; k += st )

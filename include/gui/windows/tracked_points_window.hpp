@@ -112,10 +112,15 @@ class TrackedPointsWindow {
 
     void renderControlsRow( GuiContext& ctx );
     void renderPointList( GuiContext& ctx );
-    void exportCsv( GuiContext& ctx, const std::string& path );
+    bool exportCsv( GuiContext& ctx, const std::string& path );
     void renderWindowFnPanel(); // shown inside the FFT popout's "Window" tab
     void renderPeaksTab( GuiContext& ctx );
     void renderCursorTab( GuiContext& ctx );
+
+    // Short-lived export feedback (subplan 10): the message from the last
+    // Export CSV, faded by exportStatusLine() after ~5 s.
+    std::string last_export_;
+    float       last_export_age_ = 0.f;
 
     // Trim every point's history + peak track to `cap` under the display lock
     // (buffer shrink). Shared by the main window and the FFT popout's window row.

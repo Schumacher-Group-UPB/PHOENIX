@@ -175,12 +175,12 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             const Type::complex* cdata = nullptr;
             const Type::real*    rdata = nullptr;
             if ( is_cmplx && desc.complex_mat ) {
-                const auto& hd = desc.complex_mat->getHostData();
+                const auto& hd = desc.complex_mat->getDisplayData();
                 if ( hd.size() < need ) return;
                 fillSlices( hd.data(), nullptr );
                 cdata = hd.data();
             } else if ( !is_cmplx && desc.real_mat ) {
-                const auto& hd = desc.real_mat->getHostData();
+                const auto& hd = desc.real_mat->getDisplayData();
                 if ( hd.size() < need ) return;
                 fillSlices( nullptr, hd.data() );
                 rdata = hd.data();

@@ -336,7 +336,7 @@ class GuiApp {
                 // host_data under display_mutex.
                 auto lock = solver_ctl_.displayLock();
                 if ( desc.complex_mat ) {
-                    const auto& hd = desc.complex_mat->getHostData();
+                    const auto& hd = desc.complex_mat->getDisplayData();
                     if ( hd.size() >= need ) {
                         p.result_complex.assign( hd.begin(), hd.begin() + need );
                         p.result_is_complex = true;
@@ -346,7 +346,7 @@ class GuiApp {
                     // mirror at all — retain the real values and leave
                     // result_complex empty; the render path branches on
                     // result_is_complex, never on a null complex buffer.
-                    const auto& hd = desc.real_mat->getHostData();
+                    const auto& hd = desc.real_mat->getDisplayData();
                     if ( hd.size() >= need ) {
                         p.result_real.assign( hd.begin(), hd.begin() + need );
                         p.result_is_complex = false;

@@ -36,6 +36,11 @@ class TrackedCutsWindow {
    private:
     int   hist_window_    = 256;
     float fft_interval_s_ = 0.5f; // "Default FFT rate": seeded into each cut's cadences on first sight
+
+    // Short-lived export feedback (subplan 10): the message from the last
+    // Export CSV, faded by exportStatusLine() after ~5 s.
+    std::string last_export_;
+    float       last_export_age_ = 0.f;
 };
 
 } // namespace PHOENIX::Gui

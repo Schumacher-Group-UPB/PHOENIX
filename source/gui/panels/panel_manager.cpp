@@ -108,17 +108,19 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
 
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
-    // Use getHostData() instead of getHostPtr() to avoid the implicit
-    // deviceToHostSync() that getHostPtr() triggers when host_is_ahead==false.
-    // We only ever read host_data here under display_mutex; the solver writes
+    // Use getDisplayData() instead of getHostPtr() to avoid the implicit
+    // deviceToHostSync() that getHostPtr() triggers when host_is_ahead==false,
+    // and because a multi-group envelope matrix must be shown as the sum over
+    // its groups, not as group 0 alone.
+    // We only ever read the mirror here under display_mutex; the solver writes
     // it only under the same mutex via syncDisplayMatrices(). No implicit GPU
     // transfer is needed or safe from the GUI thread.
     auto lock = ctx.solver_ctl.displayLock();
     if ( desc.complex_mat ) {
-        const auto& hd = desc.complex_mat->getHostData();
+        const auto& hd = desc.complex_mat->getDisplayData();
         blit<Type::complex>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
     } else if ( desc.real_mat ) {
-        const auto& hd = desc.real_mat->getHostData();
+        const auto& hd = desc.real_mat->getDisplayData();
         blit<Type::real>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
     }
 }

@@ -192,14 +192,14 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         attachTooltip( "Write this rate into the k-FFT and f-FFT of every existing cut" );
         ImGui::SameLine();
         if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
+        const std::string dir = exportDir( sys, ExportKind::Csv );
+        int written = 0, failed = 0;
         for ( auto& tc : cuts ) {
             if ( !tc.enabled || tc.times.empty() ) continue;
-            char fname[256];
-            std::string safe = tc.label.substr( 0, 30 );
-            for ( auto& ch : safe ) if ( ch == ' ' || ch == '|' || ch == '/' || ch == ':' ) ch = '_';
-            std::snprintf( fname, sizeof( fname ), "kymo_%s_t%d.csv", safe.c_str(), (int)sys.p.t );
-            FILE* f = std::fopen( fname, "w" );
-            if ( !f ) continue;
+            const std::string path = uniqueExportPath( dir,
+                exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
+            FILE* f = std::fopen( path.c_str(), "w" );
+            if ( !f ) { ++failed; continue; }
             if ( tc.slice_len <= 0 ) { std::fclose( f ); continue; }
             const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
             const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
@@ -218,10 +218,20 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                 std::fprintf( f, "\n" );
             }
             std::fclose( f );
+            ++written;
         }
+        last_export_age_ = 0.f;
+        if ( failed > 0 )
+            last_export_ = "ERROR: could not write " + std::to_string( failed ) +
+                           " of " + std::to_string( written + failed ) + " cut CSV(s)";
+        else if ( written > 0 )
+            last_export_ = "Saved " + std::to_string( written ) + " cut CSV(s) to " + dir;
+        else
+            last_export_ = "No tracked cut to export";
     }
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
+    exportStatusLine( last_export_, last_export_age_ );
     }
 
     ImGui::Separator();

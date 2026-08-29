@@ -16,7 +16,7 @@
 #include "imgui_internal.h" // SeparatorEx / ImGuiSeparatorFlags_Vertical (not exposed in imgui.h)
 #include "implot.h"
 
-#include "system/system_parameters.hpp" // sys.filehandler.outputPath
+#include "system/system_parameters.hpp" // sys.filehandler (exportDir forwarder)
 #include "gui/core/colormap_store.hpp"  // ColormapStore::combo
 
 namespace PHOENIX::Gui {
@@ -412,24 +412,60 @@ bool tableRadioRow( const char* label, const char* id, const char* const* names,
 // ---------------------------------------------------------------------------
 
 std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {
-    // TODO(subplan 10): forward to FileHandler::exportDir once it lands; this
-    // direct outputPath+subfolder implementation is the placeholder.
-    const char* sub = ( kind == ExportKind::Screenshot ) ? "screenshots"
-                    : ( kind == ExportKind::Plot )       ? "plots"
-                    :                                       "csv";
-    const std::string dir = sys.filehandler.outputPath + "/" + sub;
-    std::error_code ec;
-    std::filesystem::create_directories( dir, ec );
-    return dir;
+    return sys.filehandler.exportDir( kind );
 }
+
+namespace {
+
+// Replace every byte that is not a legal Windows filename guard with '_'.
+// stripImGuiId() runs first so the "##id" suffix cannot leak into the name.
+std::string sanitiseFileComponent( const std::string& s ) {
+    std::string out = stripImGuiId( s );
+    for ( char& c : out ) {
+        const bool ok = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) ||
+                        ( c >= '0' && c <= '9' ) || c == '+' || c == '.' || c == '_' || c == '-';
+        if ( !ok ) c = '_';
+    }
+    return out;
+}
+
+} // namespace
 
 std::string exportFileName( const std::string& window, const std::string& matrix,
                             double t, const char* kind, const char* ext ) {
-    std::string fname = stripImGuiId( window );
-    if ( !matrix.empty() ) fname += "_" + stripImGuiId( matrix );
-    fname += "_t" + std::to_string( (int)t ) + "_" + ( kind && kind[0] ? kind : "out" ) + ".";
+    std::string fname = sanitiseFileComponent( window );
+    if ( !matrix.empty() ) {
+        fname += "_";
+        fname += sanitiseFileComponent( matrix );
+    }
+    char tbuf[32];
+    std::snprintf( tbuf, sizeof( tbuf ), "%.1f", t );
+    fname += "_t";
+    fname += tbuf;
+    fname += "_";
+    fname += ( kind && kind[0] ) ? kind : "out";
+    fname += ".";
     fname += ( ext && ext[0] ) ? ext : "dat";
     return fname;
+}
+
+std::string uniqueExportPath( const std::string& dir, const std::string& fname ) {
+    const std::string stem = fname.substr( 0, fname.rfind( '.' ) );
+    const std::string ext  = fname.substr( fname.rfind( '.' ) );
+    std::string candidate  = dir + "/" + fname;
+    for ( int i = 2; std::filesystem::exists( candidate ); ++i )
+        candidate = dir + "/" + stem + "_" + std::to_string( i ) + ext;
+    return candidate;
+}
+
+void exportStatusLine( std::string& msg, float& age ) {
+    if ( msg.empty() ) return;
+    age += ImGui::GetIO().DeltaTime;
+    if ( age >= 5.f ) {
+        msg.clear();
+        return;
+    }
+    ImGui::TextDisabled( "%s", msg.c_str() );
 }
 
 } // namespace PHOENIX::Gui

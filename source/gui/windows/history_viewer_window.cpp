@@ -47,9 +47,9 @@ void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
         return;
     }
     auto& sys = ctx.system();
-    char fname[256];
-    std::snprintf( fname, sizeof( fname ), "history_%s_%.4f.png", loaded_.key.c_str(), (double)loaded_.t );
-    const std::string path = sys.filehandler.outputPath + fname;
+    const std::string path = uniqueExportPath(
+        exportDir( sys, ExportKind::Screenshot ),
+        exportFileName( "history", loaded_.key, (double)loaded_.t, "frame", "png" ) );
     status_ = frame_panel_.image.tex->getTexture().copyToImage().saveToFile( path )
         ? ( "Saved: " + path )
         : ( "ERROR: could not write " + path );

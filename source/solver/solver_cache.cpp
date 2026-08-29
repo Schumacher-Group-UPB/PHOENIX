@@ -69,20 +69,24 @@ void PHOENIX::Solver::syncDisplayMatrices() {
         if ( system.use_twin_mode )
             matrix.reservoir_minus.deviceToHostSync();
     }
+    // The envelope matrices hold one full grid per temporal group, so a plain
+    // deviceToHostSync() would only refresh group 0 and the GUI would show a
+    // single group of a multi-group pump/pulse/potential. syncDisplayAggregate()
+    // pulls every group down and sums them into the display mirror.
     if ( system.use_pumps ) {
-        matrix.pump_plus.deviceToHostSync();
+        matrix.pump_plus.syncDisplayAggregate();
         if ( system.use_twin_mode )
-            matrix.pump_minus.deviceToHostSync();
+            matrix.pump_minus.syncDisplayAggregate();
     }
     if ( system.use_pulses ) {
-        matrix.pulse_plus.deviceToHostSync();
+        matrix.pulse_plus.syncDisplayAggregate();
         if ( system.use_twin_mode )
-            matrix.pulse_minus.deviceToHostSync();
+            matrix.pulse_minus.syncDisplayAggregate();
     }
     if ( system.use_potentials ) {
-        matrix.potential_plus.deviceToHostSync();
+        matrix.potential_plus.syncDisplayAggregate();
         if ( system.use_twin_mode )
-            matrix.potential_minus.deviceToHostSync();
+            matrix.potential_minus.syncDisplayAggregate();
     }
     matrix.rk_error.deviceToHostSync();
     if ( matrix.use_fft ) {

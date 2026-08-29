@@ -537,8 +537,8 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
     ImGui::TextDisabled( "Export to: %s", dir.c_str() );
     if ( ImGui::Button( "Export FFT CSV##tevfft_expfft" ) && !fft_ui_.cache.empty() ) {
-        const std::string fname = dir + "/" + exportFileName( "Time Evolution FFT", "fft",
-                                                              ctx.system().p.t, "fft", "csv" );
+        const std::string fname = uniqueExportPath( dir,
+            exportFileName( "Time Evolution FFT", "fft", ctx.system().p.t, "fft", "csv" ) );
         FILE* f = std::fopen( fname.c_str(), "w" );
         if ( f ) {
             std::fprintf( f, "freq_1ps" );
@@ -566,8 +566,8 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     attachTooltip( "Write freq, per-point magnitude and phase to CSV (primary FFT component)" );
     ImGui::SameLine();
     if ( ImGui::Button( "Export peaks CSV##tevfft_exppk" ) ) {
-        const std::string fname = dir + "/" + exportFileName( "Time Evolution FFT", "peaks",
-                                                              ctx.system().p.t, "peaks", "csv" );
+        const std::string fname = uniqueExportPath( dir,
+            exportFileName( "Time Evolution FFT", "peaks", ctx.system().p.t, "peaks", "csv" ) );
         FILE* f = std::fopen( fname.c_str(), "w" );
         if ( f ) {
             std::fprintf( f, "point,freq_1ps,amplitude,fwhm_1ps,q,rel_power\n" );

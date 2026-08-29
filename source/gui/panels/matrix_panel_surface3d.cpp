@@ -96,11 +96,11 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
             auto lock = ctx.solver_ctl.displayLock();
             const auto& desc = ctx.matrices[p.selected];
             if ( is_cmplx && desc.complex_mat ) {
-                const auto& hd = desc.complex_mat->getHostData();
+                const auto& hd = desc.complex_mat->getDisplayData();
                 if ( hd.size() < (std::size_t)W * (std::size_t)H ) return;
                 cdata = hd.data();
             } else if ( !is_cmplx && desc.real_mat ) {
-                const auto& hd = desc.real_mat->getHostData();
+                const auto& hd = desc.real_mat->getDisplayData();
                 if ( hd.size() < (std::size_t)W * (std::size_t)H ) return;
                 rdata = hd.data();
             } else {

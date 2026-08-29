@@ -241,13 +241,13 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         // it under the same lock (see panel_manager.cu blit comment).
         double val = 0.0;
         if ( auto lock = ctx.solver_ctl.displayLock(); is_complex && desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getHostData();
+            const auto& hd = desc.complex_mat->getDisplayData();
             if ( !hd.empty() ) {
                 const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
                 val = complexComponent( hd[idx_px], p.display_mode );
             }
         } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getHostData();
+            const auto& hd = desc.real_mat->getDisplayData();
             if ( !hd.empty() ) {
                 const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
                 val = (double)hd[idx_px];

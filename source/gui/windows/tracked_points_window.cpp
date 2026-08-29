@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 #include "implot.h"
-#include "nfd.h"
 #include "solver/solver.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
@@ -231,27 +230,23 @@ void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
     (void)autoscaleButtons( "##tev_as_ts", autoscale_ts_ );
     ImGui::SameLine();
     if ( ImGui::Button( "Export CSV##tev_exp" ) && !points.empty() ) {
-        // Ask for a destination and write there, with the solver parked so the
-        // tracked series (fed by the solver thread's display sync) stay stable
-        // for the duration of the dialog + write.
-        nfdchar_t* out = nullptr;
-        nfdfilteritem_t filter = { "CSV", "csv" };
-        char def_name[64];
-        std::snprintf( def_name, sizeof( def_name ), "tracked_t%d.csv", (int)ctx.system().p.t );
+        const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
+        const std::string path = uniqueExportPath( dir,
+            exportFileName( "Time Evolution", "tracked", (double)ctx.system().p.t, "series", "csv" ) );
         ScopedSolverPause pause( ctx.solver_ctl );
-        if ( NFD_SaveDialog( &out, &filter, 1, nullptr, def_name ) == NFD_OKAY ) {
-            exportCsv( ctx, out );
-            NFD_FreePath( out );
-        }
+        last_export_age_ = 0.f;
+        last_export_ = exportCsv( ctx, path ) ? ( "Saved: " + path )
+                                              : ( "ERROR: could not write " + path );
     }
     attachTooltip( "Write all enabled point time series to CSV" );
+    exportStatusLine( last_export_, last_export_age_ );
 }
 
-void TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
+bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
     auto& points = ctx.tracked_points.points;
 
     FILE* f = std::fopen( path.c_str(), "w" );
-    if ( !f ) return;
+    if ( !f ) return false;
 
     std::fprintf( f, "time_ps" );
     for ( auto& tp : points )
@@ -279,6 +274,7 @@ void TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
         std::fprintf( f, "\n" );
     }
     std::fclose( f );
+    return true;
 }
 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {

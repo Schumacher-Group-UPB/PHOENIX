@@ -701,6 +701,22 @@ std::string PHOENIX::FileHandler::historyOutputDir() const {
     return outputPath + outputName + ( outputName.empty() ? "" : "_" ) + "timeoutput";
 }
 
+std::string PHOENIX::FileHandler::exportDir( ExportKind kind ) const {
+    // outputPath is guaranteed to end with '/' by init(); normalise anyway so a
+    // default-constructed FileHandler (test harnesses) still builds sane paths.
+    const std::string base = ( outputPath.empty() || outputPath.back() == '/' ) ? outputPath
+                                                                                : outputPath + "/";
+    const char* sub = ( kind == ExportKind::Screenshot ) ? "screenshots"
+                    : ( kind == ExportKind::Plot )       ? "plots"
+                    :                                       "csv";
+    const std::string dir = base + sub;
+    // create_directories is idempotent and non-throwing with error_code, so the
+    // laziness is one call; nothing is created until an export needs it.
+    std::error_code ec;
+    std::filesystem::create_directories( dir, ec );
+    return dir;
+}
+
 std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
     if ( files.find( name ) == files.end() ) {
         const std::string path = toPath( name, filetype );

@@ -289,17 +289,28 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     beginToolbarGroup( "Export" );
     {
         if ( ImGui::Button( "Save##ss" ) ) {
-            std::string fname = "phoenix_" + stripImGuiId( p.title );
+            // Matrix label for the filename: from the registry for live panels,
+            // from the retained result metadata for frozen ones.
+            std::string matrix_label;
+            if ( p.is_result )
+                matrix_label = p.result_label;
+            else if ( ctx.matrices.validIndex( p.selected ) )
+                matrix_label = ctx.matrices[p.selected].label;
             // A result panel is stamped with the time of the run it froze, not with
             // the live one — after a relaunch those are different runs.
             const double t_stamp = p.is_result ? p.result_t : (double)sys.p.t;
-            fname += "_t" + std::to_string( (int)t_stamp );
+            const char*  kind    = ( p.view_mode == MatrixPanel::ViewMode::Image2D ) ? "image"
+                                : ( p.view_mode == MatrixPanel::ViewMode::LineCut ) ? "lines"
+                                :                                                       "volume";
+            // All three views land in <outputPath>/screenshots/ with a
+            // collision-resistant name.
+            const std::string path = uniqueExportPath(
+                exportDir( sys, ExportKind::Screenshot ),
+                exportFileName( "matrix", matrix_label, t_stamp, kind, "png" ) );
             bool ok = false;
-            std::string saved_path;
             if ( p.view_mode == MatrixPanel::ViewMode::Image2D && p.image.tex ) {
-                saved_path = fname + "_image.png";
                 sf::Image img = p.image.tex->getTexture().copyToImage();
-                ok = img.saveToFile( saved_path );
+                ok = img.saveToFile( path );
             } else {
                 // For line-cut and 3D views, capture the full window
                 auto winSize = ctx.window.window.getSize();
@@ -307,10 +318,9 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                 (void)capTex.resize( { winSize.x, winSize.y } );
                 capTex.update( ctx.window.window );
                 sf::Image img = capTex.copyToImage();
-                saved_path = fname + ( p.view_mode == MatrixPanel::ViewMode::LineCut ? "_lines.png" : "_volume.png" );
-                ok = img.saveToFile( saved_path );
+                ok = img.saveToFile( path );
             }
-            p.save_status_msg = ok ? ( "Saved: " + saved_path ) : ( "ERROR: could not write " + saved_path );
+            p.save_status_msg = ok ? ( "Saved: " + path ) : ( "ERROR: could not write " + path );
         }
         if ( ImGui::IsItemHovered() ) {
             if ( p.save_status_msg.empty() )

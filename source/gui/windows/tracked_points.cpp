@@ -39,7 +39,7 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
 
         float v_abs = 0.f, v_re = 0.f, v_im = 0.f, v_arg = 0.f;
         if ( desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getHostData();
+            const auto& hd = desc.complex_mat->getDisplayData();
             if ( idx < (int)hd.size() ) {
                 const auto& cv = hd[idx];
                 v_abs = (float)Math::sqrt( Math::abs2( cv ) );
@@ -48,7 +48,7 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
                 v_arg = (float)Math::arg( cv );
             } else { continue; }
         } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getHostData();
+            const auto& hd = desc.real_mat->getDisplayData();
             if ( idx < (int)hd.size() ) {
                 v_abs = v_re = (float)hd[idx];
             } else { continue; }

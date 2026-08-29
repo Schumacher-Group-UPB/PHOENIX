@@ -112,6 +112,14 @@ class DeviceMatrix : DeviceMatrixBase {
     // allocate it for a transfer and free it afterwards.
     Type::host_vector<T> host_data;
 
+    // Display aggregate: matrices that chain several sub-matrices (the envelope
+    // group matrices — pulse/pump/potential hold one grid per temporal group)
+    // have no single grid that represents "the envelope". The GUI must not just
+    // look at group 0, so syncDisplayAggregate() sums the groups into this
+    // mirror and getDisplayData() hands it out. Empty (and unused) whenever
+    // num_matrices == 1.
+    Type::host_vector<T> display_data;
+
     // Key of the shared static full-grid staging buffer: total size (in device
     // elements, one matrix worth — the staging region of matrix `m` is at
     // element offset m*total_size_host of the HOST mirror, but the shared
@@ -165,6 +173,7 @@ class DeviceMatrix : DeviceMatrixBase {
     void freeHost() {
         if ( not host_allocated_ ) return;
         host_data = Type::host_vector<T>();
+        display_data = Type::host_vector<T>();
         host_allocated_ = false;
         global_total_host_mb -= size_in_mb_host * num_matrices;
     }
@@ -902,7 +911,7 @@ class DeviceMatrix : DeviceMatrixBase {
         ensureHost();
         // If the device is ahead, synchronize first
         if ( not host_is_ahead )
-            syncDeviceToHost();
+            syncDeviceToHost( matrix );
         return host_data.data() + matrix * total_size_host;
     }
 
@@ -965,6 +974,46 @@ class DeviceMatrix : DeviceMatrixBase {
         return host_data;
     }
 
+    /**
+     * Refresh the display aggregate: pulls EVERY chained sub-matrix down from
+     * the device and sums them into `display_data`.
+     *
+     * The envelope matrices (pulse/pump/potential) carry one full grid per
+     * temporal group, so group 0 alone is not the envelope — a two-group pulse
+     * displayed as group 0 shows exactly one of its two spots. Summing the
+     * groups gives the spatial envelope the envelope editor draws.
+     *
+     * Called from the solver thread (syncDisplayMatrices) under the display
+     * lock; the GUI then reads getDisplayData() under the same lock.
+     */
+    DeviceMatrix<T>& syncDisplayAggregate() {
+        if ( not is_constructed or num_matrices == 0 )
+            return *this;
+        if ( num_matrices == 1 )
+            return deviceToHostSync();
+        for ( Type::uint32 m = 0; m < num_matrices; m++ )
+            syncDeviceToHost( m );
+        display_data.assign( total_size_host, (T)0.0 );
+        for ( Type::uint32 m = 0; m < num_matrices; m++ ) {
+            const T* src = host_data.data() + (size_t)m * total_size_host;
+            for ( Type::uint32 i = 0; i < total_size_host; i++ )
+                display_data[i] += src[i];
+        }
+        return *this;
+    }
+
+    /**
+     * The host data the GUI should display: the summed groups for a multi-group
+     * matrix, the plain host mirror otherwise. Falls back to the host mirror if
+     * syncDisplayAggregate() has not run yet.
+     */
+    const Type::host_vector<T>& getDisplayData() {
+        if ( num_matrices > 1 and not display_data.empty() )
+            return display_data;
+        ensureHost();
+        return host_data;
+    }
+
     // Persistence accessors (used as the default `keep_host` for the syncs).
     bool persistentHost() const {
         return persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth;
@@ -1003,6 +1052,7 @@ class DeviceMatrix : DeviceMatrixBase {
         swap( device_base_, other.device_base_ );
         swap( subgrid_pointers_device, other.subgrid_pointers_device );
         swap( host_data, other.host_data );
+        swap( display_data, other.display_data );
         swap( size_in_mb_host, other.size_in_mb_host );
         swap( size_in_mb_device, other.size_in_mb_device );
         swap( host_allocated_, other.host_allocated_ );

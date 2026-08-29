@@ -31,9 +31,9 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
         if ( slice_len != tc.slice_len ) continue; // grid size changed – skip
 
         const Type::complex* cdata = ( tc.is_complex && desc.complex_mat )
-            ? desc.complex_mat->getHostData().data() : nullptr;
+            ? desc.complex_mat->getDisplayData().data() : nullptr;
         const Type::real* rdata = ( !tc.is_complex && desc.real_mat )
-            ? desc.real_mat->getHostData().data() : nullptr;
+            ? desc.real_mat->getDisplayData().data() : nullptr;
         if ( !cdata && !rdata ) continue;
 
         std::vector<float> abs_f( slice_len ), re_f( slice_len ),

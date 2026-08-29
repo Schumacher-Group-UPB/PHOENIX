@@ -23,6 +23,12 @@
 
 namespace PHOENIX {
 
+// Where GUI exports go. All are subfolders of THIS RUN's outputPath, so a run's
+// screenshots and CSVs stay with its data. The directory is created lazily on
+// first use (FileHandler::exportDir), so a run that exports nothing leaves no
+// empty folders behind.
+enum class ExportKind { Screenshot, Plot, Csv };
+
 class FileHandler {
    public:
     std::map<std::string, std::ofstream> files;
@@ -92,6 +98,12 @@ class FileHandler {
 
     // Directory the history-matrix output lands in (see filehandler.cpp).
     std::string historyOutputDir() const;
+
+    // Directory a GUI export of the given kind lands in: <outputPath>/{screenshots,plots,csv}/.
+    // Created lazily on first use so a run that exports nothing leaves no empty
+    // folder behind. Returns the path WITHOUT a trailing separator; callers
+    // append "/" + filename.
+    std::string exportDir( ExportKind kind ) const;
 
     std::ofstream& getFile( const std::string& name, const std::string& filetype = "txt" );
 
