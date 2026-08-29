@@ -49,11 +49,11 @@ void resolveNoiseSeed( NoiseState& ns );
 // Apply one component's noise overlay to a W×H buffer (complex or real).
 // Shared by the CPU preview and the matrix apply path. Noise comes from the
 // shared Philox host RNG (Compute::Host::RNG) — the same generator as the
-// solver's device noise.
+// solver's device noise. Called only for noise-layer components (regular
+// layers never carry noise).
 template <typename T>
 inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t H,
                                  Type::real dx, Type::real dy ) {
-    if ( !ns.enabled ) return;
     Compute::Host::RNG rng;
     const uint32_t   s   = ns.last_used_seed;
     const Type::real amp = (Type::real)ns.amplitude;
@@ -65,20 +65,15 @@ inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t 
     }
 }
 
-// Apply noise layers + per-component noise to a W×H buffer.
-// Noise layers go first, then per-component noise.
+// Apply noise-layer components to a W×H buffer.
+// A component is EITHER a spatial envelope layer OR a noise layer; only the
+// noise layers contribute noise (regular layers carry none).
 template <typename T>
 inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
                            T* buf, size_t W, size_t H, Type::real dx, Type::real dy ) {
     for ( const auto& comp : comps ) {
-        if ( !comp.enabled ) continue;
-        if ( comp.is_noise_layer )
-            applyComponentNoise( comp.noise, buf, W, H, dx, dy );
-    }
-    for ( const auto& comp : comps ) {
-        if ( !comp.enabled ) continue;
-        if ( !comp.is_noise_layer )
-            applyComponentNoise( comp.noise, buf, W, H, dx, dy );
+        if ( !comp.enabled || !comp.is_noise_layer ) continue;
+        applyComponentNoise( comp.noise, buf, W, H, dx, dy );
     }
 }
 

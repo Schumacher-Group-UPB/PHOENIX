@@ -407,10 +407,12 @@ std::vector<SpectralPeak> TrackedPointsWindow::pointPeaks( int idx ) const {
 
 void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
     ImGui::SetNextItemWidth( 180.f );
-    ImGui::SliderFloat( "Threshold##pk_thr", &fft_ui_.peak_threshold, 0.01f, 0.5f, "%.2f x max" );
+    dragOrEditFloat( "Threshold##pk_thr", &fft_ui_.peak_threshold, 0.f, 0.01f, 0.5f, "%.2f" );
+    fft_ui_.peak_threshold = std::clamp( fft_ui_.peak_threshold, 0.01f, 0.5f );
+    attachTooltip( "Peak detection threshold, relative to the spectrum maximum" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 60.f );
-    ImGui::InputInt( "Max##pk_mx", &fft_ui_.max_peaks, 0, 0 );
+    dragOrEditInt( "Max##pk_mx", &fft_ui_.max_peaks, 0.f, 1, 32 );
     fft_ui_.max_peaks = std::clamp( fft_ui_.max_peaks, 1, 32 );
     ImGui::Separator();
 

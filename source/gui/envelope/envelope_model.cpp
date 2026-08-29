@@ -128,7 +128,6 @@ void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc 
 }
 
 void resolveNoiseSeed( NoiseState& ns ) {
-    if ( !ns.enabled ) return;
     if ( ns.seed != 0 )
         ns.last_used_seed = (uint32_t)ns.seed;
     else if ( ns.last_used_seed == 0 )

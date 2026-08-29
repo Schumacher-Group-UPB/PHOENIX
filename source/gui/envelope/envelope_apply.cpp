@@ -37,14 +37,15 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     const bool    is_phase = isPhase( p.preview_mode );
     ColorPalette& cp       = ctx.colormaps.resolve( p.colormap_idx, is_phase );
 
-    // Resolve seeds for all noise-bearing components
+    // Resolve seeds for all noise-layer components (regular layers carry none)
     for ( auto& comp : p.components )
-        resolveNoiseSeed( comp.noise );
+        if ( comp.is_noise_layer )
+            resolveNoiseSeed( comp.noise );
 
-    // Check whether any component has noise active (for snapshot fallback logic)
+    // Check whether any noise layer exists (for snapshot fallback logic)
     bool any_noise = false;
     for ( const auto& comp : p.components )
-        if ( comp.is_noise_layer || comp.noise.enabled ) { any_noise = true; break; }
+        if ( comp.is_noise_layer ) { any_noise = true; break; }
 
     // Build envelope from non-noise-layer components (skip noise layers)
     Envelope tmp = buildEnvelopeFromPanel( p );
@@ -72,8 +73,8 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     // copy-assignable value and unique_ptr is move-only.
     const auto refillCache = [&]() { tmp.cache.resize( tmp.amp.size() ); };
 
-    // Noise layers first, then per-component noise — both applied after
-    // calculate() because calculate() zeroes the buffer unconditionally.
+    // Noise layers only — applied after calculate() because calculate() zeroes
+    // the buffer unconditionally. Regular layers cannot carry noise.
     auto applyAllNoise = [&]( auto* buf_ptr ) {
         Gui::applyAllNoise( p.components, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
     };
@@ -213,8 +214,8 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     // Falls back to false when there are more distinct temporal groups than allocated slots.
     const bool use_per_group = ( ng_proposed > 0 ) && ( ng_proposed <= num_slots );
 
-    // Noise layers first, then per-component noise — both applied after
-    // calculate() because calculate() zeroes the buffer unconditionally.
+    // Noise layers only — applied after calculate() because calculate() zeroes
+    // the buffer unconditionally. Regular layers cannot carry noise.
     auto applyAllNoise = [&]( auto* ptr ) {
         Gui::applyAllNoise( p.components, ptr, W, H, sys.p.dx, sys.p.dy );
     };

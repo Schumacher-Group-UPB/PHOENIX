@@ -18,9 +18,11 @@ struct TemporalComponentEdit {
     float t0 = 0.f, sigma = 1.f, freq = 0.f;
 };
 
-// Noise overlay settings (embedded per-component).
+// Noise settings for a NOISE-LAYER component. A component is EITHER a spatial
+// envelope layer OR a noise layer — never both — so there is no `enabled` flag
+// here: `SpatialComponentEdit::is_noise_layer` is the single source of truth
+// (the old per-component "Add noise" overlay was removed).
 struct NoiseState {
-    bool     enabled            = false; // include noise in preview & apply
     float    amplitude          = 0.1f;
     int      type_idx           = 0;    // 0=Uniform, 1=Gaussian, 2=Correlated
     float    correlation_length = 1.0f; // same units as L_x / L_y
@@ -53,9 +55,14 @@ struct SpatialComponentEdit {
     bool locked = false;
     // Enable: toggling off skips this component in preview and apply (without deleting)
     bool enabled = true;
-    // Noise layer: static noise applied first (before envelope components)
+    // Noise layer: static noise applied first (before envelope components).
+    // A component is EITHER a spatial envelope layer OR a noise layer; there is
+    // no noise on top of a regular layer any more.
     bool is_noise_layer = false;
-    // Per-component noise overlay
+    // Link toggles (Shape / Placement / Phase & momentum): when on, editing the
+    // primary field (Width X / Center X / k0_x) writes its partner too.
+    bool link_width = false, link_center = false, link_k0 = false;
+    // Per-component noise settings (meaningful only for noise layers)
     NoiseState noise;
 };
 
@@ -78,6 +85,12 @@ struct EnvelopeEditorPanel {
 
     std::vector<SpatialComponentEdit> components;
     int selected_component = -1;
+
+    // Collapsible-section open state for the component editor. Shape and
+    // Placement default open; the rest closed. Persists across component
+    // switches (driven with ImGui::SetNextItemOpen + write-back).
+    bool sec_shape = true, sec_place = true, sec_phase = false,
+         sec_behavior = false, sec_temporal = false;
 
     // Preview image (CPU-computed via Envelope::calculate)
     PixelImage preview;

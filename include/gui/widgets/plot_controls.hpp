@@ -232,7 +232,31 @@ void toolbarGroupBreakIfNeeded( float estimated_width );
                                      const char* fmt = "%d" );
 
 // ---------------------------------------------------------------------------
-// 8. Export path helper (shared with subplan 10)
+// 8. Two-column table rows (label | field) for dense editors
+// ---------------------------------------------------------------------------
+// Each helper emits ONE table row: the label in column 0, a full-width field in
+// column 1 (drag-or-edit unless noted). The caller owns the BeginTable/EndTable
+// — use ImGuiTableFlags_SizingStretchProp plus a fixed-width label column — and
+// calls the helpers in row order. The `id` argument is the field's ImGui id and
+// must be unique within the window (the helpers do NOT push an id stack), so
+// pre-existing ids like "##amp" keep working byte-for-byte.
+//
+// The label is plain TextUnformatted in column 0 (the caller may right-align by
+// choosing the column width); a field that needs extra widgets in the label
+// column (e.g. a link toggle) renders its own row instead of using these.
+[[nodiscard]] bool tableFloatRow( const char* label, const char* id, float& v,
+                                  const char* fmt = "%.4f" );
+[[nodiscard]] bool tableIntRow( const char* label, const char* id, int& v );
+// Combo field; `idx` is the selected entry.
+[[nodiscard]] bool tableComboRow( const char* label, const char* id,
+                                  const char* const* items, int count, int& idx );
+// Radio-button row; `names`/`count`/`idx` passed straight to radioRow().
+[[nodiscard]] bool tableRadioRow( const char* label, const char* id,
+                                  const char* const* names, int count, int& idx,
+                                  unsigned disabled_mask = 0 );
+
+// ---------------------------------------------------------------------------
+// 9. Export path helper (shared with subplan 10)
 // ---------------------------------------------------------------------------
 enum class ExportKind { Screenshot, Plot, Csv };
 

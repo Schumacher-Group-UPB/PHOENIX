@@ -366,7 +366,49 @@ bool dragOrEditInt( const char* label, int* v, float speed, int min, int max, co
 }
 
 // ---------------------------------------------------------------------------
-// 8. Export path helper (shared with subplan 10)
+// 8. Two-column table rows (label | field) for dense editors
+// ---------------------------------------------------------------------------
+
+bool tableFloatRow( const char* label, const char* id, float& v, const char* fmt ) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::TableSetColumnIndex( 1 );
+    ImGui::SetNextItemWidth( -1.f );
+    return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f, fmt );
+}
+
+bool tableIntRow( const char* label, const char* id, int& v ) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::TableSetColumnIndex( 1 );
+    ImGui::SetNextItemWidth( -1.f );
+    return dragOrEditInt( id, &v, 0.f, 0, 0 );
+}
+
+bool tableComboRow( const char* label, const char* id, const char* const* items,
+                    int count, int& idx ) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::TableSetColumnIndex( 1 );
+    ImGui::SetNextItemWidth( -1.f );
+    return ImGui::Combo( id, &idx, items, count );
+}
+
+bool tableRadioRow( const char* label, const char* id, const char* const* names,
+                    int count, int& idx, unsigned disabled_mask ) {
+    (void)id; // radio buttons derive their ids from their text labels
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::TableSetColumnIndex( 1 );
+    return radioRow( names, count, idx, disabled_mask );
+}
+
+// ---------------------------------------------------------------------------
+// 9. Export path helper (shared with subplan 10)
 // ---------------------------------------------------------------------------
 
 std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {

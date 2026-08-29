@@ -14,15 +14,15 @@
 #include "gui/envelope/envelope_model.hpp"
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
 
-// Shared widget set for editing a NoiseState (used for both noise-layer
-// parameters and per-component noise overlays). The two call sites are
-// mutually exclusive per component (a component is either a noise layer or a
-// regular layer), so shared ImGui IDs are safe. `markDirty` fires on any edit.
+// Widget set for editing a NoiseState. Used from exactly one place: the noise
+// parameters of a noise-layer component (regular layers cannot carry noise, so
+// the ids below are unambiguous per component). `markDirty` fires on any edit.
 void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty ) {
     static const char* noise_type_names[] = { "Uniform", "Gaussian", "Correlated" };
     ImGui::SetNextItemWidth( 120.f );
@@ -47,6 +47,73 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
     if ( ImGui::Button( "Re-roll##nr" ) ) { ns.last_used_seed = 0; markDirty(); }
     if ( ns.last_used_seed != 0 )
         ImGui::TextDisabled( "seed: %u", ns.last_used_seed );
+}
+
+// Collapsible editor section with per-panel persistence. The header's open
+// state is forced from `open` every frame and written back on toggle, so the
+// sections keep their layout when the user switches components. `body` renders
+// the section's rows.
+template <typename Body>
+void guiSection( bool& open, const char* label, Body&& body ) {
+    ImGui::SetNextItemOpen( open, ImGuiCond_Always );
+    const bool is_open = ImGui::CollapsingHeader( label );
+    if ( is_open != open ) open = is_open;
+    if ( is_open ) body();
+}
+
+// Two-column table used by every component-editor section: a fixed 90 px label
+// column (WidthFixed) plus a stretched field column. Rows are emitted with the
+// tableFloatRow / tableIntRow / tableRadioRow helpers from plot_controls.hpp.
+bool beginComponentTable( const char* id ) {
+    if ( !ImGui::BeginTable( id, 2, ImGuiTableFlags_SizingStretchProp ) ) return false;
+    ImGui::TableSetupColumn( "##lbl", ImGuiTableColumnFlags_WidthFixed, 90.f );
+    ImGui::TableSetupColumn( "##val", ImGuiTableColumnFlags_WidthStretch );
+    return true;
+}
+
+// Small chain-toggle shown after a linkable field's label. Highlighted while
+// the link is on. `label` must carry a unique "##id" suffix (table cells share
+// one id stack per column, so per-row uniqueness is required).
+void linkToggle( const char* label, bool& link ) {
+    if ( link ) {
+        ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( 0.30f, 0.55f, 0.85f, 0.90f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.40f, 0.65f, 0.95f, 1.00f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( 0.25f, 0.45f, 0.75f, 1.00f ) );
+    }
+    if ( ImGui::SmallButton( label ) ) link = !link;
+    if ( link ) ImGui::PopStyleColor( 3 );
+    attachTooltip( "Edit both together" );
+}
+
+// Two-column row with a chain-toggle after the label. When `link` is on and the
+// field changes, the caller must propagate the value to the partner field (this
+// helper only reports the change).
+bool tableFloatRowLinked( const char* label, const char* id, const char* link_id,
+                          bool& link, float& v ) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex( 0 );
+    ImGui::TextUnformatted( label );
+    ImGui::SameLine();
+    linkToggle( link_id, link );
+    ImGui::TableSetColumnIndex( 1 );
+    ImGui::SetNextItemWidth( -1.f );
+    return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f );
+}
+
+// One flag checkbox that moves to a new line if the next one would overflow the
+// remaining row width (used for the type-flag row in the Shape section).
+// `label` must carry a "##id" suffix.
+bool flagCheckbox( bool& first, const char* label, bool& flag ) {
+    if ( !first ) {
+        const float w = ImGui::GetFrameHeight()
+                      + ImGui::CalcTextSize( label ).x
+                      + ImGui::GetStyle().ItemSpacing.x;
+        if ( ImGui::GetContentRegionAvail().x < w ) ImGui::NewLine();
+        else                                       ImGui::SameLine();
+    }
+    const bool changed = ImGui::Checkbox( label, &flag );
+    first = false;
+    return changed;
 }
 
 } // namespace
@@ -118,6 +185,15 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     ImGui::BeginChild( "##enved_left", ImVec2( left_w, 0 ), false );
 
+    // Pin the footer (Apply / Live / Revisions) below a scrolling body so the
+    // apply controls never move as sections expand and a long component list
+    // can never push them off-screen.
+    const int   footer_rows = p.last_apply_status.empty() ? 2 : 3;
+    const float footer_h = ImGui::GetFrameHeightWithSpacing() * footer_rows
+                         + ImGui::GetStyle().ItemSpacing.y;
+
+    ImGui::BeginChild( "##env_body", ImVec2( 0, -footer_h ), ImGuiChildFlags_None );
+
     // -- Target dropdown --
     {
         ImGui::TextUnformatted( "Target matrix:" );
@@ -154,8 +230,12 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     // -- Spatial component list --
     {
         ImGui::TextUnformatted( "Spatial components:" );
-        const float list_h = 100.f;
-        if ( ImGui::BeginListBox( "##complist", ImVec2( -1, list_h ) ) ) {
+        // Bordered fixed-height child so a run with many components does not
+        // push the component editor off-screen; add/remove/disable are compact
+        // SmallButtons on one row.
+        const float list_h = 5 * ImGui::GetTextLineHeightWithSpacing();
+        ImGui::BeginChild( "##env_complist", ImVec2( 0, list_h ), ImGuiChildFlags_Borders );
+        if ( ImGui::BeginListBox( "##complist", ImVec2( -1, list_h - 2 * ImGui::GetTextLineHeightWithSpacing() ) ) ) {
             for ( int i = 0; i < (int)p.components.size(); i++ ) {
                 const auto& c = p.components[i];
                 char buf[96];
@@ -169,13 +249,13 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
             }
             ImGui::EndListBox();
         }
-        if ( ImGui::Button( "+ Add" ) ) {
+        if ( ImGui::SmallButton( "+ Add" ) ) {
             p.components.emplace_back();
             p.selected_component = (int)p.components.size() - 1;
             p.preview_dirty = true;
         }
         ImGui::SameLine();
-        if ( ImGui::Button( "- Remove" ) && p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
+        if ( ImGui::SmallButton( "- Remove" ) && p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
             p.components.erase( p.components.begin() + p.selected_component );
             p.selected_component = std::min( p.selected_component, (int)p.components.size() - 1 );
             p.preview_dirty = true;
@@ -183,20 +263,21 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::SameLine();
         if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
             auto& sc = p.components[p.selected_component];
-            if ( ImGui::Button( sc.enabled ? "Disable" : "Enable" ) ) {
+            if ( ImGui::SmallButton( sc.enabled ? "Disable" : "Enable" ) ) {
                 sc.enabled = !sc.enabled;
                 p.preview_dirty = true;
             }
         }
+        ImGui::EndChild();
     }
 
     // -- Per-component parameter editor --
     if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() )
         renderComponentEditor( ctx, p );
 
-    ImGui::Separator();
+    ImGui::EndChild(); // ##env_body (scrolling body)
 
-    // -- Apply button + live apply checkbox --
+    // -- Pinned footer: Apply to Matrix + Live + Revisions --
     {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float btn_w = avail * 0.65f;
@@ -248,8 +329,14 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::TextDisabled( "%s", p.last_apply_status.c_str() );
 
     // -- Revision history --
-    if ( ImGui::CollapsingHeader( "Revisions" ) ) {
-        if ( ImGui::BeginListBox( "##revlist", ImVec2( -1, 80 ) ) ) {
+    // The header stays pinned in the footer; its expanded body floats as a
+    // popup (spawned on the frame the header is clicked) so the footer height
+    // stays a fixed two rows no matter how many revisions exist.
+    if ( ImGui::CollapsingHeader( "Revisions" ) && ImGui::IsItemClicked() )
+        ImGui::OpenPopup( "env_revisions_popup" );
+    if ( ImGui::BeginPopup( "env_revisions_popup" ) ) {
+        const float popup_w = 320.f;
+        if ( ImGui::BeginListBox( "##revlist", ImVec2( popup_w, 120.f ) ) ) {
             for ( int i = 0; i < (int)p.revisions.size(); i++ ) {
                 bool sel = ( i == p.selected_revision );
                 if ( ImGui::Selectable( p.revisions[i].label.c_str(), sel ) )
@@ -261,20 +348,23 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         const bool has_sel = ( p.selected_revision >= 0
                              && p.selected_revision < (int)p.revisions.size() );
         if ( !has_sel ) ImGui::BeginDisabled();
-        if ( ImGui::Button( "Preview##rev_prev", ImVec2( -1, 0 ) ) && has_sel ) {
+        if ( ImGui::Button( "Preview##rev_prev", ImVec2( popup_w, 0 ) ) && has_sel ) {
             // Load the revision's parameters into the editor and rebuild the preview without
             // applying it to the GPU matrix.  The user can still Restore or discard from there.
             applyRevision( p, p.selected_revision );
+            ImGui::CloseCurrentPopup();
         }
         if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
             ImGui::SetTooltip( "Load this revision into the editor and rebuild the preview without writing to the GPU" );
-        if ( ImGui::Button( "Restore (Apply)##rev", ImVec2( -1, 0 ) ) && has_sel ) {
+        if ( ImGui::Button( "Restore (Apply)##rev", ImVec2( popup_w, 0 ) ) && has_sel ) {
             applyRevision( p, p.selected_revision );
             applyToMatrix( ctx, p, /*push_revision=*/true );
+            ImGui::CloseCurrentPopup();
         }
         if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
             ImGui::SetTooltip( "Load this revision and immediately apply it to the GPU matrix" );
         if ( !has_sel ) ImGui::EndDisabled();
+        ImGui::EndPopup();
     }
 
     ImGui::EndChild(); // left column
@@ -295,7 +385,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     auto markDirty = [&]() { p.preview_dirty = true; };
 
-    // -- Lock + layer type tabs --
+    // -- Lock + layer type tabs (unchanged, stays at the top) --
     {
         if ( ImGui::Checkbox( "Lock##complock", &c.locked ) ) markDirty();
         attachTooltip( "Prevent this component from being moved or resized via the preview canvas." );
@@ -305,8 +395,11 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         int layer_type = c.is_noise_layer ? 1 : 0;
         static const char* layer_type_names[] = { "Regular", "Noise" };
         if ( radioRow( layer_type_names, 2, layer_type ) ) {
+            // A component is EITHER a spatial envelope layer OR a noise layer.
+            // Noise on top of an envelope layer is not a thing any more, so
+            // is_noise_layer is the single source of truth (there is no
+            // NoiseState::enabled that could disagree).
             c.is_noise_layer = ( layer_type == 1 );
-            if ( c.is_noise_layer ) c.noise.enabled = true;
             markDirty();
         }
     }
@@ -315,83 +408,104 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     // ---- Regular layer parameters (hidden for noise layers) ----
     if ( !c.is_noise_layer ) {
-        ImGui::Spacing();
-        if ( labeledFloat( "Amplitude", "##amp",  c.amp      ) ) markDirty();
-        if ( labeledFloat( "Width X",   "##wx",   c.width_x  ) ) markDirty();
-        if ( labeledFloat( "Width Y",   "##wy",   c.width_y  ) ) markDirty();
-        if ( labeledFloat( "Center X",  "##cx",   c.x        ) ) markDirty();
-        if ( labeledFloat( "Center Y",  "##cy",   c.y        ) ) markDirty();
-        if ( labeledFloat( "Exponent",  "##exp",  c.exponent ) ) markDirty();
-        if ( labeledFloat( "k0_x",      "##k0x",  c.k0_x     ) ) markDirty();
-        if ( labeledFloat( "k0_y",      "##k0y",  c.k0_y     ) ) markDirty();
-        if ( labeledInt(   "Charge m",  "##m",    c.m        ) ) markDirty();
+        // Shape
+        guiSection( p.sec_shape, "Shape", [&] {
+            if ( beginComponentTable( "##env_shape" ) ) {
+                if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
+                if ( tableFloatRowLinked( "Width X", "##wx", "=##wx_link", c.link_width, c.width_x ) ) {
+                    if ( c.link_width ) c.width_y = c.width_x;
+                    markDirty();
+                }
+                if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
+                if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
+                // Type flags on one row, wrapping when narrow (each keeps its own id).
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::TextUnformatted( "Flags" );
+                ImGui::TableSetColumnIndex( 1 );
+                bool first = true;
+                if ( flagCheckbox( first, "Gauss##fg",    c.flag_gauss    ) ) markDirty();
+                if ( flagCheckbox( first, "Ring##fr",     c.flag_ring     ) ) markDirty();
+                if ( flagCheckbox( first, "NoDivide##fn", c.flag_noDivide ) ) markDirty();
+                if ( flagCheckbox( first, "OuterExp##fo", c.flag_outerExp ) ) markDirty();
+                if ( flagCheckbox( first, "Local##fl",    c.flag_local    ) ) markDirty();
+                ImGui::EndTable();
+            }
+        } );
 
-        ImGui::Spacing();
-        ImGui::TextUnformatted( "Type flags:" );
-        if ( ImGui::Checkbox( "Gauss##fg",    &c.flag_gauss    ) ) markDirty();  ImGui::SameLine();
-        if ( ImGui::Checkbox( "Ring##fr",     &c.flag_ring     ) ) markDirty();  ImGui::SameLine();
-        if ( ImGui::Checkbox( "NoDivide##fn", &c.flag_noDivide ) ) markDirty();
-        if ( ImGui::Checkbox( "OuterExp##fo", &c.flag_outerExp ) ) markDirty();  ImGui::SameLine();
-        if ( ImGui::Checkbox( "Local##fl",    &c.flag_local    ) ) markDirty();
-    }
+        // Placement
+        guiSection( p.sec_place, "Placement", [&] {
+            if ( beginComponentTable( "##env_place" ) ) {
+                if ( tableFloatRowLinked( "Center X", "##cx", "=##cx_link", c.link_center, c.x ) ) {
+                    if ( c.link_center ) c.y = c.x;
+                    markDirty();
+                }
+                if ( tableFloatRow( "Center Y", "##cy", c.y ) ) markDirty();
+                ImGui::EndTable();
+            }
+        } );
 
-    // ---- Noise layer parameters (hidden for regular layers) ----
-    if ( c.is_noise_layer ) {
+        // Phase & momentum
+        guiSection( p.sec_phase, "Phase & momentum", [&] {
+            if ( beginComponentTable( "##env_phase" ) ) {
+                if ( tableFloatRowLinked( "k0_x", "##k0x", "=##k0x_link", c.link_k0, c.k0_x ) ) {
+                    if ( c.link_k0 ) c.k0_y = c.k0_x;
+                    markDirty();
+                }
+                if ( tableFloatRow( "k0_y", "##k0y", c.k0_y ) ) markDirty();
+                if ( tableIntRow( "Charge m", "##m", c.m ) ) markDirty();
+                ImGui::EndTable();
+            }
+        } );
+    } else {
+        // ---- Noise layer parameters (hidden for regular layers) ----
         ImGui::Spacing();
         renderNoiseParams( c.noise, markDirty );
     }
 
-    // ---- Common: Polarization, Behavior, Adaptive dt ----
-    ImGui::Spacing();
-    ImGui::Separator();
-
-    ImGui::TextUnformatted( "Polarization:" );
-    if ( radioRow( kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
-
-    ImGui::TextUnformatted( "Behavior:" );
-    const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
-                                   ? ctx.envelopes[p.selected_target].is_complex : true;
-    if ( radioRow( kBehaviorNames, 5, c.behavior_idx, is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
-
-    ImGui::TextUnformatted( "Adaptive dt (ads):" );
-    static const char* s_ads_names[] = { "none", "auto", "value" };
-    ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::Combo( "##ads_mode", &c.ads_idx, s_ads_names, 3 ) ) markDirty();
-    attachTooltip( "Pseudo-adaptive dt:\n"
-                   "  none  - no effect\n"
-                   "  auto  - dt = sigma/10 over the pulse window\n"
-                   "  value - use this fixed dt over the pulse window" );
-    if ( c.ads_idx == 2 ) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputFloat( "##ads_val", &c.ads_value, 0.f, 0.f, "%.4f" ) ) markDirty();
-    }
-
-    // -- Noise overlay for regular layers --
-    if ( !c.is_noise_layer ) {
-        ImGui::Spacing();
-        ImGui::Separator();
-        if ( ImGui::Checkbox( "Add noise##cnoise", &c.noise.enabled ) ) markDirty();
-        attachTooltip( "Add noise on top of this envelope component." );
-        if ( c.noise.enabled ) {
-            renderNoiseParams( c.noise, markDirty );
+    // ---- Behaviour (common to both layer kinds) ----
+    guiSection( p.sec_behavior, "Behaviour", [&] {
+        if ( beginComponentTable( "##env_behavior" ) ) {
+            if ( tableRadioRow( "Polarization", "##envpol", kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
+            const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
+                                           ? ctx.envelopes[p.selected_target].is_complex : true;
+            if ( tableRadioRow( "Behavior", "##envbeh", kBehaviorNames, 5, c.behavior_idx,
+                                is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
+            // Adaptive dt: combo + optional value on one row.
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextUnformatted( "Adaptive dt" );
+            ImGui::TableSetColumnIndex( 1 );
+            static const char* s_ads_names[] = { "none", "auto", "value" };
+            ImGui::SetNextItemWidth( 90.f );
+            if ( ImGui::Combo( "##ads_mode", &c.ads_idx, s_ads_names, 3 ) ) markDirty();
+            attachTooltip( "Pseudo-adaptive dt:\n"
+                           "  none  - no effect\n"
+                           "  auto  - dt = sigma/10 over the pulse window\n"
+                           "  value - use this fixed dt over the pulse window" );
+            if ( c.ads_idx == 2 ) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth( 100.f );
+                if ( dragOrEditFloat( "##ads_val", &c.ads_value, 0.f, 0.f, 0.f, "%.4f" ) ) markDirty();
+            }
+            ImGui::EndTable();
         }
-    }
+    } );
 
-    // -- Temporal section (per component) --
-    ImGui::Spacing();
-    ImGui::Separator();
-    if ( ImGui::CollapsingHeader( "Temporal##ctmp" ) ) {
+    // ---- Temporal (per component, common) ----
+    guiSection( p.sec_temporal, "Temporal##ctmp", [&] {
         auto& t = c.temporal;
-        ImGui::TextUnformatted( "Type:" );
-        if ( radioRow( kTemporalNames, 4, t.type_idx ) ) markDirty();
-        const bool is_const = ( t.type_idx == 0 );
-        if ( is_const ) ImGui::BeginDisabled();
-        if ( labeledFloat( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
-        if ( labeledFloat( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
-        if ( labeledFloat( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
-        if ( is_const ) ImGui::EndDisabled();
-    }
+        if ( beginComponentTable( "##env_temporal" ) ) {
+            if ( tableRadioRow( "Type", "##envttype", kTemporalNames, 4, t.type_idx ) ) markDirty();
+            const bool is_const = ( t.type_idx == 0 );
+            if ( is_const ) ImGui::BeginDisabled();
+            if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
+            if ( tableFloatRow( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
+            if ( tableFloatRow( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
+            if ( is_const ) ImGui::EndDisabled();
+            ImGui::EndTable();
+        }
+    } );
 
     if ( c.locked ) ImGui::EndDisabled();
 }

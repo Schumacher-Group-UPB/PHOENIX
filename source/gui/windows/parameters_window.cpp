@@ -15,6 +15,7 @@
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -415,12 +416,10 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         double t = (double)schedule_edit_[i].first;
         double dt = (double)schedule_edit_[i].second;
         ImGui::SetNextItemWidth( 75.f );
-        const bool t_ch = ImGui::InputDouble( "t##sched", &t, 0.0, 0.0, "%.5g",
-                                              ImGuiInputTextFlags_EnterReturnsTrue );
+        const bool t_ch = dragOrEditDouble( "t##sched", &t, 0.f, 0.0, 0.0, "%.5g" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 75.f );
-        const bool dt_ch = ImGui::InputDouble( "dt##sched", &dt, 0.0, 0.0, "%.5g",
-                                               ImGuiInputTextFlags_EnterReturnsTrue );
+        const bool dt_ch = dragOrEditDouble( "dt##sched", &dt, 0.f, 0.0, 0.0, "%.5g" );
         ImGui::SameLine();
         if ( ImGui::SmallButton( "\xc3\x97##sched" ) ) to_erase.push_back( i );
         if ( t_ch || dt_ch ) {
