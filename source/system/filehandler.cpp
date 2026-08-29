@@ -3,6 +3,7 @@
 #include "misc/escape_sequences.hpp"
 #include "misc/simple_binary.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include "omp.h"
 
@@ -20,6 +21,29 @@ PHOENIX::FileHandler::FileHandler( int argc, char** argv ) : FileHandler() {
 }
 
 PHOENIX::FileHandler::~FileHandler() {
+    // Tear down the read pool BEFORE the write pool so no read outlives the
+    // object it was queued on. Every promise whose job never ran is fulfilled
+    // with ok=false so a waiting future can never hang; in-flight reads (their
+    // job already popped) finish, find their promise gone, and exit on the
+    // stop flag.
+    {
+        std::lock_guard<std::mutex> lock( readMutex );
+        stopReadWorker = true;
+        for ( auto& [path, promise] : readPromises ) {
+            (void)path;
+            promise.set_value( std::make_shared<LoadResult>() ); // ok = false
+        }
+        readPromises.clear();
+        readInFlight.clear();
+        readQueue.clear();
+        readCache.clear();
+        readCacheBytes = 0;
+        readLru.clear();
+    }
+    readCondition.notify_all();
+    for ( auto& readThread : readThreads ) readThread.join();
+    readThreads.clear();
+
     waitForCompletion();
     {
         std::lock_guard<std::mutex> lock( queueMutex );
@@ -182,6 +206,164 @@ void PHOENIX::FileHandler::processQueue() {
             if ( matrixQueue.empty() ) {
                 completionCondition.notify_all();
             }
+        }
+    }
+}
+
+// MARK: Asynchronous Matrix read Queue (GUI history browsing)
+
+void PHOENIX::FileHandler::ensureReadThreads() const {
+    // Lazy start: a headless run never browses history, so no read threads
+    // exist until the first request. Guarded by readMutex (caller holds it).
+    if ( !readThreads.empty() ) return;
+    const int n = 2; // disk + text parser are the bottleneck, not cores
+    readThreads.reserve( n );
+    for ( int i = 0; i < n; i++ )
+        readThreads.emplace_back( &PHOENIX::FileHandler::readWorkerLoop, this );
+}
+
+std::shared_future<std::shared_ptr<const PHOENIX::FileHandler::LoadResult>>
+PHOENIX::FileHandler::requestMatrixLoad( const std::string& path, std::size_t expected_elements ) const {
+    std::shared_future<std::shared_ptr<const LoadResult>> future;
+    {
+        std::lock_guard<std::mutex> lock( readMutex );
+        ensureReadThreads();
+
+        // Cache hit: touch the LRU and hand back a ready future.
+        const auto cacheIt = readCache.find( path );
+        if ( cacheIt != readCache.end() ) {
+            touchLruLocked( path );
+            std::promise<std::shared_ptr<const LoadResult>> ready;
+            future = ready.get_future().share();
+            ready.set_value( cacheIt->second );
+            return future;
+        }
+
+        // Already in flight: several prefetches of the same path share one read.
+        const auto inFlightIt = readInFlight.find( path );
+        if ( inFlightIt != readInFlight.end() )
+            return inFlightIt->second;
+
+        // Fresh job.
+        std::promise<std::shared_ptr<const LoadResult>> job;
+        future = job.get_future().share();
+        readInFlight.emplace( path, future );
+        readPromises.emplace( path, std::move( job ) );
+        readQueue.push_back( ReadJob{ path, expected_elements } );
+    }
+    readCondition.notify_all();
+    return future;
+}
+
+void PHOENIX::FileHandler::prefetchMatrices( const std::vector<std::string>& paths, std::size_t expected_elements ) const {
+    {
+        std::lock_guard<std::mutex> lock( readMutex );
+        ensureReadThreads();
+        for ( const auto& p : paths ) {
+            if ( readCache.find( p ) != readCache.end() ) continue;
+            if ( readInFlight.find( p ) != readInFlight.end() ) continue;
+            std::promise<std::shared_ptr<const LoadResult>> job;
+            auto future = job.get_future().share();
+            readInFlight.emplace( p, future );
+            readPromises.emplace( p, std::move( job ) );
+            readQueue.push_back( ReadJob{ p, expected_elements } );
+        }
+    }
+    readCondition.notify_all();
+}
+
+void PHOENIX::FileHandler::clearMatrixCache() const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    // Bump the epoch so reads that were already in flight when the cache was
+    // cleared do NOT reinsert (they may have read a deleted file). Their
+    // futures still get fulfilled; the caller just sees a cache miss next time.
+    readEpoch++;
+    readCache.clear();
+    readCacheBytes = 0;
+    readLru.clear();
+}
+
+std::size_t PHOENIX::FileHandler::matrixCacheBytes() const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    return readCacheBytes;
+}
+
+std::size_t PHOENIX::FileHandler::matrixCacheLimit() const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    return readCacheLimit;
+}
+
+void PHOENIX::FileHandler::setMatrixCacheLimit( std::size_t bytes ) const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    readCacheLimit = bytes;
+    evictLruLocked();
+}
+
+void PHOENIX::FileHandler::touchLruLocked( const std::string& path ) const {
+    readLru.remove( path );
+    readLru.push_front( path );
+}
+
+void PHOENIX::FileHandler::evictLruLocked() const {
+    while ( readCacheBytes > readCacheLimit ) {
+        if ( readLru.empty() ) break;
+        const std::string victim = readLru.back();
+
+        // Never evict an entry whose read is still in flight and unfulfilled:
+        // its result is about to land in the cache. (readLru normally only
+        // holds completed entries, so this is defensive.)
+        const auto inFlightIt = readInFlight.find( victim );
+        if ( inFlightIt != readInFlight.end() &&
+             inFlightIt->second.valid() &&
+             inFlightIt->second.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready )
+            break;
+
+        const auto cacheIt = readCache.find( victim );
+        if ( cacheIt == readCache.end() ) {
+            readLru.pop_back(); // stale LRU entry (e.g. after clearMatrixCache)
+            continue;
+        }
+        readCacheBytes -= cacheIt->second->bytes();
+        readCache.erase( cacheIt );
+        readLru.pop_back();
+    }
+}
+
+void PHOENIX::FileHandler::readWorkerLoop() const {
+    while ( true ) {
+        ReadJob job;
+        std::uint64_t epoch = 0;
+        {
+            std::unique_lock<std::mutex> lock( readMutex );
+            readCondition.wait( lock, [this] { return !readQueue.empty() || stopReadWorker; } );
+            if ( stopReadWorker && readQueue.empty() ) return;
+            job = std::move( readQueue.front() );
+            readQueue.pop_front();
+            epoch = readEpoch;
+        }
+
+        // Read WITHOUT holding readMutex: loadMatrixFromFile does its own local
+        // I/O and touches no member state (verified), so two workers + the GUI
+        // never contend on the lock for the actual disk read + parse.
+        auto result = std::make_shared<LoadResult>();
+        result->data.resize( job.expected );
+        result->ok = loadMatrixFromFile( job.path, result->data.data() );
+
+        {
+            std::lock_guard<std::mutex> lock( readMutex );
+            // Insert only if the cache was not cleared while this read ran.
+            if ( epoch == readEpoch && readCache.find( job.path ) == readCache.end() ) {
+                readCache[job.path] = result;
+                readCacheBytes += result->bytes();
+                touchLruLocked( job.path );
+                evictLruLocked();
+            }
+            const auto promiseIt = readPromises.find( job.path );
+            if ( promiseIt != readPromises.end() ) {
+                promiseIt->second.set_value( result );
+                readPromises.erase( promiseIt );
+            }
+            readInFlight.erase( job.path );
         }
     }
 }

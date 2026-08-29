@@ -6,6 +6,11 @@
 #include <vector>
 #include <string>
 #include <queue>
+#include <deque>
+#include <list>
+#include <future>
+#include <memory>
+#include <cstdint>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -93,6 +98,42 @@ class FileHandler {
     bool loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const;
     bool loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) const;
 
+    // --- Asynchronous matrix reads (GUI history browsing) -----------------
+    //
+    // A SEPARATE small read pool rather than a reuse of workerThreads: the
+    // write workers can be saturated flushing a large --outEvery burst, and a
+    // UI read queued behind hundreds of megabytes of pending writes would be
+    // worse than the synchronous load it replaced. Two read threads is enough
+    // — disk and the text parser, not core count, are the bottleneck.
+    //
+    // The API is `const` with mutable members because the GUI reaches the
+    // FileHandler through a `const FileHandler&` in places (HistoryIndex);
+    // every member below is only ever touched under readMutex.
+    struct LoadResult {
+        bool                       ok = false;
+        std::vector<Type::complex> data;
+        std::size_t                bytes() const { return data.size() * sizeof( Type::complex ); }
+    };
+
+    // Kick off (or join) a load of `path`. Never blocks. The returned future
+    // is shared, so several callers asking for the same path get the same work;
+    // a cached result returns a ready future immediately.
+    std::shared_future<std::shared_ptr<const LoadResult>>
+        requestMatrixLoad( const std::string& path, std::size_t expected_elements ) const;
+
+    // Speculative loads. Paths already cached or in flight are ignored.
+    void prefetchMatrices( const std::vector<std::string>& paths, std::size_t expected_elements ) const;
+
+    // Drop everything the cache holds (e.g. after the user deletes history
+    // files) so a re-created file at the same path is never served stale.
+    // In-flight reads complete but their results are not cached (see readEpoch).
+    void clearMatrixCache() const;
+
+    // Current cache footprint / configured budget, for a UI readout.
+    std::size_t matrixCacheBytes() const;
+    std::size_t matrixCacheLimit() const;
+    void        setMatrixCacheLimit( std::size_t bytes ) const;
+
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name );
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
     void outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out );
@@ -129,6 +170,35 @@ class FileHandler {
     std::vector<std::thread> workerThreads;
     bool stopWorker;
     bool outputLog;
+
+    // --- Asynchronous matrix reads ----------------------------------------
+    // All read-pool state below is mutable and guarded by readMutex (the const
+    // API is what the worker and the GUI both call). `readCacheLimit` is
+    // mutable too so the GUI can adjust the memory budget through a const ref.
+    struct ReadJob {
+        std::string path;
+        std::size_t expected = 0; // Nc*Nr from the index header, so the loader never re-parses it
+    };
+
+    mutable std::mutex   readMutex;
+    mutable std::condition_variable readCondition;
+    mutable std::deque<ReadJob> readQueue; // paths pending (carry expected_elements)
+    mutable std::map<std::string, std::shared_future<std::shared_ptr<const LoadResult>>> readInFlight;
+    // Promises must outlive the job so ~FileHandler can fulfil every waiting
+    // future (ok=false) without a read ever having run.
+    mutable std::map<std::string, std::promise<std::shared_ptr<const LoadResult>>>       readPromises;
+    mutable std::map<std::string, std::shared_ptr<const LoadResult>>                     readCache;
+    mutable std::list<std::string>     readLru;      // most-recently-used first
+    mutable std::size_t                readCacheBytes = 0;
+    mutable std::uint64_t              readEpoch = 0; // bumped by clearMatrixCache
+    mutable std::size_t                readCacheLimit = 512ull * 1024 * 1024;
+    mutable std::vector<std::thread>   readThreads;
+    mutable bool                       stopReadWorker = false;
+
+    void readWorkerLoop() const;
+    void ensureReadThreads() const;
+    void touchLruLocked( const std::string& path ) const;
+    void evictLruLocked() const;
 };
 
 std::vector<char*> readConfigFromFile( int argc, char** argv );

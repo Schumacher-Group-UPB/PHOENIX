@@ -3,13 +3,14 @@
 #include "gui/windows/history_viewer_window.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include "imgui.h"
+#include "imspinner.h"
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
-#include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
@@ -77,12 +78,17 @@ void HistoryViewerWindow::deleteFrame( GuiContext& ctx ) {
             std::error_code ec;
             if ( std::filesystem::remove( fr.path, ec ) && !ec ) ++removed;
         }
+        // Drop the cache so a re-created file at the same path is not served stale.
+        sys.filehandler.clearMatrixCache();
     }
     char buf[96];
     std::snprintf( buf, sizeof( buf ), "Deleted %d file(s) at t=%.4f ps", removed, target_t );
     status_ = buf;
     frame_idx_ = std::max( 0, frame_idx_ - 1 );
     loaded_    = {};
+    pending_   = {};
+    pending_frame_ = {};
+    last_frame_idx_ = frame_idx_;
     dirty_     = true;
 }
 
@@ -100,17 +106,20 @@ void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
                 if ( std::filesystem::remove( p, ec ) && !ec ) ++removed;
             }
         }
+        sys.filehandler.clearMatrixCache();
     }
     status_ = "Deleted " + std::to_string( removed ) + " history file(s)";
     key_.clear();
     frame_idx_ = 0;
     loaded_    = {};
+    pending_   = {};
+    pending_frame_ = {};
+    last_frame_idx_ = -1;
     confirm_delete_all_ = false;
     dirty_     = true;
 }
 
-void HistoryViewerWindow::render( GuiContext& ctx ) {
-    if ( !open ) return;
+void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
     const std::string dir = sys.filehandler.historyOutputDir();
@@ -127,17 +136,16 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
             key_ = keys.front();
         frame_idx_ = 0;
         loaded_    = {};
+        pending_   = {};
+        pending_frame_ = {};
+        last_frame_idx_ = -1;
     }
-
-    ImGui::SetNextWindowSize( ImVec2( 660, 700 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "History Viewer", &open );
 
     const auto keys = index_.keys();
     if ( keys.empty() ) {
         ImGui::TextWrapped( "No history matrices found in '%s'.\n\n"
                             "Enable \"Output History Matrix\" (Parameters -> Output) and run the "
                             "simulation; files appear in the timeoutput subfolder.", dir.c_str() );
-        endWindow();
         return;
     }
 
@@ -153,6 +161,9 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
             key_ = keys[ki];
             frame_idx_ = 0;
             loaded_ = {};
+            pending_ = {};
+            pending_frame_ = {};
+            last_frame_idx_ = -1;
         }
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Rescan##hview" ) ) dirty_ = true;
@@ -166,13 +177,13 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         ImGui::SetNextItemWidth( 80.f ); // fixed width — the combo would otherwise fill the row
         if ( displayModeCombo( "##hview_dmode", dm ) ) {
             display_mode_ = (DisplayMode)dm;
-            loaded_ = {}; // range/colors changed — rebuild
+            rebuildPreview( ctx ); // data_ is still valid — no reload from disk needed
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 90.f );
-        if ( ctx.colormaps.combo( "##hview_cmap", colormap_idx_ ) ) loaded_ = {};
+        if ( ctx.colormaps.combo( "##hview_cmap", colormap_idx_ ) ) rebuildPreview( ctx );
         ImGui::SameLine();
-        if ( ImGui::Checkbox( "Log##hview_log", &log_scale_ ) ) loaded_ = {};
+        if ( ImGui::Checkbox( "Log##hview_log", &log_scale_ ) ) rebuildPreview( ctx );
         attachTooltip( "Display values on a log10 scale (same as the matrix panels)" );
     }
 
@@ -186,8 +197,9 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         std::snprintf( tlabel, sizeof( tlabel ), "t = %.4f ps   [%d/%d]",
                        cur ? (double)cur->t : 0.0, frame_idx_ + 1, n );
         ImGui::SetNextItemWidth( -1.f );
-        if ( ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel ) )
-            loaded_ = {};
+        if ( ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel ) ) {
+            // The non-blocking load block below picks the new frame up.
+        }
 
         // Buttons on their own row (a SameLine after a full-width slider would
         // push them past the window edge).
@@ -198,6 +210,25 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::SmallButton( "Delete##hview" ) ) deleteFrame( ctx );
         attachTooltip( "Delete this snapshot (all matrices at this time) from disk" );
+    }
+
+    // ---- Matrix cache readout / control (subplan 06) ----
+    {
+        char buf[64];
+        const std::size_t mb  = sys.filehandler.matrixCacheBytes() >> 20;
+        const std::size_t lim = sys.filehandler.matrixCacheLimit() >> 20;
+        std::snprintf( buf, sizeof( buf ), "cache: %zu MB / %zu MB", mb, lim );
+        ImGui::TextDisabled( "%s", buf );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "Clear cache##hview" ) )
+            sys.filehandler.clearMatrixCache();
+        attachTooltip( "Drop the cached history frames (they reload from disk on demand)" );
+        ImGui::SameLine();
+        int limit_mb = (int)( sys.filehandler.matrixCacheLimit() >> 20 );
+        ImGui::SetNextItemWidth( 64.f );
+        if ( ImGui::InputInt( "MB##hview_cache", &limit_mb ) && limit_mb > 0 )
+            sys.filehandler.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
+        attachTooltip( "Cache memory budget in MB (a memory budget — plain input, not a drag)" );
     }
 
     // ---- "Delete All" confirmation ----
@@ -218,21 +249,71 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
         if ( play_timer_ > 0.25 ) {
             play_timer_ = 0.0;
             frame_idx_ = ( frame_idx_ + 1 ) % n;
-            loaded_ = {};
         }
     }
 
-    // ---- Lazy load the selected frame ----
+    // ---- Non-blocking load of the selected frame ----
+    // Never wait()/get() on a non-ready future: the previously loaded frame
+    // keeps rendering while the read is outstanding (see the loading indicator).
     const HistoryFrame* f = n > 0 ? index_.frameAt( key_, frame_idx_ ) : nullptr;
-    if ( f && loaded_.path != f->path ) {
-        data_.clear();
-        if ( index_.loadFrame( sys.filehandler, *f, data_ ) ) {
-            loaded_ = *f;
-            rebuildPreview( ctx );
-        } else {
-            loaded_ = {};
-            status_ = "ERROR: could not load " + f->path;
+    if ( f ) {
+        // Consume a completed read.
+        if ( pending_.valid() && pending_.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready ) {
+            auto result = pending_.get();
+            pending_ = {};
+            if ( result && result->ok ) {
+                data_   = result->data;
+                loaded_ = pending_frame_;
+                rebuildPreview( ctx );
+            } else {
+                data_.clear();
+                loaded_ = {};
+                // Keep pending_frame_ = the failed frame so the request below
+                // does not re-read a broken file every frame; navigating away
+                // and back (or a Rescan, which clears pending_frame_) retries.
+                status_ = "ERROR: could not load " + pending_frame_.path;
+            }
         }
+        // Kick off a read when the selection is neither loaded nor in flight.
+        if ( loaded_.path != f->path && pending_frame_.path != f->path ) {
+            pending_frame_ = *f;
+            pending_ = index_.requestFrame( sys.filehandler, *f );
+        }
+    }
+
+    const bool loading = pending_.valid() &&
+                         pending_.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready;
+
+    // Prefetch the neighbours in the current scroll direction (idx+1, idx+2
+    // forward, idx-1, idx-2 back, idx±1 stationary), so advancing one frame at
+    // a time is instant after the first couple. Only for the current key.
+    if ( f ) {
+        const int delta = frame_idx_ - last_frame_idx_;
+        last_frame_idx_ = frame_idx_;
+        std::vector<const HistoryFrame*> prefetch;
+        const auto maybe = [&]( int idx ) {
+            if ( idx < 0 || idx >= n ) return;
+            prefetch.push_back( index_.frameAt( key_, idx ) );
+        };
+        if ( delta > 0 ) {
+            maybe( frame_idx_ + 1 );
+            maybe( frame_idx_ + 2 );
+        } else if ( delta < 0 ) {
+            maybe( frame_idx_ - 1 );
+            maybe( frame_idx_ - 2 );
+        } else {
+            maybe( frame_idx_ - 1 );
+            maybe( frame_idx_ + 1 );
+        }
+        index_.prefetchFrames( sys.filehandler, prefetch );
+    }
+
+    if ( loading ) {
+        loading_spinner_ -= 0.07f;
+        ImSpinner::SpinnerDots( "##history_loading", &loading_spinner_, 8.f, 3.f,
+                                ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
+        ImGui::SameLine();
+        ImGui::TextDisabled( "loading frame %d/%d...", frame_idx_ + 1, n );
     }
 
     if ( f )
@@ -251,7 +332,10 @@ void HistoryViewerWindow::render( GuiContext& ctx ) {
     if ( !status_.empty() )
         ImGui::TextDisabled( "%s", status_.c_str() );
 
-    endWindow();
+    // TODO: rebuildPreview downsamples on the GUI thread. For a 400x400 frame
+    // that is fine; if the frame is much larger this becomes the next
+    // bottleneck — the downsample could move into the read worker if a profile
+    // ever shows it.
 }
 
 } // namespace PHOENIX::Gui

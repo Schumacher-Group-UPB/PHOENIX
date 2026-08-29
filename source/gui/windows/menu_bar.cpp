@@ -52,8 +52,9 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );
             ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
             ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
-            ImGui::MenuItem( "History Matrix", nullptr, &w.history_matrix.open );
-            ImGui::MenuItem( "History Viewer", nullptr, &w.history_viewer.open );
+            // History is one tabbed panel now (Record + Browse, subplan 06);
+            // the separate "History Viewer" entry is gone.
+            ImGui::MenuItem( "History",        nullptr, &w.history_matrix.open );
             ImGui::Separator();
             if ( ImGui::BeginMenu( "Pop out" ) ) {
                 for ( const auto& e : table ) {

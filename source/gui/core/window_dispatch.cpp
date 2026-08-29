@@ -105,8 +105,12 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );
+    // History (subplan 06): the former "History Matrix" and "History Viewer"
+    // windows merged into one tabbed panel. The id is unchanged so users with
+    // History Matrix docked keep their layout; the old "History Viewer" window
+    // id disappears once — a deliberate, one-time layout change for anyone who
+    // had it docked. The container owns the viewer as its Browse tab.
     table.push_back( { "History Matrix##histmat", "History Matrix", []( GuiContext& c ) { c.windows.history_matrix.render( c ); } } );
-    table.push_back( { "History Viewer", "History Viewer", []( GuiContext& c ) { c.windows.history_viewer.render( c ); } } );
 
     // Tier 3: nothing to show without a solver. The snapshot preview renders
     // device-captured wavefunctions, so it goes with the run.

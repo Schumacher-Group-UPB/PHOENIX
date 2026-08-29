@@ -131,6 +131,36 @@ bool HistoryIndex::loadFrame( const FileHandler& fh, const HistoryFrame& f, std:
     return fh.loadMatrixFromFile( f.path, out.data() );
 }
 
+namespace {
+// A ready future carrying ok=false, for the guard-failure path of requestFrame.
+std::shared_future<std::shared_ptr<const FileHandler::LoadResult>> failedLoad() {
+    std::promise<std::shared_ptr<const FileHandler::LoadResult>> p;
+    auto future = p.get_future().share();
+    p.set_value( std::make_shared<FileHandler::LoadResult>() ); // ok = false
+    return future;
+}
+} // namespace
+
+std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
+HistoryIndex::requestFrame( const FileHandler& fh, const HistoryFrame& f ) const {
+    const size_t n = (size_t)f.Nc * (size_t)f.Nr;
+    if ( n == 0 || n > kMaxFrameElements ) return failedLoad();
+    return fh.requestMatrixLoad( f.path, n );
+}
+
+void HistoryIndex::prefetchFrames( const FileHandler& fh, const std::vector<const HistoryFrame*>& fs ) const {
+    if ( fs.empty() ) return;
+    const HistoryFrame* first = fs.front();
+    if ( !first ) return;
+    const size_t n = (size_t)first->Nc * (size_t)first->Nr;
+    if ( n == 0 || n > kMaxFrameElements ) return;
+    std::vector<std::string> paths;
+    paths.reserve( fs.size() );
+    for ( const auto* f : fs )
+        if ( f ) paths.push_back( f->path );
+    fh.prefetchMatrices( paths, n );
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

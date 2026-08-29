@@ -2,10 +2,12 @@
 
 #ifdef SFML_RENDER
 
+#include <future>
 #include <map>
 #include <string>
 #include <vector>
 #include "core/types.hpp"
+#include "system/filehandler.hpp"
 
 namespace PHOENIX {
 class FileHandler;
@@ -43,6 +45,15 @@ class HistoryIndex {
     // Load a frame's full complex data (Nc*Nr complex values: the real block
     // followed by the imaginary block). Returns false on read failure.
     [[nodiscard]] bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
+
+    // Asynchronous equivalents: thin forwarders to FileHandler's read pool that
+    // compute Nc*Nr from the frame (so the loader never re-parses the header)
+    // and apply the kMaxFrameElements guard. requestFrame never blocks; the
+    // returned shared future becomes ready when the read completes. Prefetched
+    // paths already cached or in flight are ignored.
+    [[nodiscard]] std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
+        requestFrame( const FileHandler& fh, const HistoryFrame& f ) const;
+    void prefetchFrames( const FileHandler& fh, const std::vector<const HistoryFrame*>& fs ) const;
 
    private:
     std::vector<HistoryFrame> frames_;                    // sorted by (key, t)

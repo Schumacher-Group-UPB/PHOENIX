@@ -34,7 +34,11 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     { "runstring",        []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
     { "timeline",         []( WindowRegistry& w ) -> bool& { return w.timeline.open; } },
     { "snapshot_preview", []( WindowRegistry& w ) -> bool& { return w.snapshot_preview.open; } },
-    { "history_viewer",   []( WindowRegistry& w ) -> bool& { return w.history_viewer.open; } },
+    // Subplan 06 merged History Matrix + History Viewer into one tabbed panel.
+    // The old "history_viewer" key still maps to the merged window so layouts
+    // saved before the merge keep working; both keys write the same flag.
+    { "history_viewer",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
+    { "history_matrix",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
 };
 
 // Valid index ranges for the persisted enum-like fields (values come from

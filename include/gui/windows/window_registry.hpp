@@ -7,7 +7,6 @@
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
-#include "gui/windows/history_viewer_window.hpp"
 #include "gui/windows/menu_bar.hpp"
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/parameters_window.hpp"
@@ -43,7 +42,8 @@ struct WindowRegistry {
     ConfigDialogs       config;
     TimelineWindow      timeline;
     SnapshotPreviewWindow snapshot_preview;
-    HistoryViewerWindow   history_viewer;
+    // History is one window (subplan 06): HistoryMatrixWindow is the tabbed
+    // container; it owns the HistoryViewerWindow (Browse tab) itself.
     HistoryMatrixWindow   history_matrix;
 };
 

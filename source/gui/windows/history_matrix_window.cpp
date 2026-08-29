@@ -44,8 +44,44 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
 
     auto& sys = ctx.system();
 
-    ImGui::SetNextWindowSize( ImVec2( 360, 420 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 660, 700 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "History Matrix##histmat", &open );
+
+    // The container window keeps the id "History Matrix##histmat" unchanged
+    // (users' imgui.ini dock layouts reference it); the tabs make the content
+    // obvious. The former "History Viewer" window is gone — its content is the
+    // Browse tab below.
+    if ( ImGui::BeginTabBar( "##histtabs" ) ) {
+        if ( ImGui::BeginTabItem( "Record" ) ) {
+            if ( ImGui::IsItemClicked() ) active_tab_ = 0;
+            renderRecordTab( ctx );
+            ImGui::EndTabItem();
+        }
+        if ( ImGui::BeginTabItem( "Browse", nullptr,
+                                  request_browse_ ? ImGuiTabItemFlags_SetSelected : 0 ) ) {
+            if ( ImGui::IsItemClicked() ) active_tab_ = 1;
+            viewer_.renderBody( ctx ); // only runs while this tab is visible
+            ImGui::EndTabItem();
+        }
+        request_browse_ = false;
+        ImGui::EndTabBar();
+    }
+
+    endWindow();
+}
+
+void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
+    auto& sys = ctx.system();
+
+    // One-click jump to the browser: switches to the Browse tab and re-scans
+    // the output directory so freshly recorded frames show up.
+    if ( ImGui::SmallButton( "Browse recorded frames##histbrowse" ) ) {
+        active_tab_ = 1;
+        request_browse_ = true;
+        viewer_.requestRescan();
+    }
+    attachTooltip( "Open the Browse tab and refresh the frame index" );
+    ImGui::Separator();
 
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
@@ -111,8 +147,6 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
             attachTooltip( "Reset the history-matrix region to the full grid" );
         }
     }
-
-    endWindow();
 }
 
 } // namespace PHOENIX::Gui
