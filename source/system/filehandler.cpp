@@ -216,9 +216,11 @@ void PHOENIX::FileHandler::ensureReadThreads() const {
     // Lazy start: a headless run never browses history, so no read threads
     // exist until the first request. Guarded by readMutex (caller holds it).
     if ( !readThreads.empty() ) return;
-    const int n = 2; // disk + text parser are the bottleneck, not cores
+    // Disk + text parser are the bottleneck, not cores; the pool defaults to 2
+    // (see --filehandler threads / Developer -> File I/O).
+    const std::size_t n = readThreadCount;
     readThreads.reserve( n );
-    for ( int i = 0; i < n; i++ )
+    for ( std::size_t i = 0; i < n; i++ )
         readThreads.emplace_back( &PHOENIX::FileHandler::readWorkerLoop, this );
 }
 
@@ -297,6 +299,18 @@ void PHOENIX::FileHandler::setMatrixCacheLimit( std::size_t bytes ) const {
     std::lock_guard<std::mutex> lock( readMutex );
     readCacheLimit = bytes;
     evictLruLocked();
+}
+
+std::size_t PHOENIX::FileHandler::readThreadCount() const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    return readThreadCount;
+}
+
+void PHOENIX::FileHandler::setReadThreadCount( std::size_t n ) const {
+    std::lock_guard<std::mutex> lock( readMutex );
+    // A zero/insane pool is a footgun; clamp to something sane. Only read by
+    // ensureReadThreads() before the pool is spawned, so this is race-free.
+    readThreadCount = std::clamp<std::size_t>( n, 1, 32 );
 }
 
 void PHOENIX::FileHandler::touchLruLocked( const std::string& path ) const {

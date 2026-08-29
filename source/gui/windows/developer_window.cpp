@@ -105,6 +105,10 @@ void DeveloperWindow::render( GuiContext& ctx ) {
             renderStructuralTab( ctx );
             ImGui::EndTabItem();
         }
+        if ( ImGui::BeginTabItem( "File I/O" ) ) {
+            renderFileIoTab( ctx );
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
 
@@ -653,6 +657,57 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     const float avail_y = ImGui::GetContentRegionAvail().y;
     ImGui::InputTextMultiline( "##dev_runstring", runstring_buf_.data(), runstring_buf_.size(),
                                ImVec2( -1.f, std::max( 120.f, avail_y ) ), ImGuiInputTextFlags_ReadOnly );
+}
+
+// File I/O  (--filehandler)
+
+void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
+    auto& sys = ctx.system();
+    auto& fh  = sys.filehandler;
+
+    ImGui::TextDisabled( "Async matrix reader: the pool the History viewer browses through." );
+    attachTooltip( "Every frame the History viewer shows is read by a small background pool so the\n"
+                   "GUI thread never blocks on a text-matrix parse. The pool is separate from the\n"
+                   "WRITE workers on purpose, and spawns lazily on the first request. These knobs\n"
+                   "mirror --filehandler threads <n> / --filehandler lru <size>.\n\n"
+                   "The read pool is GUI-side state - the solver never touches it - so these edits\n"
+                   "need no solver pause." );
+
+    ImGui::SeparatorText( "Read pool" );
+
+    {
+        int threads = (int)fh.readThreadCount();
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::InputInt( "threads##fh_threads", &threads, 0, 0 ) && threads >= 1 )
+            fh.setReadThreadCount( (std::size_t)std::min( threads, 32 ) );
+        attachTooltip( "Read-pool worker threads (default 2). Disk and the text parser, not cores,\n"
+                       "are the limit. Applies while the pool is unspawned - once the History viewer\n"
+                       "has requested its first frame the count is fixed until the next launch." );
+    }
+
+    ImGui::SeparatorText( "Frame cache (LRU)" );
+
+    {
+        const std::size_t used_mb = fh.matrixCacheBytes() >> 20;
+        const std::size_t lim_mb  = fh.matrixCacheLimit() >> 20;
+        ImGui::TextDisabled( "in use: %zu MB / %zu MB", used_mb, lim_mb );
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "Clear cache##fh_clear" ) ) fh.clearMatrixCache();
+        attachTooltip( "Drop the cached history frames; they reload from disk on demand. Also done\n"
+                       "automatically when history files are deleted." );
+
+        int limit_mb = (int)( fh.matrixCacheLimit() >> 20 );
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::InputInt( "cache limit [MB]##fh_lru", &limit_mb, 0, 0 ) && limit_mb > 0 )
+            fh.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
+        attachTooltip( "Byte budget for the in-memory frame cache (default 2 GB), in MB. Plain input,\n"
+                       "not a drag - this is a memory budget. Applies live; the cache is trimmed to\n"
+                       "the new limit immediately." );
+    }
+
+    ImGui::SeparatorText( "CLI equivalent" );
+    ImGui::TextWrapped( "--filehandler threads %d lru %zuM", (int)fh.readThreadCount(),
+                        fh.matrixCacheLimit() >> 20 );
 }
 
 } // namespace PHOENIX::Gui

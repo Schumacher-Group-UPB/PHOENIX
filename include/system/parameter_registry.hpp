@@ -1059,6 +1059,16 @@ inline const std::vector<ParameterDescriptor>& all() {
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
           .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
+        { .cli_key = "--filehandler",
+          .display_name = "File I/O worker config",
+          .tooltip = "Async matrix-reader pool size + history-frame cache budget (threads / lru)",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .arg_signature = "[threads <n>] [lru <bytes|suffix>]",
+          .details = "Configures the FileHandler's asynchronous matrix-READ side — the small pool the GUI's History viewer browses through so frame loading never blocks the UI thread. It is deliberately separate from the write workers: a write burst can saturate them, and a UI read queued behind megabytes of pending writes would be worse than the synchronous load it replaces. Both knobs are startup configuration. `threads` is the read-pool size (default 2; disk and the text parser, not cores, are the limit). `lru` is the byte budget for the in-memory frame cache (default 2 GB); values accept a K/M/G suffix, e.g. 512mb or 2g. The read threads are spawned lazily on the first request, so a headless run never creates them. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--filehandler threads 4 lru 1g\n--filehandler lru 4G\n--filehandler threads 8",
+          .sub_rows = "threads <n>	Read-pool worker threads for matrix loads (default 2)\nlru <size>	History-frame cache budget, e.g. 512mb, 1g, 2G (default 2 GB)" },
+
         // A launch directive, not configuration: it says how the process was
         // started, not what is simulated, so toRunstring() deliberately never
         // emits it and a relaunched run is unaffected by it. `launch_directive`

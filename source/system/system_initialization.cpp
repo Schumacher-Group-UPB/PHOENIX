@@ -676,6 +676,49 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    // --filehandler [threads <n>] [lru <bytes|suffix>]
+    // FileHandler async matrix-reader config: the read-pool size and the
+    // history-frame cache budget (defaults 2 threads / 2 GB). The pool is
+    // spawned lazily, so these are startup settings; they only matter to the
+    // GUI's History viewer. Keyword grammar matches the --benchmark block.
+    {
+        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-filehandler", "--filehandler" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            int threads = -1;              // -1 = not given
+            std::string lru_text;          // empty = not given
+            for ( int i = flag_idx + 1; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "threads", threads, "filehandler" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "lru", lru_text, "filehandler" ) ) continue;
+                if ( i == before ) {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --filehandler keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    i++;
+                }
+            }
+
+            if ( threads >= 1 ) {
+                filehandler.setReadThreadCount( (std::size_t)threads );
+            } else if ( threads != -1 ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--filehandler threads must be >= 1 — using 2", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            }
+            if ( !lru_text.empty() ) {
+                const size_t bytes = parseSizeBytes( lru_text );
+                if ( bytes > 0 ) {
+                    filehandler.setMatrixCacheLimit( bytes );
+                } else {
+                    std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --filehandler lru value '" + lru_text + "' — using default 2 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                }
+            }
+
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                             "FileHandler read pool: threads=" + std::to_string( filehandler.readThreadCount() ) +
+                                 "  cache-limit=" + std::to_string( filehandler.matrixCacheLimit() / ( 1024ull * 1024 ) ) + " MB",
+                             PHOENIX::CLIO::Control::Info )
+                      << std::endl;
+        }
+    }
+
     // --harness <spec-file> [warmup <n>] [reps <n>] [path <dir>] [detail]
     // Informal config-matrix benchmark. Keyword grammar matches the --benchmark
     // block; keywords stop at the next dash-prefixed flag.

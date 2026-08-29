@@ -134,6 +134,12 @@ class FileHandler {
     std::size_t matrixCacheLimit() const;
     void        setMatrixCacheLimit( std::size_t bytes ) const;
 
+    // Read-pool thread count (default 2). Only matters before the pool is
+    // spawned: the read threads start lazily on the first request, and once
+    // started the count is fixed for the life of the FileHandler.
+    std::size_t readThreadCount() const;
+    void        setReadThreadCount( std::size_t n ) const;
+
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name );
     void outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
     void outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out );
@@ -191,7 +197,10 @@ class FileHandler {
     mutable std::list<std::string>     readLru;      // most-recently-used first
     mutable std::size_t                readCacheBytes = 0;
     mutable std::uint64_t              readEpoch = 0; // bumped by clearMatrixCache
-    mutable std::size_t                readCacheLimit = 512ull * 1024 * 1024;
+    // Default cache budget is 2 GB; the CLI (--filehandler lru) and the GUI
+    // (Developer -> File I/O) can change it. Read pool defaults to 2 threads.
+    mutable std::size_t                readCacheLimit = 2ull * 1024 * 1024 * 1024;
+    mutable std::size_t                readThreadCount = 2;
     mutable std::vector<std::thread>   readThreads;
     mutable bool                       stopReadWorker = false;
 

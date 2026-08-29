@@ -43,6 +43,7 @@ class DeveloperWindow {
     void renderAutotuneTab( GuiContext& ctx );
     void renderDebugTab( GuiContext& ctx );
     void renderStructuralTab( GuiContext& ctx );
+    void renderFileIoTab( GuiContext& ctx );
 
     // ---- Debug tab ---------------------------------------------------- //
     // Edit buffers, seeded once from the live config. They are the GUI's own
