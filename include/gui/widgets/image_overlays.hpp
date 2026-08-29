@@ -51,15 +51,18 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
 // showing the FULL data extent, with a viewport rectangle over the currently
 // visible axis range. Call AFTER the parent plot's EndPlot/PopColormap, with
 // `data`/`rows`/`cols`/`vmin`/`vmax` and the physical extent of the heatmap.
+// Pass the full extent as the viewport (vp_*) to degenerate into a plain
+// thumbnail. Returns the minimap's screen rect so callers can draw extra
+// markers on top (e.g. the line cut's current position).
 //
 // The caller must establish a unique ID scope (ImGui::PushID per plot) so the
 // nested "##minimap" plot never collides with a sibling.
-inline void drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
-                             const float* data, int rows, int cols,
-                             double vmin, double vmax, ImPlotColormap cmap,
-                             double extent_x0, double extent_x1,
-                             double extent_y0, double extent_y1,
-                             double vp_x0, double vp_x1, double vp_y0, double vp_y1 ) {
+inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
+                                    const float* data, int rows, int cols,
+                                    double vmin, double vmax, ImPlotColormap cmap,
+                                    double extent_x0, double extent_x1,
+                                    double extent_y0, double extent_y1,
+                                    double vp_x0, double vp_x1, double vp_y0, double vp_y1 ) {
     const float mini_dim = std::max( 60.0f, std::min( plot_size.x, plot_size.y ) * 0.22f );
     const float margin   = 8.0f;
     const ImVec2 mini_p0( plot_pos.x + plot_size.x - mini_dim - margin,
@@ -88,6 +91,7 @@ inline void drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
         ImPlot::EndPlot();
     }
     ImGui::SetCursorPos( cursor_before );
+    return { mini_p0, ImVec2( mini_p0.x + mini_dim, mini_p0.y + mini_dim ), mini_dim };
 }
 
 // Thin vertical colorbar on the right edge of the image, annotated with

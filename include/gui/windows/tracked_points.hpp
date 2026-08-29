@@ -11,6 +11,10 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
+// ImGui window id of the Time Evolution window (subplan 02, Task 7). Must match
+// the dispatch-table registration and beginWindow() exactly — never rename.
+constexpr const char* kTimeEvolutionWindowId = "Time Evolution##tev";
+
 // Time-series of a single pixel across matrices.
 struct TrackedPoint {
     int         matrix_idx = 0;            // index into the matrix registry
@@ -48,6 +52,11 @@ class TrackedPointSeries {
    public:
     std::vector<TrackedPoint> points;
     int                       max_hist = 1024; // FIFO depth, user-settable
+
+    // Set by the matrix view's crosshair context menu ("Jump To", subplan 02
+    // Task 7); consumed by the Time Evolution point list, which scrolls that
+    // point into view and then resets the field to -1.
+    int focus_point_request = -1;
 
     // Append with an auto-assigned HSV-cycled color.
     void add( TrackedPoint tp );

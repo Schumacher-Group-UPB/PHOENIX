@@ -8,6 +8,7 @@
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/tracked_cuts.hpp"
+#include "gui/windows/tracked_points.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -73,7 +74,7 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     } );
 
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); } } );
-    table.push_back( { "Time Evolution##tev", "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
+    table.push_back( { kTimeEvolutionWindowId, "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
 
     // Per-cut kymograph FFT windows: registered only while that cut's FFT

@@ -10,6 +10,7 @@
 #include "core/types.hpp"
 #include "gui/render/pixel_image.hpp"
 #include "gui/render/value_transform.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -67,6 +68,60 @@ struct MatrixPanel {
     bool show_re_curve  = true;
     bool show_im_curve  = true;
     bool show_arg_curve = false; // arg(Z) hidden by default
+    // linecut_comp_mask is a VIEW over the show_*_curve bools: layout
+    // persistence (layout_io.cpp) stores the bools, so the mask is rebuilt from
+    // them before componentToggleRow and written back afterwards — the two can
+    // never diverge.
+    unsigned linecut_comp_mask = 0;
+
+    // ---- Line-cut (1D) view (subplan 02) ----
+    AxisFollow linecut_follow;       // per-axis autoscale ("Auto X" / "Auto Y")
+    bool       linecut_minimap = true; // corner minimap showing the picked cut
+
+    // Whole-matrix downsample for the line-cut minimap, rebuilt while the line
+    // cut samples its data (same display transform as the 2D blit). Row-major
+    // with minimap_h rows × minimap_w cols.
+    std::vector<float> minimap_thumb;
+    int                minimap_w = 0, minimap_h = 0;
+    int                minimap_tick = -1; // last p.download_counter when built
+
+    // ---- Line-cut freeze cache (subplan 02, Task 5) ----
+    // The last sampled slice, re-plotted while frozen. Freeze pins the DATA,
+    // not the cut selection: the key includes slice_axis/slice_index, so moving
+    // the slider while frozen takes one fresh sample at the new position.
+    // Live panels only — result panels read their retained buffer directly and
+    // never cache.
+    struct LineCutKey {
+        int  selected = -1, slice_axis = 0, slice_index = 0;
+        bool fft_shift = false;
+        int  N_c = 0, N_r = 0;
+        bool operator==( const LineCutKey& ) const = default;
+    };
+    std::vector<float> frozen_abs, frozen_re, frozen_im, frozen_arg;
+    int                frozen_slice_len = 0;
+    double             frozen_L_along   = 0.0;
+    LineCutKey         linecut_cache_key;
+
+    // ---- 3D surface freeze cache (subplan 02, Task 5) ----
+    // Same rule as the line cut: freeze pins the DATA. xs/ys are pure geometry
+    // and are recomputed every frame from the cached cols/rows. Live panels only.
+    struct Surface3DKey {
+        int  selected = -1;
+        int  subsample_3d = 0;
+        int  display_mode = 0;
+        bool log_scale = false, fft_shift = false;
+        int  W = 0, H = 0;
+        bool operator==( const Surface3DKey& ) const = default;
+    };
+    std::vector<double> frozen_zs;
+    int                 frozen_cols_3d = 0, frozen_rows_3d = 0;
+    double              frozen_zmin = 0.0, frozen_zmax = 1.0;
+    Surface3DKey        surface3d_cache_key;
+
+    // ---- 3D camera reset (subplan 02, Task 6) ----
+    // Set by the toolbar Reset view button, consumed (and cleared) by the next
+    // Surface3D frame. Harmless while another view mode is active.
+    bool request_3d_reset = false;
 
     // ---- Zoom & pan state for 2D image view ----
     float zoom_scale    = 1.0f;  // 1.0 = fully zoomed out; max 64.0
@@ -78,6 +133,9 @@ struct MatrixPanel {
     bool fft_shift = false;
 
     // ---- Freeze: stop updating this panel while others continue ----
+    // Freeze is disabled for result panels (matrix_panel_window.cpp) and that
+    // stays true: a result panel is frozen for good by construction (it owns a
+    // retained buffer and renders from it, no solver attached).
     bool frozen = false;
 
     // ---- Result panel: the run this panel showed has been stopped ----

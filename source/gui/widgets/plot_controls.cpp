@@ -165,13 +165,13 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, int hard_cap ) {
 
     ImGui::SameLine();
     if ( h.max >= hard_cap ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\x972##dbl" ) ) h.max = std::min( h.max * 2, hard_cap );
+    if ( ImGui::SmallButton( "\xc3\x97" "2##dbl" ) ) h.max = std::min( h.max * 2, hard_cap );
     if ( h.max >= hard_cap ) ImGui::EndDisabled();
     attachTooltip( "Double the buffer capacity" );
 
     ImGui::SameLine();
     if ( h.max <= kMinMaxDiv2 ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\xb72##hlf" ) ) h.max = std::max( h.max / 2, kMinMaxDiv2 );
+    if ( ImGui::SmallButton( "\xc3\xb7" "2##hlf" ) ) h.max = std::max( h.max / 2, kMinMaxDiv2 );
     if ( h.max <= kMinMaxDiv2 ) ImGui::EndDisabled();
     attachTooltip( "Halve the buffer capacity" );
 
@@ -315,7 +315,12 @@ void beginToolbarGroup( const char* label ) {
 
 void endToolbarGroup() {
     ImGui::EndGroup();
+    // EndGroup leaves the cursor at the group's BOTTOM; place the next group to
+    // the right but aligned to the group's TOP (GetItemRectMin after EndGroup is
+    // the group's top-left), so captions line up across groups on one row.
+    const ImVec2 group_min = ImGui::GetItemRectMin();
     ImGui::SameLine();
+    ImGui::SetCursorPosY( group_min.y );
 }
 
 void toolbarSeparator() {

@@ -1,8 +1,10 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <optional>
 #include <utility>
 #include <vector>
 #include "solver/solver.hpp"
@@ -258,10 +260,47 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e\nRight click to track", x_phys, y_phys, val );
     }
 
+    // ---- Tracked-point crosshair hover (subplan 02, Task 7) ----
+    // Screen position of a tracked point in this panel's UV space, or empty if
+    // outside the visible image. Shared by the hit test and the marker drawing.
+    auto& tracked = ctx.tracked_points.points;
+    const auto pointScreen = [&]( const TrackedPoint& tp ) -> std::optional<ImVec2> {
+        if ( !tp.enabled || tp.matrix_idx != p.selected ) return std::nullopt;
+        const int dc = fftShiftCoord( tp.col, p.image.width, p.fft_shift );
+        const int dr = fftShiftCoord( tp.row, p.image.height, p.fft_shift );
+        const float u  = ( dc + 0.5f ) / (float)p.image.width;
+        const float v  = ( dr + 0.5f ) / (float)p.image.height;
+        const float frac_c = ( u - p.pan_u ) / uv_size;
+        const float frac_r = ( v - p.pan_v ) / uv_size;
+        const float sx = img_cursor.x + frac_c * img_size.x;
+        const float sy = img_cursor.y + frac_r * img_size.y;
+        if ( sx < img_cursor.x || sx > img_p1.x || sy < img_cursor.y || sy > img_p1.y )
+            return std::nullopt;
+        return ImVec2( sx, sy );
+    };
+
+    // Nearest tracked-point crosshair under the mouse: a single hovered point
+    // per frame (the closest wins if several crosshairs overlap).
+    int  hovered_pt = -1;
+    if ( is_hovered && in_image ) {
+        const float r    = 7.f * ( ImGui::GetFontSize() / 13.f ); // scale with font size
+        const float r2   = r * r;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
+            const auto pos = pointScreen( tracked[tp_idx] );
+            if ( !pos ) continue;
+            const float dx  = mouse.x - pos->x;
+            const float dy  = mouse.y - pos->y;
+            const float d2  = dx * dx + dy * dy;
+            if ( d2 < r2 ) { hovered_pt = tp_idx; }
+        }
+    }
+
     // ---- Right-click: add pixel to time-evolution tracker ----
     // validIndex() is not optional here: the block indexes ctx.matrices[p.selected]
-    // unconditionally below, and a result panel carries selected == -1.
-    if ( is_hovered && in_image && ctx.matrices.validIndex( p.selected )
+    // unconditionally below, and a result panel carries selected == -1. Skipped
+    // when a crosshair is hovered — that gesture opens the point menu instead.
+    if ( is_hovered && in_image && hovered_pt < 0 && ctx.matrices.validIndex( p.selected )
          && ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
         const ImVec2 rmouse  = ImGui::GetMousePos();
         const float  rfrac_c = ( rmouse.x - img_cursor.x ) / img_size.x;
@@ -320,7 +359,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                        p.zoom_scale, p.pan_u, p.pan_v );
 
         // Tracked-point dots in minimap
-        auto& tracked = ctx.tracked_points.points;
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
             const auto& mtp = tracked[tp_idx];
             if ( !mtp.enabled || mtp.matrix_idx != p.selected ) continue;
@@ -341,40 +379,36 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     // ---- Tracked-point markers overlay ----
     {
         const bool highlight = ctx.windows.tracked_points.ts_hovered;
-        auto& tracked = ctx.tracked_points.points;
+        int  menu_pt = -1; // tracked point this frame's popup was opened for
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
             const auto& tp = tracked[tp_idx];
-            if ( !tp.enabled || tp.matrix_idx != p.selected ) continue;
-
-            // Convert stored (original-matrix) coords to display UV,
-            // applying fft_shift if the view has it enabled.
-            const int   dc = fftShiftCoord( tp.col, p.image.width, p.fft_shift );
-            const int   dr = fftShiftCoord( tp.row, p.image.height, p.fft_shift );
-            const float u  = ( dc + 0.5f ) / (float)p.image.width;
-            const float v  = ( dr + 0.5f ) / (float)p.image.height;
-
-            // UV → screen using the zoom/pan already in scope
-            const float frac_c = ( u - p.pan_u ) / uv_size;
-            const float frac_r = ( v - p.pan_v ) / uv_size;
-            const float sx = img_cursor.x + frac_c * img_size.x;
-            const float sy = img_cursor.y + frac_r * img_size.y;
-            if ( sx < img_cursor.x || sx > img_p1.x ||
-                 sy < img_cursor.y || sy > img_p1.y ) continue;
+            const auto pos = pointScreen( tp );
+            if ( !pos ) continue;
+            const ImVec2 sx( pos->x, pos->y );
+            const bool is_hovered_pt = ( tp_idx == hovered_pt );
 
             float mr, mg, mb;
             ImGui::ColorConvertHSVtoRGB( (float)( tp_idx % 8 ) / 8.0f, 0.85f, 1.0f, mr, mg, mb );
-            const int   alpha = highlight ? 230 : 180;
+            const int   alpha = ( highlight || is_hovered_pt ) ? 230 : 180;
             const ImU32 col   = IM_COL32( (int)( mr * 255 ), (int)( mg * 255 ), (int)( mb * 255 ), alpha );
-            const float arm   = highlight ? 10.f : 7.f;
-            const float rad   = highlight ? 7.f : 5.f;
-            const float lw    = highlight ? 2.0f : 1.5f;
+            const float arm   = ( highlight || is_hovered_pt ) ? 10.f : 7.f;
+            const float rad   = ( highlight || is_hovered_pt ) ? 7.f : 5.f;
+            const float lw    = ( highlight || is_hovered_pt ) ? 2.0f : 1.5f;
 
-            dl->AddLine( ImVec2( sx - arm, sy ), ImVec2( sx + arm, sy ), col, lw );
-            dl->AddLine( ImVec2( sx, sy - arm ), ImVec2( sx, sy + arm ), col, lw );
-            dl->AddCircle( ImVec2( sx, sy ), rad, col, 0, lw );
+            dl->AddLine( ImVec2( sx.x - arm, sx.y ), ImVec2( sx.x + arm, sx.y ), col, lw );
+            dl->AddLine( ImVec2( sx.x, sx.y - arm ), ImVec2( sx.x, sx.y + arm ), col, lw );
+            dl->AddCircle( sx, rad, col, 0, lw );
+
+            if ( is_hovered_pt ) {
+                // Filled centre dot in the point's own colour.
+                const auto& pc = tp.color;
+                dl->AddCircleFilled( sx, 3.f,
+                                     IM_COL32( (int)( pc.x * 255 ), (int)( pc.y * 255 ),
+                                               (int)( pc.z * 255 ), 230 ) );
+            }
 
             if ( highlight ) {
-                const ImVec2 tpos( sx + rad + 3.f, sy - 7.f );
+                const ImVec2 tpos( sx.x + rad + 3.f, sx.y - 7.f );
                 const char*  lbl = tp.label.c_str();
                 const ImVec2 tsz = ImGui::CalcTextSize( lbl );
                 dl->AddRectFilled( ImVec2( tpos.x - 2.f, tpos.y - 1.f ),
@@ -383,6 +417,65 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 dl->AddText( tpos, col, lbl );
             }
         }
+
+        // ---- Crosshair tooltip (hover) + context menu (right-click) ----
+        // OpenPopup and BeginPopup must share the same ID scope — the panel id
+        // keeps the per-panel "##pt_menu" popups from colliding.
+        ImGui::PushID( p.panel_id );
+        if ( hovered_pt >= 0 && ctx.matrices.validIndex( p.selected ) ) {
+            const auto& tp = tracked[hovered_pt];
+            const double px = ( tp.col + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;
+            const double py = ( tp.row + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y;
+            double val = 0.0;
+            if ( tp.is_complex ) {
+                const Type::complex z( tp.values_re.empty() ? 0.f : tp.values_re.back(),
+                                       tp.values_im.empty() ? 0.f : tp.values_im.back() );
+                val = complexComponent( z, p.display_mode );
+            } else if ( !tp.values_abs.empty() ) {
+                val = tp.values_abs.back();
+            }
+            if ( p.log_scale && !isPhase( p.display_mode ) )
+                val = std::log10( std::max( val, 1e-30 ) );
+
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted( tp.label.c_str() );
+            ImGui::Text( "grid (%d, %d)   x = %.3f \xc2\xb5m, y = %.3f \xc2\xb5m",
+                         tp.col, tp.row, px, py );
+            ImGui::Text( "value = %.4e   samples = %d", val, (int)tp.times.size() );
+            ImGui::EndTooltip();
+
+            // Right-click over a crosshair opens this menu; the point-creation
+            // path above is gated on hovered_pt < 0 so it never fires here.
+            if ( ImGui::IsMouseReleased( ImGuiMouseButton_Right ) ) {
+                menu_pt = hovered_pt;
+                ImGui::OpenPopup( "##pt_menu" );
+            }
+        }
+        int remove_idx = -1;
+        if ( ImGui::BeginPopup( "##pt_menu" ) ) {
+            if ( menu_pt >= 0 && menu_pt < (int)tracked.size() ) {
+                if ( ImGui::MenuItem( "Jump To" ) ) {
+                    ctx.tracked_points.focus_point_request = menu_pt;
+                    ctx.windows.tracked_points.open = true;
+                    ImGui::SetWindowFocus( kTimeEvolutionWindowId );
+                }
+                if ( ImGui::MenuItem( "Remove" ) )
+                    remove_idx = menu_pt;
+                ImGui::Separator();
+                ImGui::TextDisabled( "Colour" );
+                ImGui::SameLine();
+                float cw[4] = { tracked[menu_pt].color.x, tracked[menu_pt].color.y,
+                                tracked[menu_pt].color.z, tracked[menu_pt].color.w };
+                if ( ImGui::ColorEdit4( "##pt_col", cw,
+                        ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                        ImGuiColorEditFlags_NoTooltip ) )
+                    tracked[menu_pt].color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
+            }
+            ImGui::EndPopup();
+            if ( remove_idx >= 0 )
+                tracked.erase( tracked.begin() + remove_idx );
+        }
+        ImGui::PopID();
     }
 
     // ---- Colorbar overlay (right edge of image) ----

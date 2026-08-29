@@ -16,35 +16,18 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_points.hpp"
 
 namespace PHOENIX::Gui {
 
 using namespace PHOENIX::Analysis;
 
-namespace {
-
-// Component metadata shared by the per-point list and the plot blocks.
-struct CompInfo {
-    const char* suffix;
-    ImVec4      col;
-};
-const CompInfo kComps[] = {
-    { "|z|",  { 1.f,   1.f,   1.f,   1.f } },
-    { "|z|²", { 0.75f, 0.75f, 0.75f, 1.f } },
-    { "Re",   { 0.3f,  1.f,   0.3f,  1.f } },
-    { "Im",   { 1.f,   0.5f,  0.1f,  1.f } },
-    { "arg",  { 0.4f,  0.8f,  1.f,   1.f } },
-    { "z",    { 1.f,   0.8f,  0.2f,  1.f } }, // gold — complex FFT input
-};
-
-} // namespace
-
 void TrackedPointsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 720, 580 ), ImGuiCond_FirstUseEver );
-    beginWindow( ctx, "Time Evolution##tev", &open );
+    beginWindow( ctx, kTimeEvolutionWindowId, &open );
 
     auto& points = ctx.tracked_points.points;
 
@@ -165,11 +148,11 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             }
         };
 
-        if ( tp.show_abs  ) { auto v = lastN( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, kComps[0] ); }
-        if ( tp.show_abs2 ) { auto v = sliceAbs2( tp );                           applyWin( v ); plotComp( v, kComps[1] ); }
-        if ( tp.show_re   ) { auto v = lastN( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, kComps[2] ); }
-        if ( tp.show_im   ) { auto v = lastN( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, kComps[3] ); }
-        if ( tp.show_arg  ) { auto v = lastN( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, kComps[4] ); }
+        if ( tp.show_abs  ) { auto v = lastN( tp.values_abs, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[0] ); }
+        if ( tp.show_abs2 ) { auto v = sliceAbs2( tp );                           applyWin( v ); plotComp( v, standardComponents()[1] ); }
+        if ( tp.show_re   ) { auto v = lastN( tp.values_re,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[2] ); }
+        if ( tp.show_im   ) { auto v = lastN( tp.values_im,  hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[3] ); }
+        if ( tp.show_arg  ) { auto v = lastN( tp.values_arg, hist_window_ ); applyWin( v ); plotComp( v, standardComponents()[4] ); }
     };
 
     // Plot every enabled FFT component of one point and cache the first
@@ -222,16 +205,16 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
             if ( fmag.empty() ) return;
             plotSpectrum( ffreq, fmag, ci );
         };
-        doFftLine( tp.fft_show_abs,  absv,    kComps[0] );
-        doFftLine( tp.fft_show_abs2, abs2src, kComps[1] );
-        doFftLine( tp.fft_show_re,   rev,     kComps[2] );
-        doFftLine( tp.fft_show_im,   imv,     kComps[3] );
-        doFftLine( tp.fft_show_arg,  argv,    kComps[4] );
+        doFftLine( tp.fft_show_abs,  absv,    standardComponents()[0] );
+        doFftLine( tp.fft_show_abs2, abs2src, standardComponents()[1] );
+        doFftLine( tp.fft_show_re,   rev,     standardComponents()[2] );
+        doFftLine( tp.fft_show_im,   imv,     standardComponents()[3] );
+        doFftLine( tp.fft_show_arg,  argv,    standardComponents()[4] );
         if ( tp.fft_show_z && (int)rev.size() >= 2 && (int)imv.size() >= 2 ) {
             std::vector<float> ffreq, fmag;
             computeComplexSpectrum( rev.data(), imv.data(), (int)rev.size(), mean_dt, ffreq, fmag, wfn_ptr );
             if ( !fmag.empty() )
-                plotSpectrum( ffreq, fmag, kComps[5] );
+                plotSpectrum( ffreq, fmag, standardComponents()[5] );
         }
         // Annotate detected peaks on the plot
         if ( peak_ui_.show && peak_ui_.cache.count( idx ) ) {
@@ -484,6 +467,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         auto& tp = points[i];
         ImGui::PushID( i );
 
+        // "Jump To" from a matrix-view crosshair (subplan 02, Task 7): scroll
+        // this row into view. Subplan 04 expands the card and flashes its
+        // border here; for now a scroll-to is enough for the feature to work.
+        // The request is reset once the list has rendered this frame.
+        if ( ctx.tracked_points.focus_point_request == i )
+            ImGui::SetScrollHereY( 0.5f );
+
         ImGui::Checkbox( "##tev_en", &tp.enabled );
         ImGui::SameLine();
         {
@@ -548,19 +538,19 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
 
         // Time-series component selectors
         ImGui::Indent( 22.f );
-        ImGui::PushStyleColor( ImGuiCol_Text, kComps[0].col );
+        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[0].col );
         ImGui::Checkbox( "|z|##tc_abs",  &tp.show_abs  );  ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, kComps[1].col );
+        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[1].col );
         ImGui::Checkbox( "|z|²##tc_ab2", &tp.show_abs2 );  ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, kComps[2].col );
+        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[2].col );
         ImGui::Checkbox( "Re##tc_re",    &tp.show_re   );  ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, kComps[3].col );
+        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[3].col );
         ImGui::Checkbox( "Im##tc_im",    &tp.show_im   );  ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, kComps[4].col );
+        ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[4].col );
         ImGui::Checkbox( "arg##tc_arg",  &tp.show_arg  );  ImGui::PopStyleColor();
         ImGui::Unindent( 22.f );
 
@@ -569,13 +559,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             ImGui::Indent( 22.f );
             ImGui::TextDisabled( "FFT:" );
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[0].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[0].col );
             ImGui::Checkbox( "|z|##fft_abs",  &tp.fft_show_abs  );  ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[1].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[1].col );
             ImGui::Checkbox( "|z|²##fft_ab2", &tp.fft_show_abs2 );  ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[5].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[5].col );
             if ( !tp.is_complex ) ImGui::BeginDisabled();
             ImGui::Checkbox( "z##fft_z", &tp.fft_show_z );
             if ( !tp.is_complex ) ImGui::EndDisabled();
@@ -584,13 +574,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 ImGui::SetTooltip( "|FFT(Re + i\xc2\xb7Im)| — complex-input FFT%s",
                                    tp.is_complex ? "" : " (unavailable for real matrices)" );
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[2].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[2].col );
             ImGui::Checkbox( "Re##fft_re",    &tp.fft_show_re   );  ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[3].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[3].col );
             ImGui::Checkbox( "Im##fft_im",    &tp.fft_show_im   );  ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::PushStyleColor( ImGuiCol_Text, kComps[4].col );
+            ImGui::PushStyleColor( ImGuiCol_Text, standardComponents()[4].col );
             ImGui::Checkbox( "arg##fft_arg",  &tp.fft_show_arg  );  ImGui::PopStyleColor();
             ImGui::Unindent( 22.f );
         }
@@ -599,6 +589,9 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
     }
     if ( to_delete >= 0 )
         points.erase( points.begin() + to_delete );
+
+    // Consumed by the render loop above (SetScrollHereY on the matching row).
+    ctx.tracked_points.focus_point_request = -1;
 }
 
 void TrackedPointsWindow::renderPeakAnalysisWindow() {
