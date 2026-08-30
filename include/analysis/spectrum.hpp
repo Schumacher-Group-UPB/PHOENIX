@@ -71,4 +71,36 @@ std::vector<std::pair<float, float>> findSpectralPeaks(
     const std::vector<float>& freq, const std::vector<float>& mag,
     float threshold_frac, int max_peaks );
 
+// Least-squares linear fit y = slope·x + intercept (host, GUI-independent).
+struct LinearFit {
+    float slope     = 0.f;
+    float intercept = 0.f;
+    float r2        = 0.f;
+    bool  valid     = false;
+};
+LinearFit fitline( const std::vector<float>& x, const std::vector<float>& y );
+
+// Multi-peak tracking: match a current-frame set of detected peaks to the
+// previously-tracked peaks of a single point, by frequency continuity.
+// `track_last_freq` / `track_gap` are parallel arrays, one entry per alive
+// track. Each track adopts the nearest detected peak within `tolerance_ps`
+// (1/ps); assignment is greedy (smallest frequency distance first) and a
+// detected peak is claimed by at most one track. Tracks whose gap is already
+// >= `max_gap` are treated as expired and ignored, so a track that loses its
+// peak is never silently reassigned. Returns, per track, the matched peak
+// index, or -1 when there is no candidate within tolerance.
+std::vector<int> matchPeakTracks(
+    const std::vector<SpectralPeak>& peaks,
+    const std::vector<float>& track_last_freq,
+    const std::vector<int>&   track_gap,
+    float tolerance_ps, int max_gap );
+
+// Exponential growth/decay rate of a peak amplitude: fit log|amp| vs t and return
+// the slope (1/ps). Returns quiet_NaN when fewer than 3 positive samples.
+float growthRate( const std::vector<float>& t, const std::vector<float>& amp );
+
+// First time the amplitude reaches `frac * (track maximum)`, i.e. the onset of a
+// mode; quiet_NaN when the track never reaches it or has no data.
+float firstOnset( const std::vector<float>& t, const std::vector<float>& amp, float frac );
+
 } // namespace PHOENIX::Analysis

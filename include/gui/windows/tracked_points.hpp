@@ -55,13 +55,30 @@ struct TrackedPoint {
 
     ImVec4 color = { 1.f, 1.f, 1.f, 1.f }; // per-point display color; auto-assigned, user-editable
 
-    // Dominant-peak track (subplan 04): simulation time / frequency / amplitude
-    // of the strongest spectrum peak, appended on each FFT-popout recompute.
-    // A short-time Fourier readout: the spectrum is already computed over the
-    // trailing window, recording its dominant peak is nearly free.
-    std::deque<float> peak_t;
-    std::deque<float> peak_freq;
-    std::deque<float> peak_amp;
+    // Multi-peak tracks (multi-peak tracking): each activated peak is followed
+    // across recompute frames by frequency continuity (nearest-frequency match
+    // within a tolerance window, see Analysis::matchPeakTracks). A short-time
+    // Fourier readout: the spectrum is already computed over the trailing
+    // window, so recording each activated peak's attributes is nearly free.
+    struct PeakTrack {
+        int      id      = 0;        // stable 1-based id within the point
+        bool     alive   = true;     // user-activated and still shown
+        bool     dropped = false;    // continuity lost (gap >= max_gap)
+        std::string label;           // "P1", "P2", ...
+        ImVec4   color = { 1.f, 1.f, 1.f, 1.f }; // auto-assigned, distinguishes tracks
+        float    last_freq = -1.f;   // continuity anchor (1/ps)
+        int      gap       = 0;      // consecutive unmatched frames
+        std::deque<float> t, freq, amp, fwhm, q, rel_power;
+    };
+    std::vector<PeakTrack> peak_tracks;
+    int  next_peak_id = 1;
+    static constexpr int kMaxTracks = 8;
+
+    // Loose (unmapped) peak tracking: every detected peak of this point is
+    // dumped here on each FFT recompute, so the "Scatter" track mode can show
+    // the whole energy landscape without associating peaks, and the scatter
+    // graph can be exported on its own.
+    std::deque<float> scat_t, scat_freq, scat_amp, scat_fwhm, scat_q, scat_rel_power;
 };
 
 // All tracked points plus their per-frame sampling. Points are created from

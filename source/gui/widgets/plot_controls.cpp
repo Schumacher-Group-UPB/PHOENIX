@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <system_error>
@@ -466,6 +467,45 @@ void exportStatusLine( std::string& msg, float& age ) {
         return;
     }
     ImGui::TextDisabled( "%s", msg.c_str() );
+}
+
+namespace {
+
+// RFC-4180 field escaping: quote only when the field contains a separator,
+// quote, newline or carriage return; embedded quotes are doubled.
+std::string csvField( const std::string& s ) {
+    const bool quote = s.find_first_of( ",\"\n\r" ) != std::string::npos;
+    if ( !quote ) return s;
+    std::string out;
+    out.reserve( s.size() + 2 );
+    out += '"';
+    for ( char c : s ) {
+        if ( c == '"' ) out += '"';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+} // namespace
+
+bool writeCsvFile( const std::string& path,
+                   const std::vector<std::string>& header,
+                   const std::vector<std::vector<std::string>>& rows ) {
+    std::ofstream f( path, std::ios::out );
+    if ( !f.is_open() ) return false;
+
+    auto writeRow = [&]( const std::vector<std::string>& cells ) {
+        for ( size_t k = 0; k < cells.size(); ++k ) {
+            if ( k ) f << ',';
+            f << csvField( cells[k] );
+        }
+        f << '\n';
+    };
+    if ( !header.empty() ) writeRow( header );
+    for ( const auto& row : rows ) writeRow( row );
+
+    return f.good();
 }
 
 } // namespace PHOENIX::Gui

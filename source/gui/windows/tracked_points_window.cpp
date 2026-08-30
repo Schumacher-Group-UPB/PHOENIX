@@ -32,7 +32,27 @@ constexpr unsigned kTsMaskAll = CompAbs | CompAbs2 | CompRe | CompIm | CompArg;
 
 // Δf / f_max / sample-count readout for the buffer row (plan 04, Task 2).
 // Δt = mean sample spacing of the first enabled point; Δf = 1/(N·Δt);
-// f_max = 1/(2·Δt) (Nyquist). Guards n < 2 and a zero span.
+// f_max = 1/(2·Δt) (Nyquist). Guards n < 2 and a zero span. Also reports the
+// total footprint of every stored array (time series, peak tracks and scatter
+// deques) in MB, so the user can estimate the RAM the tracking costs.
+std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
+    std::size_t n = 0;
+    constexpr std::size_t kF = sizeof( float );
+    for ( const auto& tp : points ) {
+        n += tp.times.size() * kF;
+        n += tp.values_abs.size() * kF;
+        n += tp.values_re.size() * kF;
+        n += tp.values_im.size() * kF;
+        n += tp.values_arg.size() * kF;
+        for ( const auto& tr : tp.peak_tracks )
+            n += ( tr.t.size() + tr.freq.size() + tr.amp.size() + tr.fwhm.size() +
+                   tr.q.size() + tr.rel_power.size() ) * kF;
+        n += ( tp.scat_t.size() + tp.scat_freq.size() + tp.scat_amp.size() +
+               tp.scat_fwhm.size() + tp.scat_q.size() + tp.scat_rel_power.size() ) * kF;
+    }
+    return n;
+}
+
 std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_window ) {
     float mean_dt = 0.f;
     int   n_avail = 0;
@@ -44,11 +64,13 @@ std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_win
     }
     if ( mean_dt <= 0.f || n_avail < 2 ) return "no data yet";
     const int N = std::min( hist_window, n_avail );
-    char buf[160];
+    const double mb = (double)trackedBytes( points ) / ( 1024.0 * 1024.0 );
+    char buf[256];
     std::snprintf( buf, sizeof( buf ),
-                   "\xce\x94""f = %.3e 1/ps  \xc2\xb7  f_max = %.3e 1/ps  \xc2\xb7  %d samples",
+                   "\xce\x94""f = %.3e 1/ps  \xc2\xb7  f_max = %.3e 1/ps  \xc2\xb7  %d samples"
+                   "  \xc2\xb7  stored \xe2\x89\x88 %.2f MB",
                    (double)( 1.f / ( (float)N * mean_dt ) ),
-                   (double)( 0.5f / mean_dt ), N );
+                   (double)( 0.5f / mean_dt ), N, mb );
     return buf;
 }
 
@@ -65,9 +87,20 @@ void TrackedPointsWindow::trimHistoryLocked( GuiContext& ctx, int cap ) {
         trimFront( tp.values_re, c );
         trimFront( tp.values_im, c );
         trimFront( tp.values_arg, c );
-        trimFront( tp.peak_t, c );
-        trimFront( tp.peak_freq, c );
-        trimFront( tp.peak_amp, c );
+        for ( auto& tr : tp.peak_tracks ) {
+            trimFront( tr.t, c );
+            trimFront( tr.freq, c );
+            trimFront( tr.amp, c );
+            trimFront( tr.fwhm, c );
+            trimFront( tr.q, c );
+            trimFront( tr.rel_power, c );
+        }
+        trimFront( tp.scat_t, c );
+        trimFront( tp.scat_freq, c );
+        trimFront( tp.scat_amp, c );
+        trimFront( tp.scat_fwhm, c );
+        trimFront( tp.scat_q, c );
+        trimFront( tp.scat_rel_power, c );
     }
 }
 
@@ -245,16 +278,21 @@ void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
 bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
     auto& points = ctx.tracked_points.points;
 
-    FILE* f = std::fopen( path.c_str(), "w" );
-    if ( !f ) return false;
+    auto fmt = []( double v ) {
+        char b[48];
+        std::snprintf( b, sizeof( b ), "%g", v );
+        return std::string( b );
+    };
 
-    std::fprintf( f, "time_ps" );
+    std::vector<std::string> header{ "time_ps" };
     for ( auto& tp : points )
-        if ( tp.enabled )
-            std::fprintf( f, ",%s_abs,%s_re,%s_im,%s_arg",
-                          tp.label.c_str(), tp.label.c_str(),
-                          tp.label.c_str(), tp.label.c_str() );
-    std::fprintf( f, "\n" );
+        if ( tp.enabled ) {
+            header.push_back( tp.label + "_abs" );
+            header.push_back( tp.label + "_re" );
+            header.push_back( tp.label + "_im" );
+            header.push_back( tp.label + "_arg" );
+        }
+
     size_t min_len = 0;
     for ( auto& tp : points )
         if ( tp.enabled && !tp.times.empty() )
@@ -262,19 +300,23 @@ bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
                                        : std::min( min_len, tp.times.size() );
     const TrackedPoint* ref = nullptr;
     for ( auto& tp : points ) if ( tp.enabled && !tp.times.empty() ) { ref = &tp; break; }
+
+    std::vector<std::vector<std::string>> rows;
+    rows.reserve( min_len );
     for ( size_t i = 0; i < min_len; ++i ) {
-        std::fprintf( f, "%g", ref ? (double)ref->times[i] : (double)i );
+        std::vector<std::string> row{ fmt( ref ? (double)ref->times[i] : (double)i ) };
         for ( auto& tp : points ) {
             if ( !tp.enabled ) continue;
-            if ( i < tp.times.size() )
-                std::fprintf( f, ",%g,%g,%g,%g",
-                              (double)tp.values_abs[i], (double)tp.values_re[i],
-                              (double)tp.values_im[i],  (double)tp.values_arg[i] );
+            if ( i < tp.times.size() ) {
+                row.push_back( fmt( (double)tp.values_abs[i] ) );
+                row.push_back( fmt( (double)tp.values_re[i] ) );
+                row.push_back( fmt( (double)tp.values_im[i] ) );
+                row.push_back( fmt( (double)tp.values_arg[i] ) );
+            }
         }
-        std::fprintf( f, "\n" );
+        rows.push_back( std::move( row ) );
     }
-    std::fclose( f );
-    return true;
+    return writeCsvFile( path, header, rows );
 }
 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
@@ -298,9 +340,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             tp.values_re.clear();
             tp.values_im.clear();
             tp.values_arg.clear();
-            tp.peak_t.clear();
-            tp.peak_freq.clear();
-            tp.peak_amp.clear();
+            for ( auto& tr : tp.peak_tracks ) {
+                tr.t.clear(); tr.freq.clear(); tr.amp.clear();
+                tr.fwhm.clear(); tr.q.clear(); tr.rel_power.clear();
+                tr.gap = 0; tr.dropped = false;
+            }
+            tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
+            tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
         }
         fft_ui_.cache.clear(); // cached spectra refer to the cleared window
     }

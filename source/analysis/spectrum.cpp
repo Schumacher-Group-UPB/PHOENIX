@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace PHOENIX::Analysis {
 
@@ -196,6 +197,91 @@ std::vector<std::pair<float, float>> findSpectralPeaks(
     for ( const auto& p : analyzeSpectralPeaks( freq, mag, threshold_frac, max_peaks ) )
         out.push_back( { p.freq, p.amplitude } );
     return out;
+}
+
+LinearFit fitline( const std::vector<float>& x, const std::vector<float>& y ) {
+    LinearFit f;
+    if ( x.size() != y.size() || x.size() < 2 ) return f;
+    const size_t n = x.size();
+    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    for ( size_t i = 0; i < n; ++i ) {
+        sx  += x[i];
+        sy  += y[i];
+        sxx += (double)x[i] * x[i];
+        sxy += (double)x[i] * y[i];
+    }
+    const double denom = (double)n * sxx - sx * sx;
+    if ( std::fabs( denom ) < 1e-12 ) return f;
+    f.slope     = (double)( (double)n * sxy - sx * sy ) / denom;
+    f.intercept = ( sy - f.slope * sx ) / (double)n;
+
+    const double ybar = sy / (double)n;
+    double ss_tot = 0.0, ss_res = 0.0;
+    for ( size_t i = 0; i < n; ++i ) {
+        const double ye = f.slope * x[i] + f.intercept;
+        const double dy = y[i] - ybar;
+        const double r  = y[i] - ye;
+        ss_tot += dy * dy;
+        ss_res += r * r;
+    }
+    f.r2    = ( ss_tot > 0.0 ) ? (float)( 1.0 - ss_res / ss_tot ) : 0.f;
+    f.valid = true;
+    return f;
+}
+
+std::vector<int> matchPeakTracks(
+    const std::vector<SpectralPeak>& peaks,
+    const std::vector<float>& last_freq, const std::vector<int>& gap,
+    float tolerance_ps, int max_gap ) {
+    const size_t nt = last_freq.size();
+    std::vector<int> assign( nt, -1 );
+    if ( tolerance_ps <= 0.f || peaks.empty() || nt == 0 ) return assign;
+
+    struct Cand { float d; int tr; int pk; };
+    std::vector<Cand> pool;
+    for ( size_t tr = 0; tr < nt; ++tr ) {
+        if ( gap[tr] >= max_gap ) continue; // expired — never reassign
+        for ( size_t pk = 0; pk < peaks.size(); ++pk ) {
+            const float d = std::fabs( peaks[pk].freq - last_freq[tr] );
+            if ( d <= tolerance_ps ) pool.push_back( { d, (int)tr, (int)pk } );
+        }
+    }
+    std::sort( pool.begin(), pool.end(),
+               []( const Cand& a, const Cand& b ) { return a.d < b.d; } );
+
+    std::vector<char> peak_taken( peaks.size(), 0 );
+    for ( const auto& c : pool ) {
+        if ( assign[c.tr] >= 0 || peak_taken[c.pk] ) continue;
+        assign[c.tr] = c.pk;
+        peak_taken[c.pk] = 1;
+    }
+    return assign;
+}
+
+float growthRate( const std::vector<float>& t, const std::vector<float>& amp ) {
+    if ( t.size() != amp.size() || t.size() < 3 )
+        return std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> lx, ly;
+    lx.reserve( t.size() );
+    ly.reserve( t.size() );
+    for ( size_t i = 0; i < t.size(); ++i ) {
+        if ( amp[i] > 1e-12f ) { lx.push_back( t[i] ); ly.push_back( std::log( amp[i] ) ); }
+    }
+    if ( lx.size() < 3 ) return std::numeric_limits<float>::quiet_NaN();
+    const auto f = fitline( lx, ly );
+    return f.valid ? f.slope : std::numeric_limits<float>::quiet_NaN();
+}
+
+float firstOnset( const std::vector<float>& t, const std::vector<float>& amp, float frac ) {
+    if ( t.size() != amp.size() || t.empty() )
+        return std::numeric_limits<float>::quiet_NaN();
+    float mx = 0.f;
+    for ( float a : amp ) mx = std::max( mx, a );
+    if ( mx <= 0.f ) return std::numeric_limits<float>::quiet_NaN();
+    const float th = mx * std::clamp( frac, 0.f, 1.f );
+    for ( size_t i = 0; i < t.size(); ++i )
+        if ( amp[i] >= th ) return t[i];
+    return std::numeric_limits<float>::quiet_NaN();
 }
 
 } // namespace PHOENIX::Analysis

@@ -7,6 +7,8 @@
 #include <complex>
 #include <cstdio>
 #include <functional>
+#include <string>
+#include <utility>
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
@@ -193,32 +195,38 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
         const std::string dir = exportDir( sys, ExportKind::Csv );
+        auto fmt = []( double v, const char* spec ) {
+            char b[48];
+            std::snprintf( b, sizeof( b ), spec, v );
+            return std::string( b );
+        };
         int written = 0, failed = 0;
         for ( auto& tc : cuts ) {
             if ( !tc.enabled || tc.times.empty() ) continue;
-            const std::string path = uniqueExportPath( dir,
-                exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
-            FILE* f = std::fopen( path.c_str(), "w" );
-            if ( !f ) { ++failed; continue; }
-            if ( tc.slice_len <= 0 ) { std::fclose( f ); continue; }
+            if ( tc.slice_len <= 0 ) continue;
             const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
             const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
-            std::fprintf( f, "time_ps" );
+
+            std::vector<std::string> header{ "time_ps" };
             for ( int c = 0; c < tc.slice_len; ++c )
-                std::fprintf( f, ",%.6g", x0 + ( c + 0.5 ) * dx );
-            std::fprintf( f, "\n" );
+                header.push_back( fmt( x0 + ( c + 0.5 ) * dx, "%.6g" ) );
+
             const int n = (int)tc.times.size();
+            std::vector<std::vector<std::string>> rows;
+            rows.reserve( (size_t)n );
             for ( int r = 0; r < n; ++r ) {
-                std::fprintf( f, "%g", (double)tc.times[r] );
+                std::vector<std::string> row{ fmt( (double)tc.times[r], "%g" ) };
                 for ( int c = 0; c < tc.slice_len; ++c ) {
-                    double v = ( r < (int)tc.frames_abs.size() && c < (int)tc.frames_abs[r].size() )
-                               ? (double)tc.frames_abs[r][c] : 0.0;
-                    std::fprintf( f, ",%g", v );
+                    const double v = ( r < (int)tc.frames_abs.size() && c < (int)tc.frames_abs[r].size() )
+                                     ? (double)tc.frames_abs[r][c] : 0.0;
+                    row.push_back( fmt( v, "%g" ) );
                 }
-                std::fprintf( f, "\n" );
+                rows.push_back( std::move( row ) );
             }
-            std::fclose( f );
-            ++written;
+
+            const std::string path = uniqueExportPath( dir,
+                exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
+            if ( writeCsvFile( path, header, rows ) ) ++written; else ++failed;
         }
         last_export_age_ = 0.f;
         if ( failed > 0 )

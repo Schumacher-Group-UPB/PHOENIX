@@ -67,10 +67,28 @@ class TrackedPointsWindow {
         // ---- sub-plots ----
         bool   show_peak_track     = false;
         bool   show_peak_track_fft = false;
-        bool   show_amplitude      = false; // peak_amp on the Y2 axis of the track
+        bool   show_amplitude      = false; // amp on the Y2 axis of the track
+
+        // ---- multi-peak tracking (replaces the old dominant-peak track) ----
+        float  track_tolerance = 0.f; // association window (1/ps); lazy-seeded to ~2.5·df
+        float  onset_frac      = 0.5f; // onset threshold as a fraction of track max
+        int    max_gap         = 6;    // frames a track survives unmatched before dropping
+        bool   overlay_chirp   = false; // dashed df/dt fit over each track
+        bool   overlay_growth  = false; // exp(γ·t) envelope over each track
+        bool   show_fwhm       = false; // extra row: FWHM(narrowing) vs t
+        bool   show_relpow     = false; // extra row: relative-power share vs t
+        bool   show_spacing    = false; // extra row: |f_a - f_b| between two tracks
+        bool   auto_track_new  = false; // auto-activate any new peak (up to kMaxTracks)
+        int    peak_track_mode = 0;     // 0 = Mapped (frequency-continuity), 1 = Scatter (loose)
+        int    space_point = -1;        // point index for the spacing row (tracks live per point)
+        int    space_a = -1, space_b = -1; // track ids for the spacing row
+
         AxisFollow fft_follow;      // spectrum sub-plot
         AxisFollow peak_follow;     // peak-track sub-plot
         AxisFollow peakfft_follow;  // peak-track-FFT sub-plot
+        AxisFollow fwhm_follow;     // FWHM-narrowing sub-plot
+        AxisFollow relpow_follow;   // relative-power sub-plot
+        AxisFollow spacing_follow;  // mode-spacing sub-plot
 
         // ---- recompute cadence (same FftCadence protocol as the Kymograph) ----
         FftCadence cadence;
@@ -92,8 +110,9 @@ class TrackedPointsWindow {
             // Every enabled component as (CompBits bit, (freq, mag)) for
             // plotting — magnitudes are linear; display transform is per frame.
             std::vector<std::pair<unsigned, std::pair<std::vector<float>, std::vector<float>>>> comps;
-            // FFT of the peak-frequency track (freq, mag), computed at rebuild.
-            std::vector<std::pair<float, float>> pkfft;
+            // Per-track FFT of each activated peak's frequency drift (freq, mag),
+            // keyed by track id, computed at rebuild from that track's freq series.
+            std::map<int, std::vector<std::pair<float, float>>> track_pkfft;
             std::string point_name;
             ImVec4      col;
             bool        is_complex = false;
@@ -115,6 +134,7 @@ class TrackedPointsWindow {
     bool exportCsv( GuiContext& ctx, const std::string& path );
     void renderWindowFnPanel(); // shown inside the FFT popout's "Window" tab
     void renderPeaksTab( GuiContext& ctx );
+    void renderAnalysisTab( GuiContext& ctx );
     void renderCursorTab( GuiContext& ctx );
 
     // Short-lived export feedback (subplan 10): the message from the last
@@ -128,6 +148,17 @@ class TrackedPointsWindow {
 
     // Analyse the cached primary spectrum of point `idx` (empty if none).
     std::vector<PHOENIX::Analysis::SpectralPeak> pointPeaks( int idx ) const;
+
+    // Activate a PeakTrack for `peak` on point `tp` (shared by the Peaks-tab
+    // toggle and the auto-track-new-peaks path). Returns false when the point has
+    // no sample time yet or the per-point track cap is reached.
+    bool addPeakTrack( TrackedPoint& tp, const PHOENIX::Analysis::SpectralPeak& peak );
+
+    // Which graph row a per-graph "Export CSV" button targets.
+    enum class PeakGraph { Spectrum, PeakTrack, Scatter, PeakFft, Fwhm, RelPow, Spacing };
+
+    // Write the current contents of one graph row to CSV (one button per graph).
+    void exportPeakGraph( GuiContext& ctx, PeakGraph graph );
 
     // Recompute every enabled point's spectra + peak track (FFT popout).
     void rebuildFftSpectra( GuiContext& ctx );

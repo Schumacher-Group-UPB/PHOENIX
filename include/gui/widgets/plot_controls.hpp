@@ -284,6 +284,15 @@ std::string uniqueExportPath( const std::string& dir, const std::string& fname )
 // message clears itself after ~5 s.
 void exportStatusLine( std::string& msg, float& age );
 
+// Write a CSV table (`header` then one line per `rows` entry) to `path`.
+// The single shared CSV byte-writer: every GUI export routes through this to
+// avoid hand-rolled fopen/fprintf/fclose and to get consistent RFC-4180 quoting
+// (a field is wrapped in quotes when it contains a comma, quote, newline or CR;
+// embedded quotes are doubled). Returns false when the file cannot be opened.
+bool writeCsvFile( const std::string& path,
+                   const std::vector<std::string>& header,
+                   const std::vector<std::vector<std::string>>& rows );
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER
