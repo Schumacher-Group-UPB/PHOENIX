@@ -4,6 +4,7 @@
 
 #include "dsl/parser.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <map>
 #include <stdexcept>

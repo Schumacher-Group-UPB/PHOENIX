@@ -3,6 +3,7 @@
 #include <vector>
 #include "core/types.hpp"
 #include "solver/solver.hpp"
+#include "backend/dispatcher_steps.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "backend/autotuner.hpp"
 #include "backend/bandwidth_probe.hpp"

@@ -80,13 +80,13 @@ inline void loadUiFont() {
     if ( !sym_path.empty() ) {
         ImFontConfig cfg;
         cfg.MergeMode = true;
-        // Merge the full symbol-font glyph coverage (entire Basic Multilingual
-        // Plane + common emoji/symbol supplementary planes). MergeMode only adds
-        // codepoints MISSING from the primary font, so the primary font's look is
-        // preserved everywhere it already has a glyph.
+        // Merge the full symbol-font glyph coverage (the entire Basic
+        // Multilingual Plane). MergeMode only adds codepoints MISSING from the
+        // primary font, so the primary font's look is preserved everywhere it
+        // already has a glyph. Supplementary-plane ranges (> U+FFFF) are not
+        // usable here: ImGui's ImWchar glyph ranges are 16-bit unsigned.
         static const ImWchar sym_ranges[] = {
             0x0020, 0xFFFF, // full BMP: ✓ ✗ γ ≥ ¹ ² µ arrows math …
-            0x1F000, 0x1FAFF, // supplemental symbols & pictographs (emoji)
             0,
         };
         if ( io.Fonts->AddFontFromFileTTF( sym_path.c_str(), sz, &cfg, sym_ranges ) ) {

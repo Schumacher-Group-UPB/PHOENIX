@@ -41,7 +41,75 @@ set(SLANG_ENABLE_CUDA         OFF CACHE BOOL "" FORCE)
 set(SLANG_ENABLE_SLANG_PROXY  OFF CACHE BOOL "" FORCE)
 set(SLANG_SLANG_LLVM_FLAVOR   "DISABLE" CACHE STRING "" FORCE)
 
+# slangc (the only Slang artifact PHOENIX consumes) links core + slang, never
+# the runtime library. slang-rt recompiles all of core a second time with
+# SLANG_RT_DYNAMIC_EXPORT, so dropping it avoids that redundant pass.
+set(SLANG_ENABLE_SLANGRT      OFF CACHE BOOL "" FORCE)
+# No WebGPU/Dawn/Tint: PHOENIX's Vulkan JIT path is SPIR-V (spirv-tools), and
+# the CUDA path is NVRTC. These only skip the Dawn/Tint shared-lib downloads
+# (and their WebGPU emission is still compiled in source/slang, so this is
+# purely about not fetching the binaries).
+set(SLANG_EXCLUDE_DAWN        ON CACHE BOOL "" FORCE)
+set(SLANG_EXCLUDE_TINT        ON CACHE BOOL "" FORCE)
+# Production (non-UNIT_TEST) module build; drops the development macros from
+# the standard/module compilation.
+set(SLANG_STANDARD_MODULE_DEVELOP_BUILD OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(slang)
+
+# MinGW-w64's DirectX headers (d3d11shader.h:331) use the C++ keyword
+# `namespace` as a parameter name and cannot be compiled as C++.
+# SLANG_ENABLE_DXBC_SUPPORT otherwise defaults to 1 on SLANG_WINDOWS_FAMILY
+# (include/slang.h), which pulls d3dcompiler.h into slang-fxc-compiler.cpp.
+# PHOENIX never uses FXC/DXBC (Vulkan -> SPIR-V, CUDA -> NVRTC), and the gfx/
+# RHI targets are already disabled, so disabling DXBC for GCC is safe. MSVC
+# keeps its original 1. Idempotent: string(REPLACE) is a no-op when already
+# applied. Matches the fetched-dep patch convention used in cmake/dependencies.cmake.
+string(CONCAT _slang_dxbc_block
+    "    #if defined(__GNUC__) && !defined(_MSC_VER)\n"
+    "        #define SLANG_ENABLE_DXBC_SUPPORT 0\n"
+    "    #else\n"
+    "        #define SLANG_ENABLE_DXBC_SUPPORT 1\n"
+    "    #endif")
+file(READ "${slang_SOURCE_DIR}/include/slang.h" _slang_h)
+string(REPLACE
+    "    #define SLANG_ENABLE_DXBC_SUPPORT 1"
+    "${_slang_dxbc_block}"
+    _slang_h "${_slang_h}")
+file(WRITE "${slang_SOURCE_DIR}/include/slang.h" "${_slang_h}")
+
+# MinGW-w64 does not link the MSVC CRT `_dupenv_s` (it is declared dllimport in
+# mingw's <stdlib.h> but the symbol is absent from the import library, so a bare
+# reference gives `__imp__dupenv_s`). MinGW's declaration also means an inline
+# shim of the same name collides in every TU that includes it, so instead use the
+# portable getenv() path that Slang already has for non-MSVC builds: the only
+# Windows branch that calls `_dupenv_s` is source/core/slang-platform.cpp:307,
+# so relax that guard to exclude MinGW.
+file(READ "${slang_SOURCE_DIR}/source/core/slang-platform.cpp" _slang_platform)
+# The fetched tree uses CRLF; normalize to LF so the multi-line match is
+# line-ending-agnostic. We intentionally leave the file LF-only afterward —
+# compilation is end-of-line agnostic, and it keeps the patch idempotent
+# (the CRLF round-trip is not reliable in CMake's string(REPLACE)).
+string(REPLACE "\r\n" "\n" _slang_platform "${_slang_platform}")
+string(REPLACE
+    "#ifdef _WIN32\n    char* value = nullptr;\n    size_t len = 0;\n    errno_t err = _dupenv_s(&value, &len, String(name).getBuffer());"
+    "#if defined(_WIN32) && !defined(__MINGW32__)\n    char* value = nullptr;\n    size_t len = 0;\n    errno_t err = _dupenv_s(&value, &len, String(name).getBuffer());"
+    _slang_platform "${_slang_platform}")
+file(WRITE "${slang_SOURCE_DIR}/source/core/slang-platform.cpp" "${_slang_platform}")
+
+# On MinGW, Slang's slangc / slang-bootstrap define a `wmain` entry point
+# (source/slangc/main.cpp:124) and expect the Unicode CRT. Without -municode the
+# MinGW linker selects the `WinMain` startup and fails with "undefined reference
+# to WinMain" — slang-bootstrap defines `slangc_main`, not `main`, so it has no
+# console fallback. MSVC resolves `wmain` automatically, so this is MinGW-only.
+# A link-side flag is sufficient; the .cpp compiles identically either way.
+if(MINGW)
+    foreach(_slang_exe IN ITEMS slang-bootstrap slangc slang-dispatcher)
+        if(TARGET ${_slang_exe})
+            target_link_options(${_slang_exe} PRIVATE "-municode")
+        endif()
+    endforeach()
+endif()
 
 if(NOT TARGET slangc)
     message(FATAL_ERROR "PHOENIX_DSL=ON but the slangc target was not produced")

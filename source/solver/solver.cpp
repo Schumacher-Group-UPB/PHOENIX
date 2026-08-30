@@ -5,6 +5,7 @@
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
+#include "backend/dispatcher_steps.hpp"
 #include "misc/kernel_cost.hpp"
 #include "backend/backend.hpp"
 #include "backend/dispatcher_factory.hpp"
