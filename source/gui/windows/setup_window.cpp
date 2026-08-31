@@ -213,6 +213,13 @@ void SetupWindow::render( GuiContext& ctx ) {
     auto& sys = ctx.system();
     ctx.setup.ensureSeeded( sys );
 
+    // The menu's "Load Project..." folds into this window: bring the Project tab
+    // up (after a stop if the user was running).
+    if ( ctx.goto_setup_project_tab ) {
+        active_tab_            = 1;
+        ctx.goto_setup_project_tab = false;
+    }
+
     // A finished run's results are still on screen (frozen panels, plots,
     // tracked series). Say so, because the Setup window reappearing otherwise
     // reads like the run was discarded.
@@ -224,9 +231,23 @@ void SetupWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    renderWorkspaceSection( ctx );
-    renderStructuralSection( ctx );
-    renderLaunchSection( ctx );
+    // Two tabs: Configure (workspace + structural + launch) and Project (import +
+    // additive export-at-end). Buttons rather than ImGui tabs so the Project tab
+    // can be force-selected from the menu / a boot --project import.
+    if ( ImGui::Button( active_tab_ == 0 ? "Configure" : "Configure##setup_tab_cfg" ) )
+        active_tab_ = 0;
+    ImGui::SameLine();
+    if ( ImGui::Button( active_tab_ == 1 ? "Project" : "Project##setup_tab_prj" ) )
+        active_tab_ = 1;
+    ImGui::Separator();
+
+    if ( active_tab_ == 0 ) {
+        renderWorkspaceSection( ctx );
+        renderStructuralSection( ctx );
+        renderLaunchSection( ctx );
+    } else {
+        renderProjectSection( ctx );
+    }
 
     endWindow();
 }
@@ -385,7 +406,12 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
     attachTooltip( "Create the solver and stop before the first step, so pumps, envelopes and\n"
                    "views can be set up against a real grid before time advances." );
 
-    const std::string runstring = composeLaunchRunstring( sys, ctx.setup.staged );
+    // With a staged import the launch config is built on the imported project's
+    // base (CLI>project precedence), not the boot system; otherwise it is the
+    // live configuration. Either way the staged structural edits are merged in.
+    const std::string runstring =
+        ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
+                                : composeLaunchRunstring( sys, ctx.setup.staged );
 
     if ( ImGui::Button( "Validate", ImVec2( 110.f, 0.f ) ) ) {
         // Host-side only, and it constructs nothing that survives: the candidate
@@ -428,13 +454,166 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
         ImGui::SetClipboardText( runstring_cache_.c_str() );
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Save as Config...##setup_save" ) )
-        ctx.windows.config.openSaveDialog( runstring_cache_ );
+        ctx.windows.projects.openSaveConfig( runstring_cache_ );
 
     const float avail_y = ImGui::GetContentRegionAvail().y;
     ImGui::InputTextMultiline( "##setup_runstring", runstring_buf_.data(), runstring_buf_.size(),
                                ImVec2( -1.f, avail_y > 80.f ? avail_y : 80.f ),
                                ImGuiInputTextFlags_ReadOnly );
 }
+
+// Project tab: import a .phoenix (staged for the next launch) and the additive
+// export-at-end. Splitting these keeps the Configure tab untouched and the two
+// persistence concerns in one place.
+void SetupWindow::renderProjectSection( GuiContext& ctx ) {
+    ImGui::SeparatorText( "Import a project" );
+    renderImportSection( ctx );
+    ImGui::Separator();
+    ImGui::SeparatorText( "Export at end" );
+    renderExportSection( ctx );
+}
+
+namespace {
+void setPathBuf( char* buf, std::size_t cap, const std::string& s ) {
+    std::strncpy( buf, s.c_str(), cap - 1 );
+    buf[cap - 1] = '\0';
+}
+std::string gridLabel( const PhoenixManifest& m ) {
+    if ( m.N.size() < 2 ) return "";
+    return std::to_string( m.N[0] ) + "\u00d7" + std::to_string( m.N[1] );
+}
+} // namespace
+
+void SetupWindow::renderImportSection( GuiContext& ctx ) {
+    // A staged import: show what will change, let the user Launch (or edit).
+    if ( ctx.setup.import_staged ) {
+        ImGui::TextColored( ImVec4( 0.55f, 0.80f, 0.60f, 1.f ), "Import staged: %s",
+                            ctx.setup.import_directive.file.c_str() );
+        ImGui::TextDisabled( "The project config is the base; it is overlaid by these CLI arguments and your "
+                             "edits. Edits to the grid rescale the restored matrices on Launch." );
+        if ( !ctx.setup.import_diff.empty() ) {
+            ImGui::SeparatorText( "What changed" );
+            for ( const auto& l : ctx.setup.import_diff )
+                ImGui::BulletText( "%s", l.c_str() );
+        }
+        if ( ImGui::Button( "Clear import##setup_clearimport" ) ) {
+            // Clear only the staged import; keep the export-at-end and start-paused
+            // settings.
+            ctx.setup.import_staged       = false;
+            ctx.setup.imported            = PhoenixLoadData{};
+            ctx.setup.import_directive    = ProjectDirective{};
+            ctx.setup.import_runstring.clear();
+            ctx.setup.import_diff.clear();
+            ctx.setup.import_log.clear();
+            import_manifest_loaded_ = false;
+            last_import_loaded_.clear();
+            import_path_[0] = '\0';
+        }
+        return;
+    }
+
+    ImGui::InputText( "File##setup_import_path", import_path_, sizeof( import_path_ ) );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Browse...##setup_import_browse" ) ) {
+        const std::string p = pickProjectOpenPath( ctx.system().filehandler.workspacePath );
+        if ( !p.empty() ) setPathBuf( import_path_, sizeof( import_path_ ), p );
+    }
+    readImportManifestIfChanged();
+
+    if ( import_manifest_loaded_ ) {
+        const auto& m = import_manifest_;
+        ImGui::TextWrapped( "Profile: %s   |   Grid: %s   |   Precision: %s   |   Iterator: %s",
+                            m.profile.c_str(), gridLabel( m ).c_str(), m.precision.c_str(),
+                            m.iterator.c_str() );
+        if ( !m.backend.empty() )
+            ImGui::TextWrapped( "Backend: %s   |   Device: %s", m.backend.c_str(), m.device.c_str() );
+
+        ImGui::SeparatorText( "Restore" );
+        ImGui::BeginDisabled( import_mode_ != 0 );
+        if ( !m.matrices.empty() )
+            ImGui::Checkbox( "Matrices (wavefunction / reservoir)", &import_restore_matrices_ );
+        if ( m.profile != "config-only" )
+            ImGui::Checkbox( "Live state (time, iteration, dt, RNG)", &import_restore_state_ );
+        ImGui::EndDisabled();
+        if ( m.has_layout ) ImGui::Checkbox( "Window layout", &import_restore_layout_ );
+        if ( m.has_timeline ) ImGui::Checkbox( "Change timeline", &import_restore_timeline_ );
+        if ( !m.snapshots.empty() ) ImGui::Checkbox( "Snapshots", &import_restore_snapshots_ );
+
+        ImGui::SeparatorText( "Mode" );
+        ImGui::RadioButton( "Resume (continue from saved state)", &import_mode_, 0 );
+        ImGui::SameLine();
+        ImGui::RadioButton( "Replay from t=0", &import_mode_, 1 );
+        if ( import_mode_ != 0 ) {
+            import_restore_matrices_ = false;
+            import_restore_state_    = false;
+        }
+    } else if ( import_path_[0] ) {
+        ImGui::TextColored( ImVec4( 1.f, 0.4f, 0.35f, 1.f ), "%s",
+                            "Pick a valid .phoenix project to review it." );
+    }
+
+    ImGui::Separator();
+    ImGui::BeginDisabled( !import_manifest_loaded_ );
+    if ( ImGui::Button( "Import (stage)##setup_import_stage", ImVec2( 150.f, 0.f ) ) )
+        raiseImport( ctx, /*run_now=*/false );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Import & run now##setup_import_run", ImVec2( 150.f, 0.f ) ) )
+        raiseImport( ctx, /*run_now=*/true );
+    ImGui::EndDisabled();
+    attachTooltip( "Import stages the project into this configuration (review the diff).\n"
+                   "Import & run now also launches it — paused after the restored state." );
+}
+
+void SetupWindow::raiseImport( GuiContext& ctx, bool run_now ) {
+    if ( import_path_[0] == '\0' ) return;
+    ProjectDirective d;
+    d.verb    = ProjectDirective::Verb::Import;
+    d.file    = import_path_;
+    d.replay  = import_mode_ != 0;
+    ctx.pending_setup_import = SetupImportRequest{ d, run_now,
+                                                   import_restore_matrices_, import_restore_state_,
+                                                   import_restore_layout_, import_restore_snapshots_,
+                                                   import_restore_timeline_ };
+    have_report_ = false;
+}
+
+void SetupWindow::renderExportSection( GuiContext& ctx ) {
+    auto& setup = ctx.setup;
+    ImGui::Checkbox( "Export .phoenix project at end", &setup.export_project );
+    ImGui::TextDisabled( "Additive: the run still writes its workspace folder; this also writes a project." );
+
+    ImGui::BeginDisabled( !setup.export_project );
+    if ( !export_synced_ ) {
+        setPathBuf( export_buf_, sizeof( export_buf_ ), setup.export_path );
+        export_synced_ = true;
+    }
+    ImGui::SetNextItemWidth( -1.f );
+    if ( ImGui::InputText( "##setup_export_path", export_buf_, sizeof( export_buf_ ) ) )
+        setup.export_path = export_buf_;
+    ImGui::EndDisabled();
+    attachTooltip( "Empty = <--path>/<name>.phoenix" );
+}
+
+void SetupWindow::readImportManifestIfChanged() {
+    if ( std::string( import_path_ ) == last_import_loaded_ ) return;
+    last_import_loaded_        = import_path_;
+    import_manifest_loaded_    = false;
+    if ( import_path_[0] == '\0' ) return;
+
+    std::string err;
+    if ( !PhoenixProject::readManifest( import_path_, import_manifest_, err ) ) {
+        import_manifest_loaded_ = false;
+        return;
+    }
+    import_manifest_loaded_    = true;
+    import_mode_               = 0;
+    import_restore_matrices_   = !import_manifest_.matrices.empty();
+    import_restore_state_      = import_manifest_.profile != "config-only";
+    import_restore_layout_     = import_manifest_.has_layout;
+    import_restore_timeline_   = import_manifest_.has_timeline;
+    import_restore_snapshots_  = !import_manifest_.snapshots.empty();
+}
+
 
 } // namespace PHOENIX::Gui
 

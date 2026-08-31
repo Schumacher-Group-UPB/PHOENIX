@@ -226,6 +226,59 @@ bool saveLayout( const std::string& path, const GuiContext& ctx ) {
     return bool( f );
 }
 
+std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
+    std::string warn;
+
+    // 1) Restore window geometry/docking from the raw imgui.ini snapshot.
+    if ( !layout.imgui_ini_snapshot.empty() )
+        ImGui::LoadIniSettingsFromMemory( layout.imgui_ini_snapshot.c_str(),
+                                          (size_t)layout.imgui_ini_snapshot.size() );
+
+    // 2) Rebuild the matrix panels from stored content state.
+    ctx.panels.clear();
+    for ( const auto& s : layout.panels )
+        if ( !ctx.panels.addFromState( ctx, s ) )
+            warn += " [matrix '" + s.matrix_label + "' not available in this simulation]";
+
+    // 3) Restore singleton-window open/closed state.
+    for ( const auto& [name, get] : kOpenWindows ) {
+        const auto it = layout.windows_open.find( name );
+        if ( it != layout.windows_open.end() )
+            get( ctx.windows ) = it->second;
+    }
+
+    return warn.empty() ? std::string() : "Layout loaded with warnings:" + warn;
+}
+
+std::string serializePortableLayout( const LayoutState& layout ) {
+    nlohmann::json j;
+    j["panels"]       = layout.panels;
+    j["windows_open"] = layout.windows_open;
+    return j.dump( 2 );
+}
+
+bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err ) {
+    layout = LayoutState{};
+    if ( json.empty() ) return true; // a project may have none
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse( json );
+    } catch ( const std::exception& ex ) {
+        err = std::string( "panels.json: " ) + ex.what();
+        return false;
+    }
+    if ( !j.is_object() )
+        return ( err = "panels.json: expected a JSON object", false );
+    try {
+        layout.panels       = j.value( "panels", std::vector<PanelLayoutState>() );
+        layout.windows_open = j.value( "windows_open", std::map<std::string, bool>() );
+    } catch ( const std::exception& ex ) {
+        err = std::string( "panels.json parse error: " ) + ex.what();
+        return false;
+    }
+    return true;
+}
+
 std::string loadLayout( const std::string& path, GuiContext& ctx ) {
     std::ifstream f( path );
     if ( !f.is_open() )
@@ -261,57 +314,67 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
         }
     }
 
-    // 1) Restore window geometry/docking from the raw imgui.ini snapshot.
-    if ( !layout.imgui_ini_snapshot.empty() )
-        ImGui::LoadIniSettingsFromMemory( layout.imgui_ini_snapshot.c_str(),
-                                          (size_t)layout.imgui_ini_snapshot.size() );
-
-    // 2) Rebuild the matrix panels from stored content state.
-    ctx.panels.clear();
-    for ( const auto& s : layout.panels )
-        if ( !ctx.panels.addFromState( ctx, s ) )
-            warn += " [matrix '" + s.matrix_label + "' not available in this simulation]";
-
-    // 3) Restore singleton-window open/closed state.
-    for ( const auto& [name, get] : kOpenWindows ) {
-        const auto it = layout.windows_open.find( name );
-        if ( it != layout.windows_open.end() )
-            get( ctx.windows ) = it->second;
-    }
-
-    return warn.empty() ? std::string() : "Layout loaded with warnings:" + warn;
+    const std::string applied = applyLayoutState( ctx, layout );
+    return warn.empty() ? applied : warn + applied;
 }
 
 // Native file dialogs (first NFD use in the codebase)
 
-std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name ) {
+namespace {
+// Shared NFD save/open helpers so the .layout and .phoenix pickers differ only
+// in the filter name + extension.
+std::string nfdSave( const char* filter_name, const char* ext, const std::string& default_dir,
+                     const std::string& default_name ) {
     NFD::Guard guard;
 #ifdef _WIN32
     NFD::UniquePathU8 out;
-    const nfdu8filteritem_t filter = { "PHOENIX layout", "layout" };
-    const nfdresult_t res = NFD::SaveDialog( out, &filter, 1, default_dir.c_str(), default_name.c_str() );
+    const nfdu8filteritem_t filter = { filter_name, ext };
+    const nfdresult_t res = NFD::SaveDialog( out, &filter, 1,
+                                             default_dir.empty() ? nullptr : default_dir.c_str(),
+                                             default_name.empty() ? nullptr : default_name.c_str() );
 #else
     NFD::UniquePathN out;
-    const nfdnfilteritem_t filter = { "PHOENIX layout", "layout" };
-    const nfdresult_t res = NFD::SaveDialog( out, &filter, 1, default_dir.c_str(), default_name.c_str() );
+    const nfdnfilteritem_t filter = { filter_name, ext };
+    const nfdresult_t res = NFD::SaveDialog( out, &filter, 1,
+                                             default_dir.empty() ? nullptr : default_dir.c_str(),
+                                             default_name.empty() ? nullptr : default_name.c_str() );
 #endif
     if ( res != NFD_OKAY || !out ) return {};
     return std::string( out.get() );
 }
 
-std::string pickLayoutOpenPath( const std::string& default_dir ) {
+std::string nfdOpen( const char* filter_name, const char* ext, const std::string& default_dir ) {
     NFD::Guard guard;
 #ifdef _WIN32
     NFD::UniquePathU8 out;
-    const nfdu8filteritem_t filter = { "PHOENIX layout", "layout" };
-    const nfdresult_t res = NFD::OpenDialog( out, &filter, 1, default_dir.c_str() );
+    const nfdu8filteritem_t filter = { filter_name, ext };
+    const nfdresult_t res = NFD::OpenDialog( out, &filter, 1,
+                                             default_dir.empty() ? nullptr : default_dir.c_str() );
 #else
     NFD::UniquePathN out;
-    const nfdnfilteritem_t filter = { "PHOENIX layout", "layout" };
-    const nfdresult_t res = NFD::OpenDialog( out, &filter, 1, default_dir.c_str() );
+    const nfdnfilteritem_t filter = { filter_name, ext };
+    const nfdresult_t res = NFD::OpenDialog( out, &filter, 1,
+                                             default_dir.empty() ? nullptr : default_dir.c_str() );
 #endif
     if ( res != NFD_OKAY || !out ) return {};
     return std::string( out.get() );
+}
+} // namespace
+
+std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name ) {
+    return nfdSave( "PHOENIX layout", "layout", default_dir, default_name );
+}
+
+std::string pickLayoutOpenPath( const std::string& default_dir ) {
+    return nfdOpen( "PHOENIX layout", "layout", default_dir );
+}
+
+std::string pickProjectSavePath( const std::string& default_dir, const std::string& default_name ) {
+    return nfdSave( "PHOENIX project", "phoenix", default_dir, default_name );
+}
+
+std::string pickProjectOpenPath( const std::string& default_dir ) {
+    return nfdOpen( "PHOENIX project", "phoenix", default_dir );
 }
 
 std::string pickDirectoryPath( const std::string& default_dir ) {

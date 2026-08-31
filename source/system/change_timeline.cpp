@@ -66,6 +66,13 @@ bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
 } // namespace
 
 bool ChangeTimeline::saveToFile( const std::string& path ) const {
+    std::ofstream f( path );
+    if ( !f.is_open() ) return false;
+    f << toJson();
+    return true;
+}
+
+std::string ChangeTimeline::toJson() const {
     using json = nlohmann::json;
 
     json j;
@@ -96,10 +103,7 @@ bool ChangeTimeline::saveToFile( const std::string& path ) const {
     }
     j["events"] = events_array;
 
-    std::ofstream f( path );
-    if ( !f.is_open() ) return false;
-    f << j.dump( 2 );
-    return true;
+    return j.dump( 2 );
 }
 
 bool ChangeTimeline::loadFromFile( const std::string& path ) {

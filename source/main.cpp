@@ -58,17 +58,21 @@ int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
     auto raw_config = PHOENIX::readConfigFromFile( argc, argv );
 
-    // `--load` is a run directive, not a solver parameter: pull its tokens out of
-    // the argument list and PREPEND the loaded .phoenix's config.runstring so the
-    // explicit CLI args, which follow, win (D-A2-8: CLI > loaded file > defaults).
+    // `--project` is a run directive, not a solver parameter: pull its tokens out
+    // of the argument list and, for an IMPORT, PREPEND the loaded .phoenix's
+    // config.runstring so the explicit CLI args, which follow, win (D-A2-8:
+    // CLI > loaded file > defaults). `boot_tokens` keeps the original CLI tokens
+    // (minus the directive) so the GUI can overlay the same precedence on a
+    // project imported later from its Setup screen.
     std::vector<std::string> arg_strings;
     arg_strings.reserve( raw_config.size() );
     for ( const char* p : raw_config ) arg_strings.emplace_back( p ? p : "" );
 
-    PHOENIX::LoadDirective load;
+    PHOENIX::ProjectDirective project;
+    std::vector<std::string>  boot_tokens;
     {
         std::string err;
-        if ( !PHOENIX::applyLoadDirective( arg_strings, load, err ) ) {
+        if ( !PHOENIX::applyProjectDirective( arg_strings, project, boot_tokens, err ) ) {
             std::fprintf( stderr, "PHOENIX: %s\n", err.c_str() );
             return 1;
         }
@@ -116,7 +120,7 @@ int main( int argc, char* argv[] ) {
     // system_initialization.cpp). Both benchmark modes above are headless by
     // definition and therefore take precedence.
     if ( !system.disableRender )
-        return PHOENIX::GuiMode::run( system );
+        return PHOENIX::GuiMode::run( system, project, boot_tokens );
 
-    return PHOENIX::Harness::runSimulation( system, load );
+    return PHOENIX::Harness::runSimulation( system, project );
 }

@@ -66,6 +66,22 @@ void             applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& 
 // window open flags). Call after ImGui::Render() so geometry is current.
 LayoutState captureLayout( const GuiContext& ctx );
 
+// The apply half of a layout: restore the imgui.ini snapshot (must run BEFORE
+// the next ImGui::NewFrame), rebuild the matrix panels and restore the window
+// open/closed state. Returns a status message ("" on full success, non-empty
+// on errors/warnings). Shared by loadLayout() and the GUI project-load path so
+// the .phoenix layout members and a .layout file restore identically.
+std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout );
+
+// Serialize a LayoutState to the .phoenix "panels.json" member: the portable
+// part (panel content state + window open flags) only — imgui.ini travels
+// separately as the "layout.ini" member. Inverse of deserializePortableLayout.
+std::string serializePortableLayout( const LayoutState& layout );
+
+// Parse the .phoenix "panels.json" member into a LayoutState (leaving
+// imgui_ini_snapshot empty). Returns false + a message on malformed JSON.
+bool deserializePortableLayout( const std::string& json, LayoutState& layout, std::string& err );
+
 // Serialize + write the current workspace to a .layout JSON file.
 [[nodiscard]] bool saveLayout( const std::string& path, const GuiContext& ctx );
 
@@ -78,6 +94,10 @@ std::string loadLayout( const std::string& path, GuiContext& ctx );
 // Native file-dialog helpers for .layout files. Return "" when cancelled.
 std::string pickLayoutSavePath( const std::string& default_dir, const std::string& default_name );
 std::string pickLayoutOpenPath( const std::string& default_dir );
+
+// Native file-dialog helpers for .phoenix project files. Return "" when cancelled.
+std::string pickProjectSavePath( const std::string& default_dir, const std::string& default_name );
+std::string pickProjectOpenPath( const std::string& default_dir );
 
 // Native folder picker (the Setup window's workspace browse button). Lives here
 // with the other NFD-backed dialogs rather than in a window's anonymous

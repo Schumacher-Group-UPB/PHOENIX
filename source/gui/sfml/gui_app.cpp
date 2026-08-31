@@ -13,6 +13,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 #include "imgui.h"
 #include "imgui-SFML.h"
 
@@ -39,6 +40,10 @@
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/tracked_points.hpp"
 #include "gui/windows/window_registry.hpp"
+#include "system/change_timeline.hpp"
+#include "system/phoenix_cli.hpp"
+#include "system/phoenix_project.hpp"
+#include "system/phoenix_resume.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -56,8 +61,11 @@ class GuiApp {
     // valid, and session.solver() is read for its CURRENT value — null at boot
     // unless -start was given. attachSystem/attachSolver/attach rebind all three
     // when a Launch replaces the session.
-    explicit GuiApp( SimulationSession& session )
+    explicit GuiApp( SimulationSession& session, const ProjectDirective& project,
+                     const std::vector<std::string>& boot_tokens )
         : session_( &session ),
+          project_directive_( project ),
+          boot_tokens_( boot_tokens ),
           solver_ctl_( session.system(), session.solver() ),
           timeline_recorder_( session.system().timeline ),
           ctx_{ session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
@@ -85,6 +93,19 @@ class GuiApp {
     void init() {
         colormaps_.build();
         surface_.create( 1920, 1080, "PHOENIX", colormaps_, /*docking=*/true, "imgui.ini" );
+
+        // A boot `--project export ...` pre-checks the Setup's "Export at end"
+        // (the CLI flag is headless by intent, but seeding the checkbox keeps the
+        // same persistence visible when the same command boots the GUI).
+        if ( project_directive_.verb == ProjectDirective::Verb::Export ) {
+            setup_.export_project = true;
+            setup_.export_path    = project_directive_.export_path;
+            setup_.export_profile = project_directive_.export_profile;
+        }
+        // A boot `--project import ...` opens the Setup on its Project tab so the
+        // user is one Import away from continuing a saved run.
+        if ( project_directive_.verb == ProjectDirective::Verb::Import )
+            ctx_.goto_setup_project_tab = true;
 
         // The boot session exists but usually has NO solver: GuiMode::run only
         // initializes one when -start was given. onSessionLaunched() handles both
@@ -277,6 +298,32 @@ class GuiApp {
             return; // `next` dies here; the current session never moved
         }
 
+        // Additive "Export at end": register the session's end-of-run .phoenix
+        // write with the GUI extras provider so a full archive is produced
+        // (headless never registers one).
+        if ( setup_.export_project ) {
+            next->setProjectExport( setup_.export_path, setup_.export_profile );
+            next->setProjectExportExtras( [this]( PHOENIX::PhoenixSaveData& data ) {
+                attachProjectExtras( data );
+            } );
+        }
+
+        // A staged project import is consumed by this launch: restore the saved
+        // matrices/state on the new solver before it starts. Failure must not
+        // move the session — `next` is destroyed below and the current one stays.
+        const bool import_restore = setup_.import_staged;
+        if ( import_restore ) {
+            std::vector<std::string> log;
+            std::string              restore_err;
+            if ( !PHOENIX::applyLoadedProjectData( *next, setup_.imported, setup_.import_directive,
+                                                   restore_err, &log ) ) {
+                notifications_.push( NotificationLevel::Error, "Import restore failed", restore_err );
+                return;
+            }
+            for ( const auto& m : log )
+                notifications_.push( NotificationLevel::Info, "Project import", m );
+        }
+
         // If a run is somehow still live (the Launch button only exists in Setup
         // mode, so this is defensive), end it properly rather than letting the
         // assignment below destroy it from under its own worker thread.
@@ -302,12 +349,156 @@ class GuiApp {
         // the staging from the new parameters and sets the mode.
         onSessionLaunched();
 
+        // An import restores the GUI-only members (layout/snapshots/timeline)
+        // AFTER the registries are rebuilt, and before the worker starts. The
+        // layout must be applied before the next NewFrame (imgui.ini is consumed
+        // there); the matrix registry (built just above) is what panel labels
+        // resolve against.
+        if ( import_restore ) {
+            auto& imported = setup_.imported;
+            auto& d        = setup_.import_directive;
+
+            if ( !PHOENIX::projectExcludes( d, "layout" )
+                 && ( !imported.layout_ini.empty() || !imported.panels_json.empty() ) ) {
+                LayoutState layout_state;
+                layout_state.imgui_ini_snapshot = imported.layout_ini;
+                std::string layout_err;
+                if ( deserializePortableLayout( imported.panels_json, layout_state, layout_err ) ) {
+                    popouts_.shutdown();
+                    const std::string msg = applyLayoutState( ctx_, layout_state );
+                    if ( !msg.empty() )
+                        notifications_.push( NotificationLevel::Warning, "Layout restore", msg );
+                } else {
+                    notifications_.push( NotificationLevel::Warning, "Layout restore", layout_err );
+                }
+            }
+            if ( !PHOENIX::projectExcludes( d, "timeline" ) && !imported.timeline_json.empty()
+                 && session_->system().timeline.events.empty() ) {
+                if ( !session_->system().timeline.loadFromString( imported.timeline_json ) )
+                    notifications_.push( NotificationLevel::Warning, "Timeline restore",
+                                         "Failed to parse the embedded timeline.json." );
+            }
+            if ( !PHOENIX::projectExcludes( d, "snapshots" ) && !imported.snapshots.empty() ) {
+                snapshots_.snapshots.clear();
+                snapshots_.selected = -1;
+                snapshots_.snapshots.reserve( imported.snapshots.size() );
+                for ( const auto& ph : imported.snapshots )
+                    snapshots_.snapshots.push_back( fromPhoenixSnapshot( ph ) );
+            }
+            setup_.import_staged = false;
+        }
+
         windows_.setup.setLaunchReport( true, {}, cand.warnings );
         session_->startThread();
+
+        // An import-and-run-now resumes the run; pause it so the restored
+        // matrices/layout can be inspected first, unless the process was launched
+        // with -start (D-A2-8).
+        if ( import_restore )
+            solver_ctl_.setPaused( !session_->system().start_immediately );
 
         notifications_.push( NotificationLevel::Info, "Run started",
                              setup_.start_paused ? "Solver created; paused before the first step."
                                                  : "Solver created and running." );
+    }
+
+    // Attach the GUI-only members of a Full archive: the workspace view state
+    // (imgui.ini as layout.ini, panel content + window-open flags as panels.json),
+    // the change timeline and the snapshots. Shared by the on-demand Save Project
+    // dialog and the session's end-export extras provider.
+    void attachProjectExtras( PHOENIX::PhoenixSaveData& data ) {
+        const auto layout = captureLayout( ctx_ );
+        data.layout_ini  = layout.imgui_ini_snapshot;
+        data.panels_json = serializePortableLayout( layout );
+
+        if ( timeline_recorder_.timeline && !timeline_recorder_.timeline->events.empty() )
+            data.timeline_json = timeline_recorder_.timeline->toJson();
+
+        data.snapshots.clear();
+        for ( const auto& s : snapshots_.snapshots )
+            data.snapshots.push_back( toPhoenixSnapshot( s ) );
+    }
+
+    // --- Project save (A2 subplan 03) --------------------------------------
+    // Runs at the post-Render frame boundary, so captureLayout() sees the
+    // finished frame's window geometry. The device->host matrix gather needs the
+    // solver parked (ScopedSolverPause). Returns nothing; success/failure is
+    // reported through the notification centre.
+    void performProjectSave( const ProjectSaveRequest& req ) {
+        PHOENIX::PhoenixSaveData data;
+        std::string              err;
+
+        {
+            ScopedSolverPause pause( solver_ctl_ ); // matrices + clock stable during the gather
+            if ( !PHOENIX::buildProjectSaveData( *session_, req.profile, data, err ) ) {
+                notifications_.push( NotificationLevel::Error, "Project save failed", err );
+                return;
+            }
+        }
+        // A staged runstring (rare) overrides the live system's.
+        if ( !req.staged_content.empty() ) data.runstring = req.staged_content;
+
+        if ( req.profile == PhoenixProfile::Full )
+            attachProjectExtras( data );
+
+        if ( PHOENIX::PhoenixProject::save( req.path, data, err ) )
+            notifications_.push( NotificationLevel::Info, "Project saved", req.path );
+        else
+            notifications_.push( NotificationLevel::Error, "Project save failed", err );
+    }
+
+    // --- Project import into the Setup (A2 subplan 03) ----------------------
+    // Stages a .phoenix into the pre-launch configuration: the project's config
+    // is the base, overlaid by the boot CLI tokens (CLI > project, D-A2-8), and
+    // the Setup's own staged structural edits win at launch. `run_now` also
+    // composes the launch runstring (import base + Setup overrides) and raises
+    // the pending launch, so applyLaunch restores the saved matrices/state.
+    // Otherwise only the staged state + diff panel are populated.
+    void stageProjectImport( const SetupImportRequest& req, bool run_now ) {
+        PHOENIX::PhoenixLoadData project;
+        std::string               err;
+        if ( !PHOENIX::PhoenixProject::load( req.directive.file, project, err ) ) {
+            notifications_.push( NotificationLevel::Error, "Project import failed", err );
+            return;
+        }
+
+        // Precedence-composed config: imported project base + boot CLI override.
+        const std::string base = composeImportedRunstring( project.config_runstring, boot_tokens_ );
+        LaunchCandidate    cand = prepareLaunch( base );
+        if ( !cand.ok() ) {
+            notifications_.push( NotificationLevel::Error, "Project import rejected",
+                                 cand.errors.empty() ? "Configuration is invalid." : cand.errors.front() );
+            return;
+        }
+
+        ProjectDirective d = req.directive;
+        d.verb = ProjectDirective::Verb::Import;
+        if ( !req.restore_matrices ) d.exclude.push_back( "matrices" );
+        if ( !req.restore_state )    d.exclude.push_back( "state" );
+        if ( !req.restore_layout )   d.exclude.push_back( "layout" );
+        if ( !req.restore_snapshots ) d.exclude.push_back( "snapshots" );
+        if ( !req.restore_timeline ) d.exclude.push_back( "timeline" );
+
+        // Diff: what the project would change relative to the current setup config.
+        const std::string current = composeLaunchRunstring( ctx_.system(), setup_.staged );
+        const auto        diff    = PHOENIX::buildProjectDiff( project.config_runstring, current );
+
+        setup_.imported         = std::move( project );
+        setup_.import_directive = d;
+        setup_.import_runstring = base;
+        setup_.import_diff      = diff;
+        setup_.import_staged    = true;
+        // Show the composed grid/L/subgrid/boundary in the Setup fields.
+        setup_.seedFrom( *cand.system );
+
+        if ( run_now ) {
+            const std::string runstring = composeLaunchRunstringFromBase( setup_.import_runstring, setup_.staged );
+            notifications_.push( NotificationLevel::Info, "Project imported", req.directive.file );
+            ctx_.pending_launch = runstring;
+        } else {
+            notifications_.push( NotificationLevel::Info, "Project imported (staged)",
+                                 req.directive.file + " — review the diff, then Launch." );
+        }
     }
 
     // Convert every panel into an immutable result panel: frozen, unbound from
@@ -452,6 +643,11 @@ class GuiApp {
     SimulationSession*                 session_ = nullptr;
     std::unique_ptr<SimulationSession> owned_session_;
 
+    // The parsed `--project` directive + original CLI tokens (for CLI>project
+    // precedence on a later Setup import) the GUI was started with.
+    ProjectDirective              project_directive_;
+    std::vector<std::string>      boot_tokens_;
+
     // Core services
     ImGuiSurface          surface_; // main OS window + its ImGui/ImPlot contexts
     SolverControl         solver_ctl_;
@@ -590,9 +786,9 @@ class GuiApp {
             if ( !popouts_.isPoppedOut( e.id ) )
                 e.render( ctx_ );
 
-        // Not in the table: the menu bar is not a window, and the config
+        // Not in the table: the menu bar is not a window, and the project
         // dialogs are modal popups with nothing to pop out.
-        windows_.config.render( ctx_ );
+        windows_.projects.render( ctx_ );
 
         renderNotifications( notifications_ );
 
@@ -607,6 +803,13 @@ class GuiApp {
         if ( ctx_.pending_save_layout ) {
             saveLayout( *ctx_.pending_save_layout, ctx_ );
             ctx_.pending_save_layout.reset();
+        }
+        // Same boundary for a project save: captureLayout() (above) sees the
+        // finished frame, and the device->host gather parks under the pause.
+        if ( ctx_.pending_save_project ) {
+            const ProjectSaveRequest req = *ctx_.pending_save_project;
+            ctx_.pending_save_project.reset();
+            performProjectSave( req );
         }
 
         surface_.rw.window.display();
@@ -649,6 +852,16 @@ class GuiApp {
             ctx_.pending_launch.reset();
             applyLaunch( runstring );
         }
+
+        // --- Consume a pending Setup project import -------------------------
+        // Same frame boundary as the launch, and after the stop: a run-now import
+        // raises a pending_launch below, and staging populates the Setup. Nothing
+        // here renders, so replacing the session is safe.
+        if ( ctx_.pending_setup_import ) {
+            const SetupImportRequest req = *ctx_.pending_setup_import;
+            ctx_.pending_setup_import.reset();
+            stageProjectImport( req, req.run_now );
+        }
         return true;
     }
 };
@@ -659,8 +872,9 @@ namespace PHOENIX {
 
 // PhoenixGUI facade
 
-PhoenixGUI::PhoenixGUI( SimulationSession& session )
-    : session_( session ) {
+PhoenixGUI::PhoenixGUI( SimulationSession& session, const ProjectDirective& project,
+                        const std::vector<std::string>& boot_tokens )
+    : session_( session ), project_( project ), boot_tokens_( boot_tokens ) {
     init();
 }
 
@@ -671,7 +885,7 @@ void PhoenixGUI::init() {
         std::cout << CLIO::prettyPrint( "SFML Renderer disabled", CLIO::Control::Warning ) << std::endl;
         return;
     }
-    impl_ = std::make_unique<Gui::GuiApp>( session_ );
+    impl_ = std::make_unique<Gui::GuiApp>( session_, project_, boot_tokens_ );
     impl_->init();
 }
 
@@ -696,8 +910,9 @@ bool PhoenixGUI::is_paused() const {
 
 namespace PHOENIX {
 
-PhoenixGUI::PhoenixGUI( SimulationSession& session )
-    : session_( session ) {
+PhoenixGUI::PhoenixGUI( SimulationSession& session, const ProjectDirective& project,
+                        const std::vector<std::string>& boot_tokens )
+    : session_( session ), project_( project ), boot_tokens_( boot_tokens ) {
     init();
 }
 

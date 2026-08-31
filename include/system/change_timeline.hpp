@@ -49,6 +49,11 @@ class ChangeTimeline {
     bool saveToFile( const std::string& path ) const;
     bool loadFromFile( const std::string& path );
 
+    // Serialize the whole timeline (metadata + events) to one JSON string, the
+    // same schema as saveToFile(). Used to embed timeline.json in a .phoenix
+    // project (A2) — the single source of truth for the format.
+    std::string toJson() const;
+
     // Load a timeline from a JSON string (e.g. the embedded timeline.json member
     // of a .phoenix project, A2). Same schema as saveToFile()/loadFromFile().
     bool loadFromString( const std::string& json );

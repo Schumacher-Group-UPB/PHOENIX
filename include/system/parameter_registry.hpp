@@ -1059,6 +1059,23 @@ inline const std::vector<ParameterDescriptor>& all() {
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
           .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
+        // A RUN DIRECTIVE, not a solver parameter: it is consumed by
+        // applyProjectDirective() (phoenix_cli.cpp) BEFORE the argv is parsed into
+        // a SystemParameters, so it never reaches the registry's setter path. It
+        // is still documented here so --help explains it. launch_directive keeps
+        // it out of the GUI Parameters window (there is nothing to edit); cli_arg
+        // keeps it in --help. Deliberately no get/set.
+        { .cli_key = "--project",
+          .display_name = "Project persistence",
+          .tooltip = "Import (resume/replay) or export a .phoenix project saved by another PHOENIX run",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .launch_directive = true,
+          .arg_signature = "import <file.phoenix> [resume | replay] [exclude <selectors> ...]\nexport [<path>] [profile config-only | config+state | full]",
+          .details = "One verb for project persistence, handled before normal parameter parsing.\nimport <file> — start a run FROM a saved .phoenix: the project's config.runstring is PREPENDED to the argv so everything else on the command line takes precedence (CLI > loaded file > defaults). The loaded config's --path is dropped so a ported/cluster project never writes to the machine it was saved on. Modes: resume (default) restores the clock/RNG/matrices and continues (bit-exact for Philox); replay ignores saved state/matrices and recomputes from t=0 using the config (+embedded timeline). exclude list: matrices, state, params, layout, snapshots. A saved project is always opened with a compatible schema: OLDER projects load fine, NEWER ones are refused, and a precision/grid mismatch is interpolated with a notice (physical equivalence, not bit-exact).\nexport [<path>] — at end-of-run (or on stop) write the finished run as a .phoenix to <path> (default <--path>/<name>.phoenix, profile config+state... full). The full profile also embeds layout/snapshots/timeline when the GUI provides them.",
+          .examples = "--project import run.phoenix (resume from the saved state)\n--project import run.phoenix replay (recompute from t=0)\n--project import run.phoenix --tmax 2000 (the CLI tmax wins over the saved one)\n--project import run.phoenix exclude matrices (keep the saved clock, restart the wavefunctions)\n--project export data/out.phoenix profile full (write a complete archive at the end)\n--project export (write the default <--path>/<name>.phoenix, full profile)",
+          .sub_rows = "import	Start a run from a project: prepend its config.runstring (CLI wins), then restore state/matrices\nresume	Restore clock + RNG + matrices and continue (default)\nreplay	Drop state + matrices, rebuild the run from config (+timeline) at t=0\nexclude <sel>	Skip a member on import: matrices, state (clock/RNG), params (config), layout, snapshots\nexport	At end-of-run (or on stop) write the finished run as a project\nprofile <p>	Export profile: config-only, config+state, or full (default full)" },
+
         { .cli_key = "--filehandler",
           .display_name = "File I/O worker config",
           .tooltip = "Async matrix-reader pool size + history-frame cache budget (threads / lru)",

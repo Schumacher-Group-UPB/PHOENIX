@@ -27,80 +27,163 @@ std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
 }
 } // namespace
 
-bool applyLoadDirective( std::vector<std::string>& argv, LoadDirective& directive, std::string& err ) {
-    directive = LoadDirective{};
+std::string stripRunstringPaths( const std::string& runstring ) {
+    std::ostringstream out;
+    std::istringstream lines( runstring );
+    std::string        line;
+    bool               first_line = true;
+    while ( std::getline( lines, line ) ) {
+        if ( !first_line ) out << '\n';
+        first_line = false;
 
-    // argv[0] is the (ignored) program name; find the --load block among the rest.
+        std::istringstream iss( line );
+        std::string        word;
+        std::vector<std::string> keep;
+        while ( iss >> word ) {
+            if ( word[0] == '#' ) break;
+            if ( word == "--path" ) {
+                std::string val;       // skip the path value
+                if ( iss >> val ) {}
+                continue;
+            }
+            if ( word == "--config" ) continue;
+            keep.push_back( word );
+        }
+        for ( std::size_t k = 0; k < keep.size(); ++k ) {
+            if ( k ) out << ' ';
+            out << keep[k];
+        }
+    }
+    return out.str();
+}
+
+bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& directive,
+                            std::vector<std::string>& boot_tokens, std::string& err ) {
+    directive = ProjectDirective{};
+    boot_tokens.clear();
+
+    // argv[0] is the (ignored) program name; find the --project block among the
+    // rest. The whole thing is a single run directive, so once found, the verb
+    // and everything until the next dash-prefixed token (or the " " line
+    // separator) belongs to it.
     std::size_t idx = argv.size();
     for ( std::size_t i = 1; i < argv.size(); ++i ) {
-        if ( argv[i] == "--load" ) {
+        if ( argv[i] == "--project" ) {
             idx = i;
             break;
         }
     }
-    if ( idx == argv.size() ) return true; // no directive
+    if ( idx == argv.size() ) {
+        // No directive: the SystemParameters argv is just argv[0] + the raw
+        // tokens (nothing to drop or prepend).
+        boot_tokens = std::vector<std::string>( argv.begin() + ( argv.empty() ? 0 : 1 ), argv.end() );
+        return true;
+    }
 
     if ( idx + 1 >= argv.size() || argv[idx + 1] == " " || argv[idx + 1].empty() ) {
-        err = "--load requires a .phoenix file argument";
+        err = "--project requires a verb: `import <file>` or `export [<path> [profile <p>]]`";
         return false;
     }
-    directive.present = true;
-    directive.file    = argv[idx + 1];
+    const std::string verb = argv[idx + 1];
+    if ( verb == "import" ) directive.verb = ProjectDirective::Verb::Import;
+    else if ( verb == "export" ) directive.verb = ProjectDirective::Verb::Export;
+    else {
+        err = "--project: unknown verb '" + verb + "' (expected 'import' or 'export')";
+        return false;
+    }
 
-    // Collect the sub-keywords + their tokens, and mark every directive index to
-    // drop. Keywords stop at the next dash-prefixed token (or the " " line
-    // separator that a config-file-sourced --load would carry).
+    // Collect: the directive block tokens to drop, and the sub-keywords.
     std::vector<std::size_t> drop = { idx, idx + 1 };
     std::size_t              i   = idx + 2;
-    while ( i < argv.size() ) {
-        const std::string& tok = argv[i];
-        if ( tok == "resume" ) {
-            directive.replay = false;
+
+    if ( directive.verb == ProjectDirective::Verb::Import ) {
+        if ( i >= argv.size() || argv[i] == " " || argv[i].empty() || argv[i][0] == '-' ) {
+            err = "--project import requires a .phoenix file argument";
+            return false;
+        }
+        directive.file = argv[i];
+        drop.push_back( i++ );
+
+        while ( i < argv.size() ) {
+            const std::string& tok = argv[i];
+            if ( tok == "resume" ) {
+                directive.replay = false;
+                drop.push_back( i++ );
+            } else if ( tok == "replay" ) {
+                directive.replay = true;
+                drop.push_back( i++ );
+            } else if ( tok == "exclude" ) {
+                drop.push_back( i++ );
+                while ( i < argv.size() && argv[i][0] != '-' && argv[i] != " " ) {
+                    directive.exclude.push_back( argv[i] );
+                    drop.push_back( i++ );
+                }
+            } else {
+                break;
+            }
+        }
+    } else { // Export
+        // Optional path: the next token, unless it is a keyword, a dash flag, or
+        // the line separator. Then optional `profile <config-only|config+state|full>`.
+        if ( i < argv.size() && argv[i] != " " && argv[i][0] != '-' && argv[i] != "profile" ) {
+            directive.export_path = argv[i];
             drop.push_back( i++ );
-        } else if ( tok == "replay" ) {
-            directive.replay = true;
+        }
+        if ( i < argv.size() && argv[i] == "profile" ) {
             drop.push_back( i++ );
-        } else if ( tok == "exclude" ) {
-            drop.push_back( i++ );
-            while ( i < argv.size() && argv[i][0] != '-' && argv[i] != " " ) {
-                directive.exclude.push_back( argv[i] );
+            if ( i < argv.size() && argv[i] != " " && argv[i][0] != '-' ) {
+                const std::string p = argv[i];
+                if ( p == "config-only" ) directive.export_profile = PhoenixProfile::ConfigOnly;
+                else if ( p == "config+state" ) directive.export_profile = PhoenixProfile::ConfigState;
+                else if ( p == "full" ) directive.export_profile = PhoenixProfile::Full;
+                else {
+                    err = "--project export: unknown profile '" + p +
+                          "' (expected 'config-only', 'config+state' or 'full')";
+                    return false;
+                }
                 drop.push_back( i++ );
             }
-        } else {
-            break;
         }
     }
 
-    // Assemble: argv[0] + (prepended runstring unless params excluded) + every
-    // original token that is not part of the directive block.
-    std::vector<std::string> result;
-    result.push_back( argv[0] );
-
-    const bool exclude_params = loadExcludes( directive, "params" );
-    if ( !exclude_params ) {
-        std::string runstring;
-        if ( !PhoenixProject::readConfigRunstring( directive.file, runstring, err ) ) return false;
-
-        // Strip --path (and its value) so an absolute output path never survives
-        // into a ported run (D-A2-10). The CLI supplies the output location.
-        auto tokens = tokenizeRunstring( runstring );
-        for ( std::size_t t = 0; t < tokens.size(); ++t ) {
-            if ( tokens[t] == "--path" ) {
-                ++t;                         // drop the value
-                continue;
-            }
-            if ( tokens[t] != "--config" ) result.push_back( tokens[t] );
-        }
-    }
-
-    for ( std::size_t i = 0; i < argv.size(); ++i ) {
+    // The caller's original tokens (minus the directive block): what the CLI
+    // actually configured, used by the GUI to overlay precedence on a later
+    // import. No import-prepend here.
+    for ( std::size_t k = 0; k < argv.size(); ++k ) {
         bool dropped = false;
         for ( auto d : drop )
-            if ( d == i ) {
+            if ( d == k ) {
                 dropped = true;
                 break;
             }
-        if ( !dropped ) result.push_back( argv[i] );
+        if ( !dropped && k != 0 ) boot_tokens.push_back( argv[k] );
+    }
+
+    // Assemble the SystemParameters argv: argv[0] + (prepended import config
+    // unless params excluded) + the remaining non-directive tokens.
+    std::vector<std::string> result;
+    result.push_back( argv[0] );
+
+    if ( directive.verb == ProjectDirective::Verb::Import && !projectExcludes( directive, "params" ) ) {
+        std::string runstring;
+        if ( !PhoenixProject::readConfigRunstring( directive.file, runstring, err ) ) return false;
+
+        // Strip --path (and its value) and --config so an absolute output path
+        // never survives into a ported run (D-A2-10). The CLI supplies the
+        // output location. stripRunstringPaths preserves the line structure the
+        // keyword blocks rely on (tokenizeRunstring re-adds the " " sentinels).
+        for ( const auto& t : tokenizeRunstring( stripRunstringPaths( runstring ) ) )
+            result.push_back( t );
+    }
+
+    for ( std::size_t k = 1; k < argv.size(); ++k ) {
+        bool dropped = false;
+        for ( auto d : drop )
+            if ( d == k ) {
+                dropped = true;
+                break;
+            }
+        if ( !dropped ) result.push_back( argv[k] );
     }
 
     argv.swap( result );

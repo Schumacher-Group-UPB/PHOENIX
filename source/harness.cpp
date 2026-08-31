@@ -14,11 +14,11 @@
 
 namespace PHOENIX::Harness {
 
-int runSimulation( SystemParameters& system, const LoadDirective& load ) {
+int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     // Headless run mode. The interactive counterpart is PHOENIX::GuiMode::run
     // (source/gui_mode.cpp); everything they share -- solver lifetime, worker
     // thread, end-of-run exports -- lives in SimulationSession, so this mode only
-    // owns what is specific to it (the test hook, the timeline load and --load).
+    // owns what is specific to it (the test hook, the timeline load and --project).
     PHOENIX::SimulationSession session( system );
     if ( !session.initializeSolver() ) {
         std::cerr << PHOENIX::CLIO::prettyPrint( "Solver initialization failed: " + session.error(),
@@ -38,18 +38,25 @@ int runSimulation( SystemParameters& system, const LoadDirective& load ) {
         }
     }
 
-    // --load: apply the .phoenix project (resume / replay) once the solver is up.
-    if ( load.present ) {
+    // --project import / export: an IMPORT applies the .phoenix (resume / replay)
+    // once the solver is up; an EXPORT (or the plain default) writes one at the
+    // end. Both go through the session's shared export mechanism.
+    if ( project.verb == ProjectDirective::Verb::Import ) {
         std::string load_err;
-        if ( !PHOENIX::applyLoadedProject( session, load, load_err ) ) {
-            std::cerr << PHOENIX::CLIO::prettyPrint( "--load failed: " + load_err,
+        if ( !PHOENIX::applyLoadedProject( session, project, load_err ) ) {
+            std::cerr << PHOENIX::CLIO::prettyPrint( "--project import failed: " + load_err,
                                                      PHOENIX::CLIO::Control::FullError ) << std::endl;
             return 1;
         }
         std::cout << PHOENIX::CLIO::prettyPrint(
-            load.replay ? "Project replayed from t=0: " + load.file
-                        : "Project resumed: " + load.file,
+            project.replay ? "Project replayed from t=0: " + project.file
+                           : "Project resumed: " + project.file,
             PHOENIX::CLIO::Control::Info ) << std::endl;
+    } else if ( project.verb == ProjectDirective::Verb::Export ) {
+        session.setProjectExport( project.export_path, project.export_profile );
+    } else {
+        // Headless runs write a .phoenix project at the end by default (D-A2-9).
+        session.setProjectExport( {}, PhoenixProfile::Full );
     }
 
     // Load timeline for replay if --timeline was provided
@@ -63,9 +70,6 @@ int runSimulation( SystemParameters& system, const LoadDirective& load ) {
                 "Timeline: failed to load " + system.timeline_filepath, PHOENIX::CLIO::Control::Error ) << std::endl;
         }
     }
-
-    // Headless runs write a .phoenix project at the end by default (D-A2-9).
-    session.setSaveOnFinish( true );
 
     session.startThread();
 

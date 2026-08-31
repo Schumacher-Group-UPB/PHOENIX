@@ -8,6 +8,7 @@
 #include "system/system_parameters.hpp"
 
 #include <iostream>
+#include <map>
 #include <utility>
 
 namespace PHOENIX {
@@ -38,16 +39,27 @@ bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& 
 
 } // namespace
 
-bool applyLoadedProject( SimulationSession& session, const LoadDirective& directive, std::string& err ) {
+bool applyLoadedProject( SimulationSession& session, const ProjectDirective& directive, std::string& err,
+                         std::vector<std::string>* log ) {
     PhoenixLoadData project;
     if ( !PhoenixProject::load( directive.file, project, err ) ) return false;
+    return applyLoadedProjectData( session, project, directive, err, log );
+}
 
+bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& project,
+                             const ProjectDirective& directive, std::string& err,
+                             std::vector<std::string>* log ) {
     SystemParameters& system = session.system();
     Solver*           solver = session.solver();
     if ( !solver ) {
-        err = "--load: solver not initialized";
+        err = "--project import: solver not initialized";
         return false;
     }
+
+    const auto note = [&]( const std::string& m ) {
+        if ( log ) log->push_back( m );
+        else std::cout << PHOENIX::CLIO::prettyPrint( m, PHOENIX::CLIO::Control::Info ) << std::endl;
+    };
 
     // Convert-on-mismatch (D-A2-5): if the saved grid differs from this run's,
     // interpolate (physical equivalence, not bit-exact).
@@ -57,17 +69,15 @@ bool applyLoadedProject( SimulationSession& session, const LoadDirective& direct
                                                want_N, err ) ) {
             return false;
         }
-        std::cout << PHOENIX::CLIO::prettyPrint(
-            "--load: saved grid differs from the current run; matrices were interpolated (physical equivalence)",
-            PHOENIX::CLIO::Control::Info ) << std::endl;
+        note( "--project import: saved grid differs from the current run; matrices were interpolated (physical equivalence)" );
     }
 
-    // Replay: recompute from t=0. The config is already applied via the CLI
-    // precedence path; just load the embedded timeline so the anchors re-fire.
+    // Replay: recompute from t=0. The config is already applied; just load the
+    // embedded timeline so the anchors re-fire.
     if ( directive.replay ) {
         if ( !project.timeline_json.empty() && system.timeline.events.empty() ) {
             if ( !system.timeline.loadFromString( project.timeline_json ) ) {
-                err = "--load replay: failed to parse timeline.json";
+                err = "--project import replay: failed to parse timeline.json";
                 return false;
             }
         }
@@ -75,24 +85,22 @@ bool applyLoadedProject( SimulationSession& session, const LoadDirective& direct
     }
 
     // Resume (default): restore the clock + RNG stream + matrices.
-    if ( project.state.present ) {
+    if ( !projectExcludes( directive, "state" ) && project.state.present ) {
         system.p.t        = (Type::real)project.state.t;
         system.iteration  = (Type::uint32)project.state.iteration;
         if ( project.state.dt > 0.0 ) system.p.dt = (Type::real)project.state.dt;
 
         const std::string want_engine = project.state.rng_engine.empty() ? system.rng_engine : project.state.rng_engine;
         if ( want_engine != system.rng_engine ) {
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "--load: saved RNG engine '" + want_engine + "' differs from '"
-                + system.rng_engine + "'; noise stream is restored as physical equivalence only",
-                PHOENIX::CLIO::Control::Info ) << std::endl;
+            note( "--project import: saved RNG engine '" + want_engine + "' differs from '"
+                  + system.rng_engine + "'; noise stream is restored as physical equivalence only" );
         } else {
             solver->reseedRandomNumberGenerator( (Type::uint32)project.state.rng_seed );
             solver->setRngStep( project.state.rng_step );
         }
     }
 
-    if ( !loadExcludes( directive, "matrices" ) ) {
+    if ( !projectExcludes( directive, "matrices" ) ) {
         for ( const auto& m : project.matrices ) {
             if ( m.is_complex ) restoreComplexMatrix( *solver, m );
         }
@@ -104,12 +112,13 @@ bool applyLoadedProject( SimulationSession& session, const LoadDirective& direct
     return true;
 }
 
-bool buildEndRunSaveData( SimulationSession& session, PhoenixSaveData& data, std::string& err ) {
+bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, PhoenixSaveData& data,
+                           std::string& err ) {
     SystemParameters& system = session.system();
     Solver*           solver = session.solver();
 
     data = PhoenixSaveData{};
-    data.profile     = PhoenixProfile::ConfigState;
+    data.profile     = profile;
     data.runstring   = system.toRunstring();
     data.precision   = DSL::precisionCeilingName( system.precision );
     data.backend     = system.backend;
@@ -120,10 +129,10 @@ bool buildEndRunSaveData( SimulationSession& session, PhoenixSaveData& data, std
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
 
-    if ( !solver ) {
-        data.profile = PhoenixProfile::ConfigOnly; // no state/matrices to capture
-        return true;
-    }
+    // Config-only: no live state or matrices to capture.
+    if ( profile == PhoenixProfile::ConfigOnly ) return true;
+
+    if ( !solver ) return true; // no state/matrices without a solver
 
     data.has_state  = true;
     data.t          = system.p.t;
@@ -154,6 +163,45 @@ bool buildEndRunSaveData( SimulationSession& session, PhoenixSaveData& data, std
 
     (void)err;
     return true;
+}
+
+std::vector<std::string> buildProjectDiff( const std::string& project_runstring,
+                                           const std::string& current_runstring ) {
+    // Parse each runstring into key -> value lines (first token = key, rest =
+    // the value; a leading '-' flag has no value). Straightforward because a
+    // config.runstring is one directive per line.
+    auto parse = []( const std::string& rs, std::map<std::string, std::string>& out ) {
+        std::istringstream lines( rs );
+        std::string        line;
+        while ( std::getline( lines, line ) ) {
+            std::istringstream iss( line );
+            std::string        key, val;
+            if ( !( iss >> key ) || key[0] == '#' ) continue;
+            std::getline( iss, val );
+            if ( !val.empty() && val[0] == ' ' ) val.erase( 0, 1 ); // leading space after key
+            out[key] = val;
+        }
+    };
+
+    std::map<std::string, std::string> proj, curr;
+    parse( project_runstring, proj );
+    parse( current_runstring, curr );
+
+    std::vector<std::string> diff;
+    std::vector<std::string> keys;
+    for ( const auto& [k, v] : proj ) keys.push_back( k );
+    for ( const auto& [k, v] : curr )
+        if ( proj.find( k ) == proj.end() ) keys.push_back( k );
+
+    for ( const auto& k : keys ) {
+        const auto pc = proj.find( k ), cc = curr.find( k );
+        const std::string pv = pc == proj.end() ? "" : pc->second;
+        const std::string cv = cc == curr.end() ? "" : cc->second;
+        if ( pv == cv ) continue;
+        if ( cc == curr.end() ) diff.push_back( k + " " + pv + "  (only in project)" );
+        else diff.push_back( k + ( cv.empty() ? "" : " " + cv ) + "  (was " + pv + ")" );
+    }
+    return diff;
 }
 
 } // namespace PHOENIX

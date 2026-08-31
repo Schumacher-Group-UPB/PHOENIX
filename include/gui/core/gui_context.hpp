@@ -13,8 +13,35 @@ class SimulationSession;
 
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/notifications.hpp"
+#include "system/phoenix_cli.hpp"
+#include "system/phoenix_project.hpp"
 
 namespace PHOENIX::Gui {
+
+// A deferred "Save Project..." request. The dialog collects path + profile, then
+// the GUI consumes it at the post-Render frame boundary (captureLayout needs the
+// finished frame's geometry, and the device->host matrix gather needs a paused
+// solver). `staged_content` non-empty = write this runstring instead of the live
+// system's (the Setup/Developer "Save as Config" flow).
+struct ProjectSaveRequest {
+    std::string            path;
+    PhoenixProfile         profile = PhoenixProfile::ConfigState;
+    std::string            staged_content;
+};
+
+// A deferred "import this project into the Setup" request (A2 subplan 03). The
+// Setup Project tab's Import button raises it; the GUI consumes it at the frame
+// boundary. `run_now` stages AND launches (the import is consumed by the run);
+// otherwise it only populates the Setup's staged state + diff panel.
+struct SetupImportRequest {
+    ProjectDirective directive;    // file / replay / exclude
+    bool             run_now = false;
+    bool             restore_matrices = true;
+    bool             restore_state    = true;
+    bool             restore_layout   = true;
+    bool             restore_snapshots = true;
+    bool             restore_timeline  = true;
+};
 
 struct RenderWindow;
 class SolverControl;
@@ -156,6 +183,19 @@ struct GuiContext {
     // (and therefore the SystemParameters every window is holding a reference
     // into) while those windows are mid-render.
     std::optional<std::string> pending_launch;
+
+    // Pending "save this .phoenix project" / "load this .phoenix project"
+    // requests (A2 subplan 03), raised by the Project dialogs and consumed at
+    // the same frame boundaries as the launch/layout requests: saves after
+    // ImGui::Render() (accurate layout geometry), loads at the session-replacing
+    // boundary. A load, like a launch, must never run while windows render.
+    std::optional<ProjectSaveRequest> pending_save_project;
+    std::optional<SetupImportRequest> pending_setup_import;
+
+    // Set by the menu's "Load Project..." (folded into the Setup): the Setup
+    // window opens on its Project tab and reveals the import. Consumed by
+    // SetupWindow, which clears it.
+    bool goto_setup_project_tab = false;
 };
 
 } // namespace PHOENIX::Gui

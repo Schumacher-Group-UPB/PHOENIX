@@ -10,6 +10,7 @@
 
 namespace PHOENIX {
 class Solver;
+struct PhoenixSnapshot;
 }
 
 namespace PHOENIX::Gui {
@@ -92,6 +93,14 @@ class SnapshotManager {
     // snapshot's RAM fields (used before restore). No-op for RAM snapshots.
     void loadToRam( Solver& solver, Snapshot& s );
 };
+
+// .phoenix <-> live snapshot conversions (A2 subplan 03). The live snapshot and
+// the project's PhoenixSnapshot differ only in how the matrices are carried
+// (Snapshots split per-part wavefunction/reservoir host vectors; PhoenixSnapshot
+// carries a generic PhoenixMatrix list). KernelParameters travels as opaque
+// params_json, serialised through ParameterRegistry so the two can never drift.
+PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s );
+SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& s );
 
 } // namespace PHOENIX::Gui
 

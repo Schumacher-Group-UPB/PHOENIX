@@ -5,15 +5,18 @@
 #include <string>
 #include <vector>
 
+#include "system/phoenix_project.hpp"
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
 
 // "Setup" workspace: the window that exists INSTEAD of the Control window while
 // no run is active (AppMode::Setup). It is where the next run is configured and
-// launched.
+// launched, with two tabs: "Configure" (the workspace, structural and launch
+// settings) and "Project" (import a .phoenix, additive export-at-end).
 //
-// What lives here and why:
+// What lives in Configure and why:
 //
 //  - The workspace directory. Everything a run writes goes under it, and each
 //    launch gets its own <workspace>/run_NNN/ subfolder; layouts and configs
@@ -46,10 +49,33 @@ class SetupWindow {
     void renderWorkspaceSection( GuiContext& ctx );
     void renderStructuralSection( GuiContext& ctx );
     void renderLaunchSection( GuiContext& ctx );
+    void renderProjectSection( GuiContext& ctx );
+    void renderImportSection( GuiContext& ctx );
+    void renderExportSection( GuiContext& ctx );
+    void raiseImport( GuiContext& ctx, bool run_now );
+
+    // Which tab is active (0 = Configure, 1 = Project). The top-level render
+    // honours ctx.goto_setup_project_tab, set by the menu's "Load Project...".
+    int active_tab_ = 0;
 
     // Edit buffer for the workspace path, seeded from the live --path once.
     char workspace_buf_[512] = {};
     bool workspace_synced_   = false;
+
+    // Edit buffer + sync flag for the export-at-end path (SetupModel::export_path).
+    char export_buf_[512] = {};
+    bool export_synced_   = false;
+
+    // Import review (Project tab): file, its manifest and the per-member
+    // restore toggles, staged into SetupModel on "Import".
+    char         import_path_[512] = {};
+    std::string  last_import_loaded_; // file the manifest was last read from
+    bool         import_manifest_loaded_ = false;
+    PhoenixManifest import_manifest_;
+    int          import_mode_ = 0; // 0 = resume, 1 = replay
+    bool         import_restore_matrices_ = true, import_restore_state_ = true,
+                 import_restore_layout_ = true, import_restore_snapshots_ = true,
+                 import_restore_timeline_ = true;
 
     // Last Validate result, rendered as a list until the next Validate/Launch.
     std::vector<std::string> report_errors_;
@@ -60,6 +86,8 @@ class SetupWindow {
     // Backing store for the read-only runstring preview.
     std::vector<char> runstring_buf_;
     std::string       runstring_cache_;
+
+    void readImportManifestIfChanged();
 };
 
 } // namespace PHOENIX::Gui

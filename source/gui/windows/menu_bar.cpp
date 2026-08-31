@@ -79,9 +79,18 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             }
             ImGui::EndMenu();
         }
-        if ( ImGui::BeginMenu( "Config" ) ) {
-            if ( ImGui::MenuItem( "Save Config..." ) ) w.config.openSaveDialog();
-            if ( ImGui::MenuItem( "Load Config..." ) ) w.config.openLoadDialog();
+        if ( ImGui::BeginMenu( "Project" ) ) {
+            if ( ImGui::MenuItem( "Save Project..." ) ) w.projects.openSaveProject();
+            if ( ImGui::MenuItem( "Load Project..." ) ) {
+                // Folds into the Setup window's Project tab: if a run is live it
+                // is stopped first (the same frame-boundary request), then the
+                // Setup opens on the Project tab ready to import.
+                ctx.goto_setup_project_tab = true;
+                if ( ctx.mode == AppMode::Running ) ctx.pending_stop = true;
+            }
+            ImGui::Separator();
+            // Shareable config-only .txt export (the classic quick save).
+            if ( ImGui::MenuItem( "Save Config as .txt..." ) ) w.projects.openSaveConfig();
             ImGui::Separator();
             if ( ImGui::MenuItem( "View Runstring", nullptr, w.runstring.open ) ) {
                 w.runstring.open = !w.runstring.open;

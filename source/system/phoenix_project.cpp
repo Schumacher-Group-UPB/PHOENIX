@@ -590,6 +590,34 @@ bool PhoenixProject::readConfigRunstring( const std::string& path, std::string& 
     return archive.readMemberString( kConfig, runstring ) || ( err = archive.error(), false );
 }
 
+bool PhoenixProject::readManifest( const std::string& path, PhoenixManifest& manifest, std::string& err ) {
+    PhoenixArchive archive;
+    if ( !archive.openRead( path ) ) {
+        err = archive.error();
+        return false;
+    }
+    std::string manifest_str;
+    if ( !archive.readMemberString( kManifest, manifest_str ) ) {
+        err = archive.error();
+        return false;
+    }
+    nlohmann::json mj;
+    try {
+        mj = nlohmann::json::parse( manifest_str );
+    } catch ( const nlohmann::json::exception& ex ) {
+        err = std::string( "manifest.json: " ) + ex.what();
+        return false;
+    }
+    manifest = manifestFromJson( mj );
+    if ( manifest.schema_version > kSchemaVersion ) {
+        err = "project was written by a NEWER PHOENIX (manifest schema " +
+              std::to_string( manifest.schema_version ) + " > supported " +
+              std::to_string( kSchemaVersion ) + "); this binary cannot read it gracefully.";
+        return false;
+    }
+    return true;
+}
+
 bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                       const std::vector<int>& want_N, std::string& err ) {
     // D-A2-5 convert-on-mismatch. Host data is always fp64, so "precision

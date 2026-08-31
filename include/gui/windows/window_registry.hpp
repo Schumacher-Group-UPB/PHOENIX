@@ -3,13 +3,13 @@
 #ifdef SFML_RENDER
 
 #include "gui/windows/benchmark_window.hpp"
-#include "gui/windows/config_dialogs.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/menu_bar.hpp"
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/parameters_window.hpp"
+#include "gui/windows/project_dialog.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/setup_window.hpp"
@@ -39,7 +39,7 @@ struct WindowRegistry {
     BenchmarkWindow     benchmark;
     DeveloperWindow     developer;
     RunstringWindow     runstring;
-    ConfigDialogs       config;
+    ProjectDialogs      projects;
     TimelineWindow      timeline;
     SnapshotPreviewWindow snapshot_preview;
     // History is one window (subplan 06): HistoryMatrixWindow is the tabbed

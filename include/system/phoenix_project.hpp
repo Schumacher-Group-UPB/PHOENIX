@@ -109,9 +109,9 @@ struct PhoenixLoadData {
     std::vector<PhoenixSnapshot> snapshots;
 };
 
-// The .phoenix reader/writer (A2). Host-only and GUI-free: it must compile and
-// link into a headless (non-SFML) build, since the acceptance story ships a
-// GUI-configured run to a cluster via --load.
+    // The .phoenix reader/writer (A2). Host-only and GUI-free: it must compile and
+    // link into a headless (non-SFML) build, since the acceptance story ships a
+    // GUI-configured run to a cluster via --project import.
 class PhoenixProject {
    public:
     // Write `in` to `path` as a Zip container. Returns false + sets `err` on any
@@ -125,6 +125,10 @@ class PhoenixProject {
     // Lightweight: read only the config.runstring member, so the CLI can rebuild
     // parameter precedence from a project without pulling in the matrices.
     static bool readConfigRunstring( const std::string& path, std::string& runstring, std::string& err );
+
+    // Lightweight: read and parse only manifest.json (no config/state/matrices).
+    // Used by the GUI to show "what is in this project" before actually loading.
+    static bool readManifest( const std::string& path, PhoenixManifest& manifest, std::string& err );
 
     // Convert-on-mismatch (D-A2-5): if the loaded grid differs from `want_N`
     // ({N_c, N_r}, as the manifest stores it), interpolate each matrix to the

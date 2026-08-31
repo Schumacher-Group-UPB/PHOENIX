@@ -11,8 +11,86 @@
 #include <thread>
 #include "solver/solver.hpp"
 #include "misc/commandline_io.hpp"
+#include "system/parameter_registry.hpp"
+#include "system/phoenix_project.hpp"
+#include <nlohmann/json.hpp>
 
 namespace PHOENIX::Gui {
+
+namespace {
+
+// KernelParameters is a plain POD handed to the kernels; the only portable,
+// registry-backed view of it is the set of real fields the descriptors expose
+// via kernel_member. Serialise exactly those (the same set the snapshot-preview
+// table reads), so save/restore can never drift from what the registry owns.
+std::string kernelParamsToJson( const SystemParameters::KernelParameters& params ) {
+    nlohmann::json j = nlohmann::json::object();
+    for ( const auto& d : ParameterRegistry::all() ) {
+        if ( d.kernel_member && d.cli_key ) j[d.cli_key] = params.*( d.kernel_member );
+    }
+    return j.dump();
+}
+
+void applyKernelParamsFromJson( SystemParameters::KernelParameters& params, const std::string& json ) {
+    if ( json.empty() ) return;
+    auto j = nlohmann::json::parse( json, nullptr, false );
+    if ( j.is_discarded() || !j.is_object() ) return;
+    for ( const auto& d : ParameterRegistry::all() ) {
+        if ( !d.kernel_member || !d.cli_key ) continue;
+        const auto it = j.find( d.cli_key );
+        if ( it != j.end() && it->is_number() ) params.*( d.kernel_member ) = it->get<Type::real>();
+    }
+}
+
+// Adopt one matrix component of a live snapshot (empty vector = absent).
+template <typename Vec>
+void addSnapshotMatrix( PhoenixSnapshot& ph, const char* name, const Vec& v, Type::uint32 N_c,
+                        Type::uint32 N_r ) {
+    if ( v.empty() ) return;
+    PhoenixMatrix m;
+    m.name     = name;
+    m.rows     = N_r;
+    m.cols     = N_c;
+    m.is_complex = true;
+    m.complex_data.assign( v.begin(), v.end() );
+    ph.matrices.push_back( std::move( m ) );
+}
+
+} // namespace
+
+PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s ) {
+    PhoenixSnapshot ph;
+    ph.label      = s.label;
+    ph.time       = s.time;
+    ph.N_c        = s.N_c;
+    ph.N_r        = s.N_r;
+    ph.envelopes  = s.envelopes;
+    ph.params_json = kernelParamsToJson( s.params );
+    addSnapshotMatrix( ph, "wavefunction_plus",  s.wf_plus,  s.N_c, s.N_r );
+    addSnapshotMatrix( ph, "wavefunction_minus", s.wf_minus, s.N_c, s.N_r );
+    addSnapshotMatrix( ph, "reservoir_plus",     s.rv_plus,  s.N_c, s.N_r );
+    addSnapshotMatrix( ph, "reservoir_minus",    s.rv_minus, s.N_c, s.N_r );
+    return ph;
+}
+
+SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& ph ) {
+    SnapshotManager::Snapshot s;
+    s.label   = ph.label;
+    s.time    = ph.time;
+    s.N_c     = ph.N_c;
+    s.N_r     = ph.N_r;
+    s.storage = SnapshotStorage::RAM;
+    s.envelopes = ph.envelopes;
+    applyKernelParamsFromJson( s.params, ph.params_json );
+    for ( const auto& m : ph.matrices ) {
+        if ( !m.is_complex ) continue;
+        if ( m.name == "wavefunction_plus" )        s.wf_plus  = m.complex_data;
+        else if ( m.name == "wavefunction_minus" )  s.wf_minus = m.complex_data;
+        else if ( m.name == "reservoir_plus" )      s.rv_plus  = m.complex_data;
+        else if ( m.name == "reservoir_minus" )     s.rv_minus = m.complex_data;
+    }
+    return s;
+}
 
 namespace {
 

@@ -59,6 +59,11 @@ std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys )
 
 std::string composeLaunchRunstring( const SystemParameters& sys,
                                     const std::map<std::string, std::string>& staged ) {
+    return composeLaunchRunstringFromBase( sys.toRunstring(), staged );
+}
+
+std::string composeLaunchRunstringFromBase( const std::string& base,
+                                            const std::map<std::string, std::string>& staged ) {
     std::string out;
 
     // Staged structural lines first, in registry order.
@@ -69,9 +74,9 @@ std::string composeLaunchRunstring( const SystemParameters& sys,
         out += structuralLine( d.cli_key, it->second );
     }
 
-    // Then everything else the live configuration serializes to, minus the
-    // structural lines the staged ones just replaced.
-    std::istringstream iss( sys.toRunstring() );
+    // Then everything else the base serializes to, minus the structural lines the
+    // staged ones just replaced.
+    std::istringstream iss( base );
     std::string        line;
     while ( std::getline( iss, line ) )
         if ( !lineIsStructural( line ) ) out += line + "\n";
@@ -97,6 +102,19 @@ std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
         tokens.push_back( " " );
     }
     return tokens;
+}
+
+std::string composeImportedRunstring( const std::string& project_runstring,
+                                      const std::vector<std::string>& boot_tokens ) {
+    // Project config is the base; append the boot CLI tokens on a trailing line
+    // so they win (CLI > project, D-A2-8). The project's --path is dropped.
+    std::string out = PHOENIX::stripRunstringPaths( project_runstring );
+    if ( !out.empty() && out.back() != '\n' ) out += '\n';
+    for ( const auto& t : boot_tokens ) {
+        out += t;
+        out += ' ';
+    }
+    return out;
 }
 
 LaunchCandidate prepareLaunch( const std::string& runstring ) {

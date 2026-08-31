@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "system/phoenix_cli.hpp"
+#include "system/phoenix_project.hpp"
+
 namespace PHOENIX {
 class SystemParameters;
 struct ParameterDescriptor;
@@ -47,6 +50,12 @@ std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys )
 std::string composeLaunchRunstring( const SystemParameters& sys,
                                     const std::map<std::string, std::string>& staged );
 
+// Same as composeLaunchRunstring, but the base is an explicit runstring instead
+// of a live SystemParameters — used when an imported project's config is the base
+// (setup_.import_runstring) rather than the boot configuration.
+std::string composeLaunchRunstringFromBase( const std::string& base,
+                                            const std::map<std::string, std::string>& staged );
+
 // Split a runstring into argv-style tokens the same way readConfigFromFile()
 // does (whitespace split, '#' starts a comment, one blank separator token per
 // line so keyword blocks terminate).
@@ -63,6 +72,24 @@ struct SetupModel {
     // an explicit choice instead of a guess about how the process was invoked.
     bool start_paused = false;
 
+    // "Export project at end": additively write a .phoenix when the launched run
+    // finishes. Never displaces the workspace-folder dump; --config and projects
+    // keep working unchanged.
+    bool            export_project = false;
+    std::string     export_path;                 // "" = default <--path>/<name>.phoenix
+    PhoenixProfile  export_profile = PhoenixProfile::Full;
+
+    // A project staged for import into this (pre-launch) configuration. `imported`
+    // holds the matrix/state/layout payload to restore on launch; `import_runstring`
+    // is the precedence-composed config (imported project config overlaid by the
+    // boot CLI args, so CLI > project); the diff is what the Setup review shows.
+    bool                        import_staged = false;
+    PhoenixLoadData             imported;
+    ProjectDirective            import_directive;
+    std::string                 import_runstring;
+    std::vector<std::string>    import_diff;
+    std::vector<std::string>    import_log;
+
     void seedFrom( SystemParameters& sys ) {
         staged = seedStagedStructural( sys );
         seeded = true;
@@ -71,6 +98,13 @@ struct SetupModel {
         if ( !seeded ) seedFrom( sys );
     }
 };
+
+// Compose a next-launch config with CLI > project precedence: the imported
+// project's config.runstring is the base, and `boot_tokens` (the CLI tokens that
+// launched this process, already directive-stripped) are appended so they win.
+// The project's --path is dropped (D-A2-10). Used by the GUI's Setup import.
+std::string composeImportedRunstring( const std::string& project_runstring,
+                                      const std::vector<std::string>& boot_tokens );
 
 // Result of the HOST-SIDE launch check. Everything here happens before any
 // device call: the tokens are parsed into a real SystemParameters (which is what

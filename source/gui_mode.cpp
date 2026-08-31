@@ -15,7 +15,8 @@
 
 namespace PHOENIX::GuiMode {
 
-int run( SystemParameters& system ) {
+int run( SystemParameters& system, const ProjectDirective& project,
+         const std::vector<std::string>& boot_tokens ) {
     // Every GUI run gets its own <workspace>/run_NNN/ output folder, resolved in
     // SimulationSession::initializeSolver() before anything writes a file. This
     // is a RUN-MODE decision, set here and nowhere else: the headless harness,
@@ -59,7 +60,7 @@ int run( SystemParameters& system ) {
         }
     }
 
-    auto gui_window = PHOENIX::PhoenixGUI( boot );
+    auto gui_window = PHOENIX::PhoenixGUI( boot, project, boot_tokens );
 
     bool running = true;
 
@@ -131,8 +132,9 @@ namespace PHOENIX::GuiMode {
 // entry point (disableRender is forced true in such a build, yet keeping the
 // symbol defined means no dispatch site needs an #ifdef). Forward to the
 // headless harness rather than silently doing nothing, so the run still happens.
-int run( SystemParameters& system ) {
-    return PHOENIX::Harness::runSimulation( system, PHOENIX::LoadDirective{} );
+int run( SystemParameters& system, const ProjectDirective& project,
+         const std::vector<std::string>& ) {
+    return PHOENIX::Harness::runSimulation( system, project );
 }
 
 } // namespace PHOENIX::GuiMode

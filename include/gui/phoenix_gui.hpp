@@ -2,6 +2,10 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
+#include <vector>
+
+#include "system/phoenix_cli.hpp"
 
 namespace PHOENIX {
 
@@ -25,7 +29,12 @@ class PhoenixGUI {
     // Takes the SESSION, not the solver: the session always exists, while its
     // solver is optional (none yet, or already stopped). Everything the GUI
     // needs unconditionally — the parameter set — comes off the session.
-    explicit PhoenixGUI( SimulationSession& session );
+    // `project`/`boot_tokens` carry the parsed `--project` directive and the
+    // original CLI tokens so the GUI can seed the Setup "Export at end" and
+    // replay CLI>project precedence on a later import.
+    explicit PhoenixGUI( SimulationSession& session,
+                         const ProjectDirective& project = {},
+                         const std::vector<std::string>& boot_tokens = {} );
     ~PhoenixGUI();
 
     // Non-copyable/non-movable: holds a reference to the session plus a pimpl
@@ -60,6 +69,8 @@ class PhoenixGUI {
     void init();
 
     SimulationSession& session_;
+    ProjectDirective   project_;
+    std::vector<std::string> boot_tokens_;
 
 // Without SFML (SFML_RENDER undefined) Gui::GuiApp is never defined, so a
 // pimpl unique_ptr to it cannot be destroyed. Drop the member entirely; the

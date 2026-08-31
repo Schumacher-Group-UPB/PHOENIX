@@ -1,12 +1,14 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "misc/solver_thread.hpp"
+#include "system/phoenix_project.hpp"
 
 // One simulation run: its parameters, its solver, its worker thread.
 //
@@ -80,11 +82,22 @@ class SimulationSession {
     bool threadFinished() const;  // non-blocking poll (for the GUI frame loop)
     void finish();                // finalize + benchmark export + summary (shared with headless)
 
-    // When set, finish() writes a .phoenix project (config+state, D-A2-9). The
-    // headless run mode enables it by default; the GUI keeps it off (its own
-    // save/load dialogs, subplan 03, drive project writes).
+    // When set, finish() writes a .phoenix project (D-A2-9). The headless run
+    // mode enables it by default; the GUI's own Setup "Export at end" toggle and
+    // Save Project dialog drive it off its own state.
     void setSaveOnFinish( bool enabled );
     bool saveOnFinish() const;
+
+    // Configure the end-of-run .phoenix write: path ("" = default
+    // <--path>/<name>.phoenix) and profile (default Full). Implies
+    // setSaveOnFinish(true). Shared by the CLI --project export and the GUI
+    // Setup "Export at end".
+    void setProjectExport( std::string path, PhoenixProfile profile );
+
+    // Optional provider that attaches GUI-only members (layout/snapshots/timeline)
+    // to the end-of-run save for a Full archive. Headless never sets it; the GUI
+    // registers one so its end-export is a complete archive.
+    void setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras );
 
     // Opt-in per-launch output suffixing: when enabled, initializeSolver()
     // redirects the run's output into <workspace>/run_NNN/ before the solver (and
@@ -108,6 +121,9 @@ class SimulationSession {
     State                             state_ = State::Configuring;
     std::string                       error_;
     bool                              save_on_finish_ = false;
+    std::string                       project_export_path_;
+    PhoenixProfile                    project_export_profile_ = PhoenixProfile::Full;
+    std::function<void( PhoenixSaveData& )> project_export_extras_;
 
     static bool output_auto_suffix_;
 };

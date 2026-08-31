@@ -643,9 +643,9 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
         ImGui::SetClipboardText( runstring_cache_.c_str() );
     ImGui::SameLine();
     if ( ImGui::Button( "Save as Config...##dev_save" ) ) {
-        // The same modal the Config menu uses, handed the STAGED text so it
+        // The same modal the Project menu uses, handed the STAGED text so it
         // writes what this box shows rather than the live configuration.
-        ctx.windows.config.openSaveDialog( runstring_cache_ );
+        ctx.windows.projects.openSaveConfig( runstring_cache_ );
     }
     attachTooltip( "Writes this runstring to a config file. Relaunch with --config <file> to apply." );
     ImGui::SameLine();

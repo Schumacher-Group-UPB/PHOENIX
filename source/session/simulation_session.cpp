@@ -254,6 +254,16 @@ void SimulationSession::setSaveOnFinish( bool enabled ) {
     save_on_finish_ = enabled;
 }
 
+void SimulationSession::setProjectExport( std::string path, PhoenixProfile profile ) {
+    project_export_path_    = std::move( path );
+    project_export_profile_ = profile;
+    save_on_finish_         = true;
+}
+
+void SimulationSession::setProjectExportExtras( std::function<void( PhoenixSaveData& )> extras ) {
+    project_export_extras_ = std::move( extras );
+}
+
 void SimulationSession::finish() {
     if ( !solver_ ) return;
 
@@ -291,14 +301,19 @@ void SimulationSession::finish() {
 
     // End-of-run .phoenix project save (D-A2-9). The solver is still alive so the
     // live matrices + RNG position can be gathered; the run thread has joined.
+    // The GUI's extras hook (setProjectExportExtras) attaches layout/snapshots/
+    // timeline for a Full archive; headless has none.
     if ( save_on_finish_ ) {
         PHOENIX::PhoenixSaveData data;
         std::string              err;
-        if ( PHOENIX::buildEndRunSaveData( *this, data, err ) ) {
+        if ( PHOENIX::buildProjectSaveData( *this, project_export_profile_, data, err ) ) {
+            if ( project_export_extras_ ) project_export_extras_( data );
             const std::string base = system_.filehandler.outputName.empty()
                                          ? std::string( "phoenix" )
                                          : system_.filehandler.outputName;
-            const std::string path = system_.filehandler.workspacePath + "/" + base + ".phoenix";
+            const std::string path = project_export_path_.empty()
+                                         ? system_.filehandler.workspacePath + base + ".phoenix"
+                                         : project_export_path_;
             if ( PHOENIX::PhoenixProject::save( path, data, err ) )
                 std::cout << PHOENIX::CLIO::prettyPrint( "Project saved: " + path,
                                                          PHOENIX::CLIO::Control::Info ) << std::endl;
