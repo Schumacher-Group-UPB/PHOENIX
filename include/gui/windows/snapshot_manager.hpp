@@ -58,10 +58,18 @@ class SnapshotManager {
     std::vector<Snapshot> snapshots;
     int                   selected = -1;
 
+    // Host-RAM storage cap (D-A2-15): taking a snapshot beyond this many drops
+    // the oldest (auto-trim) and notifies. Clamped to >= 1 at the take() site.
+    int max_snapshots = 8;
+
     // Storage mode for NEW snapshots (set from the Control window dropdown).
     SnapshotStorage storage_mode = SnapshotStorage::RAM;
 
     [[nodiscard]] bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
+
+    // Total host RAM held by ALL snapshots' wavefunction/reservoir vectors
+    // (bytes). Used for the memory readout in snapshots_window.
+    [[nodiscard]] std::size_t storedBytes() const;
 
     // Individual snapshot actions (each replaces one flag of the old
     // four-bool handle()). All must be called with the solver parked.
@@ -92,6 +100,13 @@ class SnapshotManager {
     // For a disk-backed snapshot: load its host vectors from disk into the
     // snapshot's RAM fields (used before restore). No-op for RAM snapshots.
     void loadToRam( Solver& solver, Snapshot& s );
+
+    // Build a Snapshot holding a consistent HOST copy of the live solver state
+    // (wavefunctions/reservoir only) WITHOUT adding it to the list and WITHOUT
+    // envelopes/params — a read-only probe for the comparison tool (step 5).
+    // Must be called with the solver parked (ScopedSolverPause at the call
+    // site); it touches device state and must not race the solver thread.
+    Snapshot captureLive( Solver& solver );
 };
 
 // .phoenix <-> live snapshot conversions (A2 subplan 03). The live snapshot and

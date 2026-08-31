@@ -125,6 +125,10 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
         table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
     if ( ctx.hasSolver() )
         table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );
+    // Snapshot comparison is host-side (compares stored host vectors), so it is
+    // listed in BOTH modes like the Snapshots window; only the "live state"
+    // source is disabled without a solver.
+    table.push_back( { "Snapshot Compare##snapcmp", "Snapshot Compare", []( GuiContext& c ) { c.windows.snapshot_compare.render( c ); } } );
 
     return table;
 }

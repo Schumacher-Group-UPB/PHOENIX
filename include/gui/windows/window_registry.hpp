@@ -12,6 +12,7 @@
 #include "gui/windows/project_dialog.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
+#include "gui/windows/snapshot_compare_window.hpp"
 #include "gui/windows/setup_window.hpp"
 #include "gui/windows/snapshot_preview_window.hpp"
 #include "gui/windows/timeline_window.hpp"
@@ -42,6 +43,7 @@ struct WindowRegistry {
     ProjectDialogs      projects;
     TimelineWindow      timeline;
     SnapshotPreviewWindow snapshot_preview;
+    SnapshotCompareWindow snapshot_compare;
     // History is one window (subplan 06): HistoryMatrixWindow is the tabbed
     // container; it owns the HistoryViewerWindow (Browse tab) itself.
     HistoryMatrixWindow   history_matrix;

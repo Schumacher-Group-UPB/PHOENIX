@@ -61,6 +61,17 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     }
     attachTooltip( "Where NEW snapshots are kept: host memory, disk, or both." );
 
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Max snapshots" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 60.f );
+    ImGui::InputInt( "##snap_max", &snapshots.max_snapshots );
+    if ( snapshots.max_snapshots < 1 ) snapshots.max_snapshots = 1;
+    attachTooltip( "Host-RAM cap (D-A2-15): beyond this many, the oldest snapshot is auto-trimmed." );
+    ImGui::SameLine();
+    ImGui::TextDisabled( "memory: %.1f MB", (double)snapshots.storedBytes() / ( 1024.0 * 1024.0 ) );
+    attachTooltip( "Host RAM held by the stored wavefunction/reservoir snapshots." );
+
     // ---- Stored snapshots ----
     ImGui::SeparatorText( "Stored" );
 
@@ -104,6 +115,14 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     if ( ImGui::SmallButton( "Rename##snapren" ) && has_selection )
         ImGui::OpenPopup( "Rename Snapshot##snpren" );
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled( !has_selection );
+    if ( ImGui::SmallButton( "Compare##snapcmp" ) && has_selection )
+        ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
+    ImGui::EndDisabled();
+    attachTooltip( "Open the comparison tool for this snapshot — side-by-side, a computed\n"
+                   "difference/phase panel and a metric readout. The right side defaults to\n"
+                   "the live state when a solver exists, else to a snapshot you pick." );
 
     // ...destructive ones last, visually separated.
     ImGui::Separator();

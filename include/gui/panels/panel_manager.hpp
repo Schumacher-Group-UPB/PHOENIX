@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "misc/colormap.hpp"
+#include "gui/render/pixel_blit.hpp"
 #include "gui/panels/matrix_panel_state.hpp"
 
 namespace PHOENIX::Gui {

@@ -125,7 +125,7 @@ Design rules:
 | `windows/benchmark_window.hpp` | Kernel timing breakdown (TimeIt) |
 | `windows/developer_window.hpp` | `--jit` / `--autotune` / `--debug kernels` config + structural parameters |
 | `windows/runstring_window.hpp` | Read-only runstring viewer |
-| `windows/config_dialogs.hpp` | Config save/load modals |
+| `windows/project_dialog.hpp` | `.phoenix` project save/load modals + config.txt quick save |
 | `windows/snapshot_manager.hpp` | Wavefunction snapshots (take/restore/reset) |
 | `windows/snapshot_preview_window.hpp` | Snapshot thumbnail preview |
 

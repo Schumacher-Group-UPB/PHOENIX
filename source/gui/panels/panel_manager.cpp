@@ -159,85 +159,33 @@ void PanelManager::blit( MatrixPanel& p, const T* data, std::size_t count, Color
                          bool append_history ) {
     const int W = p.image.width, H = p.image.height;
     if ( W == 0 || H == 0 ) return;
-    // Guard the flat r*W+c indexing below against a buffer that is shorter than
-    // the image grid (an unallocated mirror, or a retained buffer that does not
-    // match this panel's image).
     if ( !data || count < (std::size_t)W * (std::size_t)H ) return;
 
-    // Subsampling stride - shared between 2D image and 3D surface modes
-    const int stride = std::max( 1, p.subsample_3d );
-    const int cols_s = ( W + stride - 1 ) / stride;
-    const int rows_s = ( H + stride - 1 ) / stride;
+    BlitOptions opt;
+    opt.display_mode     = p.display_mode;
+    opt.log_scale        = p.log_scale;
+    opt.fft_shift        = p.fft_shift;
+    opt.use_manual_range = p.use_manual_range;
+    opt.manual_min       = p.manual_min;
+    opt.manual_max       = p.manual_max;
+    opt.stride           = std::max( 1, p.subsample_3d );
 
-    const bool is_phase_mode = isPhase( p.display_mode );
+    const BlitRange r = pixelBlit<T>( p.image, data, count, opt, cp );
+    if ( !r.valid ) return;
 
-    auto rawVal = [&]( int i ) -> double {
-        if constexpr ( std::is_same_v<T, Type::complex> )
-            return complexComponent( data[i], p.display_mode );
-        else
-            return (double)data[i];
-    };
-    auto displayVal = [&]( int i ) -> double {
-        return displayValue( rawVal( i ), p.log_scale, is_phase_mode );
-    };
-    // Source index of the strided sample shown at display tile (ri, ci)
-    auto sampleIdx = [&]( int ri, int ci ) -> int {
-        return fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
-                              W, H, p.fft_shift );
-    };
-
-    // Determine colormap range (strided scan)
-    const auto [vmin, vmax] = computeValueRange(
-        (size_t)rows_s * cols_s,
-        [&]( size_t i ) { return displayVal( sampleIdx( (int)( i / cols_s ), (int)( i % cols_s ) ) ); },
-        { is_phase_mode, p.use_manual_range, p.manual_min, p.manual_max, p.log_scale } );
-
-    // Update history with raw (non-log) values (strided scan)
-    {
-        double hmax = -std::numeric_limits<double>::max();
-        double hmin =  std::numeric_limits<double>::max();
-        for ( int ri = 0; ri < rows_s; ri++ ) {
-            for ( int ci = 0; ci < cols_s; ci++ ) {
-                double v = rawVal( sampleIdx( ri, ci ) );
-                if ( v > hmax ) hmax = v;
-                if ( v < hmin ) hmin = v;
-            }
-        }
-        if ( append_history ) {
-            p.hist_max.push_back( (float)hmax );
-            p.hist_min.push_back( (float)hmin );
-            trimFront( p.hist_max, MatrixPanel::kMaxHist );
-            trimFront( p.hist_min, MatrixPanel::kMaxHist );
-        } else {
-            // Result re-render: this is the same instant in a new display mode,
-            // not a new time sample. Leave the run's history series untouched
-            // and publish the range separately for the readout and colorbar.
-            p.result_vmin        = hmin;
-            p.result_vmax        = hmax;
-            p.result_range_valid = true;
-        }
+    if ( append_history ) {
+        p.hist_max.push_back( (float)r.raw_max );
+        p.hist_min.push_back( (float)r.raw_min );
+        trimFront( p.hist_max, MatrixPanel::kMaxHist );
+        trimFront( p.hist_min, MatrixPanel::kMaxHist );
+    } else {
+        // Result re-render: this is the same instant in a new display mode,
+        // not a new time sample. Leave the run's history series untouched
+        // and publish the range separately for the readout and colorbar.
+        p.result_vmin        = r.raw_min;
+        p.result_vmax        = r.raw_max;
+        p.result_range_valid = true;
     }
-
-    // Write colormap pixels - block-fill so each sampled value covers a stride×stride tile
-    const double range = vmax - vmin;
-    const double scale = ( range > 0.0 && std::isfinite( range ) ) ? 1.0 / range : 0.0; // guard degenerate manual range
-    for ( int ri = 0; ri < rows_s; ri++ ) {
-        const int row0 = ri * stride;
-        const int row1 = std::min( row0 + stride, H );
-        for ( int ci = 0; ci < cols_s; ci++ ) {
-            const int col0 = ci * stride;
-            const int col1 = std::min( col0 + stride, W );
-            const double t  = ( displayVal( sampleIdx( ri, ci ) ) - vmin ) * scale;
-            const double tc = std::max( 0.0, std::min( 1.0, t ) );
-            auto& col = cp.getColor( tc );
-            const sf::Color sfcol( col.r, col.g, col.b );
-            for ( int r = row0; r < row1; r++ )
-                for ( int c = col0; c < col1; c++ )
-                    p.image.pix[r * W + c].color = sfcol;
-        }
-    }
-
-    p.image.upload();
 }
 
 } // namespace PHOENIX::Gui

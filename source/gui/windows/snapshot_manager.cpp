@@ -2,6 +2,7 @@
 
 #include "gui/windows/snapshot_manager.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -217,7 +218,55 @@ void SnapshotManager::take( Solver& solver ) {
 
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
+
+    // D-A2-15 configurable cap: drop the oldest snapshot(s) when the cap is
+    // exceeded and notify. The freshly taken snapshot is always the newest, so
+    // it can never be the one trimmed.
+    if ( max_snapshots < 1 ) max_snapshots = 1;
+    if ( (int)snapshots.size() > max_snapshots ) {
+        while ( (int)snapshots.size() > max_snapshots ) {
+            removeSnapshotFiles( snapshots.front() );
+            snapshots.erase( snapshots.begin() );
+        }
+        selected = (int)snapshots.size() - 1;
+        std::cout << CLIO::prettyPrint(
+                         "Snapshot cap (" + std::to_string( max_snapshots ) +
+                             ") reached; oldest snapshot(s) trimmed.",
+                         CLIO::Control::Info )
+                  << std::endl;
+    }
+
     std::cout << CLIO::prettyPrint( "Snapshot taken!", CLIO::Control::Info ) << std::endl;
+}
+
+std::size_t SnapshotManager::storedBytes() const {
+    std::size_t total = 0;
+    for ( const auto& s : snapshots )
+        total += ( s.wf_plus.size() + s.wf_minus.size() + s.rv_plus.size() + s.rv_minus.size() ) *
+                 sizeof( Type::complex );
+    return total;
+}
+
+SnapshotManager::Snapshot SnapshotManager::captureLive( Solver& solver ) {
+    auto& sys = solver.system;
+    auto& mat = solver.matrix;
+
+    Snapshot s;
+    s.time  = sys.p.t;
+    s.label = "live state";
+    s.N_c   = sys.p.N_c;
+    s.N_r   = sys.p.N_r;
+    s.wf_plus = mat.wavefunction_plus.getHostVector();
+    s.rv_plus = sys.use_reservoir
+        ? mat.reservoir_plus.getHostVector()
+        : Type::host_vector<Type::complex>{};
+    if ( sys.use_twin_mode ) {
+        s.wf_minus = mat.wavefunction_minus.getHostVector();
+        s.rv_minus = sys.use_reservoir
+            ? mat.reservoir_minus.getHostVector()
+            : Type::host_vector<Type::complex>{};
+    }
+    return s;
 }
 
 void SnapshotManager::removeSelected( Solver& ) {
