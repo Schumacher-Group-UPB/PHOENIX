@@ -1,0 +1,569 @@
+#include "system/phoenix_project.hpp"
+
+#include "misc/simple_binary.hpp"
+#include "system/system_parameters.hpp"
+
+#include <nlohmann/json.hpp>
+#include "miniz_zip.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <ctime>
+#include <utility>
+
+#ifndef PHOENIX_VERSION
+    #define PHOENIX_VERSION "unknown"
+#endif
+#ifndef GIT_COMMIT
+    #define GIT_COMMIT "unknown"
+#endif
+
+namespace PHOENIX {
+
+// The manifest schema this binary writes and can read. A file written with a
+// higher schema_version is rejected (D-A2-5: newer PHOENIX may load older files,
+// older PHOENIX rejects newer files gracefully).
+namespace {
+constexpr int            kSchemaVersion   = 1;
+constexpr const char*    kManifest        = "manifest.json";
+constexpr const char*    kConfig          = "config.runstring";
+constexpr const char*    kState           = "state.json";
+constexpr const char*    kProvenance      = "provenance.json";
+constexpr const char*    kTimeline        = "timeline.json";
+constexpr const char*    kLayout          = "layout.ini";
+constexpr const char*    kPanels          = "panels.json";
+constexpr const char*    kMatricesDir     = "matrices/";
+constexpr const char*    kSnapshotsDir    = "snapshots/";
+
+std::string profileToString( PhoenixProfile p ) {
+    switch ( p ) {
+        case PhoenixProfile::ConfigOnly: return "config-only";
+        case PhoenixProfile::ConfigState: return "config+state";
+        case PhoenixProfile::Full: return "full";
+    }
+    return "config+state";
+}
+
+std::string nowStringIso() {
+    const auto now = std::chrono::system_clock::now();
+    const auto tt  = std::chrono::system_clock::to_time_t( now );
+    char       buf[32];
+    struct tm  tmv;
+#if defined( _WIN32 )
+    localtime_s( &tmv, &tt );
+#else
+    localtime_r( &tt, &tmv );
+#endif
+    std::strftime( buf, sizeof( buf ), "%Y-%m-%dT%H:%M:%SZ", &tmv );
+    return buf;
+}
+
+// --- Zip container (miniz) -------------------------------------------------
+// A thin RAII wrapper over miniz's C API so the reader/writer below only sees
+// named members. Chosen because the project already grabs everything through
+// FetchContent and miniz is a single public-domain file.
+class PhoenixArchive {
+   public:
+    PhoenixArchive() = default;
+    ~PhoenixArchive() { close(); }
+    PhoenixArchive( const PhoenixArchive& )            = delete;
+    PhoenixArchive& operator=( const PhoenixArchive& ) = delete;
+
+    bool openRead( const std::string& path ) {
+        std::memset( &zip_, 0, sizeof( zip_ ) );
+        if ( !mz_zip_reader_init_file( &zip_, path.c_str(), 0 ) ) {
+            error_ = "unable to open '" + path + "' as a .phoenix (zip) archive";
+            return false;
+        }
+        mode_ = Read;
+        open_ = true;
+        return true;
+    }
+
+    bool openWrite( const std::string& path ) {
+        std::memset( &zip_, 0, sizeof( zip_ ) );
+        if ( !mz_zip_writer_init_file( &zip_, path.c_str(), 0 ) ) {
+            error_ = "unable to create '" + path + "'";
+            return false;
+        }
+        mode_ = Write;
+        open_ = true;
+        return true;
+    }
+
+    bool writeMember( const std::string& name, const void* data, size_t size ) {
+        if ( mode_ != Write || !open_ ) {
+            error_ = "archive not open for writing";
+            return false;
+        }
+        // Compress big payloads, store the tiny text members raw (they are read
+        // back verbatim and must compress cheaply).
+        const int level = size > 4096 ? MZ_DEFAULT_LEVEL : MZ_NO_COMPRESSION;
+        if ( !mz_zip_writer_add_mem( &zip_, name.c_str(), data, size, level ) ) {
+            error_ = "failed to write member '" + name + "'";
+            return false;
+        }
+        return true;
+    }
+
+    bool writeMemberString( const std::string& name, const std::string& contents ) {
+        return writeMember( name, contents.data(), contents.size() );
+    }
+
+    bool readMember( const std::string& name, std::vector<char>& out ) const {
+        if ( mode_ != Read || !open_ ) {
+            error_ = "archive not open for reading";
+            return false;
+        }
+        const int idx = mz_zip_reader_locate_file( &zip_, name.c_str(), nullptr, 0 );
+        if ( idx < 0 ) {
+            error_ = "member not found: '" + name + "'";
+            return false;
+        }
+        size_t size = 0;
+        void*  p    = mz_zip_reader_extract_to_heap( &zip_, static_cast<mz_uint>( idx ), &size, 0 );
+        if ( !p ) {
+            if ( size == 0 ) {
+                out.clear();
+                return true;
+            }
+            error_ = "failed to extract member '" + name + "'";
+            return false;
+        }
+        out.assign( static_cast<const char*>( p ), static_cast<const char*>( p ) + size );
+        mz_free( p );
+        return true;
+    }
+
+    bool readMemberString( const std::string& name, std::string& out ) const {
+        std::vector<char> bytes;
+        if ( !readMember( name, bytes ) ) return false;
+        out.assign( bytes.data(), bytes.size() );
+        return true;
+    }
+
+    bool hasMember( const std::string& name ) const {
+        if ( mode_ != Read || !open_ ) return false;
+        return mz_zip_reader_locate_file( &zip_, name.c_str(), nullptr, 0 ) >= 0;
+    }
+
+    std::vector<std::string> listMembers() const {
+        std::vector<std::string> names;
+        if ( mode_ != Read || !open_ ) return names;
+        const mz_uint n = mz_zip_reader_get_num_files( &zip_ );
+        for ( mz_uint i = 0; i < n; i++ ) {
+            mz_zip_archive_file_stat st;
+            if ( mz_zip_reader_file_stat( &zip_, i, &st ) && !st.m_is_directory ) names.emplace_back( st.m_filename );
+        }
+        return names;
+    }
+
+    bool finalize() {
+        if ( mode_ != Write || !open_ ) {
+            error_ = "archive not open for writing";
+            return false;
+        }
+        if ( !mz_zip_writer_finalize_archive( &zip_ ) ) {
+            error_ = "failed to finalize archive";
+            return false;
+        }
+        return true;
+    }
+
+    void close() {
+        if ( !open_ ) return;
+        if ( mode_ == Write )
+            mz_zip_writer_end( &zip_ );
+        else if ( mode_ == Read )
+            mz_zip_reader_end( &zip_ );
+        open_ = false;
+    }
+
+    const std::string& error() const { return error_; }
+
+   private:
+    mutable mz_zip_archive zip_{};
+    enum class Mode { None, Read, Write };
+    Mode    mode_ = Mode::None;
+    bool    open_ = false;
+    mutable std::string error_;
+};
+
+// --- manifest <-> JSON -----------------------------------------------------
+nlohmann::json manifestToJson( const PhoenixManifest& m ) {
+    nlohmann::json j;
+    j["schema_version"]  = m.schema_version;
+    j["phoenix_version"] = m.version;
+    j["git_commit"]      = m.git_commit;
+    j["profile"]         = m.profile;
+    j["created"]         = m.created;
+    j["hostname"]        = m.hostname;
+    j["backend"]         = m.backend;
+    j["device"]          = m.device;
+    j["precision"]       = m.precision;
+    j["grid"]            = { { "N", m.N }, { "L", m.L }, { "subgrids", m.subgrids }, { "boundary", m.boundary } };
+    j["iterator"]        = m.iterator;
+    j["rng"]             = { { "engine", m.rng_engine }, { "seed", m.rng_seed }, { "step", m.rng_step } };
+    j["members"]         = {
+        { "config_runstring", "present" },
+        { "state", ( m.profile == "config-only" ) ? "absent" : "present" },
+        { "matrices", m.matrices },
+        { "provenance", m.has_provenance ? "present" : "absent" },
+        { "timeline", m.has_timeline ? "present" : "absent" },
+        { "layout", m.has_layout ? "present" : "absent" },
+        { "snapshots", m.snapshots },
+    };
+    return j;
+}
+
+PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
+    PhoenixManifest m;
+    m.schema_version = j.value( "schema_version", 1 );
+    m.version        = j.value( "phoenix_version", std::string() );
+    m.git_commit     = j.value( "git_commit", std::string() );
+    m.profile        = j.value( "profile", std::string() );
+    m.created        = j.value( "created", std::string() );
+    m.hostname       = j.value( "hostname", std::string() );
+    m.backend        = j.value( "backend", std::string() );
+    m.device         = j.value( "device", std::string() );
+    m.precision      = j.value( "precision", std::string() );
+    m.iterator       = j.value( "iterator", std::string() );
+    if ( j.contains( "grid" ) ) {
+        const auto& g = j["grid"];
+        m.N         = g.value( "N", std::vector<int>{} );
+        m.L         = g.value( "L", std::vector<double>{} );
+        m.subgrids  = g.value( "subgrids", std::vector<int>{} );
+        m.boundary  = g.value( "boundary", std::vector<std::string>{} );
+    }
+    if ( j.contains( "rng" ) ) {
+        const auto& r = j["rng"];
+        m.rng_engine  = r.value( "engine", std::string() );
+        m.rng_seed    = r.value( "seed", static_cast<std::uint32_t>( 0 ) );
+        m.rng_step    = r.value( "step", static_cast<std::uint32_t>( 0 ) );
+    }
+    if ( j.contains( "members" ) ) {
+        const auto& mb = j["members"];
+        if ( mb.contains( "matrices" ) && mb["matrices"].is_array() )
+            m.matrices = mb["matrices"].get<std::vector<std::string>>();
+        if ( mb.contains( "snapshots" ) && mb["snapshots"].is_array() )
+            m.snapshots = mb["snapshots"].get<std::vector<std::string>>();
+        m.has_timeline = mb.value( "timeline", std::string( "absent" ) ) == "present";
+        m.has_layout   = mb.value( "layout", std::string( "absent" ) ) == "present";
+        m.has_provenance = mb.value( "provenance", std::string( "absent" ) ) == "present";
+    }
+    m.saved_precision = m.precision;
+    m.saved_N         = m.N;
+    return m;
+}
+
+std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m ) {
+    nlohmann::json j;
+    j["phoenix_version"] = in.version.empty() ? PHOENIX_VERSION : in.version;
+    j["git_commit"]      = in.git_commit.empty() ? GIT_COMMIT : in.git_commit;
+    j["created"]         = in.created.empty() ? m.created : in.created;
+    j["hostname"]        = in.hostname;
+    j["backend"]         = in.backend;
+    j["device"]          = in.device;
+    j["precision"]       = in.precision;
+    j["grid"]            = { { "N", in.N }, { "L", in.L } };
+    j["iterator"]        = in.iterator;
+    j["rng"]             = { { "engine", in.rng_engine }, { "seed", in.rng_seed } };
+    return j.dump( 2 );
+}
+
+// --- matrix / snapshot member helpers ---------------------------------------
+// `name` is the logical matrix name ("wavefunction_plus"); the archive member is
+// `<dir>/<name>.npy`.
+bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
+                       const std::string& name, PhoenixMatrix& m, std::string& err ) {
+    std::vector<char> bytes;
+    if ( !archive.readMember( member, bytes ) ) {
+        err = archive.error();
+        return false;
+    }
+    PHOENIX::Output::NumPyArray arr;
+    if ( !PHOENIX::Output::parse_numpy( bytes, arr, err ) ) return false;
+    m.name      = name;
+    m.rows      = arr.rows();
+    m.cols      = arr.cols();
+    m.is_complex = arr.complex;
+    if ( arr.complex )
+        m.complex_data = std::move( arr.complex_data );
+    else
+        m.real_data = std::move( arr.real_data );
+    return true;
+}
+
+bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
+                   PhoenixSnapshot& snap, std::string& err ) {
+    std::string js;
+    if ( !archive.readMemberString( kSnapshotsDir + id + ".json", js ) ) {
+        err = archive.error();
+        return false;
+    }
+    try {
+        auto j = nlohmann::json::parse( js );
+        snap.id    = id;
+        snap.label = j.value( "label", std::string() );
+        snap.time  = j.value( "time", 0.0 );
+        snap.N_c   = j.value( "N_c", static_cast<std::uint32_t>( 0 ) );
+        snap.N_r   = j.value( "N_r", static_cast<std::uint32_t>( 0 ) );
+        if ( j.contains( "params" ) ) snap.params_json = j["params"].dump();
+        if ( j.contains( "envelopes" ) )
+            snap.envelopes = j["envelopes"].get<std::map<std::string, std::string>>();
+        if ( j.contains( "matrices" ) && j["matrices"].is_array() ) {
+            for ( const auto& nm : j["matrices"] ) {
+                const std::string name = nm.get<std::string>();
+                PhoenixMatrix   m;
+                if ( !readMatrixMember( archive, kSnapshotsDir + id + "_" + name + ".npy", name, m, err ) )
+                    return false;
+                snap.matrices.push_back( std::move( m ) );
+            }
+        }
+    } catch ( const nlohmann::json::exception& ex ) {
+        err = "snapshot '" + id + "': " + ex.what();
+        return false;
+    }
+    return true;
+}
+
+std::vector<char> serializeNpy( const PhoenixMatrix& m ) {
+    return m.is_complex ? PHOENIX::Output::serialize_npy( m.complex_data, m.rows, m.cols )
+                        : PHOENIX::Output::serialize_npy( m.real_data, m.rows, m.cols );
+}
+
+std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const std::string& dir ) {
+    std::vector<std::string> names;
+    for ( const auto& member : archive.listMembers() ) {
+        if ( member.rfind( dir, 0 ) != 0 ) continue;
+        if ( member.size() < dir.size() + 5 ) continue;
+        if ( member.compare( member.size() - 4, 4, ".npy" ) != 0 ) continue;
+        names.push_back( member.substr( dir.size(), member.size() - dir.size() - 4 ) );
+    }
+    return names;
+}
+
+} // namespace
+
+// --- public API ------------------------------------------------------------
+bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, std::string& err ) {
+    PhoenixArchive archive;
+    if ( !archive.openWrite( path ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    PhoenixManifest m;
+    m.profile        = profileToString( in.profile );
+    m.version        = in.version;
+    m.git_commit     = in.git_commit;
+    m.hostname       = in.hostname;
+    m.backend        = in.backend;
+    m.device         = in.device;
+    m.precision      = in.precision;
+    m.iterator       = in.iterator;
+    m.rng_engine     = in.rng_engine;
+    m.rng_seed       = in.rng_seed;
+    m.rng_step       = in.rng_step;
+    m.N              = in.N;
+    m.subgrids       = in.subgrids;
+    m.L              = in.L;
+    m.boundary       = in.boundary;
+    m.saved_precision = in.precision;
+    m.saved_N         = in.N;
+    for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
+    for ( const auto& snap : in.snapshots ) m.snapshots.push_back( snap.id );
+    m.has_layout    = !in.layout_ini.empty();
+    m.has_timeline  = !in.timeline_json.empty();
+    m.has_provenance = true; // written for every profile below
+    m.created       = nowStringIso();
+
+    if ( !archive.writeMemberString( kManifest, manifestToJson( m ).dump( 2 ) ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    // config.runstring — every profile.
+    if ( !archive.writeMemberString( kConfig, in.runstring ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    // provenance.json — every profile (single source of truth for a run).
+    const std::string prov = in.provenance_json.empty() ? buildProvenance( in, m ) : in.provenance_json;
+    if ( !archive.writeMemberString( kProvenance, prov ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    // config+state adds live state + matrices.
+    if ( in.profile != PhoenixProfile::ConfigOnly ) {
+        if ( in.has_state ) {
+            nlohmann::json st;
+            st["t"]         = in.t;
+            st["dt"]        = in.dt;
+            st["iteration"] = in.iteration;
+            st["rng"]       = { { "engine", in.rng_engine }, { "seed", in.rng_seed }, { "step", in.rng_step } };
+            if ( !archive.writeMemberString( kState, st.dump( 2 ) ) ) {
+                err = archive.error();
+                return false;
+            }
+        }
+        for ( const auto& mat : in.matrices ) {
+            std::vector<char> npy = serializeNpy( mat );
+            if ( !archive.writeMember( kMatricesDir + mat.name + ".npy", npy.data(), npy.size() ) ) {
+                err = archive.error();
+                return false;
+            }
+        }
+    }
+
+    // full adds layout/panels/timeline + snapshots.
+    if ( in.profile == PhoenixProfile::Full ) {
+        if ( !in.layout_ini.empty() && !archive.writeMemberString( kLayout, in.layout_ini ) ) {
+            err = archive.error();
+            return false;
+        }
+        if ( !in.panels_json.empty() && !archive.writeMemberString( kPanels, in.panels_json ) ) {
+            err = archive.error();
+            return false;
+        }
+        if ( !in.timeline_json.empty() && !archive.writeMemberString( kTimeline, in.timeline_json ) ) {
+            err = archive.error();
+            return false;
+        }
+        for ( const auto& snap : in.snapshots ) {
+            nlohmann::json sj;
+            sj["id"]       = snap.id;
+            sj["label"]    = snap.label;
+            sj["time"]     = snap.time;
+            sj["N_c"]      = snap.N_c;
+            sj["N_r"]      = snap.N_r;
+            nlohmann::json params = nlohmann::json::object();
+            if ( !snap.params_json.empty() ) {
+                auto parsed = nlohmann::json::parse( snap.params_json, nullptr, false );
+                if ( !parsed.is_discarded() ) params = std::move( parsed );
+            }
+            sj["params"] = params;
+            sj["envelopes"] = snap.envelopes;
+            nlohmann::json names = nlohmann::json::array();
+            for ( const auto& mm : snap.matrices ) names.push_back( mm.name );
+            sj["matrices"] = names;
+            if ( !archive.writeMemberString( kSnapshotsDir + snap.id + ".json", sj.dump( 2 ) ) ) {
+                err = archive.error();
+                return false;
+            }
+            for ( const auto& mm : snap.matrices ) {
+                std::vector<char> npy = serializeNpy( mm );
+                if ( !archive.writeMember( kSnapshotsDir + snap.id + "_" + mm.name + ".npy", npy.data(), npy.size() ) ) {
+                    err = archive.error();
+                    return false;
+                }
+            }
+        }
+    }
+
+    if ( !archive.finalize() ) {
+        err = archive.error();
+        return false;
+    }
+    archive.close();
+    return true;
+}
+
+bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::string& err ) {
+    out = PhoenixLoadData{};
+    PhoenixArchive archive;
+    if ( !archive.openRead( path ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    std::string manifest_str;
+    if ( !archive.readMemberString( kManifest, manifest_str ) ) {
+        err = archive.error();
+        return false;
+    }
+    nlohmann::json mj;
+    try {
+        mj = nlohmann::json::parse( manifest_str );
+    } catch ( const nlohmann::json::exception& ex ) {
+        err = std::string( "manifest.json: " ) + ex.what();
+        return false;
+    }
+    out.manifest = manifestFromJson( mj );
+
+    // Schema compatibility (D-A2-5): migrate forward (== current ok), reject newer.
+    if ( out.manifest.schema_version > kSchemaVersion ) {
+        err = "project was written by a NEWER PHOENIX (manifest schema " +
+              std::to_string( out.manifest.schema_version ) + " > supported " +
+              std::to_string( kSchemaVersion ) + "); this binary cannot read it gracefully.";
+        return false;
+    }
+
+    if ( !archive.readMemberString( kConfig, out.config_runstring ) ) {
+        err = archive.error();
+        return false;
+    }
+
+    std::string sstr;
+    if ( archive.readMemberString( kState, sstr ) ) {
+        try {
+            auto j                  = nlohmann::json::parse( sstr );
+            out.state.present       = true;
+            out.state.t             = j.value( "t", 0.0 );
+            out.state.dt            = j.value( "dt", 0.0 );
+            out.state.iteration     = j.value( "iteration", static_cast<std::uint64_t>( 0 ) );
+            if ( j.contains( "rng" ) ) {
+                auto& r                = j["rng"];
+                out.state.rng_engine   = r.value( "engine", std::string() );
+                out.state.rng_seed     = r.value( "seed", static_cast<std::uint32_t>( 0 ) );
+                out.state.rng_step     = r.value( "step", static_cast<std::uint32_t>( 0 ) );
+            }
+        } catch ( const nlohmann::json::exception& ex ) {
+            err = std::string( "state.json: " ) + ex.what();
+            return false;
+        }
+    }
+
+    std::vector<std::string> matrix_names = out.manifest.matrices;
+    if ( matrix_names.empty() ) matrix_names = matrixNamesInDir( archive, kMatricesDir );
+    for ( const auto& name : matrix_names ) {
+        PhoenixMatrix m;
+        if ( !readMatrixMember( archive, kMatricesDir + name + ".npy", name, m, err ) ) return false;
+        out.matrices.push_back( std::move( m ) );
+    }
+
+    archive.readMemberString( kLayout, out.layout_ini );
+    archive.readMemberString( kPanels, out.panels_json );
+    archive.readMemberString( kTimeline, out.timeline_json );
+    archive.readMemberString( kProvenance, out.provenance_json );
+
+    for ( const auto& id : out.manifest.snapshots ) {
+        PhoenixSnapshot snap;
+        if ( !readSnapshot( archive, id, snap, err ) ) return false;
+        out.snapshots.push_back( std::move( snap ) );
+    }
+
+    out.ok = true;
+    return true;
+}
+
+bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
+                                      const std::vector<int>& want_N, std::string& err ) {
+    // D-A2-5 stub: precision conversion and grid interpolation are implemented
+    // in subplan 02 (CLI load/resume). Keep the signature stable so a load that
+    // needs migration fails loudly rather than resuming at the wrong grid.
+    ( void )out;
+    ( void )want_precision;
+    ( void )want_N;
+    err = "convert-on-mismatch (precision/grid) is not implemented yet";
+    return false;
+}
+
+std::string PhoenixProject::buildRunstring( const SystemParameters& sys ) {
+    return sys.toRunstring();
+}
+
+} // namespace PHOENIX

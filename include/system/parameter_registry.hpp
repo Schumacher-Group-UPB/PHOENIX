@@ -1185,6 +1185,13 @@ inline const std::vector<ParameterDescriptor>& all() {
           .aliases = "initReservoir",
           .arg_signature = "[envelope]" },
 
+        { .cli_key = "--mask",
+          .display_name = "mask",
+          .tooltip = "Spatial only. See the envelope syntax above.",
+          .category = ParamCategory::Envelope,
+          .type = ParamType::Real,
+          .arg_signature = "[envelope]" },
+
         { .cli_key = "-tetm",
           .display_name = "TE/TM splitting",
           .tooltip = "Enables TE/TM splitting (twin mode)",

@@ -11,7 +11,7 @@
 
 namespace PHOENIX::Output {
 
-char endian_char() {
+inline char endian_char() {
     int x = 1;
     return ( *reinterpret_cast<char*>( &x ) ) ? '<' : '>';
 }
@@ -84,7 +84,7 @@ std::vector<char> create_binary_header( const std::vector<size_t>& shape, const 
 // Specialization for complex numbers: Ensure (real, imag) pairs are stored correctly
 // Interleaved: [real, imag, real, imag, ...]
 // Non-interleaved: [real, real, ..., imag, imag, ...]
-std::vector<Type::real> flatten_complex_data(const std::vector<Type::complex>& complex_data, bool interleaved = false) {
+inline std::vector<Type::real> flatten_complex_data(const std::vector<Type::complex>& complex_data, bool interleaved = false) {
     std::vector<Type::real> flat_data(complex_data.size() * 2);
     
     if (interleaved) {
@@ -198,13 +198,269 @@ void save_matlab4( std::ofstream& fstream, const std::string& var_name, const st
     fstream.write( reinterpret_cast<const char*>( colMajorData.data() ), colMajorData.size() * sizeof( T ) );
 }
 
+// ---------------------------------------------------------------------------
+// In-memory NumPy (.npy) serialisation + parsing.
+//
+// save_binary() writes straight to an ofstream; the .phoenix archive needs the
+// same payload as an in-memory byte range. These two helpers wrap the same
+// writer/reader semantics so a file written via save_binary() and one written
+// via serialize_npy() are byte-identical for the same input (and therefore a
+// NumPy/Python consumer sees them the same way).
+// ---------------------------------------------------------------------------
+
+// Serialise a real or integer buffer to the full .npy byte payload (header +
+// row-major data). Mirrors save_binary() (little-endian, order='C').
+template <typename T>
+std::vector<char> serialize_npy( const std::vector<T>& data, size_t rows, size_t cols ) {
+    const std::vector<size_t> shape = { rows, cols };
+    std::vector<char>         bytes = create_binary_header<T>( shape, "NUMPY" );
+    const char*               p     = reinterpret_cast<const char*>( data.data() );
+    bytes.insert( bytes.end(), p, p + data.size() * sizeof( T ) );
+    return bytes;
+}
+
+// Complex overload: interleaved real/imag pairs, exactly the layout
+// save_binary(..., interleaved=true) writes (NumPy '<c16'):
+//   [re0, im0, re1, im1, ...]
+inline std::vector<char> serialize_npy( const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
+    const std::vector<size_t> shape = { rows, cols };
+    std::vector<char>         bytes = create_binary_header<Type::complex>( shape, "NUMPY" );
+    const std::vector<Type::real> flat = flatten_complex_data( data, /*interleaved=*/true );
+    const char*                  p    = reinterpret_cast<const char*>( flat.data() );
+    bytes.insert( bytes.end(), p, p + flat.size() * sizeof( Type::real ) );
+    return bytes;
+}
+
+// A parsed NumPy array (row-major). Exactly one of complex_data/real_data is
+// populated; rows()/cols() describe the last two dims (N_r rows x N_c cols).
+struct NumPyArray {
+    std::vector<size_t>       shape;
+    bool                      complex = false; // true => complex_data, else real_data
+    std::vector<Type::complex> complex_data;
+    std::vector<Type::real>    real_data;
+
+    size_t rows() const { return shape.size() >= 2 ? shape[shape.size() - 2] : ( shape.empty() ? 0 : 1 ); }
+    size_t cols() const { return shape.empty() ? 0 : shape.back(); }
+    size_t elements() const {
+        size_t n = 1;
+        for ( auto s : shape ) n *= s;
+        return n;
+    }
+};
+
+// Read a NumPy .npy payload from a byte range (the memory form of the file
+// handler's text-only loader). Handles v1.0/v2.0/v3.0 headers, little / big /
+// native endianness, complex (c8/c16), real (f4/f8) and integer (i1..u8)
+// dtypes, and converts Fortran-order input to row-major. Returns false and sets
+// `error` on any malformed input.
+inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error ) {
+    out = NumPyArray{};
+    if ( bytes.size() < 10 ) {
+        error = "npy payload too short";
+        return false;
+    }
+    // magic \x93NUMPY
+    if ( bytes[0] != char( 0x93 ) || bytes[1] != 'N' || bytes[2] != 'U' || bytes[3] != 'M' || bytes[4] != 'P' || bytes[5] != 'Y' ) {
+        error = "not a valid .npy file (bad magic)";
+        return false;
+    }
+    const unsigned char major = static_cast<unsigned char>( bytes[6] );
+    size_t header_len = 0, header_start = 0;
+    if ( major == 1 ) {
+        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[8] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[9] ) ) << 8 );
+        header_start = 10;
+    } else if ( major == 2 || major == 3 ) {
+        if ( bytes.size() < 12 ) {
+            error = "npy payload too short for v2 header";
+            return false;
+        }
+        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[8] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[9] ) ) << 8 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[10] ) ) << 16 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[11] ) ) << 24 );
+        header_start = 12;
+    } else {
+        error = "unsupported .npy header version";
+        return false;
+    }
+    if ( header_start + header_len > bytes.size() ) {
+        error = "npy header out of bounds";
+        return false;
+    }
+    const std::string hdr( bytes.begin() + header_start, bytes.begin() + header_start + header_len );
+
+    // descr: a quoted token after "'descr':". Accepts both Python dict forms.
+    auto read_quoted = [&]( const char* key ) -> std::string {
+        size_t pos = hdr.find( key );
+        if ( pos == std::string::npos ) return {};
+        pos += std::string( key ).size();
+        while ( pos < hdr.size() && ( hdr[pos] == ' ' || hdr[pos] == ':' || hdr[pos] == '\t' ) ) pos++;
+        while ( pos < hdr.size() && ( hdr[pos] == ' ' ) ) pos++;
+        if ( pos >= hdr.size() || hdr[pos] != '\'' ) return {};
+        const size_t start = ++pos;
+        while ( pos < hdr.size() && hdr[pos] != '\'' ) pos++;
+        return hdr.substr( start, pos - start );
+    };
+
+    const std::string descr = read_quoted( "'descr'" );
+    if ( descr.size() < 2 ) {
+        error = "npy header missing descr";
+        return false;
+    }
+
+    // shape: "(a, b, ...)" after "'shape'".
+    bool fortran = false;
+    {
+        size_t pos = hdr.find( "'shape'" );
+        if ( pos == std::string::npos ) {
+            error = "npy header missing shape";
+            return false;
+        }
+        pos = hdr.find( '(', pos );
+        const size_t end_pos = hdr.find( ')', pos );
+        if ( pos == std::string::npos || end_pos == std::string::npos ) {
+            error = "npy header malformed shape";
+            return false;
+        }
+        std::string s = hdr.substr( pos + 1, end_pos - pos - 1 );
+        std::string cur;
+        for ( const char c : s ) {
+            if ( c == ',' ) {
+                if ( !cur.empty() ) {
+                    out.shape.push_back( static_cast<size_t>( std::stoull( cur ) ) );
+                    cur.clear();
+                }
+            } else if ( c != ' ' && c != '\t' ) {
+                cur.push_back( c );
+            }
+        }
+        if ( !cur.empty() ) out.shape.push_back( static_cast<size_t>( std::stoull( cur ) ) );
+        if ( out.shape.empty() ) {
+            error = "npy header empty shape";
+            return false;
+        }
+    }
+    {
+        size_t pos = hdr.find( "'fortran_order'" );
+        if ( pos != std::string::npos ) {
+            pos = hdr.find( ':', pos );
+            if ( pos != std::string::npos ) {
+                while ( pos < hdr.size() && hdr[pos] != 'T' && hdr[pos] != 'F' ) pos++;
+                if ( pos < hdr.size() && hdr[pos] == 'T' ) fortran = true;
+            }
+        }
+    }
+
+    const char   endian     = descr[0]; // '<', '>', '=' or '|'
+    const char   typec      = descr[1];
+    // Itemsize is the digits after the type char. Guard against a malformed
+    // (non-digit) tail so a bad .npy is rejected instead of throwing from stoull.
+    size_t itemsize = 0;
+    if ( descr.size() > 2 ) {
+        bool all_digits = true;
+        for ( size_t i = 2; i < descr.size(); ++i )
+            if ( descr[i] < '0' || descr[i] > '9' ) {
+                all_digits = false;
+                break;
+            }
+        if ( all_digits ) itemsize = static_cast<size_t>( std::stoull( descr.substr( 2 ) ) );
+    }
+
+    const size_t count = out.elements();
+    if ( itemsize == 0 || itemsize > 16 ) {
+        error = "unsupported numpy itemsize";
+        return false;
+    }
+    const size_t data_start = header_start + header_len;
+    if ( data_start + count * itemsize > bytes.size() ) {
+        error = "npy data truncated";
+        return false;
+    }
+    const unsigned char* base = reinterpret_cast<const unsigned char*>( bytes.data() ) + data_start;
+
+    const bool host_little = ( endian_char() == '<' );
+    bool       want_little = host_little;
+    if ( endian == '<' ) want_little = true;
+    else if ( endian == '>' ) want_little = false;
+    else if ( endian == '=' ) want_little = host_little; // native; '|' -> assume native
+    const bool swap = ( host_little != want_little );
+
+    auto read_real_swapped = [&]( const unsigned char* p, size_t n ) -> Type::real {
+        unsigned char tmp[8];
+        if ( swap ) {
+            for ( size_t i = 0; i < n; i++ ) tmp[i] = p[n - 1 - i];
+        } else {
+            for ( size_t i = 0; i < n; i++ ) tmp[i] = p[i];
+        }
+        if ( n == 4 ) {
+            float f;
+            std::memcpy( &f, tmp, 4 );
+            return static_cast<Type::real>( f );
+        }
+        if ( n == 8 ) {
+            double d;
+            std::memcpy( &d, tmp, 8 );
+            return d;
+        }
+        return Type::real( 0 );
+    };
+    auto read_integer_swapped = [&]( const unsigned char* p, size_t n, bool is_signed ) -> Type::real {
+        unsigned long long u = 0;
+        if ( swap ) {
+            for ( size_t i = 0; i < n; i++ ) u = ( u << 8 ) | p[n - 1 - i];
+        } else {
+            for ( size_t i = 0; i < n; i++ ) u = ( u << 8 ) | p[i];
+        }
+        if ( is_signed ) {
+            long long s = static_cast<long long>( u );
+            if ( n < 8 && ( u & ( 1ULL << ( n * 8 - 1 ) ) ) ) s = static_cast<long long>( u | ( ~0ULL << ( n * 8 ) ) );
+            return static_cast<Type::real>( s );
+        }
+        return static_cast<Type::real>( u );
+    };
+
+    if ( typec == 'c' ) {
+        const size_t rsize = itemsize / 2;
+        out.complex = true;
+        out.complex_data.resize( count );
+        for ( size_t i = 0; i < count; i++ ) {
+            const unsigned char* p = base + i * itemsize;
+            out.complex_data[i]    = Type::complex( read_real_swapped( p, rsize ), read_real_swapped( p + rsize, rsize ) );
+        }
+    } else if ( typec == 'f' || typec == 'F' ) {
+        out.real_data.resize( count );
+        for ( size_t i = 0; i < count; i++ ) out.real_data[i] = read_real_swapped( base + i * itemsize, itemsize );
+    } else if ( typec == 'i' || typec == 'u' || typec == 'b' ) {
+        out.real_data.resize( count );
+        for ( size_t i = 0; i < count; i++ ) out.real_data[i] = read_integer_swapped( base + i * itemsize, itemsize, typec == 'i' || typec == 'b' );
+    } else {
+        error = std::string( "unsupported numpy dtype '" ) + typec + "'";
+        return false;
+    }
+
+    // Fortran-order (column-major) 2D input -> row-major output.
+    if ( fortran && out.shape.size() == 2 ) {
+        const size_t R = out.shape[0], C = out.shape[1];
+        if ( out.complex ) {
+            std::vector<Type::complex> rm( R * C );
+            for ( size_t j = 0; j < C; j++ )
+                for ( size_t i = 0; i < R; i++ ) rm[i * C + j] = out.complex_data[j * R + i];
+            out.complex_data.swap( rm );
+        } else {
+            std::vector<Type::real> rm( R * C );
+            for ( size_t j = 0; j < C; j++ )
+                for ( size_t i = 0; i < R; i++ ) rm[i * C + j] = out.real_data[j * R + i];
+            out.real_data.swap( rm );
+        }
+    }
+
+    return true;
+}
+
 // save_matlab4: Complex version
 //
 // We assume the input `data` may be interleaved or not, but we flatten to
 // separate real block + separate imaginary block in column-major order.
 // That is how MATLAB v4 expects complex data: real block, then imag block.
 
-void save_matlab4_complex( std::ofstream& fstream, const std::string& var_name, const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
+inline void save_matlab4_complex( std::ofstream& fstream, const std::string& var_name, const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
     assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (complex)." );
 
     // 1) 128‑byte descriptive text header

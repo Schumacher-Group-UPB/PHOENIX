@@ -338,6 +338,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Initial State and Reservoir
     initial_state = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, { "initState", "initialState", "iS" }, false );
     initial_reservoir = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, { "initReservoir", "initialReservoir", "iR" }, false );
+    // Spatial mask. toRunstring() emits --mask whenever it is non-empty, so it
+    // MUST parse back (a missing parse left --mask a dead field that broke the
+    // config round-trip).
+    mask = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "mask", false );
 
     // Set evaluation flags
     use_reservoir = true;

@@ -6,6 +6,19 @@
 #                  Vulkan-only build configures without enable_language(CUDA).
 file(GLOB_RECURSE HOST_SOURCES  CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/source/*.cpp")
 
+# miniz (ZIP container for the .phoenix format) is fetched but NOT added as a
+# subdirectory (cmake/dependencies.cmake); its four C sources are compiled
+# straight into the solver so there is no dependency on miniz's CMake target
+# naming and none of its example executables are built. miniz_zip.c implements
+# the ZIP API over the deflate (miniz.c/miniz_tdef.c) and inflate
+# (miniz_tinfl.c) primitives; miniz_zip.h exposes it.
+list(APPEND HOST_SOURCES
+    "${miniz_SOURCE_DIR}/miniz.c"
+    "${miniz_SOURCE_DIR}/miniz_zip.c"
+    "${miniz_SOURCE_DIR}/miniz_tinfl.c"
+    "${miniz_SOURCE_DIR}/miniz_tdef.c"
+)
+
 # Binary resources (the window icon) are embedded at configure time as headers
 # under ${CMAKE_BINARY_DIR}/generated/ so the executable stays standalone. Only
 # a GUI build needs it — a headless build has no window and must not carry the
@@ -52,3 +65,4 @@ endif()
 
 include_directories("${PROJECT_SOURCE_DIR}/include")
 include_directories("${PROJECT_SOURCE_DIR}/")
+include_directories("${miniz_SOURCE_DIR}")

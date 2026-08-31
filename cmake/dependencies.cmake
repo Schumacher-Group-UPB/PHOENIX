@@ -12,6 +12,24 @@ FetchContent_MakeAvailable(nlohmann_json)
 # System package preferred; official 3.3.11 tarball built otherwise (see cmake/fftw.cmake).
 include(cmake/fftw.cmake)
 
+# ZIP container for the .phoenix project format (A2). miniz is a public-domain
+# ZIP reader/writer. It is POPULATED but not added as a subdirectory: its source
+# files are compiled directly into the solver (see cmake/sources.cmake) so the
+# build does not pull in miniz's example executables, and a headless (non-SFML)
+# build gets it too — the .phoenix format is a core solver feature, not a GUI
+# one. 2.1.0 is the last self-contained layout (no generated export header, the
+# ZIP API lives in miniz_zip.h and the library sources are the four .c files).
+# The ZIP API (mz_zip_reader_*/mz_zip_writer_*) is included via miniz_zip.h.
+FetchContent_Declare(miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG        2.1.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_GetProperties(miniz)
+if(NOT miniz_POPULATED)
+    FetchContent_Populate(miniz)
+endif()
+
 # JIT/DSL phase: Slang toolchain + emit wiring, gated behind -DPHOENIX_DSL
 # (default OFF). See cmake/dsl.cmake.
 include(cmake/dsl.cmake)
