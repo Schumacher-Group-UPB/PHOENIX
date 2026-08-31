@@ -76,7 +76,7 @@ class PhoenixArchive {
             error_ = "unable to open '" + path + "' as a .phoenix (zip) archive";
             return false;
         }
-        mode_ = Read;
+        mode_ = Mode::Read;
         open_ = true;
         return true;
     }
@@ -87,13 +87,13 @@ class PhoenixArchive {
             error_ = "unable to create '" + path + "'";
             return false;
         }
-        mode_ = Write;
+        mode_ = Mode::Write;
         open_ = true;
         return true;
     }
 
     bool writeMember( const std::string& name, const void* data, size_t size ) {
-        if ( mode_ != Write || !open_ ) {
+        if ( mode_ != Mode::Write || !open_ ) {
             error_ = "archive not open for writing";
             return false;
         }
@@ -112,7 +112,7 @@ class PhoenixArchive {
     }
 
     bool readMember( const std::string& name, std::vector<char>& out ) const {
-        if ( mode_ != Read || !open_ ) {
+        if ( mode_ != Mode::Read || !open_ ) {
             error_ = "archive not open for reading";
             return false;
         }
@@ -144,13 +144,13 @@ class PhoenixArchive {
     }
 
     bool hasMember( const std::string& name ) const {
-        if ( mode_ != Read || !open_ ) return false;
+        if ( mode_ != Mode::Read || !open_ ) return false;
         return mz_zip_reader_locate_file( &zip_, name.c_str(), nullptr, 0 ) >= 0;
     }
 
     std::vector<std::string> listMembers() const {
         std::vector<std::string> names;
-        if ( mode_ != Read || !open_ ) return names;
+        if ( mode_ != Mode::Read || !open_ ) return names;
         const mz_uint n = mz_zip_reader_get_num_files( &zip_ );
         for ( mz_uint i = 0; i < n; i++ ) {
             mz_zip_archive_file_stat st;
@@ -160,7 +160,7 @@ class PhoenixArchive {
     }
 
     bool finalize() {
-        if ( mode_ != Write || !open_ ) {
+        if ( mode_ != Mode::Write || !open_ ) {
             error_ = "archive not open for writing";
             return false;
         }
@@ -173,9 +173,9 @@ class PhoenixArchive {
 
     void close() {
         if ( !open_ ) return;
-        if ( mode_ == Write )
+        if ( mode_ == Mode::Write )
             mz_zip_writer_end( &zip_ );
-        else if ( mode_ == Read )
+        else if ( mode_ == Mode::Read )
             mz_zip_reader_end( &zip_ );
         open_ = false;
     }
@@ -261,7 +261,7 @@ std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m
     nlohmann::json j;
     j["phoenix_version"] = in.version.empty() ? PHOENIX_VERSION : in.version;
     j["git_commit"]      = in.git_commit.empty() ? GIT_COMMIT : in.git_commit;
-    j["created"]         = in.created.empty() ? m.created : in.created;
+    j["created"]         = m.created;
     j["hostname"]        = in.hostname;
     j["backend"]         = in.backend;
     j["device"]          = in.device;
@@ -342,6 +342,36 @@ std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const 
         names.push_back( member.substr( dir.size(), member.size() - dir.size() - 4 ) );
     }
     return names;
+}
+
+// Nearest-neighbour grid resize (physical equivalence, D-A2-5). Used by
+// convertMatrices when a loaded grid differs from the current run's grid.
+PhoenixMatrix resizeMatrix( const PhoenixMatrix& src, std::size_t rows, std::size_t cols ) {
+    PhoenixMatrix out = src;
+    out.rows = rows;
+    out.cols = cols;
+    const std::size_t sr = src.rows ? src.rows : 1;
+    const std::size_t sc = src.cols ? src.cols : 1;
+
+    auto nearest_src_r = [&]( std::size_t r ) { std::size_t v = ( r * sr ) / rows; return v < sr ? v : sr - 1; };
+    auto nearest_src_c = [&]( std::size_t c ) { std::size_t v = ( c * sc ) / cols; return v < sc ? v : sc - 1; };
+
+    if ( src.is_complex ) {
+        out.complex_data.resize( rows * cols );
+        for ( std::size_t r = 0; r < rows; r++ ) {
+            const std::size_t srow = nearest_src_r( r );
+            for ( std::size_t c = 0; c < cols; c++ )
+                out.complex_data[r * cols + c] = src.complex_data[srow * src.cols + nearest_src_c( c )];
+        }
+    } else {
+        out.real_data.resize( rows * cols );
+        for ( std::size_t r = 0; r < rows; r++ ) {
+            const std::size_t srow = nearest_src_r( r );
+            for ( std::size_t c = 0; c < cols; c++ )
+                out.real_data[r * cols + c] = src.real_data[srow * src.cols + nearest_src_c( c )];
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -550,16 +580,38 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
     return true;
 }
 
+bool PhoenixProject::readConfigRunstring( const std::string& path, std::string& runstring, std::string& err ) {
+    runstring.clear();
+    PhoenixArchive archive;
+    if ( !archive.openRead( path ) ) {
+        err = archive.error();
+        return false;
+    }
+    return archive.readMemberString( kConfig, runstring ) || ( err = archive.error(), false );
+}
+
 bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                       const std::vector<int>& want_N, std::string& err ) {
-    // D-A2-5 stub: precision conversion and grid interpolation are implemented
-    // in subplan 02 (CLI load/resume). Keep the signature stable so a load that
-    // needs migration fails loudly rather than resuming at the wrong grid.
-    ( void )out;
+    // D-A2-5 convert-on-mismatch. Host data is always fp64, so "precision
+    // conversion" happens implicitly at device upload; the only real conversion
+    // here is a grid resize. want_N is {N_c, N_r} (the manifest's grid order);
+    // a matrix is stored rows=N_r (height) x cols=N_c (width).
     ( void )want_precision;
-    ( void )want_N;
-    err = "convert-on-mismatch (precision/grid) is not implemented yet";
-    return false;
+    if ( want_N.size() < 2 ) {
+        err = "convert-on-mismatch: target grid must be {N_c, N_r}";
+        return false;
+    }
+    const std::size_t target_nc = static_cast<std::size_t>( want_N[0] );
+    const std::size_t target_nr = static_cast<std::size_t>( want_N[1] );
+    for ( auto& m : out.matrices ) {
+        if ( m.rows == target_nr && m.cols == target_nc ) continue;
+        if ( m.rows == 0 || m.cols == 0 ) {
+            err = "convert-on-mismatch: matrix '" + m.name + "' is empty or malformed";
+            return false;
+        }
+        m = resizeMatrix( m, target_nr, target_nc );
+    }
+    return true;
 }
 
 std::string PhoenixProject::buildRunstring( const SystemParameters& sys ) {

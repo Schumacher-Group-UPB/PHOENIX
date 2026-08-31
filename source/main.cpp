@@ -23,6 +23,7 @@
 
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
+#include "system/phoenix_cli.hpp"
 #include "bench_harness.hpp"
 #include "bench_kernels.hpp"
 #include "gui_mode.hpp"
@@ -31,6 +32,8 @@
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <string>
+#include <vector>
 
 // Temporary diagnostic: surface the exception that drives std::terminate (an
 // uncaught exception in any thread) before abort.
@@ -53,7 +56,27 @@ static void phoenixTerminate() {
 //   - PHOENIX::BenchKernels::run (source/bench_kernels.cpp)  — --benchmark kernels
 int main( int argc, char* argv[] ) {
     std::set_terminate( phoenixTerminate );
-    auto config = PHOENIX::readConfigFromFile( argc, argv );
+    auto raw_config = PHOENIX::readConfigFromFile( argc, argv );
+
+    // `--load` is a run directive, not a solver parameter: pull its tokens out of
+    // the argument list and PREPEND the loaded .phoenix's config.runstring so the
+    // explicit CLI args, which follow, win (D-A2-8: CLI > loaded file > defaults).
+    std::vector<std::string> arg_strings;
+    arg_strings.reserve( raw_config.size() );
+    for ( const char* p : raw_config ) arg_strings.emplace_back( p ? p : "" );
+
+    PHOENIX::LoadDirective load;
+    {
+        std::string err;
+        if ( !PHOENIX::applyLoadDirective( arg_strings, load, err ) ) {
+            std::fprintf( stderr, "PHOENIX: %s\n", err.c_str() );
+            return 1;
+        }
+    }
+
+    std::vector<char*> arg_argv;
+    arg_argv.reserve( arg_strings.size() );
+    for ( auto& s : arg_strings ) arg_argv.push_back( s.data() );
 
     // Parsing REJECTS by throwing (the fp64 capability refusal and
     // validateInputs used to call exit(1); the GUI now builds a candidate
@@ -62,7 +85,7 @@ int main( int argc, char* argv[] ) {
     // on stderr, non-zero exit code.
     std::unique_ptr<PHOENIX::SystemParameters> system_ptr;
     try {
-        system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)config.size(), config.data() );
+        system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)arg_argv.size(), arg_argv.data() );
     } catch ( const std::exception& e ) {
         std::fprintf( stderr, "PHOENIX: %s\n", e.what() );
         return 1;
@@ -95,5 +118,5 @@ int main( int argc, char* argv[] ) {
     if ( !system.disableRender )
         return PHOENIX::GuiMode::run( system );
 
-    return PHOENIX::Harness::runSimulation( system );
+    return PHOENIX::Harness::runSimulation( system, load );
 }

@@ -80,6 +80,12 @@ class SimulationSession {
     bool threadFinished() const;  // non-blocking poll (for the GUI frame loop)
     void finish();                // finalize + benchmark export + summary (shared with headless)
 
+    // When set, finish() writes a .phoenix project (config+state, D-A2-9). The
+    // headless run mode enables it by default; the GUI keeps it off (its own
+    // save/load dialogs, subplan 03, drive project writes).
+    void setSaveOnFinish( bool enabled );
+    bool saveOnFinish() const;
+
     // Opt-in per-launch output suffixing: when enabled, initializeSolver()
     // redirects the run's output into <workspace>/run_NNN/ before the solver (and
     // therefore any file) is created. PROCESS-WIDE and off by default, so
@@ -101,6 +107,7 @@ class SimulationSession {
     std::atomic<bool>                 thread_done_{ false };
     State                             state_ = State::Configuring;
     std::string                       error_;
+    bool                              save_on_finish_ = false;
 
     static bool output_auto_suffix_;
 };

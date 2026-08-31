@@ -9,14 +9,16 @@
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
 #include "system/change_timeline.hpp"
+#include "system/phoenix_cli.hpp"
+#include "system/phoenix_resume.hpp"
 
 namespace PHOENIX::Harness {
 
-int runSimulation( SystemParameters& system ) {
+int runSimulation( SystemParameters& system, const LoadDirective& load ) {
     // Headless run mode. The interactive counterpart is PHOENIX::GuiMode::run
     // (source/gui_mode.cpp); everything they share -- solver lifetime, worker
     // thread, end-of-run exports -- lives in SimulationSession, so this mode only
-    // owns what is specific to it (the test hook and the timeline load).
+    // owns what is specific to it (the test hook, the timeline load and --load).
     PHOENIX::SimulationSession session( system );
     if ( !session.initializeSolver() ) {
         std::cerr << PHOENIX::CLIO::prettyPrint( "Solver initialization failed: " + session.error(),
@@ -36,6 +38,20 @@ int runSimulation( SystemParameters& system ) {
         }
     }
 
+    // --load: apply the .phoenix project (resume / replay) once the solver is up.
+    if ( load.present ) {
+        std::string load_err;
+        if ( !PHOENIX::applyLoadedProject( session, load, load_err ) ) {
+            std::cerr << PHOENIX::CLIO::prettyPrint( "--load failed: " + load_err,
+                                                     PHOENIX::CLIO::Control::FullError ) << std::endl;
+            return 1;
+        }
+        std::cout << PHOENIX::CLIO::prettyPrint(
+            load.replay ? "Project replayed from t=0: " + load.file
+                        : "Project resumed: " + load.file,
+            PHOENIX::CLIO::Control::Info ) << std::endl;
+    }
+
     // Load timeline for replay if --timeline was provided
     if ( !system.timeline_filepath.empty() ) {
         if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
@@ -48,6 +64,9 @@ int runSimulation( SystemParameters& system ) {
         }
     }
 
+    // Headless runs write a .phoenix project at the end by default (D-A2-9).
+    session.setSaveOnFinish( true );
+
     session.startThread();
 
     // Headless has no frame loop: the worker's own loop condition
@@ -59,7 +78,8 @@ int runSimulation( SystemParameters& system ) {
     session.join();
 
     // Benchmark auto-export, finishCMD, finalize and the timing summary all live
-    // in the session so both run modes share one end-of-run path.
+    // in the session so both run modes share one end-of-run path. The .phoenix
+    // end-run save happens in finish() too.
     session.finish();
 
     return 0;

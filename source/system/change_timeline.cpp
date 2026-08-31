@@ -12,6 +12,59 @@
 
 namespace PHOENIX {
 
+namespace {
+// Shared population for loadFromFile() and loadFromString(). Returns false on a
+// JSON parse error (the caller prints the source path/context).
+bool applyTimelineJson( ChangeTimeline& tl, nlohmann::json& j ) {
+    tl.meta.phoenix_version = j.value( "phoenix_version", "" );
+    tl.meta.precision       = j.value( "precision", "" );
+    tl.meta.iterator_name   = j.value( "iterator", "" );
+    tl.meta.dt              = j.value( "dt", 0.0 );
+    tl.meta.t_max           = j.value( "t_max", 0.0 );
+    tl.time_offset          = j.value( "time_offset", Type::real( 0 ) );
+
+    if ( j.contains( "grid" ) ) {
+        const auto& g = j["grid"];
+        if ( g.contains( "N" ) && g["N"].is_array() && g["N"].size() >= 2 ) {
+            tl.meta.N_c = g["N"][0].get<int>();
+            tl.meta.N_r = g["N"][1].get<int>();
+        }
+        if ( g.contains( "L" ) && g["L"].is_array() && g["L"].size() >= 2 ) {
+            tl.meta.L_x = g["L"][0].get<Type::real>();
+            tl.meta.L_y = g["L"][1].get<Type::real>();
+        }
+    }
+
+    tl.events.clear();
+    tl.resetReplay();
+    if ( j.contains( "events" ) && j["events"].is_array() ) {
+        for ( const auto& je : j["events"] ) {
+            TimelineEvent e;
+            e.iteration = je.value( "iter", uint64_t( 0 ) );
+            e.sim_time  = je.value( "t", Type::real( 0 ) );
+            e.key       = je.value( "key", "" );
+            e.value     = je.value( "value", "" );
+            e.rng_seed  = je.value( "seed", uint64_t( 0 ) );
+
+            std::string cat = je.value( "category", "parameter" );
+            if ( cat == "envelope" )        e.category = EventCategory::Envelope;
+            else if ( cat == "snapshot" )   e.category = EventCategory::Snapshot;
+            else if ( cat == "manual_edit" ) e.category = EventCategory::ManualEdit;
+            else                            e.category = EventCategory::Parameter;
+
+            tl.events.push_back( std::move( e ) );
+        }
+
+        // Sort by sim_time so events are applied in chronological order.
+        std::sort( tl.events.begin(), tl.events.end(),
+                   []( const TimelineEvent& a, const TimelineEvent& b ) {
+                       return a.sim_time < b.sim_time;
+                   } );
+    }
+    return true;
+}
+} // namespace
+
 bool ChangeTimeline::saveToFile( const std::string& path ) const {
     using json = nlohmann::json;
 
@@ -55,55 +108,22 @@ bool ChangeTimeline::loadFromFile( const std::string& path ) {
 
     try {
         nlohmann::json j = nlohmann::json::parse( f );
-
-        meta.phoenix_version = j.value( "phoenix_version", "" );
-        meta.precision       = j.value( "precision", "" );
-        meta.iterator_name   = j.value( "iterator", "" );
-        meta.dt              = j.value( "dt", 0.0 );
-        meta.t_max           = j.value( "t_max", 0.0 );
-        time_offset          = j.value( "time_offset", Type::real( 0 ) );
-
-        if ( j.contains( "grid" ) ) {
-            const auto& g = j["grid"];
-            if ( g.contains( "N" ) && g["N"].is_array() && g["N"].size() >= 2 ) {
-                meta.N_c = g["N"][0].get<int>();
-                meta.N_r = g["N"][1].get<int>();
-            }
-            if ( g.contains( "L" ) && g["L"].is_array() && g["L"].size() >= 2 ) {
-                meta.L_x = g["L"][0].get<Type::real>();
-                meta.L_y = g["L"][1].get<Type::real>();
-            }
-        }
-
-        events.clear();
-        cursor_ = 0;
-        if ( j.contains( "events" ) && j["events"].is_array() ) {
-            for ( const auto& je : j["events"] ) {
-                TimelineEvent e;
-                e.iteration = je.value( "iter", uint64_t( 0 ) );
-                e.sim_time  = je.value( "t", Type::real( 0 ) );
-                e.key       = je.value( "key", "" );
-                e.value     = je.value( "value", "" );
-                e.rng_seed  = je.value( "seed", uint64_t( 0 ) );
-
-                std::string cat = je.value( "category", "parameter" );
-                if ( cat == "envelope" )       e.category = EventCategory::Envelope;
-                else if ( cat == "snapshot" )  e.category = EventCategory::Snapshot;
-                else if ( cat == "manual_edit" ) e.category = EventCategory::ManualEdit;
-                else                            e.category = EventCategory::Parameter;
-
-                events.push_back( std::move( e ) );
-            }
-
-            // Sort by sim_time so events are applied in chronological order
-            std::sort( events.begin(), events.end(),
-                       []( const TimelineEvent& a, const TimelineEvent& b ) {
-                           return a.sim_time < b.sim_time;
-                       } );
-        }
+        applyTimelineJson( *this, j );
         return true;
     } catch ( const nlohmann::json::exception& ex ) {
         std::cerr << "ChangeTimeline: JSON parse error in " << path << ": " << ex.what() << std::endl;
+        return false;
+    }
+}
+
+bool ChangeTimeline::loadFromString( const std::string& json ) {
+    if ( json.empty() ) return false;
+    try {
+        nlohmann::json j = nlohmann::json::parse( json );
+        applyTimelineJson( *this, j );
+        return true;
+    } catch ( const nlohmann::json::exception& ex ) {
+        std::cerr << "ChangeTimeline: JSON parse error: " << ex.what() << std::endl;
         return false;
     }
 }

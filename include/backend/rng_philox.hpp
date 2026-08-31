@@ -40,6 +40,12 @@ class RngPhilox : public Compute::Device::RNG {
                         Type::real real_amp, Type::real imag_amp,
                         const Compute::Device::NoiseRequest& req ) override;
 
+    // Counter-based Philox is resumable: the (seed, step) pair fully determines
+    // the stream, so a saved project can restore the mid-run position exactly
+    // (A2, D-A2-3).
+    std::uint64_t deviceStep() const override { return step_; }
+    void setDeviceStep( std::uint64_t step ) override { step_ = static_cast<Type::uint32>( step ); }
+
     Type::uint32 seed() const { return seed_; }
     Type::uint32 step() const { return step_; }
 

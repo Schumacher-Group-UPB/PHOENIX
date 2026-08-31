@@ -283,6 +283,14 @@ void Solver::reseedRandomNumberGenerator( Type::uint32 seed ) {
     rng_->reseed( seed ); // restarts the RNG stream on the next stochastic step
 }
 
+std::uint64_t Solver::rngStep() const {
+    return rng_ ? rng_->deviceStep() : 0;
+}
+
+void Solver::setRngStep( std::uint64_t step ) {
+    if ( rng_ ) rng_->setDeviceStep( step );
+}
+
 void Solver::clearRandomNumberBuffer() {
     // The buffer is only constructed when the run launched with stochastic
     // noise enabled; without one there is nothing to clear.

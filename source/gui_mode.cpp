@@ -123,6 +123,7 @@ int run( SystemParameters& system ) {
 #else // !SFML_RENDER
 
     #include "harness.hpp"
+    #include "system/phoenix_cli.hpp"
 
 namespace PHOENIX::GuiMode {
 
@@ -131,7 +132,7 @@ namespace PHOENIX::GuiMode {
 // symbol defined means no dispatch site needs an #ifdef). Forward to the
 // headless harness rather than silently doing nothing, so the run still happens.
 int run( SystemParameters& system ) {
-    return PHOENIX::Harness::runSimulation( system );
+    return PHOENIX::Harness::runSimulation( system, PHOENIX::LoadDirective{} );
 }
 
 } // namespace PHOENIX::GuiMode

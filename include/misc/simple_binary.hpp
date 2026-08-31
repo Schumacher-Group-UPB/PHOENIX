@@ -113,7 +113,7 @@ void save_binary( std::ofstream& fstream, const std::string& dtype, const std::v
 }
 
 // Overload for complex number saving
-void save_binary( std::ofstream& fstream, const std::string& dtype, const std::vector<Type::complex>& data, size_t rows, size_t cols, bool interleaved ) {
+inline void save_binary( std::ofstream& fstream, const std::string& dtype, const std::vector<Type::complex>& data, size_t rows, size_t cols, bool interleaved ) {
     std::vector<size_t> shape = { rows, cols };
     std::vector<char> header = create_binary_header<Type::complex>( shape, dtype );
 

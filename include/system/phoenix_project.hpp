@@ -122,10 +122,16 @@ class PhoenixProject {
     // partially applies: on any error `out.ok` stays false and `err` is set.
     static bool load( const std::string& path, PhoenixLoadData& out, std::string& err );
 
-    // Convert-on-mismatch (D-A2-5): widen/narrow precision and/or interpolate
-    // the grid of a loaded result to the target precision/grid. Implemented in
-    // subplan 02; this keeps the signature stable and fails loudly instead of
-    // silently resuming at the wrong grid.
+    // Lightweight: read only the config.runstring member, so the CLI can rebuild
+    // parameter precedence from a project without pulling in the matrices.
+    static bool readConfigRunstring( const std::string& path, std::string& runstring, std::string& err );
+
+    // Convert-on-mismatch (D-A2-5): if the loaded grid differs from `want_N`
+    // ({N_c, N_r}, as the manifest stores it), interpolate each matrix to the
+    // target grid. `want_precision` is informational (the host side is always
+    // fp64 and the device element type is converted at upload, so no data
+    // repack is needed here). Returns false + a clear message if any matrix has
+    // an unexpected shape. Not bit-exact — physical-equivalence only.
     static bool convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                  const std::vector<int>& want_N, std::string& err );
 

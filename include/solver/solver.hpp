@@ -144,6 +144,27 @@ class Solver : public PHOENIX::Bench::Sink {
     void reseedRandomNumberGenerator( Type::uint32 seed );
 
     /**
+     * @brief Current noise stream position (A2 .phoenix resume, D-A2-3).
+     *
+     * The counter-based Philox engine exposes its per-step counter, so a saved
+     * project can restore a mid-run stream exactly. Returns 0 for an engine that
+     * cannot be resumed mid-stream (cuRAND); the caller then treats the resume
+     * as physical-equivalence only.
+     */
+    std::uint64_t rngStep() const;
+
+    /**
+     * @brief Restore the noise stream to a saved position.
+     *
+     * Call AFTER reseedRandomNumberGenerator(seed): reseed() resets the counter
+     * to 0, then this moves it back to the saved step so the next stochastic
+     * step draws the same stream the original run did.
+     *
+     * @pre Must be called when no worker thread is iterating (during setup / under a pause).
+     */
+    void setRngStep( std::uint64_t step );
+
+    /**
      * @brief Zero the RNG noise buffer on device.
      *
      * Used by the GUI when the stochastic amplitude is set to 0, so the last

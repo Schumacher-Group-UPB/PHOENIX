@@ -16,6 +16,8 @@
 // engine state is host-visible where possible (Philox counters) so it can be
 // migrated between backends.
 
+#include <cstdint>
+
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 
@@ -60,6 +62,14 @@ class RNG {
     virtual void generateNoise( void* buffer, Type::uint32 count, DSL::VectorType elem,
                                 Type::real real_amp, Type::real imag_amp,
                                 const NoiseRequest& req ) = 0;
+
+    // The noise stream position, for resumable / bit-reproducible noise (A2,
+    // D-A2-3). The counter-based Philox engine exposes its per-step counter, so
+    // a saved project can restore the mid-run stream exactly. An engine that
+    // cannot be resumed mid-stream (e.g. cuRAND's device-side state) returns 0 /
+    // ignores the set; the caller treats that resume as physical-equivalence only.
+    virtual std::uint64_t deviceStep() const { return 0; }
+    virtual void setDeviceStep( std::uint64_t step ) { ( void )step; }
 };
 
 } // namespace PHOENIX::Compute::Device

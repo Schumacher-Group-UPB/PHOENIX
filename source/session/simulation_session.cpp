@@ -12,6 +12,8 @@
 #include "solver/solver_factory.hpp"
 #include "system/change_timeline.hpp"
 #include "system/filehandler.hpp"
+#include "system/phoenix_project.hpp"
+#include "system/phoenix_resume.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
@@ -244,6 +246,14 @@ void SimulationSession::stop() {
     solver_.reset();
 }
 
+bool SimulationSession::saveOnFinish() const {
+    return save_on_finish_;
+}
+
+void SimulationSession::setSaveOnFinish( bool enabled ) {
+    save_on_finish_ = enabled;
+}
+
 void SimulationSession::finish() {
     if ( !solver_ ) return;
 
@@ -278,6 +288,28 @@ void SimulationSession::finish() {
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );
+
+    // End-of-run .phoenix project save (D-A2-9). The solver is still alive so the
+    // live matrices + RNG position can be gathered; the run thread has joined.
+    if ( save_on_finish_ ) {
+        PHOENIX::PhoenixSaveData data;
+        std::string              err;
+        if ( PHOENIX::buildEndRunSaveData( *this, data, err ) ) {
+            const std::string base = system_.filehandler.outputName.empty()
+                                         ? std::string( "phoenix" )
+                                         : system_.filehandler.outputName;
+            const std::string path = system_.filehandler.workspacePath + "/" + base + ".phoenix";
+            if ( PHOENIX::PhoenixProject::save( path, data, err ) )
+                std::cout << PHOENIX::CLIO::prettyPrint( "Project saved: " + path,
+                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
+            else
+                std::cerr << PHOENIX::CLIO::prettyPrint( "Project save failed: " + err,
+                                                         PHOENIX::CLIO::Control::Error ) << std::endl;
+        } else {
+            std::cerr << PHOENIX::CLIO::prettyPrint( "Project save (state gather) failed: " + err,
+                                                     PHOENIX::CLIO::Control::Error ) << std::endl;
+        }
+    }
 }
 
 } // namespace PHOENIX

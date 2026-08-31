@@ -49,6 +49,10 @@ class ChangeTimeline {
     bool saveToFile( const std::string& path ) const;
     bool loadFromFile( const std::string& path );
 
+    // Load a timeline from a JSON string (e.g. the embedded timeline.json member
+    // of a .phoenix project, A2). Same schema as saveToFile()/loadFromFile().
+    bool loadFromString( const std::string& json );
+
     // Re-sort events by sim_time so replay order stays chronological after the
     // user edits an event's time.
     void resort() {
