@@ -34,7 +34,9 @@
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/render/panel_export.hpp"
 #include "gui/widgets/gui_widgets.hpp" // stripImGuiId (result-panel retitling)
+#include "gui/widgets/plot_controls.hpp" // exportDir / exportFileName (screenshot export)
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/tracked_cuts.hpp"
@@ -80,8 +82,10 @@ class GuiApp {
 
     ~GuiApp() {
         // Popouts first: destroying the main surface must not leave other
-        // ImGui-SFML contexts registered behind it.
+        // ImGui-SFML contexts registered behind it. The offscreen capture
+        // surface goes with them (it restores the main context on teardown).
         popouts_.shutdown();
+        exporter_.shutdown();
         surface_.destroy();
     }
 
@@ -93,6 +97,12 @@ class GuiApp {
     void init() {
         colormaps_.build();
         surface_.create( 1920, 1080, "PHOENIX", colormaps_, /*docking=*/true, "imgui.ini" );
+        // Create the offscreen capture surface now so the small hidden host window
+        // is never created (and briefly shown) at the moment of a capture. Its
+        // create() leaves the offscreen ImGui context current, so land back on the
+        // main surface for the rest of init().
+        exporter_.ensureCreated();
+        surface_.makeCurrent();
 
         // A boot `--project export ...` pre-checks the Setup's "Export at end"
         // (the CLI flag is headless by intent, but seeding the checkbox keeps the
@@ -447,6 +457,68 @@ class GuiApp {
             notifications_.push( NotificationLevel::Error, "Project save failed", err );
     }
 
+    // --- Developer -> Screenshot (A2 subplan 05) ----------------------------
+    // Renders each requested window offscreen (frame-to-texture) and writes a
+    // PNG per window to the run's screenshots folder. Runs at the frame
+    // boundary (no ImGui frame open on any surface) so the offscreen contexts
+    // may be switched in and out.
+    void runPendingScreenshot() {
+        if ( !ctx_.pending_screenshot ) return;
+        ScreenshotRequest req = std::move( *ctx_.pending_screenshot );
+        ctx_.pending_screenshot.reset();
+
+        auto& sys = ctx_.system();
+        const std::string dir   = exportDir( sys, ExportKind::Screenshot );
+        const WindowTable table = buildWindowTable( ctx_ );
+
+        const std::size_t total = req.window_ids.size();
+        int               ok = 0, skipped = 0, failed = 0;
+        {
+            // One-shot capture batch: park the solver so live panels render a
+            // consistent frame (same convention as snapshot compare under pause).
+            ScopedSolverPause pause( solver_ctl_ );
+            for ( const auto& id : req.window_ids ) {
+                const WindowEntry* e = findWindow( table, id );
+                if ( !e ) {
+                    ++skipped;
+                    continue;
+                }
+                // Capture EVERY available window, not just the ones already open:
+                // transiently open a closed window, render it, then restore its
+                // previous state. Windows with no toggle (Control/Setup) render
+                // anyway.
+                bool* flag     = windowOpenFlag( ctx_, id );
+                const bool was_open = flag ? *flag : true;
+                if ( flag ) *flag = true;
+                sf::Image img = exporter_.captureWindow( ctx_, id, e->render );
+                if ( flag ) *flag = was_open;
+                if ( img.getSize().x == 0 || img.getSize().y == 0 ) {
+                    ++skipped; // window produced no frame even when open
+                    continue;
+                }
+                const std::string path = uniqueExportPath(
+                    dir, exportFileName( "screenshot", stripImGuiId( id ), (double)sys.p.t,
+                                         "window", "png" ) );
+                if ( img.saveToFile( path ) ) ++ok;
+                else ++failed;
+            }
+        }
+
+        if ( failed > 0 )
+            notifications_.push( NotificationLevel::Warning, "Screenshot",
+                                 std::to_string( ok ) + " of " + std::to_string( total ) +
+                                     " window(s) captured to " + dir + "; " +
+                                     std::to_string( failed ) + " failed" );
+        else if ( ok > 0 )
+            notifications_.push( NotificationLevel::Info, "Screenshot",
+                                 std::to_string( ok ) + " of " + std::to_string( total ) +
+                                     " window(s) captured to " + dir );
+        else
+            notifications_.push( NotificationLevel::Warning, "Screenshot",
+                                 "No windows captured (" + std::to_string( skipped ) +
+                                     " skipped/not open)." );
+    }
+
     // --- Project import into the Setup (A2 subplan 03) ----------------------
     // Stages a .phoenix into the pre-launch configuration: the project's config
     // is the base, overlaid by the boot CLI tokens (CLI > project, D-A2-8), and
@@ -657,6 +729,12 @@ class GuiApp {
     DockLayout            dock_;
     PopoutManager         popouts_{ surface_, colormaps_ };
 
+    // Offscreen frame-to-texture capture surface (Developer -> Screenshot).
+    // Owned here because it needs the main surface + colormaps and must be used
+    // at the GUI's frame boundary; declared after surface_/colormaps_ so it is
+    // destroyed before them (it restores the main context on shutdown).
+    PanelExporter         exporter_{ surface_, colormaps_ };
+
     // Shared models
     PanelManager          panels_;
     EnvelopeEditorManager env_editors_;
@@ -820,6 +898,12 @@ class GuiApp {
         // instead of appearing hung to the OS.
         popouts_.pumpAll( ctx_, table );
         popouts_.processRequests(); // window/context creation, outside any frame
+
+        // Developer -> Screenshot capture: same boundary as the popout pump
+        // (no frame open on any surface), so the offscreen capture contexts can
+        // be switched in and out. Runs before the stop/launch teardown so a
+        // screenshot of a live run is captured with the solver still present.
+        runPendingScreenshot();
 
         // --- Consume the pending stop request -----------------------------
         // Here, and nowhere else: this is past ImGui::Render() and past the

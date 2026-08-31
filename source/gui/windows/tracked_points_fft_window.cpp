@@ -22,6 +22,7 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/render/panel_export.hpp"
 #include "gui/windows/tracked_points.hpp"
 
 namespace PHOENIX::Gui {
@@ -274,6 +275,15 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
             if ( ImGui::SmallButton( "Spacing CSV##gev_sp" ) )
                 exportPeakGraph( ctx, PeakGraph::Spacing );
         }
+        ImGui::SameLine();
+        if ( ImGui::SmallButton( "Save PNG##tevfft_png" ) ) {
+            const std::string saved = saveWindowPng( ctx, "fft", "time_evolution",
+                                                     "spectrum", (double)ctx.system().p.t );
+            last_export_age_ = 0.f;
+            last_export_     = saved.empty() ? "ERROR: could not write FFT PNG" : ( "Saved: " + saved );
+        }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Save the FFT window to a PNG (captures the whole window)" );
         exportStatusLine( last_export_, last_export_age_ );
     }
     // FFT recompute cadence on its own line.

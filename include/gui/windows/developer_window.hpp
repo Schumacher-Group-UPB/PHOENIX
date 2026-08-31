@@ -44,6 +44,7 @@ class DeveloperWindow {
     void renderDebugTab( GuiContext& ctx );
     void renderStructuralTab( GuiContext& ctx );
     void renderFileIoTab( GuiContext& ctx );
+    void renderScreenshotTab( GuiContext& ctx );
 
     // ---- Debug tab ---------------------------------------------------- //
     // Edit buffers, seeded once from the live config. They are the GUI's own
@@ -68,6 +69,10 @@ class DeveloperWindow {
     // Backing store for the read-only InputTextMultiline showing that runstring.
     std::vector<char> runstring_buf_;
     std::string       runstring_cache_;
+
+    // ---- Screenshot tab ------------------------------------------------- //
+    // Feedback from the last "Capture all" click (overwritten on the next one).
+    std::string screenshot_status_;
 };
 
 } // namespace PHOENIX::Gui

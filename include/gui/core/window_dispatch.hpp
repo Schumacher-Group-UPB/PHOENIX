@@ -35,6 +35,15 @@ WindowTable buildWindowTable( GuiContext& ctx );
 // Nullptr when no entry carries that id.
 const WindowEntry* findWindow( const WindowTable& table, const std::string& id );
 
+// The `open` flag backing a dispatch-table window, so a caller can transiently
+// open (or close) any window by id. Returns nullptr for windows that are always
+// present and have no toggle (Control / Setup — they render in every frame their
+// mode is active), and for ids that are not a live window. Flags for the dynamic
+// windows (matrix panels, envelope editors, per-cut FFT popouts) are resolved by
+// scanning the owning containers; their dispatch id is the window's title or the
+// kymoFftWindowId() string.
+bool* windowOpenFlag( GuiContext& ctx, const std::string& id );
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

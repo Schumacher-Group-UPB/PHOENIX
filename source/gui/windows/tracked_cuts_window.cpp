@@ -20,6 +20,7 @@
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/render/panel_export.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
@@ -239,6 +240,15 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     }
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
+    ImGui::SameLine();
+    if ( ImGui::Button( "Save PNG##kymo_png" ) ) {
+        const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );
+        last_export_age_ = 0.f;
+        last_export_     = saved.empty() ? "ERROR: could not write kymograph PNG"
+                                         : ( "Saved: " + saved );
+    }
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Save the current kymograph view to a PNG (captures the whole window)" );
     exportStatusLine( last_export_, last_export_age_ );
     }
 
@@ -485,6 +495,16 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
         (void)fftCadenceRow( spatial ? "##sfft_rate" : "##tfft_rate", cadence );
         attachTooltip( "How often this transform is recomputed. The transform is always\n"
                        "recomputed immediately when the displayed window changes." );
+        ImGui::SameLine();
+        if ( ImGui::Button( "Save PNG##kymofft_png" ) ) {
+            const std::string saved = saveWindowPng( ctx, spatial ? "kymo_kfft" : "kymo_tfft",
+                                                     tc.label, "heatmap", (double)ctx.system().p.t );
+            last_export_age_ = 0.f;
+            last_export_     = saved.empty() ? "ERROR: could not write FFT PNG" : ( "Saved: " + saved );
+        }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Save this FFT view to a PNG (captures the whole window)" );
+        exportStatusLine( last_export_, last_export_age_ );
     }
     ImGui::Separator();
 

@@ -11,6 +11,7 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/render/panel_export.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -299,26 +300,23 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             // A result panel is stamped with the time of the run it froze, not with
             // the live one — after a relaunch those are different runs.
             const double t_stamp = p.is_result ? p.result_t : (double)sys.p.t;
-            const char*  kind    = ( p.view_mode == MatrixPanel::ViewMode::Image2D ) ? "image"
-                                : ( p.view_mode == MatrixPanel::ViewMode::LineCut ) ? "lines"
-                                :                                                       "volume";
             // All three views land in <outputPath>/screenshots/ with a
             // collision-resistant name.
-            const std::string path = uniqueExportPath(
-                exportDir( sys, ExportKind::Screenshot ),
-                exportFileName( "matrix", matrix_label, t_stamp, kind, "png" ) );
-            bool ok = false;
+            bool        ok = false;
+            std::string path;
             if ( p.view_mode == MatrixPanel::ViewMode::Image2D && p.image.tex ) {
-                sf::Image img = p.image.tex->getTexture().copyToImage();
-                ok = img.saveToFile( path );
+                // The 2D image is its own RenderTexture, so it can be copied
+                // texture-for-texture (true WYSIWYG of the raster).
+                path = uniqueExportPath(
+                    exportDir( sys, ExportKind::Screenshot ),
+                    exportFileName( "matrix", matrix_label, t_stamp, "image", "png" ) );
+                ok = p.image.tex->getTexture().copyToImage().saveToFile( path );
             } else {
-                // For line-cut and 3D views, capture the full window
-                auto winSize = ctx.window.window.getSize();
-                sf::Texture capTex;
-                (void)capTex.resize( { winSize.x, winSize.y } );
-                capTex.update( ctx.window.window );
-                sf::Image img = capTex.copyToImage();
-                ok = img.saveToFile( path );
+                // Line-cut and 3D have no RenderTexture, so the whole window is
+                // captured instead — the shared plot-panel fallback.
+                const char* kind = ( p.view_mode == MatrixPanel::ViewMode::LineCut ) ? "lines" : "volume";
+                path               = saveWindowPng( ctx, "matrix", matrix_label, kind, t_stamp );
+                ok                 = !path.empty();
             }
             p.save_status_msg = ok ? ( "Saved: " + path ) : ( "ERROR: could not write " + path );
         }

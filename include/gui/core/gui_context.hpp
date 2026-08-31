@@ -10,6 +10,7 @@ class SimulationSession;
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/notifications.hpp"
@@ -41,6 +42,14 @@ struct SetupImportRequest {
     bool             restore_layout   = true;
     bool             restore_snapshots = true;
     bool             restore_timeline  = true;
+};
+
+// A deferred "capture these windows to PNG" request (Developer -> Screenshot).
+// Set by the Screenshot window's Capture button; consumed by GuiApp at the
+// post-frame boundary, where no ImGui frame is open on any surface so the
+// offscreen capture surface may be switched in.
+struct ScreenshotRequest {
+    std::vector<std::string> window_ids;
 };
 
 struct RenderWindow;
@@ -191,6 +200,7 @@ struct GuiContext {
     // boundary. A load, like a launch, must never run while windows render.
     std::optional<ProjectSaveRequest> pending_save_project;
     std::optional<SetupImportRequest> pending_setup_import;
+    std::optional<ScreenshotRequest>  pending_screenshot;
 
     // Set by the menu's "Load Project..." (folded into the Setup): the Setup
     // window opens on its Project tab and reveals the import. Consumed by

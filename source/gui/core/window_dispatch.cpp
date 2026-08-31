@@ -2,6 +2,9 @@
 
 #ifdef SFML_RENDER
 
+#include <cstdlib>
+#include <cstring>
+
 #include "gui/core/gui_context.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
@@ -137,6 +140,50 @@ const WindowEntry* findWindow( const WindowTable& table, const std::string& id )
     for ( const auto& e : table )
         if ( e.id == id )
             return &e;
+    return nullptr;
+}
+
+bool* windowOpenFlag( GuiContext& ctx, const std::string& id ) {
+    auto& w = ctx.windows;
+
+    // The mode-exclusive windows have no `open` flag: they are submitted every
+    // frame their mode is active and can never be closed.
+    if ( id == "Control##ctrl" || id == "Setup##setup" ) return nullptr;
+
+    // Named singleton windows (exact dispatch ids).
+    if ( id == "Parameters" )              return &w.parameters.open;
+    if ( id == "Snapshots##snap" )         return &w.snapshots.open;
+    if ( id == "Overview##ovw" )           return &w.overview.open;
+    if ( id == kTimeEvolutionWindowId )    return &w.tracked_points.open;
+    if ( id == kTimeEvolutionFftWindowId ) return &w.tracked_points.show_fft_;
+    if ( id == "Kymograph##kymo" )         return &w.tracked_cuts.open;
+    if ( id == "Developer##dev" )          return &w.developer.open;
+    if ( id == "Runstring##rswin" )        return &w.runstring.open;
+    if ( id == "Timeline##timeline" )      return &w.timeline.open;
+    if ( id == "History Matrix##histmat" ) return &w.history_matrix.open;
+    if ( id == "Snapshot Compare##snapcmp" ) return &w.snapshot_compare.open;
+    if ( id == "Benchmarking##bench" )      return &w.benchmark.open;
+    if ( id == "Snapshot Preview##snapprev" ) return &w.snapshot_preview.open;
+
+    // Per-cut kymograph FFT popouts: their id ends in "##sfft_<i>" (spatial) or
+    // "##tfft_<i>" (temporal); the open flag is the cut's FFT toggle.
+    if ( const char* p = std::strstr( id.c_str(), "##sfft_" ) ) {
+        const int i = std::atoi( p + 7 );
+        if ( i >= 0 && i < (int)ctx.tracked_cuts.cuts.size() )
+            return &ctx.tracked_cuts.cuts[i].show_spatial_fft;
+    }
+    if ( const char* p = std::strstr( id.c_str(), "##tfft_" ) ) {
+        const int i = std::atoi( p + 7 );
+        if ( i >= 0 && i < (int)ctx.tracked_cuts.cuts.size() )
+            return &ctx.tracked_cuts.cuts[i].show_temporal_fft;
+    }
+
+    // Dynamic panels: the dispatch id is the window's title.
+    for ( auto& p : ctx.panels.panels )
+        if ( p.title == id ) return &p.open;
+    for ( auto& p : ctx.env_editors.panels )
+        if ( p.title == id ) return &p.open;
+
     return nullptr;
 }
 

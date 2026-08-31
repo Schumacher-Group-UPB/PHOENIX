@@ -18,8 +18,10 @@
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/window_dispatch.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -107,6 +109,10 @@ void DeveloperWindow::render( GuiContext& ctx ) {
         }
         if ( ImGui::BeginTabItem( "File I/O" ) ) {
             renderFileIoTab( ctx );
+            ImGui::EndTabItem();
+        }
+        if ( ImGui::BeginTabItem( "Screenshot" ) ) {
+            renderScreenshotTab( ctx );
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -708,6 +714,47 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
     ImGui::SeparatorText( "CLI equivalent" );
     ImGui::TextWrapped( "--filehandler threads %d lru %zuM", (int)fh.readThreadCount(),
                         fh.matrixCacheLimit() >> 20 );
+}
+
+// Screenshot  (Developer -> Screenshot)
+
+void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
+    // The screenshot action captures EVERY window available in the current mode
+    // (built from the dispatch table), transiently opening and closing each one,
+    // and writes a PNG per window to the run's screenshots folder. It runs off
+    // the GUI thread's frame (offscreen frame-to-texture) so the write happens at
+    // the frame boundary, not here.
+    const std::string dir = exportDir( ctx.system(), ExportKind::Screenshot );
+
+    ImGui::TextDisabled( "Capture every available window to a PNG in the run's screenshots folder." );
+    attachTooltip( "Each window is rendered offscreen (frame-to-texture, D-A2-22) so the output matches\n"
+                   "the on-screen content rather than a screen dump. Windows that are currently closed\n"
+                   "are opened, captured and then closed again, so the whole UI is captured in one click." );
+    ImGui::TextDisabled( "Target: %s", dir.c_str() );
+
+    ImGui::Separator();
+
+    if ( ImGui::Button( "Capture all windows##dev_shot" ) ) {
+        // The full set of windows available now (the dispatch table). The
+        // request is consumed at the frame boundary, where the offscreen
+        // capture surface may be switched in.
+        const WindowTable table = buildWindowTable( ctx );
+        ScreenshotRequest req;
+        req.window_ids.reserve( table.size() );
+        for ( const auto& e : table )
+            req.window_ids.push_back( e.id );
+        ctx.pending_screenshot = std::move( req );
+        screenshot_status_     = "Queued \xe2\x80\x94 capturing " + std::to_string( table.size() ) +
+                                 " window(s) at the frame boundary...";
+    }
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Opens and screenshots every window, then restores the previous state." );
+    ImGui::SameLine();
+    if ( ImGui::SmallButton( "Open screenshots folder##dev_shot_open" ) )
+        openInFileBrowser( dir );
+
+    if ( !screenshot_status_.empty() )
+        ImGui::TextDisabled( "%s", screenshot_status_.c_str() );
 }
 
 } // namespace PHOENIX::Gui
