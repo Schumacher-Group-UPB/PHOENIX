@@ -1,0 +1,437 @@
+"""Read and write PHOENIX ``.phoenix`` project archives from Python.
+
+The ``.phoenix`` container is a Zip archive with a fixed internal layout
+(``manifest.json``, ``config.runstring``, optional ``state.json`` /
+``provenance.json`` / GUI-only members, and the physical matrices as NumPy
+``.npy`` payloads under ``matrices/``). This module mirrors the C++
+reader/writer in ``source/system/phoenix_project.cpp`` so Python and the solver
+CLI can round-trip the same file.
+
+Only standard-library plus numpy are required; the archive uses ``zipfile`` and
+the matrices use ``.npy`` byte payloads that the solver's NumPy reader and
+numpy's own reader both understand.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import socket
+import subprocess
+import zipfile
+from datetime import datetime, timezone
+
+import numpy as np
+from numpy.lib import format as _npyfmt
+
+__all__ = ["PhoenixProject", "load_phoenix"]
+
+# Keep in sync with pyproject.toml [project].version.
+_PHOENIX_VERSION = "0.4.1"
+_SCHEMA_VERSION = 1
+# The three save profiles (D-A2-4). Public so the subprocess wrapper can reuse it.
+PROFILES = ("config-only", "config+state", "full")
+
+_MANIFEST = "manifest.json"
+_CONFIG = "config.runstring"
+_STATE = "state.json"
+_PROVENANCE = "provenance.json"
+_TIMELINE = "timeline.json"
+_LAYOUT = "layout.ini"
+_PANELS = "panels.json"
+_MATRICES_DIR = "matrices/"
+_SNAPSHOTS_DIR = "snapshots/"
+
+
+# --- small helpers ----------------------------------------------------------
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _git_commit() -> str:
+    """Best-effort short git HEAD for provenance, or ``"unknown"``."""
+    try:
+        d = os.path.abspath(os.path.dirname(__file__))
+        while True:
+            if os.path.isdir(os.path.join(d, ".git")):
+                out = subprocess.run(
+                    ["git", "rev-parse", "--short", "HEAD"],
+                    cwd=d, capture_output=True, text=True, timeout=5,
+                )
+                return out.stdout.strip() if out.returncode == 0 else "unknown"
+            parent = os.path.dirname(d)
+            if parent == d:
+                return "unknown"
+            d = parent
+    except Exception:
+        return "unknown"
+
+
+def _read_npy(zf: zipfile.ZipFile, member: str) -> np.ndarray:
+    arr = np.load(io.BytesIO(zf.read(member)), allow_pickle=False)
+    return np.ascontiguousarray(arr)
+
+
+def _write_npy(arr: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    _npyfmt.write_array(buf, np.ascontiguousarray(arr), allow_pickle=False)
+    return buf.getvalue()
+
+
+def _read_json_member(zf: zipfile.ZipFile, member: str):
+    if member not in zf.namelist():
+        return None
+    return json.loads(zf.read(member).decode("utf-8"))
+
+
+def _read_text_member(zf: zipfile.ZipFile, member: str):
+    if member not in zf.namelist():
+        return None
+    return zf.read(member).decode("utf-8")
+
+
+def _members_in_archive(zf: zipfile.ZipFile, prefix: str) -> list[str]:
+    names = []
+    for member in zf.namelist():
+        if not member.startswith(prefix) or not member.endswith(".npy"):
+            continue
+        names.append(member[len(prefix):-len(".npy")])
+    return names
+
+
+def _matrix_shape(matrices: dict) -> tuple[int, int]:
+    """Best-guess (rows, cols) of the largest 2-D matrix, else ``(0, 0)``."""
+    best = None
+    for arr in matrices.values():
+        if getattr(arr, "ndim", 0) < 2:
+            continue
+        count = arr.shape[-2] * arr.shape[-1]
+        if best is None or count > best[0]:
+            best = (count, arr.shape[-2], arr.shape[-1])
+    return (best[1], best[2]) if best else (0, 0)
+
+
+def _profile_members(profile: str) -> set[str]:
+    """Top-level members a save profile is allowed to carry."""
+    base = {"config", "provenance"}
+    if profile == "config+state":
+        base |= {"state", "matrices"}
+    elif profile == "full":
+        base |= {"state", "matrices", "timeline", "layout", "panels", "snapshots"}
+    return base
+
+
+def _build_provenance(version, git_commit, created, hostname, backend, device,
+                      precision, N, L, iterator, rng_engine, rng_seed) -> dict:
+    return {
+        "phoenix_version": version,
+        "git_commit": git_commit,
+        "created": created,
+        "hostname": hostname,
+        "backend": backend,
+        "device": device,
+        "precision": precision,
+        "grid": {"N": N, "L": L},
+        "iterator": iterator or "",
+        "rng": {"engine": rng_engine, "seed": rng_seed},
+    }
+
+
+def _write_snapshot(zf: zipfile.ZipFile, snap: dict) -> None:
+    sid = snap.get("id", "")
+    if not sid:
+        raise ValueError("each snapshot needs an 'id'")
+    params = snap.get("params")
+    if params is None and snap.get("params_json"):
+        params = json.loads(snap["params_json"])
+    d = {
+        "id": sid,
+        "label": snap.get("label", ""),
+        "time": snap.get("time", 0.0),
+        "N_c": snap.get("N_c", 0),
+        "N_r": snap.get("N_r", 0),
+        "params": params or {},
+        "envelopes": dict(snap.get("envelopes") or {}),
+    }
+    mats = snap.get("matrices") or {}
+    d["matrices"] = list(mats.keys())
+    zf.writestr(_SNAPSHOTS_DIR + sid + ".json", json.dumps(d, indent=2))
+    for name, arr in mats.items():
+        zf.writestr(_SNAPSHOTS_DIR + sid + "_" + name + ".npy", _write_npy(arr))
+
+
+# --- PhoenixProject ---------------------------------------------------------
+
+class PhoenixProject:
+    """Read/write access to a PHOENIX ``.phoenix`` project archive.
+
+    Reading (``PhoenixProject(path)``) validates the schema version at open and
+    exposes the metadata as properties; matrices and snapshot arrays are loaded
+    lazily and cached. Writing (``PhoenixProject.save(...)``) assembles the Zip
+    layout for the requested ``profile`` from numpy arrays + plain dicts.
+    """
+
+    def __init__(self, path=None):
+        self._path = None
+        self._manifest = {}
+        self._runstring = None
+        self._state = None
+        self._provenance = None
+        self._layout_ini = None
+        self._panels_json = None
+        self._timeline_json = None
+        self._snapshot_meta = []
+        self._matrix_cache = {}
+        self._snapshot_cache = {}
+        if path is not None:
+            self._open(path)
+
+    # --- reading ------------------------------------------------------------
+
+    def _open(self, path: str) -> None:
+        path = os.path.abspath(path)
+        with zipfile.ZipFile(path, "r") as zf:
+            names = set(zf.namelist())
+            if _MANIFEST not in names:
+                raise ValueError(
+                    f"'{path}' is not a .phoenix project (missing {_MANIFEST})")
+            self._manifest = json.loads(zf.read(_MANIFEST).decode("utf-8"))
+            if not isinstance(self._manifest, dict):
+                raise ValueError("manifest.json is not a JSON object")
+            self._validate_schema()
+            self._runstring = _read_text_member(zf, _CONFIG) or ""
+            self._state = _read_json_member(zf, _STATE)
+            self._provenance = _read_json_member(zf, _PROVENANCE)
+            self._layout_ini = _read_text_member(zf, _LAYOUT)
+            self._panels_json = _read_text_member(zf, _PANELS)
+            self._timeline_json = _read_text_member(zf, _TIMELINE)
+            self._snapshot_meta = self._load_snapshot_meta(zf)
+        self._path = path
+
+    def _validate_schema(self) -> None:
+        version = self._manifest.get("schema_version", _SCHEMA_VERSION)
+        if not isinstance(version, int) or version > _SCHEMA_VERSION:
+            raise ValueError(
+                f"project was written by a NEWER PHOENIX (manifest schema "
+                f"{version} > supported {_SCHEMA_VERSION}); this pyphoenix "
+                f"cannot read it gracefully.")
+
+    def _load_snapshot_meta(self, zf: zipfile.ZipFile) -> list[dict]:
+        members = self._manifest.get("members", {})
+        ids = members.get("snapshots") or _members_in_archive(zf, _SNAPSHOTS_DIR)
+        meta = []
+        for sid in ids:
+            member = _SNAPSHOTS_DIR + str(sid) + ".json"
+            if member not in zf.namelist():
+                continue
+            d = json.loads(zf.read(member).decode("utf-8"))
+            d.setdefault("id", sid)
+            d.setdefault("matrices", {})
+            meta.append(d)
+        return meta
+
+    def _matrix_names(self) -> list[str]:
+        members = self._manifest.get("members", {})
+        names = members.get("matrices")
+        if names:
+            return list(names)
+        with zipfile.ZipFile(self._path) as zf:
+            return _members_in_archive(zf, _MATRICES_DIR)
+
+    def _ensure_matrix(self, name: str) -> np.ndarray:
+        if name in self._matrix_cache:
+            return self._matrix_cache[name]
+        with zipfile.ZipFile(self._path) as zf:
+            member = _MATRICES_DIR + name + ".npy"
+            if member not in zf.namelist():
+                raise KeyError(f"matrix '{name}' not present in {self._path}")
+            self._matrix_cache[name] = _read_npy(zf, member)
+        return self._matrix_cache[name]
+
+    def _ensure_snapshot_matrix(self, sid, name: str) -> np.ndarray:
+        key = (sid, name)
+        if key in self._snapshot_cache:
+            return self._snapshot_cache[key]
+        with zipfile.ZipFile(self._path) as zf:
+            member = _SNAPSHOTS_DIR + str(sid) + "_" + name + ".npy"
+            if member not in zf.namelist():
+                raise KeyError(f"snapshot matrix '{sid}/{name}' not present")
+            self._snapshot_cache[key] = _read_npy(zf, member)
+        return self._snapshot_cache[key]
+
+    @property
+    def manifest(self) -> dict:
+        return dict(self._manifest)
+
+    @property
+    def runstring(self) -> str:
+        return self._runstring or ""
+
+    @property
+    def schema_version(self) -> int:
+        return self._manifest.get("schema_version", _SCHEMA_VERSION)
+
+    @property
+    def profile(self) -> str:
+        return self._manifest.get("profile", "")
+
+    @property
+    def precision(self) -> str:
+        return self._manifest.get("precision", "")
+
+    @property
+    def grid(self) -> dict:
+        return dict(self._manifest.get("grid", {}))
+
+    @property
+    def members(self) -> dict:
+        return dict(self._manifest.get("members", {}))
+
+    @property
+    def path(self):
+        return self._path
+
+    def state(self):
+        return dict(self._state) if self._state is not None else None
+
+    def provenance(self):
+        return dict(self._provenance) if self._provenance is not None else None
+
+    def matrices(self, name: str = None):
+        """Return ``{name: ndarray}``, or the single matrix ``name``.
+
+        Arrays are returned C-contiguous with their stored dtype
+        (``complex128``/``complex64`` for complex, ``float64``/``float32`` for
+        real), shaped ``(N_r, N_c)`` to match the run grid.
+        """
+        if name is not None:
+            return self._ensure_matrix(name)
+        return {n: self._ensure_matrix(n) for n in self._matrix_names()}
+
+    def snapshots(self) -> list[dict]:
+        """Snapshot metadata + arrays (``matrices`` key is name -> ndarray)."""
+        out = []
+        for meta in self._snapshot_meta:
+            d = dict(meta)
+            d["matrices"] = {
+                n: self._ensure_snapshot_matrix(meta.get("id"), n)
+                for n in (meta.get("matrices") or [])
+            }
+            out.append(d)
+        return out
+
+    # --- writing ------------------------------------------------------------
+
+    @classmethod
+    def save(cls, path, *, runstring="", matrices=None, state=None,
+             profile="config+state", version=None, git_commit=None,
+             hostname=None, backend=None, device=None, precision=None, grid=None,
+             iterator=None, rng=None, provenance_json=None, timeline_json=None,
+             layout_ini=None, panels_json=None, snapshots=None):
+        """Assemble and write a ``.phoenix`` project archive.
+
+        ``matrices`` is ``{name: ndarray}``; ``state`` is a dict with any of
+        ``t``/``dt``/``iteration``/``rng``; ``grid`` is a dict with ``N`` (width,
+        height), ``L``, ``subgrids``, ``boundary``. Metadata not supplied is
+        synthesised (module version, git HEAD, hostname, timestamp) so
+        ``provenance.json`` always carries a run identity.
+        """
+        if profile not in PROFILES:
+            raise ValueError(f"unknown profile '{profile}' (expected {PROFILES})")
+        members_allowed = _profile_members(profile)
+        matrices = matrices or {}
+        snapshots = list(snapshots or [])
+        grid = grid or {}
+
+        created = _now_iso()
+        version = version or _PHOENIX_VERSION
+        git_commit = git_commit or _git_commit()
+        hostname = hostname or socket.gethostname() or ""
+        backend = backend or ""
+        device = device or ""
+        precision = precision or ""
+
+        rng = rng or {}
+        rng_engine = rng.get("engine", "")
+        rng_seed = rng.get("seed", 0)
+        rng_step = rng.get("step", 0)
+        if state is not None:
+            state_rng = state.get("rng", {})
+            rng_engine = state_rng.get("engine", rng_engine)
+            rng_seed = state_rng.get("seed", rng_seed)
+            rng_step = state_rng.get("step", rng_step)
+
+        N = grid.get("N")
+        if N is None and matrices:
+            rows, cols = _matrix_shape(matrices)
+            N = [cols, rows]
+        N = N or []
+        L = grid.get("L", [])
+        subgrids = grid.get("subgrids", [])
+        boundary = grid.get("boundary", [])
+
+        write_matrices = "matrices" in members_allowed
+        manifest = {
+            "schema_version": _SCHEMA_VERSION,
+            "phoenix_version": version,
+            "git_commit": git_commit,
+            "profile": profile,
+            "created": created,
+            "hostname": hostname,
+            "backend": backend,
+            "device": device,
+            "precision": precision,
+            "grid": {"N": N, "L": L, "subgrids": subgrids, "boundary": boundary},
+            "iterator": iterator or "",
+            "rng": {"engine": rng_engine, "seed": rng_seed, "step": rng_step},
+            "members": {
+                "config_runstring": "present",
+                "state": "present" if (state is not None and "state" in members_allowed) else "absent",
+                "matrices": list(matrices.keys()) if write_matrices else [],
+                "provenance": "present",
+                "timeline": "present" if timeline_json else "absent",
+                "layout": "present" if layout_ini else "absent",
+                "snapshots": [s.get("id", "") for s in snapshots] if "snapshots" in members_allowed else [],
+            },
+        }
+
+        provenance = provenance_json if provenance_json is not None else json.dumps(
+            _build_provenance(version, git_commit, created, hostname, backend,
+                              device, precision, N, L, iterator, rng_engine,
+                              rng_seed), indent=2)
+
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(_MANIFEST, json.dumps(manifest, indent=2))
+            zf.writestr(_CONFIG, runstring or "")
+            zf.writestr(_PROVENANCE, provenance)
+
+            if "state" in members_allowed and state is not None:
+                zf.writestr(_STATE, json.dumps({
+                    "t": state.get("t", 0.0),
+                    "dt": state.get("dt", 0.0),
+                    "iteration": state.get("iteration", 0),
+                    "rng": {"engine": rng_engine, "seed": rng_seed, "step": rng_step},
+                }, indent=2))
+
+            if write_matrices:
+                for name, arr in matrices.items():
+                    zf.writestr(_MATRICES_DIR + name + ".npy", _write_npy(arr))
+
+            if "layout" in members_allowed and layout_ini:
+                zf.writestr(_LAYOUT, layout_ini)
+            if "panels" in members_allowed and panels_json:
+                zf.writestr(_PANELS, panels_json)
+            if "timeline" in members_allowed and timeline_json:
+                zf.writestr(_TIMELINE, timeline_json)
+            if "snapshots" in members_allowed:
+                for snap in snapshots:
+                    _write_snapshot(zf, snap)
+
+        return True
+
+
+def load_phoenix(path: str) -> PhoenixProject:
+    """Open a ``.phoenix`` project for analysis (see :class:`PhoenixProject`)."""
+    return PhoenixProject(path)

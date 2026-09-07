@@ -11,6 +11,8 @@ import urllib
 import os
 import stat
 
+from pyphoenix.project import PROFILES, PhoenixProject, load_phoenix
+
 class pyphoenix:
     bin_path=None
     have_bin=None
@@ -160,7 +162,37 @@ class pyphoenix:
                     print("Downloaded binary is not working on your computer. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
             
                 
-    def run(self,config):
+    def _append_project_export(self,runstring,save_phoenix):
+        # Build the trailing `--project export [<path>] [profile <p>]` of a
+        # runstring so the *binary* writes the .phoenix at end-of-run. Delegating
+        # keeps Python and C++ from ever diverging on the format; the caller can
+        # then analyse the result with load_phoenix().
+        #
+        # save_phoenix is interpreted as:
+        #   save_phoenix is True            -> default path + default profile (full)
+        #   save_phoenix == "full" | "config+state" | "config-only"
+        #                                   -> profile only, default path
+        #   save_phoenix == "<path>"         -> explicit path, default profile
+        #   save_phoenix == ("<path>", "<profile>") -> explicit path + profile
+        tokens=["--project","export"]
+        value=save_phoenix
+        if value is True:
+            pass  # default path + default profile (full)
+        elif isinstance(value,(tuple,list)) and len(value)==2:
+            path,prof=value
+            if path:
+                tokens.append(str(path))
+            if prof in PROFILES:
+                tokens+=["profile",prof]
+        else:
+            value=str(value)
+            if value in PROFILES:
+                tokens+=["profile",value]
+            else:
+                tokens.append(value)
+        return runstring+" "+" ".join(tokens)
+
+    def run(self,config,save_phoenix=None):
         if not self.have_bin:
             print("PHOENIX binary is missing. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
             return
@@ -190,6 +222,9 @@ class pyphoenix:
         # to. One binary now serves every precision.
         if self.precision:
             runstring=runstring+" --precision "+str(self.precision)
+
+        if save_phoenix is not None:
+            runstring=self._append_project_export(runstring,save_phoenix)
 
         if self.debug:
             print(runstring)
