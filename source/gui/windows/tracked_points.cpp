@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "solver/solver.hpp"
+#include "analysis/series.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
@@ -37,28 +38,22 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
         if ( tp.col < 0 || tp.col >= W || tp.row < 0 || tp.row >= H ) continue;
         const int idx = tp.row * W + tp.col;
 
-        float v_abs = 0.f, v_re = 0.f, v_im = 0.f, v_arg = 0.f;
+        PHOENIX::Analysis::ScalarComponents c;
         if ( desc.complex_mat ) {
             const auto& hd = desc.complex_mat->getDisplayData();
-            if ( idx < (int)hd.size() ) {
-                const auto& cv = hd[idx];
-                v_abs = (float)Math::sqrt( Math::abs2( cv ) );
-                v_re  = (float)Math::real( cv );
-                v_im  = (float)Math::imag( cv );
-                v_arg = (float)Math::arg( cv );
-            } else { continue; }
+            if ( idx >= (int)hd.size() ) continue;
+            c = PHOENIX::Analysis::decomposeComplex( hd[idx] );
         } else if ( desc.real_mat ) {
             const auto& hd = desc.real_mat->getDisplayData();
-            if ( idx < (int)hd.size() ) {
-                v_abs = v_re = (float)hd[idx];
-            } else { continue; }
+            if ( idx >= (int)hd.size() ) continue;
+            c = PHOENIX::Analysis::decomposeReal( (float)hd[idx] );
         } else { continue; }
 
         tp.times.push_back( t );
-        tp.values_abs.push_back( v_abs );
-        tp.values_re.push_back( v_re );
-        tp.values_im.push_back( v_im );
-        tp.values_arg.push_back( v_arg );
+        tp.values_abs.push_back( c.abs );
+        tp.values_re.push_back( c.re );
+        tp.values_im.push_back( c.im );
+        tp.values_arg.push_back( c.arg );
 
         const int tp_max = std::max( 10, max_hist );
         trimFront( tp.times,       tp_max );

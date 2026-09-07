@@ -14,6 +14,7 @@
 #include "system/change_timeline.hpp"
 #include "system/config/run_configs.hpp"
 #include "misc/timeit.hpp"
+#include "analysis/analysis_engine.hpp"
 
 namespace PHOENIX {
 
@@ -213,6 +214,16 @@ class SystemParameters {
 
     // --harness — see HarnessConfig in system/config/harness_config.hpp.
     HarnessConfig harness;
+
+    // Headless analysis tooling (--trackPoint / --trackCut / --matrixStats).
+    // Populated by the CLI parser in system_initialization.cpp and consumed by
+    // the SimulationSession's AnalysisEngine. Empty when no analysis was asked for.
+    std::vector<PHOENIX::Analysis::PointTrackSpec>  analysis_point_tracks;
+    std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks;
+    std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats;
+
+    // True when any headless analysis tooling was requested on the command line.
+    bool analysis_requested = false;
 
     // Active for the current simulation step: enabled AND inside the record
     // window AND within the step limit AND below the cache-size cap.

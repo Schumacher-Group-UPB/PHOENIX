@@ -7,6 +7,9 @@
 #include <thread>
 #include <vector>
 
+#include <memory>
+
+#include "analysis/analysis_engine.hpp"
 #include "misc/solver_thread.hpp"
 #include "system/phoenix_project.hpp"
 
@@ -114,6 +117,10 @@ class SimulationSession {
 
     std::unique_ptr<SystemParameters> owned_system_;   // null when adopting an external one
     SystemParameters&                 system_;
+    // Headless analysis engine (--trackPoint / --trackCut / --matrixStats).
+    // Built from the CLI specs once the solver exists; sampled per output cadence.
+    PHOENIX::Analysis::AnalysisEngine                           analysis_;
+    std::unique_ptr<PHOENIX::Analysis::MatrixSource>            analysis_source_;
     std::unique_ptr<Solver>           solver_;
     std::thread                       thread_;
     SolverThreadState                 thread_state_;

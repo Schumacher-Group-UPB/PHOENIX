@@ -13,7 +13,7 @@
 #include "imgui.h"
 #include "implot.h"
 #include "solver/solver.hpp"
-#include "compute/host/fft.hpp"
+#include "analysis/kymograph.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
@@ -62,6 +62,15 @@ float sampleAt( const CutView& v, int r, int c ) {
     return v.do_abs2 ? val * val : val;
 }
 
+// Frame-major display buffer (rows=n_frames, cols=n_cols) for the shared FFTs.
+std::vector<float> cutFlat( const CutView& v ) {
+    std::vector<float> flat( (size_t)v.n_frames * (size_t)v.n_cols, 0.f );
+    for ( int r = 0; r < v.n_frames; ++r )
+        for ( int c = 0; c < v.n_cols; ++c )
+            flat[(size_t)r * (size_t)v.n_cols + c] = sampleAt( v, r, c );
+    return flat;
+}
+
 // Physical extent along the cut's spatial axis.
 double cutLength( const GuiContext& ctx, const TrackedCut& tc ) {
     return (double)( tc.slice_axis == 0 ? ctx.system().p.L_y : ctx.system().p.L_x );
@@ -89,11 +98,6 @@ void buildFftDisplay( const std::vector<std::complex<float>>& cmplx,
     out.resize( (size_t)rows * (size_t)cols );
     for ( size_t i = 0; i < out.size(); i++ )
         out[i] = fftFilterValue( comp, log_scale, cmplx[i] );
-}
-
-// Hann window coefficient for sample i of n (same window computeSpectrum uses).
-inline float hannCoeff( int i, int n ) {
-    return 0.5f * ( 1.f - std::cos( 2.f * 3.14159265358979f * (float)i / (float)( n - 1 ) ) );
 }
 
 // Shared heatmap renderer for the kymograph family (main, k-FFT, f-FFT):
@@ -392,18 +396,11 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             // Max-value position track: argmax of the displayed component per frame.
             std::vector<float> track_x, track_y;
             if ( tc.main_track && v.n_frames >= 2 ) {
-                track_x.resize( (size_t)v.n_frames );
-                track_y.resize( (size_t)v.n_frames );
-                for ( int r = 0; r < v.n_frames; ++r ) {
-                    int   best = 0;
-                    float bestv = flat[(size_t)r * (size_t)v.n_cols];
-                    for ( int c = 1; c < v.n_cols; ++c ) {
-                        const float val = flat[(size_t)r * (size_t)v.n_cols + c];
-                        if ( val > bestv ) { bestv = val; best = c; }
-                    }
-                    track_x[r] = (float)( x_min + ( (double)best + 0.5 ) * phys_len / (double)v.n_cols );
-                    track_y[r] = (float)tc.times[v.frame_offset + r];
-                }
+                PHOENIX::Analysis::ArgmaxTrack at;
+                PHOENIX::Analysis::argmaxTrack( flat, v.n_frames, v.n_cols, tc.times,
+                                                v.frame_offset, phys_len, at );
+                track_x = std::move( at.x );
+                track_y = std::move( at.y );
             }
             HeatmapOverlays overlays;
             if ( tc.main_track || tc.main_now ) {
@@ -540,20 +537,12 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
                                     tc.sfft_cache_n     != v.n_frames );
         if ( fftCadenceDue( tc.sfft_cadence, tc.sfft_last_time,
                             tc.sfft_cmplx.empty() || data_changed ) ) {
-            int N_sfft = 1;
-            while ( N_sfft < v.n_cols ) N_sfft <<= 1;
-            const int half_s = N_sfft / 2 + 1;
-            tc.sfft_half_s = half_s;
-            tc.sfft_cmplx.assign( (size_t)v.n_frames * (size_t)half_s, std::complex<float>{ 0.f, 0.f } );
-            for ( int r = 0; r < v.n_frames; ++r ) {
-                std::vector<std::complex<float>> buf( N_sfft, { 0.f, 0.f } );
-                for ( int c = 0; c < v.n_cols; ++c )
-                    buf[c] = { sampleAt( v, r, c ) * hannCoeff( c, v.n_cols ), 0.f };
-                PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_sfft, PHOENIX::Compute::Host::FFT::Direction::forward );
-                for ( int k = 0; k < half_s; ++k )
-                    tc.sfft_cmplx[(size_t)r * (size_t)half_s + k] = buf[k] / (float)v.n_cols;
-            }
-            tc.sfft_k_max = ( 2.0 * 3.14159265358979 / phys_len ) * (double)( half_s - 1 );
+            PHOENIX::Analysis::KymoSpatialFft k;
+            PHOENIX::Analysis::computeKymoSpatialFft( cutFlat( v ), v.n_frames, v.n_cols,
+                                                      phys_len, k );
+            tc.sfft_half_s       = k.half_s;
+            tc.sfft_cmplx        = std::move( k.cmplx );
+            tc.sfft_k_max        = k.k_max;
             tc.sfft_cache_offset = v.frame_offset;
             tc.sfft_cache_n      = v.n_frames;
         }
@@ -584,27 +573,13 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
                                     tc.tfft_cache_n     != v.n_frames );
         if ( fftCadenceDue( tc.tfft_cadence, tc.tfft_last_time,
                             tc.tfft_cmplx.empty() || data_changed ) ) {
-            const float mean_dt = ( v.n_frames >= 2 )
-                ? ( tc.times[v.frame_offset + v.n_frames - 1] - tc.times[v.frame_offset] ) / (float)( v.n_frames - 1 )
-                : 1.f;
-
-            int N_tfft = 1;
-            while ( N_tfft < v.n_frames ) N_tfft <<= 1;
-            const int half_t = N_tfft / 2 + 1;
-            tc.tfft_half_t = half_t;
-            tc.tfft_n_cols = v.n_cols;
-            tc.tfft_cmplx.assign( (size_t)half_t * (size_t)v.n_cols, std::complex<float>{ 0.f, 0.f } );
-            for ( int c = 0; c < v.n_cols; ++c ) {
-                std::vector<std::complex<float>> buf( N_tfft, { 0.f, 0.f } );
-                for ( int r = 0; r < v.n_frames; ++r )
-                    buf[r] = { sampleAt( v, r, c ) * hannCoeff( r, v.n_frames ), 0.f };
-                PHOENIX::Compute::Host::FFT::transform_1d( buf.data(), N_tfft, PHOENIX::Compute::Host::FFT::Direction::forward );
-                for ( int k = 0; k < half_t; ++k )
-                    tc.tfft_cmplx[(size_t)k * (size_t)v.n_cols + c] = buf[k] / (float)v.n_frames;
-            }
-            tc.tfft_f_max = ( mean_dt > 0.f )
-                ? (double)( half_t - 1 ) / ( (double)N_tfft * (double)mean_dt )
-                : 1.0;
+            PHOENIX::Analysis::KymoTemporalFft k;
+            PHOENIX::Analysis::computeKymoTemporalFft( cutFlat( v ), v.n_frames, v.n_cols,
+                                                       tc.times, v.frame_offset, k );
+            tc.tfft_half_t       = k.half_t;
+            tc.tfft_n_cols       = k.n_cols;
+            tc.tfft_cmplx        = std::move( k.cmplx );
+            tc.tfft_f_max        = k.f_max;
             tc.tfft_cache_offset = v.frame_offset;
             tc.tfft_cache_n      = v.n_frames;
         }

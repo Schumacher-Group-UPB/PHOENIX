@@ -11,6 +11,7 @@
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "system/envelope.hpp"
+#include "analysis/matrix_stats.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
@@ -46,11 +47,9 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     auto record = [&]( EnvelopeHistory& h, const Envelope& env ) {
         if ( env.temporal_envelope.empty() ) return;
         float val_abs = 0.0f, val_re = 0.0f, val_im = 0.0f;
-        for ( const auto& v : env.temporal_envelope ) {
-            val_abs += (float)std::sqrt( (double)Math::abs2( v ) );
-            val_re  += (float)Math::real( v );
-            val_im  += (float)Math::imag( v );
-        }
+        PHOENIX::Analysis::envelopeSums( env.temporal_envelope.data(),
+                                         env.temporal_envelope.size(),
+                                         &val_abs, &val_re, &val_im );
         h.times.push_back( t );
         h.values.push_back( val_abs );
         h.values_re.push_back( val_re );
@@ -103,49 +102,25 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
         auto&       e    = entries[i];
         if ( !desc.available ) continue;
 
-        double max_abs = 0.0, max_abs2 = 0.0, min_re = 0.0, max_re = 0.0;
-        double min_im = 0.0, max_im = 0.0, sum_abs = 0.0;
-        size_t cnt = 0;
-        bool   first = true;
-        auto   visit = [&]( double re, double im ) {
-            const double a2 = re * re + im * im;
-            const double a  = std::sqrt( a2 );
-            if ( first ) {
-                max_abs = a; max_abs2 = a2; min_re = max_re = re; min_im = max_im = im;
-                first = false;
-            } else {
-                max_abs  = std::max( max_abs,  a );
-                max_abs2 = std::max( max_abs2, a2 );
-                min_re   = std::min( min_re, re );   max_re = std::max( max_re, re );
-                min_im   = std::min( min_im, im );   max_im = std::max( max_im, im );
-            }
-            sum_abs += a;
-            ++cnt;
-        };
-        // Strided scan so big grids stay cheap (~128^2 samples per matrix).
+        // Strided scan so big grids stay cheap (~128^2 samples per matrix);
+        // delegated to the shared analysis core (also drives the headless engine).
+        PHOENIX::Analysis::MatrixStatsFrame f;
         if ( desc.complex_mat ) {
             const auto& hd = desc.complex_mat->getDisplayData();
-            const size_t n  = hd.size();
-            const size_t st = std::max<size_t>( 1, n / ( 128u * 128u ) );
-            for ( size_t k = 0; k < n; k += st )
-                visit( (double)Math::real( hd[k] ), (double)Math::imag( hd[k] ) );
+            if ( !PHOENIX::Analysis::scanMatrixStats( hd.data(), nullptr, hd.size(), f ) ) continue;
         } else if ( desc.real_mat ) {
             const auto& hd = desc.real_mat->getDisplayData();
-            const size_t n  = hd.size();
-            const size_t st = std::max<size_t>( 1, n / ( 128u * 128u ) );
-            for ( size_t k = 0; k < n; k += st )
-                visit( (double)hd[k], 0.0 );
-        }
-        if ( cnt == 0 ) continue;
+            if ( !PHOENIX::Analysis::scanMatrixStats( nullptr, hd.data(), hd.size(), f ) ) continue;
+        } else { continue; }
 
         e.times.push_back( t );
-        e.max_abs.push_back( (float)max_abs );
-        e.max_abs2.push_back( (float)max_abs2 );
-        e.min_re.push_back( (float)min_re );
-        e.max_re.push_back( (float)max_re );
-        e.min_im.push_back( (float)min_im );
-        e.max_im.push_back( (float)max_im );
-        e.mean_abs.push_back( (float)( sum_abs / (double)cnt ) );
+        e.max_abs.push_back( (float)f.max_abs );
+        e.max_abs2.push_back( (float)f.max_abs2 );
+        e.min_re.push_back( (float)f.min_re );
+        e.max_re.push_back( (float)f.max_re );
+        e.min_im.push_back( (float)f.min_im );
+        e.max_im.push_back( (float)f.max_im );
+        e.mean_abs.push_back( (float)f.mean_abs );
 
         const auto trim = []( std::deque<float>& q ) {
             while ( q.size() > MatrixStatsEntry::kMaxHist ) q.pop_front();

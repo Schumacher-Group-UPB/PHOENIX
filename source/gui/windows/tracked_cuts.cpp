@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "solver/solver.hpp"
+#include "analysis/series.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
@@ -45,16 +46,10 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
             const int didx = ( tc.slice_axis == 0 )
                 ? ( i * N_c + tc.slice_index )
                 : ( tc.slice_index * N_c + i );
-            if ( cdata ) {
-                abs_f[i] = (float)Math::sqrt( Math::abs2( cdata[didx] ) );
-                re_f[i]  = (float)Math::real( cdata[didx] );
-                im_f[i]  = (float)Math::imag( cdata[didx] );
-                arg_f[i] = (float)Math::arg( cdata[didx] );
-            } else {
-                abs_f[i] = re_f[i] = (float)rdata[didx];
-                im_f[i]  = 0.f;
-                arg_f[i] = 0.f;
-            }
+            PHOENIX::Analysis::ScalarComponents c;
+            if ( cdata ) c = PHOENIX::Analysis::decomposeComplex( cdata[didx] );
+            else         c = PHOENIX::Analysis::decomposeReal( (float)rdata[didx] );
+            abs_f[i] = c.abs; re_f[i] = c.re; im_f[i] = c.im; arg_f[i] = c.arg;
         }
 
         tc.times.push_back( t );

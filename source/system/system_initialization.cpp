@@ -357,6 +357,144 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         use_reservoir = false;
     }
 
+    //////////////////////////////
+    // Headless analysis tooling //
+    //////////////////////////////
+    //
+    // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
+    // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
+    // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
+    //
+    // Each flag may be repeated (one spec per instance), so the same grid can be
+    // tracked at several pixels / cuts / matrices in a single run. The keyword
+    // grammar mirrors the envelope syntax: positional arguments first, then
+    // named keywords in any order, terminated by the next dash-prefixed flag.
+    {
+        // ---- --trackPoint ----
+        int search = 0;
+        for ( ;; ) {
+            const int flag_idx = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "trackPoint", "track-point" },
+                argc, argv, search, "--" );
+            if ( flag_idx == -1 ) break;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            PHOENIX::Analysis::PointTrackSpec spec;
+            int i = flag_idx + 1;
+            auto is_kw = []( const char* t ) {
+                const std::string s( t ? t : "" );
+                return s == "tagname" || s == "fft" || s == "window" || s == "comp" ||
+                       s == "peak" || s == "maxtracks" || s == "tol" || s == "gap" || s == "out";
+            };
+            if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
+            int pos_count = 0;
+            while ( i < block_end && !is_kw( argv[i] ) &&
+                    !isBlockSeparator( argv[i] ) && std::isdigit( (unsigned char)argv[i][0] ) ) {
+                if ( pos_count == 0 )      spec.col = std::atoi( argv[i] );
+                else if ( pos_count == 1 ) spec.row = std::atoi( argv[i] );
+                i++;
+                pos_count++;
+            }
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "window", spec.hist_window, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "peak", spec.peak_threshold, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "maxtracks", spec.max_tracks, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tol", spec.track_tolerance, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "gap", spec.max_gap, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackPoint" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "fft", spec.enable_fft ) ) continue;
+                if ( i == before ) { i++; }
+            }
+            if ( spec.matrix.empty() ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--trackPoint requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            } else {
+                analysis_point_tracks.push_back( std::move( spec ) );
+                analysis_requested = true;
+            }
+            search = flag_idx + 1;
+        }
+
+        // ---- --trackCut ----
+        search = 0;
+        for ( ;; ) {
+            const int flag_idx = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "trackCut", "track-cut", "kymograph" },
+                argc, argv, search, "--" );
+            if ( flag_idx == -1 ) break;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            PHOENIX::Analysis::CutTrackSpec spec;
+            int i = flag_idx + 1;
+            auto is_kw = []( const char* t ) {
+                const std::string s( t ? t : "" );
+                return s == "tagname" || s == "sfft" || s == "tfft" || s == "window" ||
+                       s == "comp" || s == "track" || s == "out";
+            };
+            if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
+            int pos_count = 0;
+            while ( i < block_end && !is_kw( argv[i] ) &&
+                    !isBlockSeparator( argv[i] ) && std::isdigit( (unsigned char)argv[i][0] ) ) {
+                if ( pos_count == 0 )      spec.slice_axis  = std::atoi( argv[i] );
+                else if ( pos_count == 1 ) spec.slice_index = std::atoi( argv[i] );
+                i++;
+                pos_count++;
+            }
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackCut" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "window", spec.hist_window, "trackCut" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackCut" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackCut" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "sfft", spec.enable_sfft ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tfft", spec.enable_tfft ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "track", spec.track_argmax ) ) continue;
+                if ( i == before ) { i++; }
+            }
+            if ( spec.matrix.empty() ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--trackCut requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            } else {
+                analysis_cut_tracks.push_back( std::move( spec ) );
+                analysis_requested = true;
+            }
+            search = flag_idx + 1;
+        }
+
+        // ---- --matrixStats ----
+        search = 0;
+        for ( ;; ) {
+            const int flag_idx = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "matrixStats", "matrix-stats", "stats" },
+                argc, argv, search, "--" );
+            if ( flag_idx == -1 ) break;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            PHOENIX::Analysis::MatrixStatsSpec spec;
+            int i = flag_idx + 1;
+            auto is_kw = []( const char* t ) {
+                const std::string s( t ? t : "" );
+                return s == "tagname" || s == "every" || s == "out";
+            };
+            if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "matrixStats" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "matrixStats" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "matrixStats" ) ) continue;
+                if ( i == before ) { i++; }
+            }
+            if ( spec.matrix.empty() ) {
+                std::cout << PHOENIX::CLIO::prettyPrint( "--matrixStats requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            } else {
+                analysis_matrix_stats.push_back( std::move( spec ) );
+                analysis_requested = true;
+            }
+            search = flag_idx + 1;
+        }
+    }
+
     // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
     //   the RUNTIME benchmark: in-situ sampling of a live simulation.
     //
@@ -1032,6 +1170,37 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( fft_mask.size() > 0 )        ss << fft_mask.toRunstring( "fftMask" );
     if ( initial_state.size() > 0 )   ss << initial_state.toRunstring( "initialState" );
     if ( initial_reservoir.size() > 0 ) ss << initial_reservoir.toRunstring( "initialReservoir" );
+
+    // Headless analysis tooling. Emitted so a config file / .phoenix project /
+    // GUI relaunch (which rebuild a run from toRunstring) preserves the tracking.
+    for ( const auto& spec : analysis_point_tracks ) {
+        ss << "--trackPoint " << spec.matrix << " " << spec.col << " " << spec.row
+           << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << ( spec.enable_fft ? " fft" : "" )
+           << " window " << spec.hist_window
+           << " comp " << spec.comp
+           << " peak " << spec.peak_threshold
+           << " maxtracks " << spec.max_tracks
+           << " tol " << spec.track_tolerance
+           << " gap " << spec.max_gap
+           << " out " << spec.out_suffix << "\n";
+    }
+    for ( const auto& spec : analysis_cut_tracks ) {
+        ss << "--trackCut " << spec.matrix << " " << spec.slice_axis << " " << spec.slice_index
+           << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << ( spec.enable_sfft ? " sfft" : "" )
+           << ( spec.enable_tfft ? " tfft" : "" )
+           << " window " << spec.hist_window
+           << " comp " << spec.comp
+           << ( spec.track_argmax ? " track" : "" )
+           << " out " << spec.out_suffix << "\n";
+    }
+    for ( const auto& spec : analysis_matrix_stats ) {
+        ss << "--matrixStats " << spec.matrix
+           << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << " every " << spec.every
+           << " out " << spec.out_suffix << "\n";
+    }
 
     // JIT / autotune / debug keyword blocks. Each is emitted only where the live
     // config differs from the struct defaults, so an ordinary run stays terse,

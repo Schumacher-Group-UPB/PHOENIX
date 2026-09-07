@@ -1,6 +1,8 @@
 #include "session/simulation_session.hpp"
 
+#include <cctype>
 #include <iostream>
+#include <type_traits>
 
 #include "core/types.hpp"
 #include "compute/device.hpp"
@@ -36,6 +38,75 @@ std::unique_ptr<SystemParameters> makeSystem( const std::vector<std::string>& to
 
     return std::make_unique<SystemParameters>( (int)argv.size(), argv.data() );
 }
+
+// Resolves a headless analysis matrix name (GUI label, member name, or alias)
+// to a solver matrix's aggregated host data. Called under the display mutex by
+// the AnalysisEngine while the solver thread holds it, so the device->host sync
+// and group summation are safe.
+class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
+   public:
+    explicit SolverMatrixSource( PHOENIX::Solver& solver ) : solver_( solver ) {}
+
+    bool resolve( const std::string& name, PHOENIX::Analysis::MatrixSlice& out ) const override {
+        auto& m = solver_.matrix;
+        const bool minus = isMinus( name );
+        const std::string n = norm( name );
+
+        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
+            return fill( minus ? m.wavefunction_minus : m.wavefunction_plus, out );
+        if ( n.find( "reservoir" ) != std::string::npos || n == "n" )
+            return fill( minus ? m.reservoir_minus : m.reservoir_plus, out );
+        if ( n.find( "pump" ) != std::string::npos )
+            return fill( minus ? m.pump_minus : m.pump_plus, out );
+        if ( n.find( "potential" ) != std::string::npos )
+            return fill( minus ? m.potential_minus : m.potential_plus, out );
+        if ( n.find( "pulse" ) != std::string::npos )
+            return fill( minus ? m.pulse_minus : m.pulse_plus, out );
+        if ( n.find( "fftmask" ) != std::string::npos )
+            return fill( minus ? m.fft_mask_display_minus : m.fft_mask_display_plus, out );
+        if ( n.find( "fft" ) != std::string::npos )
+            return fill( minus ? m.fft_display_minus : m.fft_display_plus, out );
+        if ( n.find( "rkerror" ) != std::string::npos )
+            return fill( m.rk_error, out );
+        return false;
+    }
+
+    double physLenX() const override { return (double)solver_.system.p.L_x; }
+    double physLenY() const override { return (double)solver_.system.p.L_y; }
+
+   private:
+    static std::string norm( const std::string& s ) {
+        std::string t;
+        for ( char c : s ) {
+            const char l = (char)std::tolower( (unsigned char)c );
+            if ( l == '_' || l == ' ' || l == '-' ) continue;
+            t += l;
+        }
+        return t;
+    }
+    static bool isMinus( const std::string& raw ) {
+        if ( norm( raw ).find( "minus" ) != std::string::npos ) return true;
+        const auto e = raw.find_last_not_of( " \t" );
+        return e != std::string::npos && raw[e] == '-';
+    }
+    template <typename T>
+    bool fill( const PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixSlice& out ) const {
+        if ( dm.getTotalSize() == 0 ) return false;
+        out.is_complex = std::is_same_v<T, Type::complex>;
+        auto& nonconst = const_cast<PHOENIX::DeviceMatrix<T>&>( dm );
+        nonconst.syncDisplayAggregate();
+        const auto& v = nonconst.getDisplayData();
+        if ( v.empty() ) return false;
+        out.cdata = out.is_complex ? reinterpret_cast<const Type::complex*>( v.data() ) : nullptr;
+        out.rdata = out.is_complex ? nullptr : reinterpret_cast<const Type::real*>( v.data() );
+        out.n     = v.size();
+        out.n_c   = (int)solver_.system.p.N_c;
+        out.n_r   = (int)solver_.system.p.N_r;
+        return true;
+    }
+
+    PHOENIX::Solver& solver_;
+};
 
 } // namespace
 
@@ -92,6 +163,17 @@ bool SimulationSession::initializeSolver() {
 
         solver_ = SolverFactory::create( system_ );
         solver_->initialize();
+
+        // Headless analysis engine: build from the CLI specs once the solver (and
+        // therefore every matrix) exists. No-op when no --trackPoint/--trackCut/
+        // --matrixStats was given.
+        if ( system_.analysis_requested ) {
+            analysis_source_ = std::make_unique<SolverMatrixSource>( *solver_ );
+            analysis_.configure( system_.analysis_point_tracks,
+                                 system_.analysis_cut_tracks,
+                                 system_.analysis_matrix_stats,
+                                 analysis_source_.get() );
+        }
     } catch ( const std::exception& e ) {
         // Never let a half-built solver escape: the failed construction may have
         // taken device resources, and the caller's only contract is "false means
@@ -182,6 +264,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     }
                     solver.cacheValues();
                     solver.cacheMatrices();
+                    // Headless analysis sampling rides the same publication point
+                    // (under the display lock, after the host mirrors are fresh).
+                    if ( system.analysis_requested )
+                        analysis_.sample( system.p.t );
                 }
 
                 st.display_t.store( system.p.t );
@@ -295,6 +381,17 @@ void SimulationSession::finish() {
 
     system_.finishCMD();
     solver_->finalize();
+
+    // Headless analysis: write every accumulated series / spectrum / kymograph /
+    // stats table to <outputPath>/analysis/. Runs after finalize so the solver is
+    // still alive but idle; the engine only reads the matrices it already synced.
+    if ( system_.analysis_requested ) {
+        const size_t written = analysis_.finish( system_.filehandler.outputPath );
+        if ( written > 0 )
+            std::cout << PHOENIX::CLIO::prettyPrint(
+                "Analysis exported: " + std::to_string( written ) + " file(s) to "
+                + system_.filehandler.outputPath + "analysis/", PHOENIX::CLIO::Control::Info ) << std::endl;
+    }
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );

@@ -1057,7 +1057,44 @@ inline const std::vector<ParameterDescriptor>& all() {
           .arg_signature = "[off | on | force] [blocks <b> <b> ...] [warmup <n>] [reps <n>] [path <dir>]",
           .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
-          .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
+           .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
+
+        // ---- Headless analysis tooling (documentation-only: keyword blocks) ----
+        // These are parsed by dedicated code in system_initialization.cpp (each
+        // flag may repeat) and driven by the SimulationSession's AnalysisEngine;
+        // they have no single scalar value, so they are documented here only.
+        { .cli_key = "--trackPoint",
+          .display_name = "Track a pixel over time",
+          .tooltip = "Record one pixel's |z|/Re/Im/arg series and its FFT/peak spectrum, then write CSVs",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> <col> <row> tagname <label> [fft] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]",
+          .details = "Headless analogue of the GUI's Time Evolution window. Samples the complex value at (col,row) of <matrix> each output cadence and, when `fft` is given, recomputes the magnitude spectrum, detected peaks and their frequency-continuation tracks. Writes <outputPath>/analysis/<matrix>_<tag>_series.csv, _spectrum.csv and _peaks.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackPoint Psi+ 100 50 tagname center fft window 2048 comp abs peak 0.05\n--trackPoint wavefunction_plus 0 0 tagname origin\n--trackCut Psi+ 0 40 tagname vertical sfft tfft window 256",
+          .sub_rows = "tagname <label>	Output-series label (file component)\nfft	Enable the spectral analysis (spectrum + peaks + tracks)\nwindow <n>	Samples shown / FFT'd (default 1024)\ncomp <c>	Primary component: abs | abs2 | re | im | arg | z (default abs)\npeak <thr>	Peak-detection threshold, relative to the spectrum maximum (default 0.05)\nmaxtracks <n>	Per-point track cap (default 8)\ntol <1/ps>	Frequency-continuation window; 0 = auto-seed 2.5·df (default 0)\ngap <n>	Frames a track survives unmatched before dropping (default 6)\nout <suffix>	CSV filename suffix (default point)" },
+
+        { .cli_key = "--trackCut",
+          .display_name = "Track a line cut (kymograph)",
+          .tooltip = "Record one line cut over time and compute its k-space / f-space FFT, then write CSVs",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> <axis 0|1> <index> tagname <label> [sfft] [tfft] [window <n>] [comp <c>] [track] [out <suffix>]",
+          .details = "Headless analogue of the GUI's Kymograph window. Samples the line cut (axis 0 = fixed column, axis 1 = fixed row) of <matrix> each output cadence; `sfft` computes the spatial FFT of each frame (k-space kymograph) and `tfft` the temporal FFT of each column (spectrogram). Writes <outputPath>/analysis/<matrix>_<tag>_kymograph.csv, _kfft.csv and _tfft.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackCut Psi+ 0 40 tagname vcut sfft tfft window 256\n--trackCut n+ 1 64 tagname row64 tfft",
+          .sub_rows = "tagname <label>	Output-series label (file component)\nsfft	Compute the spatial FFT of each frame (k-space)\ntfft	Compute the temporal FFT of each column (spectrogram)\nwindow <n>	Frames shown / FFT'd (default 256)\ncomp <c>	Displayed component: abs | abs2 | re | im | arg (default abs)\ntrack	Draw/record the argmax position per frame (default on)\nout <suffix>	CSV filename suffix (default cut)" },
+
+        { .cli_key = "--matrixStats",
+          .display_name = "Matrix summary statistics",
+          .tooltip = "Record per-matrix max/mean stats sampled from the host mirror",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> tagname <label> [every <n>] [out <suffix>]",
+          .details = "Headless analogue of the GUI's Overview matrix readout. Scans <matrix> (strided) each cadence and records max |z|, max |z|², the Re/Im ranges and mean |z|. Writes <outputPath>/analysis/<matrix>_<tag>_stats.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--matrixStats Psi+ tagname wf every 2\n--matrixStats pump+ tagname pump",
+          .sub_rows = "tagname <label>	Output-series label (file component)\nevery <n>	Sample every Nth output-cadence hit (default 2)\nout <suffix>	CSV filename suffix (default stats)" },
 
         // A RUN DIRECTIVE, not a solver parameter: it is consumed by
         // applyProjectDirective() (phoenix_cli.cpp) BEFORE the argv is parsed into
