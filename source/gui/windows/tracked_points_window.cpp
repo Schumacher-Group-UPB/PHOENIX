@@ -53,7 +53,7 @@ std::size_t trackedBytes( const std::vector<TrackedPoint>& points ) {
     return n;
 }
 
-std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_window ) {
+std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_window, int cap ) {
     float mean_dt = 0.f;
     int   n_avail = 0;
     for ( const auto& tp : points ) {
@@ -63,14 +63,14 @@ std::string bufferReadout( const std::vector<TrackedPoint>& points, int hist_win
         break;
     }
     if ( mean_dt <= 0.f || n_avail < 2 ) return "no data yet";
-    const int N = std::min( hist_window, n_avail );
-    const double mb = (double)trackedBytes( points ) / ( 1024.0 * 1024.0 );
+    const int      N     = std::min( hist_window, n_avail );
+    const size_t bytes   = trackedBytes( points );
     char buf[256];
     std::snprintf( buf, sizeof( buf ),
-                   "\xce\x94""f = %.3e 1/ps  \xc2\xb7  f_max = %.3e 1/ps  \xc2\xb7  %d samples"
-                   "  \xc2\xb7  stored \xe2\x89\x88 %.2f MB",
+                   "\xce\x94""f = %.3e 1/ps  \xc2\xb7  f_max = %.3e 1/ps  \xc2\xb7  %s",
                    (double)( 1.f / ( (float)N * mean_dt ) ),
-                   (double)( 0.5f / mean_dt ), N, mb );
+                   (double)( 0.5f / mean_dt ),
+                   bufferMemoryText( (size_t)n_avail, bytes, cap ).c_str() );
     return buf;
 }
 
@@ -119,7 +119,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     {
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        if ( historyWindowRow( "##tev_win", h, TrackedPoint::kMaxHist ) ) {
+        if ( historyWindowRow( "##tev_win", h ) ) {
             hist_window_ = h.window;
             max_hist     = h.max;
             if ( h.max < old_max )
@@ -128,7 +128,7 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         }
         // Δf readout on its own line — beside the greedy history slider it ran
         // off the right edge of the window.
-        ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_ ).c_str() );
+        ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_, max_hist ).c_str() );
     }
 
     ImGui::Separator();

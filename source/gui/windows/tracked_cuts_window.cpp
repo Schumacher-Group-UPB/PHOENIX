@@ -169,10 +169,24 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     ImGui::SameLine();
     {
         HistoryWindowControl h{ hist_window_, max_hist };
-        if ( historyWindowRow( "##kymo_win", h, TrackedCut::kMaxHist ) ) {
+        if ( historyWindowRow( "##kymo_win", h ) ) {
             hist_window_ = h.window;
             max_hist     = h.max;
         }
+        // Retained-buffer memory readout (plan 07 / D-A2-17): the bytes stored
+        // across all cuts plus the frame count of the reference cut against its
+        // per-series cap (drop-oldest FIFO, so a series never exceeds `max_hist`).
+        // Each frame stores slice_len floats per component, so the footprint is
+        // O(cuts), not O(cuts x frames).
+        size_t bytes = 0, frames_used = 0;
+        for ( const auto& tc : cuts ) {
+            const size_t frames = tc.times.size();
+            bytes += frames * sizeof( float );                                  // times
+            bytes += frames * (size_t)std::max( 0, tc.slice_len ) * 4 * sizeof( float ); // abs/re/im/arg
+            if ( frames_used == 0 && frames > 0 ) frames_used = frames;
+        }
+        // Own line: beside the greedy history row it would run off the right edge.
+        ImGui::TextDisabled( "%s", bufferMemoryText( frames_used, bytes, max_hist ).c_str() );
     }
     // Second row: the FFT default rate + Apply to all + Export — kept off the
     // history row so nothing runs off the right edge.

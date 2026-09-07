@@ -2,6 +2,7 @@
 
 #ifdef SFML_RENDER
 
+#include <algorithm>
 #include <string>
 
 namespace PHOENIX::Gui {
@@ -32,6 +33,11 @@ class TrackedCutsWindow {
     // like any other window. `spatial` selects the k-FFT (true) vs f-FFT
     // (false) panel.
     void renderFftWindow( GuiContext& ctx, int cut_idx, bool spatial );
+
+    // Display-window depth (frames shown / FFT'd) — persisted with the layout
+    // (plan 07). Distinct from the retained-buffer cap on TrackedCutSeries.
+    int  windowDepth() const { return hist_window_; }
+    void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
 
    private:
     int   hist_window_    = 256;

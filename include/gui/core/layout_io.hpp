@@ -48,12 +48,26 @@ struct PanelLayoutState {
     int    subsample_3d    = 1; // 3D surface stride
 };
 
+// Persisted history-buffer settings (plan 07 / D-A2-17): the retained-buffer
+// caps plus the on-screen display-window depths. Caps bound the ring buffers
+// (drop-oldest FIFO); windows bound how much each plot/FFT displays. A window
+// always clamps against its own cap on apply.
+struct HistoryBufferState {
+    int points_max_hist     = 1024; // TrackedPointSeries::max_hist (cap)
+    int points_window       = 1024; // TrackedPointsWindow::hist_window_ (display)
+    int cuts_max_hist       = 1024; // TrackedCutSeries::max_hist (cap)
+    int cuts_window         = 256;  // TrackedCutsWindow::hist_window_ (display)
+    int envelope_max_hist   = 1024; // EnvelopeHistorySet::max_hist (cap)
+    std::map<std::string, int> envelope_windows; // EnvelopeHistory label -> displayed window
+};
+
 // Snapshot of an entire workspace: the raw imgui.ini (window geometry and
 // docking) plus PHOENIX panel content state and singleton-window open flags.
 struct LayoutState {
     std::string                  imgui_ini_snapshot;
     std::vector<PanelLayoutState> panels;
     std::map<std::string, bool>  windows_open;
+    HistoryBufferState            history;
 };
 
 // Field copy between a live panel and its persisted state — the single source

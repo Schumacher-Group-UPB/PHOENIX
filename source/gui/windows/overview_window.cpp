@@ -17,6 +17,7 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -40,6 +41,8 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     // startup), so guarding the read with the display mutex prevents torn reads.
     auto lock = ctl.displayLock();
 
+    const size_t cap = (size_t)std::max( 10, max_hist );
+
     auto record = [&]( EnvelopeHistory& h, const Envelope& env ) {
         if ( env.temporal_envelope.empty() ) return;
         float val_abs = 0.0f, val_re = 0.0f, val_im = 0.0f;
@@ -52,16 +55,26 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
         h.values.push_back( val_abs );
         h.values_re.push_back( val_re );
         h.values_im.push_back( val_im );
-        trimFront( h.times,     EnvelopeHistory::kMaxHist );
-        trimFront( h.values,    EnvelopeHistory::kMaxHist );
-        trimFront( h.values_re, EnvelopeHistory::kMaxHist );
-        trimFront( h.values_im, EnvelopeHistory::kMaxHist );
+        trimFront( h.times,     cap );
+        trimFront( h.values,    cap );
+        trimFront( h.values_re, cap );
+        trimFront( h.values_im, cap );
     };
 
     for ( auto& h : histories ) {
         if      ( h.label == "pump"      ) record( h, sys.pump );
         else if ( h.label == "pulse"     ) record( h, sys.pulse );
         else if ( h.label == "potential" ) record( h, sys.potential );
+    }
+}
+
+void EnvelopeHistorySet::trimTo( int cap ) {
+    const size_t c = (size_t)std::max( 10, cap );
+    for ( auto& h : histories ) {
+        trimFront( h.times,     c );
+        trimFront( h.values,    c );
+        trimFront( h.values_re, c );
+        trimFront( h.values_im, c );
     }
 }
 
@@ -177,15 +190,44 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         return;
     }
 
+    // ---- Shared ring-buffer capacity + memory readout (plan 07 / D-A2-17) ----
+    // Every envelope history shares one retained cap; each still owns its own
+    // display-window slider below (a distinct feature). No hard ceiling on cap.
+    int& cap = ctx.env_histories.max_hist;
+    {
+        const int old_cap = cap;
+        ImGui::PushID( "env_cap" );
+        const bool cap_changed = bufferCapRow( cap );
+        ImGui::PopID();
+
+        size_t bytes = 0, samples_used = 0;
+        for ( const auto& h : histories ) {
+            bytes += ( h.times.size() + h.values.size() + h.values_re.size() + h.values_im.size() )
+                     * sizeof( float );
+            if ( samples_used == 0 && !h.values.empty() ) samples_used = h.values.size();
+        }
+        ImGui::TextDisabled( "%s",
+                             bufferMemoryText( samples_used, bytes, std::max( 10, cap ) ).c_str() );
+
+        // Shrink under the display lock — a paused solver otherwise keeps the
+        // oversized deques until the next sample() push (same rule the Time
+        // Evolution window's trimHistoryLocked follows).
+        if ( cap_changed && cap < old_cap ) {
+            auto lock = ctx.solver_ctl.displayLock();
+            ctx.env_histories.trimTo( cap );
+        }
+        ImGui::Separator();
+    }
+
     for ( auto& h : histories ) {
         if ( h.values.empty() ) continue;
 
-        h.hist_window = std::max( 10, std::min( h.hist_window, EnvelopeHistory::kMaxHist ) );
+        const int eff_cap = std::max( 10, cap );
+        h.hist_window = std::clamp( h.hist_window, 10, eff_cap );
         const int env_total  = (int)h.values.size();
         const int env_window = std::min( h.hist_window, env_total );
         const int env_offset = env_total - env_window;
-        histWindowSlider( ( "##hw_env_" + h.label ).c_str(), h.hist_window,
-                          10, EnvelopeHistory::kMaxHist );
+        histWindowSlider( ( "##hw_env_" + h.label ).c_str(), h.hist_window, 10, eff_cap );
 
         std::vector<float> abs_v( h.values.begin()    + env_offset, h.values.end()    );
         std::vector<float> re_v ( h.values_re.begin() + env_offset, h.values_re.end() );

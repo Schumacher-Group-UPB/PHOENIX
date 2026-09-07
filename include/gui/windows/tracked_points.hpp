@@ -29,7 +29,6 @@ struct TrackedPoint {
 
     std::deque<float> times;
     std::deque<float> values_abs, values_re, values_im, values_arg;
-    static constexpr int kMaxHist = 8192;
 
     // Which components to show in the time-evolution plot / FFT popout, as
     // CompBits masks (the legacy individual show_* bools migrated 2026-08-29;

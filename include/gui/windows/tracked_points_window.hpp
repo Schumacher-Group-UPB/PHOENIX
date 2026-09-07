@@ -2,6 +2,7 @@
 
 #ifdef SFML_RENDER
 
+#include <algorithm>
 #include <complex>
 #include <map>
 #include <string>
@@ -37,6 +38,11 @@ class TrackedPointsWindow {
     // de-registers it next frame — same lifecycle as the Kymo FFT popouts.
     // Implemented in tracked_points_fft_window.cpp.
     void renderFftWindow( GuiContext& ctx );
+
+    // Display-window depth (samples shown / FFT'd) — persisted with the layout
+    // (plan 07). Distinct from the retained-buffer cap on TrackedPointSeries.
+    int  windowDepth() const { return hist_window_; }
+    void setWindowDepth( int w ) { hist_window_ = std::max( 10, w ); }
 
    private:
     // Shared window-function settings: edited in the FFT popout's "Window" tab,

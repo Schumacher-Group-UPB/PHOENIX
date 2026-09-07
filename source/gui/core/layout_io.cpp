@@ -13,6 +13,8 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/windows/window_registry.hpp"
+#include "gui/windows/tracked_points.hpp"
+#include "gui/windows/tracked_cuts.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -45,6 +47,12 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
 // untrusted .layout files and are cast back to enums).
 constexpr int kViewModeCount  = 3; // MatrixPanel::ViewMode
 constexpr int kDisplayModeCount = 5; // DisplayMode
+
+// Same lower clamp as historyWindowRow()/bufferCapRow() (plot_controls.cpp),
+// duplicated here because the constants live in that .cpp's anonymous namespace.
+// A persisted cap has no hard ceiling (bounded only by memory / the int range);
+// a display window clamps to [this, its cap].
+constexpr int kMinHistoryWindow = 10;
 
 #ifdef PHOENIX_VERSION
 constexpr const char* kPhoenixVersion = PHOENIX_VERSION;
@@ -123,6 +131,25 @@ void from_json( const nlohmann::json& j, PanelLayoutState& s ) {
     s.show_axis_ticks   = j.value( "show_axis_ticks", false );
     s.download_every    = j.value( "download_every", 1 );
     s.subsample_3d      = j.value( "subsample_3d", 1 );
+}
+
+void to_json( nlohmann::json& j, const HistoryBufferState& h ) {
+    j = nlohmann::json::object();
+    j["points_max_hist"]   = h.points_max_hist;
+    j["points_window"]     = h.points_window;
+    j["cuts_max_hist"]     = h.cuts_max_hist;
+    j["cuts_window"]       = h.cuts_window;
+    j["envelope_max_hist"] = h.envelope_max_hist;
+    j["envelope_windows"]  = h.envelope_windows;
+}
+
+void from_json( const nlohmann::json& j, HistoryBufferState& h ) {
+    h.points_max_hist   = j.value( "points_max_hist", h.points_max_hist );
+    h.points_window     = j.value( "points_window", h.points_window );
+    h.cuts_max_hist     = j.value( "cuts_max_hist", h.cuts_max_hist );
+    h.cuts_window       = j.value( "cuts_window", h.cuts_window );
+    h.envelope_max_hist = j.value( "envelope_max_hist", h.envelope_max_hist );
+    h.envelope_windows  = j.value( "envelope_windows", h.envelope_windows );
 }
 
 // Live panel <-> persisted state. Both directions are written out explicitly;
@@ -206,6 +233,16 @@ LayoutState captureLayout( const GuiContext& ctx ) {
     for ( const auto& [name, get] : kOpenWindows )
         layout.windows_open[name] = get( ctx.windows );
 
+    // History-buffer caps + display windows (plan 07 / D-A2-17).
+    layout.history.points_max_hist   = ctx.tracked_points.max_hist;
+    layout.history.points_window     = ctx.windows.tracked_points.windowDepth();
+    layout.history.cuts_max_hist     = ctx.tracked_cuts.max_hist;
+    layout.history.cuts_window       = ctx.windows.tracked_cuts.windowDepth();
+    layout.history.envelope_max_hist = ctx.env_histories.max_hist;
+    layout.history.envelope_windows.clear();
+    for ( const auto& h : ctx.env_histories.histories )
+        layout.history.envelope_windows[h.label] = h.hist_window;
+
     return layout;
 }
 
@@ -218,6 +255,7 @@ bool saveLayout( const std::string& path, const GuiContext& ctx ) {
     j["imgui_ini_snapshot"]  = layout.imgui_ini_snapshot;
     j["panels"]              = layout.panels;
     j["windows_open"]        = layout.windows_open;
+    j["history_buffer"]      = layout.history;
 
     std::ofstream f( path );
     if ( !f.is_open() ) return false;
@@ -247,13 +285,35 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
             get( ctx.windows ) = it->second;
     }
 
+    // 4) Restore history-buffer caps + display windows (plan 07 / D-A2-17).
+    // A display window always clamps against its own cap. There is NO hard
+    // ceiling on a cap (bounded only by memory / the int range); only the lower
+    // clamp is enforced here. Lowering the envelope cap trims now so a paused
+    // run does not keep the oversized deques until the next push.
+    const auto& h = layout.history;
+    const int p_max = std::max( h.points_max_hist, kMinHistoryWindow );
+    ctx.tracked_points.max_hist = p_max;
+    ctx.windows.tracked_points.setWindowDepth( std::clamp( h.points_window, kMinHistoryWindow, p_max ) );
+    const int c_max = std::max( h.cuts_max_hist, kMinHistoryWindow );
+    ctx.tracked_cuts.max_hist = c_max;
+    ctx.windows.tracked_cuts.setWindowDepth( std::clamp( h.cuts_window, kMinHistoryWindow, c_max ) );
+    const int e_max = std::max( h.envelope_max_hist, kMinHistoryWindow );
+    ctx.env_histories.max_hist = e_max;
+    for ( auto& eh : ctx.env_histories.histories ) {
+        const auto it = h.envelope_windows.find( eh.label );
+        if ( it != h.envelope_windows.end() )
+            eh.hist_window = std::clamp( it->second, kMinHistoryWindow, e_max );
+    }
+    ctx.env_histories.trimTo( e_max );
+
     return warn.empty() ? std::string() : "Layout loaded with warnings:" + warn;
 }
 
 std::string serializePortableLayout( const LayoutState& layout ) {
     nlohmann::json j;
-    j["panels"]       = layout.panels;
-    j["windows_open"] = layout.windows_open;
+    j["panels"]         = layout.panels;
+    j["windows_open"]   = layout.windows_open;
+    j["history_buffer"] = layout.history;
     return j.dump( 2 );
 }
 
@@ -272,6 +332,7 @@ bool deserializePortableLayout( const std::string& json, LayoutState& layout, st
     try {
         layout.panels       = j.value( "panels", std::vector<PanelLayoutState>() );
         layout.windows_open = j.value( "windows_open", std::map<std::string, bool>() );
+        layout.history      = j.value( "history_buffer", HistoryBufferState() );
     } catch ( const std::exception& ex ) {
         err = std::string( "panels.json parse error: " ) + ex.what();
         return false;
@@ -299,6 +360,7 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
         layout.imgui_ini_snapshot = j.value( "imgui_ini_snapshot", std::string() );
         layout.panels             = j.value( "panels", std::vector<PanelLayoutState>() );
         layout.windows_open       = j.value( "windows_open", std::map<std::string, bool>() );
+        layout.history            = j.value( "history_buffer", HistoryBufferState() );
     } catch ( const std::exception& e ) {
         return std::string( "ERROR: layout JSON parse error: " ) + e.what();
     }

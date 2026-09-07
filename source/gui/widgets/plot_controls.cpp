@@ -28,6 +28,12 @@ namespace {
 // same green as the retired "Autoscale TS" button in the Time Evolution window.
 constexpr ImVec4 kFollowColor{ 0.20f, 0.60f, 0.20f, 0.90f };
 
+// History-buffer control clamps. Shared by historyWindowRow (window + capacity)
+// and bufferCapRow (capacity only) so a buffer whose cap is edited outside a
+// display-window row gets the same lower clamps. There is no upper ceiling.
+constexpr int kMinHistoryWindow  = 10; // lower clamp for window AND capacity
+constexpr int kMinMaxDiv2        = 16; // floor for the ÷2 button
+
 // Full-word tooltip for each standard component, in CompBits order.
 const char* componentTooltip( int idx ) {
     static const char* s_tooltips[] = {
@@ -139,11 +145,52 @@ bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleCont
 // 3. History-window control
 // ---------------------------------------------------------------------------
 
-bool historyWindowRow( const char* id, HistoryWindowControl& h, int hard_cap ) {
-    constexpr int kMinWindow  = 10;  // shared lower clamp (both call sites use 10)
-    constexpr int kMinMaxDiv2 = 16;  // floor for the ÷2 button
-    h.max    = std::clamp( h.max, kMinWindow, hard_cap );
-    h.window = std::clamp( h.window, kMinWindow, h.max );
+bool bufferCapRow( int& cap ) {
+    cap = std::max( cap, kMinHistoryWindow );
+    const int kMaxCapacity = std::numeric_limits<int>::max(); // no hard ceiling; int is the only bound
+
+    bool changed = false;
+
+    ImGui::TextUnformatted( "Max" );
+    attachTooltip( "Retained-buffer capacity per tracked series.\n"
+                   "When full the OLDEST entry is dropped (FIFO) - memory is the only practical bound." );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 70.f );
+    changed |= dragOrEditInt( "##max", &cap, 0.f, kMinHistoryWindow, kMaxCapacity ); // lower clamp, no ceiling
+
+    ImGui::SameLine();
+    if ( cap >= kMaxCapacity ) ImGui::BeginDisabled();
+    if ( ImGui::SmallButton( "\xc3\x97" "2##dbl" ) )
+        cap = ( cap > kMaxCapacity / 2 ) ? kMaxCapacity : cap * 2;
+    if ( cap >= kMaxCapacity ) ImGui::EndDisabled();
+    attachTooltip( "Double the buffer capacity" );
+
+    ImGui::SameLine();
+    if ( cap <= kMinMaxDiv2 ) ImGui::BeginDisabled();
+    if ( ImGui::SmallButton( "\xc3\xb7" "2##hlf" ) ) cap = std::max( cap / 2, kMinMaxDiv2 );
+    if ( cap <= kMinMaxDiv2 ) ImGui::EndDisabled();
+    attachTooltip( "Halve the buffer capacity" );
+
+    return changed;
+}
+
+// "<used>/<cap> elements · ≈ <size>" memory text for a ring-buffer readout.
+std::string bufferMemoryText( std::size_t elements, std::size_t bytes, int cap ) {
+    char buf[96];
+    if ( cap > 0 )
+        std::snprintf( buf, sizeof( buf ),
+                       "\xe2\x89\x88 %.2f MB  \xc2\xb7  %zu/%d elements",
+                       (double)bytes / ( 1024.0 * 1024.0 ), elements, cap );
+    else
+        std::snprintf( buf, sizeof( buf ),
+                       "\xe2\x89\x88 %.2f MB  \xc2\xb7  %zu elements",
+                       (double)bytes / ( 1024.0 * 1024.0 ), elements );
+    return buf;
+}
+
+bool historyWindowRow( const char* id, HistoryWindowControl& h ) {
+    h.max    = std::max( h.max, kMinHistoryWindow );
+    h.window = std::clamp( h.window, kMinHistoryWindow, h.max );
 
     bool changed = false;
     ImGui::PushID( id );
@@ -152,36 +199,20 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h, int hard_cap ) {
     if ( h.window >= h.max ) std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
     else                     std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", h.window );
     ImGui::SetNextItemWidth( -205.f );
-    changed |= ImGui::SliderInt( "##win", &h.window, kMinWindow, h.max, wlabel );
+    changed |= ImGui::SliderInt( "##win", &h.window, kMinHistoryWindow, h.max, wlabel );
     attachTooltip( "Samples shown in the plot and used for the FFT" );
 
     const int old_max = h.max;
 
     ImGui::SameLine();
-    ImGui::TextUnformatted( "Max" );
-    attachTooltip( "Ring-buffer capacity per tracked series" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 70.f );
-    changed |= dragOrEditInt( "##max", &h.max, 0.f, kMinWindow, hard_cap );
-
-    ImGui::SameLine();
-    if ( h.max >= hard_cap ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\x97" "2##dbl" ) ) h.max = std::min( h.max * 2, hard_cap );
-    if ( h.max >= hard_cap ) ImGui::EndDisabled();
-    attachTooltip( "Double the buffer capacity" );
-
-    ImGui::SameLine();
-    if ( h.max <= kMinMaxDiv2 ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\xb7" "2##hlf" ) ) h.max = std::max( h.max / 2, kMinMaxDiv2 );
-    if ( h.max <= kMinMaxDiv2 ) ImGui::EndDisabled();
-    attachTooltip( "Halve the buffer capacity" );
+    changed |= bufferCapRow( h.max );
 
     // If the user was at "All" (window == old max) and grew or shrank the
     // buffer, keep them at "All" — the intuitive behaviour when doubling.
     if ( h.max != old_max ) {
         changed = true;
         if ( h.window >= old_max ) h.window = h.max;
-        h.window = std::clamp( h.window, kMinWindow, h.max );
+        h.window = std::clamp( h.window, kMinHistoryWindow, h.max );
     }
 
     ImGui::PopID();

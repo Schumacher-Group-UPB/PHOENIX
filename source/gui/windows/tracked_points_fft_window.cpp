@@ -294,7 +294,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         int& max_hist = ctx.tracked_points.max_hist;
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        if ( historyWindowRow( "##tevfft_win", h, TrackedPoint::kMaxHist ) ) {
+        if ( historyWindowRow( "##tevfft_win", h ) ) {
             hist_window_ = h.window;
             max_hist     = h.max;
             if ( h.max < old_max )

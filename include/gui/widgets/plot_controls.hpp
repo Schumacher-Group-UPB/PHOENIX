@@ -114,10 +114,25 @@ struct HistoryWindowControl {
 };
 
 // Renders:  [====== Window: 512 ======]  [ Max: 1024 ]  [ ×2 ]  [ ÷2 ]
-// `hard_cap` is the absolute ceiling (TrackedPoint::kMaxHist == 8192 for
-// points, TrackedCut::kMaxHist == 1024 for cuts). The slider's lower clamp is
-// 10 (both existing call sites use 10). Returns true if window or max changed.
-[[nodiscard]] bool historyWindowRow( const char* id, HistoryWindowControl& h, int hard_cap );
+// There is NO absolute ceiling: the capacity is bounded only by memory / the
+// int range. The ×2 button saturates at INT_MAX (guard against overflow) so it
+// never runs out; the display Window slider's range is [kMinHistoryWindow, max].
+// The lower clamp is kMinHistoryWindow (10). Returns true if window or max changed.
+[[nodiscard]] bool historyWindowRow( const char* id, HistoryWindowControl& h );
+
+// The "Max: N  [×2]  [÷2]" capacity widget of historyWindowRow, isolated so a
+// ring buffer whose capacity is independent of a display window — e.g. the
+// envelope histories — reuses the exact drag-or-edit + ×2/÷2 behaviour (D-A2-17).
+// Renders under the CALLER's current PushID scope, exactly as it appears inside
+// historyWindowRow: `cap` has no hard ceiling (only the int overflow guard, so
+// the ×2 button saturates at INT_MAX and the ÷2 button floors at the shared
+// min/2 floor). Returns true if `cap` changed.
+[[nodiscard]] bool bufferCapRow( int& cap );
+
+// "<used>/<cap> elements · ≈ <size>" memory text for a ring-buffer readout.
+// `elements` is the stored element count, `cap` the configured per-series
+// capacity, `bytes` the total stored bytes (summed over the profiled buffers).
+std::string bufferMemoryText( std::size_t elements, std::size_t bytes, int cap );
 
 // Note for subplans 03/04: histWindowSlider() in gui_widgets.hpp is NOT
 // deleted as part of this migration — the Overview window still calls it

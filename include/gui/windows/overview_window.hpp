@@ -27,13 +27,18 @@ struct EnvelopeHistory {
     std::deque<float> values;    // |temporal_envelope| (abs) summed over groups
     std::deque<float> values_re; // Re(temporal_envelope) summed over groups
     std::deque<float> values_im; // Im(temporal_envelope) summed over groups
-    static constexpr int kMaxHist = 1024;
-    int hist_window = kMaxHist; // how many samples to show (slider-controlled)
+    int hist_window = 1024; // how many samples to show (slider-controlled; cap is on the set)
 };
 
 class EnvelopeHistorySet {
    public:
     std::vector<EnvelopeHistory> histories;
+
+    // Shared ring-buffer capacity for every envelope history (D-A2-17). The
+    // per-history `hist_window` is the display window only — a distinct feature
+    // — so the user can raise the retained depth without changing what is shown.
+    // No hard ceiling: bounded only by memory / the int range.
+    int max_hist = 1024;
 
     // Create one history per envelope type active in this simulation.
     void build( SystemParameters& sys );
@@ -41,6 +46,10 @@ class EnvelopeHistorySet {
     // Record the current temporal envelope amplitudes. Reads the solver-thread
     // written temporal_envelope under the display lock (see sample()).
     void sample( SystemParameters& sys, SolverControl& ctl );
+
+    // Trim every history's deques to `cap` (immediate buffer shrink — a paused
+    // solver would otherwise keep the oversized deques until the next push).
+    void trimTo( int cap );
 };
 
 // Per-matrix min/max/mean stats, sampled from the synced host mirrors. One
