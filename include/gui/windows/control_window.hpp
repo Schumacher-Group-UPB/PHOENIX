@@ -12,9 +12,10 @@ struct GuiContext;
 // doing right now (state, spinner, time, iterations, ms/iteration, ETA),
 // pause/resume, stop, and the memory the retained result panels hold.
 //
-// Snapshots, timeline recording and output used to live here too; they are now
-// "Snapshots##snap", "Recording##rec" and "Output##out". The window ID string
-// stays "Control##ctrl" — users' imgui.ini dock layouts reference it.
+// Snapshots, timeline recording and the output cadence were split out of this
+// window into the Snapshots, Timeline and Parameters windows respectively. The
+// window ID string stays "Control##ctrl" — users' imgui.ini dock layouts
+// reference it.
 class ControlWindow {
    public:
     void render( GuiContext& ctx );

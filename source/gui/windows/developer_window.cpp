@@ -735,16 +735,15 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     ImGui::Separator();
 
     if ( ImGui::Button( "Capture all windows##dev_shot" ) ) {
-        // The full set of windows available now (the dispatch table). The
-        // request is consumed at the frame boundary, where the offscreen
-        // capture surface may be switched in.
-        const WindowTable table = buildWindowTable( ctx );
+        // The full set of poppable windows (current mode + the other mode's
+        // primary window + the conditional FFT popouts). The request is consumed
+        // at the frame boundary, where the offscreen capture surface may be
+        // switched in and windows transiently opened.
+        const std::vector<std::string> ids = collectPoppableWindowIds( ctx );
         ScreenshotRequest req;
-        req.window_ids.reserve( table.size() );
-        for ( const auto& e : table )
-            req.window_ids.push_back( e.id );
+        req.window_ids = ids;
         ctx.pending_screenshot = std::move( req );
-        screenshot_status_     = "Queued \xe2\x80\x94 capturing " + std::to_string( table.size() ) +
+        screenshot_status_     = "Queued \xe2\x80\x94 capturing " + std::to_string( ids.size() ) +
                                  " window(s) at the frame boundary...";
     }
     if ( ImGui::IsItemHovered() )

@@ -44,6 +44,15 @@ const WindowEntry* findWindow( const WindowTable& table, const std::string& id )
 // kymoFftWindowId() string.
 bool* windowOpenFlag( GuiContext& ctx, const std::string& id );
 
+// The full set of window ids the app can show as a poppable subwindow — the
+// current mode's dispatch table, PLUS the mode-exclusive window of the *other*
+// mode (Setup when running, so a screenshot can capture both Control and Setup),
+// PLUS the conditional FFT-popout ids (Time Evolution FFT + each tracked cut's
+// k-space/f-space popouts), de-duplicated. Used by the Developer -> Screenshot
+// "Capture all" action so it can materialise every real window. The returned ids
+// may need their mode or open flag set transiently when captured.
+std::vector<std::string> collectPoppableWindowIds( GuiContext& ctx );
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

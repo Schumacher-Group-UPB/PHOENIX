@@ -45,9 +45,9 @@ void TimelineWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Recording (merged from the former Recording window) ----
+    // ---- Recording (merged into this window) ----
     // Arming only makes sense against a run that can still produce events;
-    // stopping must stay possible after a Stop (see the old RecordingWindow).
+    // stopping must stay possible after a Stop.
     const bool can_toggle = ctx.hasSolver() || rec.recording;
     ImGui::BeginDisabled( !can_toggle );
     if ( rec.recording ) {

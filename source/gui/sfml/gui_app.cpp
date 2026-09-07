@@ -467,9 +467,31 @@ class GuiApp {
         ScreenshotRequest req = std::move( *ctx_.pending_screenshot );
         ctx_.pending_screenshot.reset();
 
+        // An empty set means "every poppable window" — collected here so the
+        // capture can materialise windows that are normally hidden by mode or by
+        // a disabled FFT toggle.
+        if ( req.window_ids.empty() )
+            req.window_ids = collectPoppableWindowIds( ctx_ );
+
         auto& sys = ctx_.system();
-        const std::string dir   = exportDir( sys, ExportKind::Screenshot );
-        const WindowTable table = buildWindowTable( ctx_ );
+        const std::string dir = exportDir( sys, ExportKind::Screenshot );
+
+        // Transiently enable the conditional FFT popouts (Time Evolution FFT +
+        // each cut's k/f-FFT) so they enter the dispatch table; restore the
+        // previous toggle state afterwards. A popout with no data renders no
+        // frame and is simply skipped.
+        const bool tev_fft_saved = ctx_.windows.tracked_points.show_fft_;
+        ctx_.windows.tracked_points.show_fft_ = true;
+        struct CutToggle { int cut; bool spatial; bool saved; };
+        std::vector<CutToggle> cut_toggles;
+        for ( int i = 0; i < (int)ctx_.tracked_cuts.cuts.size(); i++ ) {
+            auto& tc = ctx_.tracked_cuts.cuts[i];
+            cut_toggles.push_back( { i, true, tc.show_spatial_fft } );
+            tc.show_spatial_fft = true;
+            cut_toggles.push_back( { i, false, tc.show_temporal_fft } );
+            tc.show_temporal_fft = true;
+        }
+        const AppMode mode_saved = ctx_.mode;
 
         const std::size_t total = req.window_ids.size();
         int               ok = 0, skipped = 0, failed = 0;
@@ -478,7 +500,12 @@ class GuiApp {
             // consistent frame (same convention as snapshot compare under pause).
             ScopedSolverPause pause( solver_ctl_ );
             for ( const auto& id : req.window_ids ) {
-                const WindowEntry* e = findWindow( table, id );
+                // Control renders in Running mode, Setup in Setup mode — they are
+                // mutually exclusive, so the mode is switched per window and then
+                // the table is rebuilt so the entry is findable under that mode.
+                ctx_.mode = ( id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
+                const WindowTable table = buildWindowTable( ctx_ );
+                const WindowEntry* e   = findWindow( table, id );
                 if ( !e ) {
                     ++skipped;
                     continue;
@@ -502,6 +529,15 @@ class GuiApp {
                 if ( img.saveToFile( path ) ) ++ok;
                 else ++failed;
             }
+        }
+
+        // Restore the transient state the capture toggled.
+        ctx_.mode = mode_saved;
+        ctx_.windows.tracked_points.show_fft_ = tev_fft_saved;
+        for ( const auto& t : cut_toggles ) {
+            auto& tc = ctx_.tracked_cuts.cuts[t.cut];
+            if ( t.spatial ) tc.show_spatial_fft = t.saved;
+            else             tc.show_temporal_fft = t.saved;
         }
 
         if ( failed > 0 )

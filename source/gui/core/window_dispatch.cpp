@@ -2,6 +2,7 @@
 
 #ifdef SFML_RENDER
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -185,6 +186,37 @@ bool* windowOpenFlag( GuiContext& ctx, const std::string& id ) {
         if ( p.title == id ) return &p.open;
 
     return nullptr;
+}
+
+std::vector<std::string> collectPoppableWindowIds( GuiContext& ctx ) {
+    std::vector<std::string> ids;
+    const auto addUnique = [&]( const std::string& id ) {
+        if ( std::find( ids.begin(), ids.end(), id ) == ids.end() )
+            ids.push_back( id );
+    };
+
+    // Current mode's dispatch table. The mode-exclusive window (Control in
+    // Running, Setup in Setup) is the only one that differs between modes.
+    for ( const auto& e : buildWindowTable( ctx ) )
+        addUnique( e.id );
+
+    // Add the OTHER mode's primary window (Setup when running), so a screenshot
+    // captures both Control and Setup even though they are mutually exclusive.
+    // Do not add Control in a setup/no-solver session: without a run it would
+    // render an empty shell that is not a real available window there.
+    if ( ctx.mode == AppMode::Running )
+        addUnique( "Setup##setup" );
+
+    // Conditional FFT popouts: they only enter the dispatch table while their
+    // toggle is on, so list them explicitly. They carry no data -> their render
+    // produces no frame and the capture skips them.
+    addUnique( kTimeEvolutionFftWindowId );
+    for ( int i = 0; i < (int)ctx.tracked_cuts.cuts.size(); i++ ) {
+        addUnique( kymoFftWindowId( i, true ) );
+        addUnique( kymoFftWindowId( i, false ) );
+    }
+
+    return ids;
 }
 
 } // namespace PHOENIX::Gui
