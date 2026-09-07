@@ -411,6 +411,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( spec.matrix.empty() ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( "--trackPoint requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
             } else {
+                if ( spec.tag.empty() )
+                    spec.tag = "point" + std::to_string( analysis_point_tracks.size() + 1 );
                 analysis_point_tracks.push_back( std::move( spec ) );
                 analysis_requested = true;
             }
@@ -433,14 +435,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                        s == "comp" || s == "track" || s == "out";
             };
             if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
-            int pos_count = 0;
-            while ( i < block_end && !is_kw( argv[i] ) &&
-                    !isBlockSeparator( argv[i] ) && std::isdigit( (unsigned char)argv[i][0] ) ) {
-                if ( pos_count == 0 )      spec.slice_axis  = std::atoi( argv[i] );
-                else if ( pos_count == 1 ) spec.slice_index = std::atoi( argv[i] );
-                i++;
-                pos_count++;
+            // Positional axis: x|y (x = fix column/vary Y, y = fix row/vary X);
+            // 0|1 and row|col are accepted as legacy aliases.
+            if ( i < block_end && !is_kw( argv[i] ) && !isBlockSeparator( argv[i] ) ) {
+                const std::string ax = argv[i++];
+                if      ( ax == "x" || ax == "X" || ax == "0" || ax == "col" ) spec.slice_axis = 0;
+                else if ( ax == "y" || ax == "Y" || ax == "1" || ax == "row" ) spec.slice_axis = 1;
+                // else: unknown axis token — leave the default 0 and don't consume index below.
             }
+            if ( i < block_end && !is_kw( argv[i] ) && !isBlockSeparator( argv[i] ) &&
+                 std::isdigit( (unsigned char)argv[i][0] ) )
+                spec.slice_index = std::atoi( argv[i++] );
             for ( ; i < block_end; ) {
                 const int before = i;
                 if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
@@ -456,6 +461,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( spec.matrix.empty() ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( "--trackCut requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
             } else {
+                if ( spec.tag.empty() )
+                    spec.tag = "cut" + std::to_string( analysis_cut_tracks.size() + 1 );
                 analysis_cut_tracks.push_back( std::move( spec ) );
                 analysis_requested = true;
             }
@@ -488,6 +495,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( spec.matrix.empty() ) {
                 std::cout << PHOENIX::CLIO::prettyPrint( "--matrixStats requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
             } else {
+                if ( spec.tag.empty() )
+                    spec.tag = "stats" + std::to_string( analysis_matrix_stats.size() + 1 );
                 analysis_matrix_stats.push_back( std::move( spec ) );
                 analysis_requested = true;
             }
@@ -1186,7 +1195,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
            << " out " << spec.out_suffix << "\n";
     }
     for ( const auto& spec : analysis_cut_tracks ) {
-        ss << "--trackCut " << spec.matrix << " " << spec.slice_axis << " " << spec.slice_index
+        ss << "--trackCut " << spec.matrix << " " << ( spec.slice_axis == 0 ? "x" : "y" ) << " "
+           << spec.slice_index
            << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
            << ( spec.enable_sfft ? " sfft" : "" )
            << ( spec.enable_tfft ? " tfft" : "" )

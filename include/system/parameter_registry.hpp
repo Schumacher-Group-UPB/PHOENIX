@@ -1080,9 +1080,9 @@ inline const std::vector<ParameterDescriptor>& all() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .multi_value = true,
-          .arg_signature = "<matrix> <axis 0|1> <index> tagname <label> [sfft] [tfft] [window <n>] [comp <c>] [track] [out <suffix>]",
-          .details = "Headless analogue of the GUI's Kymograph window. Samples the line cut (axis 0 = fixed column, axis 1 = fixed row) of <matrix> each output cadence; `sfft` computes the spatial FFT of each frame (k-space kymograph) and `tfft` the temporal FFT of each column (spectrogram). Writes <outputPath>/analysis/<matrix>_<tag>_kymograph.csv, _kfft.csv and _tfft.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackCut Psi+ 0 40 tagname vcut sfft tfft window 256\n--trackCut n+ 1 64 tagname row64 tfft",
+          .arg_signature = "<matrix> <axis x|y> <index> tagname <label> [sfft] [tfft] [window <n>] [comp <c>] [track] [out <suffix>]",
+          .details = "Headless analogue of the GUI's Kymograph window. Samples the line cut of <matrix> each output cadence; the positional axis is <x> (fixed column, vary Y — a vertical cut) or <y> (fixed row, vary X — a horizontal cut), with index = the row/column. 0|1 and row|col are accepted as legacy aliases. `sfft` computes the spatial FFT of each frame (k-space kymograph) and `tfft` the temporal FFT of each column (spectrogram). Writes <outputPath>/analysis/<matrix>_<tag>_kymograph.csv, _kfft.csv and _tfft.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackCut Psi+ x 40 tagname vcut sfft tfft window 256\n--trackCut n+ y 64 tagname row64 tfft",
           .sub_rows = "tagname <label>	Output-series label (file component)\nsfft	Compute the spatial FFT of each frame (k-space)\ntfft	Compute the temporal FFT of each column (spectrogram)\nwindow <n>	Frames shown / FFT'd (default 256)\ncomp <c>	Displayed component: abs | abs2 | re | im | arg (default abs)\ntrack	Draw/record the argmax position per frame (default on)\nout <suffix>	CSV filename suffix (default cut)" },
 
         { .cli_key = "--matrixStats",

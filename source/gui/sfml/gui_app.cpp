@@ -8,6 +8,7 @@
 
 #ifdef SFML_RENDER
 
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -48,6 +49,52 @@
 #include "system/phoenix_resume.hpp"
 
 namespace PHOENIX::Gui {
+
+namespace {
+
+// Normalise a matrix name (lowercase, strip _/space/-) and classify it into a
+// {family, minus} pair — the same semantics as the headless SolverMatrixSource,
+// so a --trackPoint/--trackCut/--matrixStats spec resolves the same row whether
+// it is rendered by the GUI or written by the headless engine.
+int matrixFamily( const std::string& raw, bool* minus ) {
+    std::string n;
+    for ( char c : raw ) {
+        const char l = (char)std::tolower( (unsigned char)c );
+        if ( l == '_' || l == ' ' || l == '-' ) continue;
+        n += l;
+    }
+    if ( !n.empty() && n.back() == '+' ) n.pop_back();
+
+    *minus = false;
+    if ( n.find( "minus" ) != std::string::npos ) *minus = true;
+    const auto e = raw.find_last_not_of( " \t" );
+    if ( e != std::string::npos && raw[e] == '-' ) *minus = true;
+
+    if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos ) return 0;
+    if ( n.find( "reservoir" ) != std::string::npos || n == "n" ) return 1;
+    if ( n.find( "pump" ) != std::string::npos ) return 2;
+    if ( n.find( "potential" ) != std::string::npos ) return 3;
+    if ( n.find( "pulse" ) != std::string::npos ) return 4;
+    if ( n.find( "fftmask" ) != std::string::npos ) return 5;
+    if ( n.find( "fft" ) != std::string::npos ) return 6;
+    if ( n.find( "rkerror" ) != std::string::npos ) return 7;
+    return -1;
+}
+
+// Index of the MatrixRegistry row matching `name`, or -1 when no row does.
+int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
+    bool minus = false;
+    const int fam = matrixFamily( name, &minus );
+    if ( fam < 0 ) return -1;
+    for ( int i = 0; i < ctx.matrices.count(); ++i ) {
+        bool lminus = false;
+        if ( matrixFamily( ctx.matrices[i].label, &lminus ) == fam && lminus == minus )
+            return i;
+    }
+    return -1;
+}
+
+} // namespace
 
 // GuiApp - application shell: owns all services, models and
 // windows, runs the per-frame event/update/render sequence.
@@ -175,6 +222,12 @@ class GuiApp {
         else
             envelopes_.buildFromSystem( sys );
 
+        // Register the headless analysis specs parsed from the command line into
+        // the GUI's own live models, so the Time Evolution / Kymograph / Overview
+        // windows display them. Done once per process (a relaunch re-runs
+        // onSessionLaunched, and the registered points must not be duplicated).
+        registerCliAnalysis();
+
         windows_.parameters.initDefaults( sys );
 
         // The structural staging is seeded from whatever configuration is now
@@ -191,6 +244,77 @@ class GuiApp {
         // paused" is now an explicit Setup checkbox, and honouring it here means
         // the pause is in place before the worker thread is started.
         solver_ctl_.setPaused( ctx_.mode == AppMode::Running && setup_.start_paused );
+    }
+
+    // Seed the GUI's tracked-point / tracked-cut / matrix-stats models from the
+    // CLI analysis specs (--trackPoint / --trackCut / --matrixStats), so a
+    // headless-style runstring launched into the GUI shows the same analysis
+    // windows. The spec's `matrix` name is resolved against the active Matrix
+    // Registry labels with the same family/polarity rules the headless engine
+    // uses (see matrixFamily/findMatrixRow above).
+    void registerCliAnalysis() {
+        if ( cli_analysis_registered_ ) return;
+        if ( !session_->hasSolver() ) return; // labels need a built registry for isComplex()
+        auto& sys = session_->system();
+
+        bool point_added = false, cut_added = false;
+
+        for ( const auto& spec : sys.analysis_point_tracks ) {
+            const int mi = findMatrixRow( ctx_, spec.matrix );
+            if ( mi < 0 ) continue;
+
+            TrackedPoint tp;
+            tp.matrix_idx = mi;
+            tp.col        = spec.col;
+            tp.row        = spec.row;
+            tp.x_phys     = (float)( ( spec.col + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x );
+            tp.y_phys     = (float)( ( spec.row + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y );
+            if ( !spec.tag.empty() ) {
+                tp.label = spec.tag;
+            } else {
+                char lbuf[128];
+                std::snprintf( lbuf, sizeof( lbuf ), "%s @ (%d,%d)  t\xe2\x82\x80=%.1fps",
+                               ctx_.matrices[mi].label.c_str(), spec.col, spec.row, (double)sys.p.t );
+                tp.label = lbuf;
+            }
+            tp.is_complex = ctx_.matrices[mi].isComplex();
+            tracked_points_.add( std::move( tp ) );
+            point_added = true;
+        }
+
+        for ( const auto& spec : sys.analysis_cut_tracks ) {
+            const int mi = findMatrixRow( ctx_, spec.matrix );
+            if ( mi < 0 ) continue;
+
+            TrackedCut tc;
+            tc.matrix_idx  = mi;
+            tc.slice_axis  = spec.slice_axis;
+            tc.slice_index = spec.slice_index;
+            tc.slice_len   = ( spec.slice_axis == 0 ) ? (int)sys.p.N_r : (int)sys.p.N_c;
+            tc.is_complex  = ctx_.matrices[mi].isComplex();
+            if ( !spec.tag.empty() ) {
+                tc.label = spec.tag;
+            } else {
+                char lbuf[160];
+                const char axis_ch = ( spec.slice_axis == 0 ) ? 'X' : 'Y';
+                std::snprintf( lbuf, sizeof( lbuf ), "%s | %c-cut @ %d  t\xe2\x82\x80=%.1fps",
+                               ctx_.matrices[mi].label.c_str(), axis_ch, spec.slice_index,
+                               (double)sys.p.t );
+                tc.label = lbuf;
+            }
+            tracked_cuts_.cuts.push_back( std::move( tc ) );
+            cut_added = true;
+        }
+
+        // matrixStats needs no seeding: the Overview readout already records every
+        // registry row; the CLI spec merely names which ones the user cares about.
+        if ( !sys.analysis_matrix_stats.empty() )
+            ctx_.windows.overview.open = true;
+
+        if ( point_added ) ctx_.windows.tracked_points.open = true;
+        if ( cut_added )   ctx_.windows.tracked_cuts.open   = true;
+
+        cli_analysis_registered_ = point_added || cut_added || !sys.analysis_matrix_stats.empty();
     }
 
     // End the run and keep everything it produced.
@@ -797,6 +921,10 @@ class GuiApp {
     // The default-layout auto-load is a process-level one-shot; see
     // onSessionLaunched().
     bool layout_autoloaded_ = false;
+
+    // CLI analysis specs registered into the GUI models once (see
+    // registerCliAnalysis). Prevents duplicates across a relaunch.
+    bool cli_analysis_registered_ = false;
 
     // Load a layout file, logging any warnings once (shared by init()'s
     // auto-load and doFrame's pending-load).
