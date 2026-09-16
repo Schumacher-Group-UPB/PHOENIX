@@ -422,6 +422,104 @@ static void unitFlagDefines() {
     CHECK_THROWS( emitKernel( src_text, "tflags_bad", cfg_bad ), "invalid flag literal refused" );
 }
 
+// Backend-specialized sections: the target is baked as
+// PHOENIX_TARGET_CUDA/VULKAN and the host-side usage analysis must resolve the
+// same branch the compiler will, so bindings that only a non-selected branch
+// references are marked unused (and dropped from the Arguments struct).
+static void unitBackendSections() {
+    std::printf( "-- unit: backend-specialized sections --\n" );
+    using namespace PHOENIX::DSL;
+
+    const std::string src_text = "-- Input --\n"
+                                 "in_cuda : complex32 & matrix\n"
+                                 "in_vk : complex32 & matrix\n"
+                                 "in_common : complex32 & matrix\n"
+                                 "g_c : float32\n"
+                                 "-- Output --\n"
+                                 "out_wf : complex32 & matrix\n"
+                                 "-- Kernel --\n"
+                                 "#if PHOENIX_TARGET_CUDA\n"
+                                 "    out_wf[i] = in_cuda[i] * g_c;\n"
+                                 "#elif PHOENIX_TARGET_VULKAN\n"
+                                 "    out_wf[i] = in_vk[i] + g_c;\n"
+                                 "#else\n"
+                                 "    out_wf[i] = in_common[i];\n"
+                                 "#endif\n";
+
+    EmitConfig cfg;
+    cfg.kernel_name = "target_sections";
+    cfg.ceiling = PrecisionCeiling::FP32;
+    cfg.geometry = { 8, 8, 1, 0, 10 };
+
+    const auto usedOf = []( const DslKernel& k, const std::string& n ) {
+        for ( const Binding& b : k.bindings )
+            if ( b.name == n ) return b.used;
+        return false;
+    };
+
+    // Default target is CUDA: the #if branch wins, #elif/#else are dead.
+    const DslKernel kc = emitKernel( src_text, "target_sections", cfg );
+    CHECK( kc.source.find( "#define PHOENIX_TARGET_CUDA 1" ) != std::string::npos, "CUDA target define = 1" );
+    CHECK( kc.source.find( "#define PHOENIX_TARGET_VULKAN 0" ) != std::string::npos, "Vulkan target define = 0" );
+    CHECK( usedOf( kc, "in_cuda" ), "CUDA branch binding used under CUDA" );
+    CHECK( !usedOf( kc, "in_vk" ), "Vulkan branch binding unused under CUDA" );
+    CHECK( !usedOf( kc, "in_common" ), "else branch binding unused under CUDA" );
+
+    // Vulkan target: the #elif branch wins.
+    EmitConfig vk = cfg;
+    vk.target = DslTarget::Vulkan;
+    const DslKernel kv = emitKernel( src_text, "target_sections", vk );
+    CHECK( kv.source.find( "#define PHOENIX_TARGET_VULKAN 1" ) != std::string::npos, "Vulkan target define = 1" );
+    CHECK( usedOf( kv, "in_vk" ), "Vulkan branch binding used under Vulkan" );
+    CHECK( !usedOf( kv, "in_cuda" ), "CUDA branch binding unused under Vulkan" );
+    CHECK( !usedOf( kv, "in_common" ), "else branch binding unused under Vulkan" );
+
+    // #else is taken when every earlier branch is false (unknown symbol = false).
+    const std::string else_src = "-- Input --\n"
+                                 "in_cuda : complex32 & matrix\n"
+                                 "in_vk : complex32 & matrix\n"
+                                 "in_common : complex32 & matrix\n"
+                                 "-- Output --\n"
+                                 "out_wf : complex32 & matrix\n"
+                                 "-- Kernel --\n"
+                                 "#if PHOENIX_TARGET_CUDA\n"
+                                 "    out_wf[i] = in_cuda[i];\n"
+                                 "#elif PHOENIX_NOT_A_TARGET\n"
+                                 "    out_wf[i] = in_vk[i];\n"
+                                 "#else\n"
+                                 "    out_wf[i] = in_common[i];\n"
+                                 "#endif\n";
+    const DslKernel ke = emitKernel( else_src, "target_else", vk ); // Vulkan: #if false, #elif unknown false
+    CHECK( usedOf( ke, "in_common" ), "#else taken when all branches false" );
+    CHECK( !usedOf( ke, "in_cuda" ) && !usedOf( ke, "in_vk" ), "unselected branches are dead" );
+
+    // Nested blocks inside a disabled branch stay disabled.
+    const std::string nested_src = "-- Input --\n"
+                                   "a : complex32 & matrix\n"
+                                   "b : complex32 & matrix\n"
+                                   "c : complex32 & matrix\n"
+                                   "-- Output --\n"
+                                   "out_wf : complex32 & matrix\n"
+                                   "-- Kernel --\n"
+                                   "#if PHOENIX_TARGET_CUDA\n"
+                                   "    #if PHOENIX_USE_TETM\n"
+                                   "        out_wf[i] = a[i];\n"
+                                   "    #else\n"
+                                   "        out_wf[i] = b[i];\n"
+                                   "    #endif\n"
+                                   "#else\n"
+                                   "    out_wf[i] = c[i];\n"
+                                   "#endif\n";
+    EmitConfig nested = cfg;
+    nested.flag_defines["PHOENIX_USE_TETM"] = "1";
+    const DslKernel kn = emitKernel( nested_src, "target_nested", nested );
+    CHECK( usedOf( kn, "a" ) && !usedOf( kn, "b" ) && !usedOf( kn, "c" ), "nested #if inside active CUDA branch" );
+    EmitConfig nested_vk = nested;
+    nested_vk.target = DslTarget::Vulkan;
+    const DslKernel knv = emitKernel( nested_src, "target_nested", nested_vk );
+    CHECK( usedOf( knv, "c" ) && !usedOf( knv, "a" ) && !usedOf( knv, "b" ), "nested block dead under Vulkan" );
+}
+
 static void unitSummation() {
     std::printf( "-- unit: summation emitter --\n" );
     using namespace PHOENIX::DSL;
@@ -1485,11 +1583,16 @@ static void emitCompileUtilityKernels( const Device& dev ) {
             const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, name, cfg );
             (void)compileKernel( dev, k, "s16_" + name );
             CHECK( true, ( label + " emits + compiles" ).c_str() );
-            // Subplan 21: the SAME emitted source must also reach SPIR-V — that
-            // is what lets the Vulkan backend share the DSL bodies and the
-            // skeleton with CUDA instead of forking them. Measured to hold for
-            // every family today, so this is a regression gate, not a target.
-            checkSpirV( dev, k, label );
+            // Subplan 21: the emitted source must also reach SPIR-V — that is
+            // what lets the Vulkan backend share the DSL bodies and the
+            // skeleton with CUDA instead of forking them. Now that the source
+            // bakes PHOENIX_TARGET_*, the Vulkan TARGET variant is emitted
+            // separately so a backend-specialized body is checked in the branch
+            // Vulkan actually compiles.
+            PHOENIX::DSL::EmitConfig vk = cfg;
+            vk.target = PHOENIX::DSL::DslTarget::Vulkan;
+            const PHOENIX::DSL::DslKernel kv = PHOENIX::DSL::emitKernel( src, name, vk );
+            checkSpirV( dev, kv, label + " [vk]" );
         } catch ( const std::exception& e ) {
             std::string m = label + ": " + e.what();
             CHECK( false, m.c_str() );
@@ -1892,6 +1995,7 @@ int main( int argc, char** argv ) {
     unitBakeLiterals();
     unitSubstitution();
     unitFlagDefines();
+    unitBackendSections();
     unitSummation();
     unitDeviceArguments();
     unitJitCache();

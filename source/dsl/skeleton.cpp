@@ -139,6 +139,14 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
         out.defines[name] = value;
     }
 
+    // Backend target defines (PHOENIX_TARGET_CUDA / PHOENIX_TARGET_VULKAN,
+    // exactly one = 1). Always emitted so a body can carry
+    // `#if PHOENIX_TARGET_CUDA ... #elif PHOENIX_TARGET_VULKAN ... #endif`
+    // sections and the host-side usage analysis (resolveFlagBlocks) resolves the
+    // same branch the compiler will.
+    for ( const auto& [name, value] : targetFlagDefines( cfg.target ) )
+        out.defines[name] = value;
+
     for ( const auto& [name, value] : out.defines ) {
         src += "#define ";
         src += name;

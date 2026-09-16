@@ -88,13 +88,13 @@ out_rv_minus : complex64 | complex32 & matrix
     var hamilton_regular_plus = cadd(cadd(cmul_scalar(p_wf, m2_over_dx2_p_dy2), horizontal_plus), vertical_plus);
     var hamilton_regular_minus = cadd(cadd(cmul_scalar(m_wf, m2_over_dx2_p_dy2), horizontal_minus), vertical_minus);
 
-    // Zeroed reservoir locals; when reservoir is compiled out (PHOENIX_USE_RESERVOIR=0)
-    // the reservoir buffer may not be allocated, so init from a live value (exact zero).
-    var p_rv = csub(p_wf, p_wf);
-    var m_rv = csub(m_wf, m_wf);
+    // Reservoir locals: only needed when the reservoir feature is compiled in.
+    // With the feature off the reservoir buffer may not even be allocated, so
+    // the terms below are removed entirely rather than evaluated against an
+    // exact-zero stand-in (0*x == 0 for finite x, so the result is unchanged).
     #if PHOENIX_USE_RESERVOIR
-        p_rv = in_rv_plus[i];
-        m_rv = in_rv_minus[i];
+        var p_rv = in_rv_plus[i];
+        var m_rv = in_rv_minus[i];
     #endif
 
     hamilton_regular_plus = cmi_conjugate(hamilton_regular_plus);
@@ -112,8 +112,10 @@ out_rv_minus : complex64 | complex32 & matrix
         }
     #endif
     result = cadd(result, cmul_scalar(p_wf_mi, one_over_h_bar_s * g_c * np));
-    result = cadd(result, cmul(cmul_scalar(p_rv, one_over_h_bar_s * g_r), p_wf_mi));
-    result = cadd(result, cmul(cmul_scalar(p_rv, 0.5 * R), p_wf));
+    #if PHOENIX_USE_RESERVOIR
+        result = cadd(result, cmul(cmul_scalar(p_rv, one_over_h_bar_s * g_r), p_wf_mi));
+        result = cadd(result, cmul(cmul_scalar(p_rv, 0.5 * R), p_wf));
+    #endif
     result = csub(result, cmul_scalar(p_wf, 0.5 * gamma_c));
     result = cadd(result, cmul_scalar(p_wf_mi, one_over_h_bar_s * g_pm * nm));
     result = cadd(result, cmul_scalar(hamilton_cross_plus, one_over_h_bar_s * delta_LT));
@@ -155,8 +157,10 @@ out_rv_minus : complex64 | complex32 & matrix
         }
     #endif
     result = cadd(result, cmul_scalar(m_wf_mi, one_over_h_bar_s * g_c * nm));
-    result = cadd(result, cmul(cmul_scalar(m_rv, one_over_h_bar_s * g_r), m_wf_mi));
-    result = cadd(result, cmul(cmul_scalar(m_rv, 0.5 * R), m_wf));
+    #if PHOENIX_USE_RESERVOIR
+        result = cadd(result, cmul(cmul_scalar(m_rv, one_over_h_bar_s * g_r), m_wf_mi));
+        result = cadd(result, cmul(cmul_scalar(m_rv, 0.5 * R), m_wf));
+    #endif
     result = csub(result, cmul_scalar(m_wf, 0.5 * gamma_c));
     result = cadd(result, cmul_scalar(m_wf_mi, one_over_h_bar_s * g_pm * np));
     result = cadd(result, cmul_scalar(hamilton_cross_minus, one_over_h_bar_s * delta_LT));

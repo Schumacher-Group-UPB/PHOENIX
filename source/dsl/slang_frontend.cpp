@@ -40,6 +40,50 @@ std::vector<std::uint8_t> readBinaryFile( const std::string& path ) {
     return std::vector<std::uint8_t>( std::istreambuf_iterator<char>( f ), std::istreambuf_iterator<char>() );
 }
 
+// CUDA-target codegen hints that Slang does not emit itself.
+//
+// Slang lowers `[numthreads(N)]` into the launch configuration but writes no
+// `__launch_bounds__`, and it wraps every buffer in a by-value `StructuredBuffer`
+// whose `T* data` member carries no `__restrict__`. Both are recoverable with a
+// small, deterministic textual pass over the CUDA C++ translation:
+//
+//   - `__launch_bounds__(N)` tells ptxas the real block size, so it can size
+//     registers for the occupancy the launch actually allows. Without it ptxas
+//     must assume the device maximum block, which biases it toward more
+//     registers per thread (and fewer resident blocks) than this launch needs.
+//   - `__restrict__` on the StructuredBuffer data member lets NVRTC prove the
+//     distinct buffer params do not alias, which is what lets it CSE the
+//     repeated uniform scalar loads across a store to an output buffer.
+//
+// Applied only for the CUDA target: neither spelling is valid Slang/SPIR-V, and
+// the Vulkan path consumes the SPIR-V module, not this text. The pass is a pure
+// function of the emitted source, so the disk-cache key (which hashes the
+// emitted Slang source) stays correct.
+std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
+    // __launch_bounds__ on the entry point.
+    if ( const auto it = kernel.defines.find( "PHOENIX_BLOCK_SIZE" ); it != kernel.defines.end() ) {
+        const std::string needle = "extern \"C\" __global__ void " + kernel.entry_name + "(";
+        const std::size_t at = cu.find( needle );
+        if ( at != std::string::npos ) {
+            const std::string repl =
+                "extern \"C\" __global__ void __launch_bounds__(" + it->second + ") " + kernel.entry_name + "(";
+            cu.replace( at, needle.size(), repl );
+        }
+    }
+
+    // __restrict__ on the StructuredBuffer data member. Anchor on the template
+    // definition so the (unrelated) other `T* data;` members are untouched.
+    const std::string struct_anchor = "struct StructuredBuffer\n{";
+    const std::size_t s = cu.find( struct_anchor );
+    if ( s != std::string::npos ) {
+        const std::string member = "\n    T* data;";
+        const std::size_t m = cu.find( member, s );
+        if ( m != std::string::npos )
+            cu.replace( m, member.size(), "\n    T* __restrict__ data;" );
+    }
+    return cu;
+}
+
 } // namespace
 
 const char* slangTargetName( SlangTarget target ) {
@@ -76,7 +120,7 @@ SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTa
     if ( target == SlangTarget::SpirV )
         out.spirv = readBinaryFile( out_path );
     else
-        out.text = readTextFile( out_path );
+        out.text = injectCudaCodegenHints( readTextFile( out_path ), kernel );
     if ( want_reflection ) out.reflection_json = readTextFile( refl_path );
     return out;
 }

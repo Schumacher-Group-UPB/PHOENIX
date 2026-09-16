@@ -22,7 +22,7 @@ namespace PHOENIX::DSL {
 // Bump when the DSL emitters, the Slang prelude or the slangc invocation change
 // in a way that alters generated kernels. Part of the disk-cache identity — a
 // stale PTX produced by an older generator must never be served.
-inline constexpr const char* kDslGeneratorVersion = "2026-08-21.1";
+inline constexpr const char* kDslGeneratorVersion = "2026-09-16.1";
 
 // The toolchain half of the cache identity: backend + arch + device + driver +
 // generator version. Centralized here so the compiler (JitCompiler) and the

@@ -337,6 +337,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     cfg.kernel_name = std::string( familyName( key.family ) ) + "_" + DSL::hex64( DSL::fnv1a64( kstr ) );
     cfg.ceiling = ceiling();
     cfg.block_size = int( system.block_size );
+    cfg.target = target();
 
     DSL::DslKernel meta;
     switch ( key.family ) {

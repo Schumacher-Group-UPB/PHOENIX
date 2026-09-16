@@ -69,8 +69,8 @@ bool containsToken( const std::string& hay, const std::string& needle ) {
     return false;
 }
 
-// The body with its `#if <SYMBOL>` / `#else` / `#endif` blocks resolved against
-// the baked flag values.
+// The body with its `#if <SYMBOL>` / `#elif <SYMBOL>` / `#else` / `#endif`
+// blocks resolved against the baked flag values.
 //
 // This has to happen here rather than being left to the downstream compiler:
 // the flags are emitted as `#define PHOENIX_USE_* 0|1`, so the disabled text is
@@ -79,14 +79,41 @@ bool containsToken( const std::string& hay, const std::string& needle ) {
 // them itself.
 //
 // The grammar is deliberately only what the DSL bodies use: a bare symbol
-// condition, an optional #else, and #endif. No #elif, no expressions. An
-// unknown symbol counts as false, matching the C preprocessor.
+// condition per branch, an optional #elif/#else, and #endif. No expressions. An
+// unknown symbol counts as false, matching the C preprocessor. #elif is what
+// makes the backend-specialized sections work: `#if PHOENIX_TARGET_CUDA ...
+// #elif PHOENIX_TARGET_VULKAN ... #else ... #endif`.
 std::string resolveFlagBlocks( const std::string& body,
                                const std::map<std::string, std::string>& flags ) {
     std::string out;
     out.reserve( body.size() );
 
-    std::vector<bool> emitting{ true }; // stack: state of each open #if
+    // One entry per open #if. `parent_active` is the enclosing branch's state
+    // (so a nested block inside a disabled branch stays disabled); `any_taken`
+    // records whether some branch at THIS level has already matched, which is
+    // what makes #elif/#else mutually exclusive; `active` is whether the current
+    // branch is emitting.
+    struct Level {
+        bool parent_active = true;
+        bool any_taken = true;
+        bool active = true;
+    };
+    std::vector<Level> stack{ Level{} }; // synthetic root, always active
+
+    const auto flagOn = [&flags]( const std::string& sym ) {
+        const auto it = flags.find( sym );
+        return it != flags.end() && it->second != "0" && !it->second.empty();
+    };
+    const auto symbolOf = []( const std::string& directive ) {
+        // directive starts with "#if " / "#elif " (with a trailing space).
+        std::string sym = directive.substr( directive.find( ' ' ) + 1 );
+        const std::size_t b = sym.find_first_not_of( " \t" );
+        sym.erase( 0, b == std::string::npos ? sym.size() : b );
+        const std::size_t e = sym.find_first_of( " \t\r" );
+        if ( e != std::string::npos ) sym.erase( e );
+        return sym;
+    };
+
     std::size_t pos = 0;
     while ( pos <= body.size() ) {
         std::size_t eol = body.find( '\n', pos );
@@ -95,31 +122,34 @@ std::string resolveFlagBlocks( const std::string& body,
         const std::string line = body.substr( pos, eol - pos );
 
         std::string trimmed = line;
-        trimmed.erase( 0, trimmed.find_first_not_of( " \t" ) == std::string::npos
-                              ? trimmed.size()
-                              : trimmed.find_first_not_of( " \t" ) );
+        const std::size_t first = trimmed.find_first_not_of( " \t" );
+        trimmed.erase( 0, first == std::string::npos ? trimmed.size() : first );
 
         const bool is_if = trimmed.rfind( "#if ", 0 ) == 0;
+        const bool is_elif = trimmed.rfind( "#elif ", 0 ) == 0;
         const bool is_else = trimmed.rfind( "#else", 0 ) == 0;
         const bool is_endif = trimmed.rfind( "#endif", 0 ) == 0;
 
         if ( is_if ) {
-            std::string sym = trimmed.substr( 4 );
-            sym.erase( 0, sym.find_first_not_of( " \t" ) == std::string::npos ? sym.size()
-                                                                             : sym.find_first_not_of( " \t" ) );
-            const std::size_t end = sym.find_first_of( " \t\r" );
-            if ( end != std::string::npos ) sym.erase( end );
-            const auto it = flags.find( sym );
-            const bool on = it != flags.end() && it->second != "0" && !it->second.empty();
-            emitting.push_back( emitting.back() && on );
+            const bool on = flagOn( symbolOf( trimmed ) );
+            const bool parent = stack.back().active;
+            stack.push_back( Level{ parent, on, parent && on } );
+        } else if ( is_elif ) {
+            if ( stack.size() > 1 ) {
+                Level& lv = stack.back();
+                const bool on = flagOn( symbolOf( trimmed ) );
+                lv.active = lv.parent_active && !lv.any_taken && on;
+                lv.any_taken = lv.any_taken || on;
+            }
         } else if ( is_else ) {
-            if ( emitting.size() > 1 ) {
-                const bool parent = emitting[emitting.size() - 2];
-                emitting.back() = parent && !emitting.back();
+            if ( stack.size() > 1 ) {
+                Level& lv = stack.back();
+                lv.active = lv.parent_active && !lv.any_taken;
+                lv.any_taken = true;
             }
         } else if ( is_endif ) {
-            if ( emitting.size() > 1 ) emitting.pop_back();
-        } else if ( emitting.back() ) {
+            if ( stack.size() > 1 ) stack.pop_back();
+        } else if ( stack.back().active ) {
             out += line;
             out += '\n';
         }
@@ -152,7 +182,11 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
 
     ResolvedBindings b = resolveBindings( src, cfg );
     const std::string body = substituteBody( src.body, b );
-    markUsedBindings( body, cfg.flag_defines, b );
+    // Usage analysis must see the same branch the compiler will: merge the
+    // backend target defines (emitted by the skeleton) with the feature flags.
+    std::map<std::string, std::string> flags = cfg.flag_defines;
+    for ( const auto& [name, value] : targetFlagDefines( cfg.target ) ) flags[name] = value;
+    markUsedBindings( body, flags, b );
     SkeletonOutput so = emitSkeleton( backend, cfg.kernel_name, b, cfg, body );
 
     DslKernel k;

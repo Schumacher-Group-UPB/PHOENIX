@@ -198,6 +198,32 @@ struct GridGeometry {
 // which makes the Subgrid prologue degenerate to `i = tid` over `count`.
 enum class SkeletonKind { Subgrid, Linear };
 
+// Codegen target: which backend the emitted source is being compiled for. It is
+// baked as `#define PHOENIX_TARGET_CUDA 0|1` / `PHOENIX_TARGET_VULKAN 0|1` so a
+// DSL body can carry backend-specialized sections:
+//
+//   -- Kernel --
+//   #if PHOENIX_TARGET_CUDA
+//       <CUDA-flavoured Slang>
+//   #elif PHOENIX_TARGET_VULKAN
+//       <Vulkan-flavoured Slang>
+//   #else
+//       <portable fallback>
+//   #endif
+//
+// The same source still goes through one slangc invocation per target (`-target
+// cuda` vs `-target spirv`); the target defines just steer the preprocessor. The
+// target is part of the emitted-source hash and the disk-cache tag, so the two
+// variants can never collide.
+enum class DslTarget { CUDA, Vulkan };
+
+// The baked target flag defines for `t`. Always both symbols, exactly one of
+// them 1, so `#elif` chains and unknown-symbol-is-false resolution behave.
+inline std::map<std::string, std::string> targetFlagDefines( DslTarget t ) {
+    return { { "PHOENIX_TARGET_CUDA", t == DslTarget::CUDA ? "1" : "0" },
+             { "PHOENIX_TARGET_VULKAN", t == DslTarget::Vulkan ? "1" : "0" } };
+}
+
 struct EmitConfig {
     std::string kernel_name;
     PrecisionCeiling ceiling = PrecisionCeiling::FP64;
@@ -222,6 +248,10 @@ struct EmitConfig {
     std::map<std::string, std::string> type_aliases; // "$T" -> "complex64 | complex32"
     int block_size = 256;
     SkeletonKind kind = SkeletonKind::Subgrid; // addressing prologue shape
+    /** Which backend this emission is for; baked as the PHOENIX_TARGET_* defines
+     *  so the body can select a backend-specialized section. Defaults to CUDA so
+     *  existing call sites keep their emitted source semantics. */
+    DslTarget target = DslTarget::CUDA;
 };
 
 // Result model (what the JIT pipeline and DeviceArguments consume)

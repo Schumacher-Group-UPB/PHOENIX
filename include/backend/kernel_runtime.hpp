@@ -309,6 +309,14 @@ class KernelRuntime {
     // device its compile workers must bind to.
     virtual void probeToolchain( DSL::JitToolchain& tool ) = 0;
 
+    // Which backend the emitted kernels are compiled for. Baked into every
+    // kernel as the PHOENIX_TARGET_CUDA / PHOENIX_TARGET_VULKAN defines, so a
+    // DSL body can carry backend-specialized sections. Defaults to CUDA; the
+    // Vulkan runtime overrides it.
+    virtual DSL::DslTarget target() const {
+        return DSL::DslTarget::CUDA;
+    }
+
     // Called once at the top of every compile worker thread, before the first
     // compile: CUDA makes the primary context current there. Default no-op.
     virtual void bindWorkerThread() {}

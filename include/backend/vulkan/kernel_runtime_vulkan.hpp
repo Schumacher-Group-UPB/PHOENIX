@@ -40,6 +40,10 @@ class KernelRuntimeVulkan final : public KernelRuntime {
 
    protected:
     void probeToolchain( DSL::JitToolchain& tool ) override;
+    // Vulkan emits SPIR-V, so DSL bodies get PHOENIX_TARGET_VULKAN 1.
+    DSL::DslTarget target() const override {
+        return DSL::DslTarget::Vulkan;
+    }
     // No override for bindWorkerThread: Vulkan has no per-thread current
     // context to make current (the device handle is shared), so the base
     // class's no-op is correct rather than merely unimplemented.
