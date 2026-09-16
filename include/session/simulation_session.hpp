@@ -125,6 +125,9 @@ class SimulationSession {
     std::thread                       thread_;
     SolverThreadState                 thread_state_;
     std::atomic<bool>                 thread_done_{ false };
+    // Set by the worker's catch blocks (the worker must not write state_), then
+    // folded into state_ = Failed by the owner thread in join().
+    std::atomic<bool>                 thread_failed_{ false };
     State                             state_ = State::Configuring;
     std::string                       error_;
     bool                              save_on_finish_ = false;

@@ -57,7 +57,13 @@ BufferVulkan::BufferVulkan( VK::Context& context, size_t bytes, BufferPersistenc
 }
 
 BufferVulkan::~BufferVulkan() {
-    freeDevice();
+    // Teardown must not throw (a destructor unwinding into an active exception
+    // terminates). Vulkan reports allocation failures through fatal() in
+    // ensureDevice(); destroy failures from vulkan-hpp are swallowed here.
+    try {
+        freeDevice();
+    } catch ( const std::exception& ) {
+    }
     freeHost();
 }
 
@@ -102,8 +108,7 @@ bool BufferVulkan::ensureDevice() {
         device_ = nullptr;
         allocation_ = nullptr;
         mapped_ = nullptr;
-        std::cout << PHOENIX::CLIO::prettyPrint( "BufferVulkan '" + name_ + "': allocation failed (" + std::to_string( bytes_ ) + " bytes): " + e.what(), PHOENIX::CLIO::Control::Error ) << std::endl;
-        return false;
+        fatal( "BufferVulkan '" + name_ + "': allocation failed (" + std::to_string( bytes_ ) + " bytes): " + e.what() );
     }
 
     // Publish {address -> handle} the moment the allocation exists. Consumers

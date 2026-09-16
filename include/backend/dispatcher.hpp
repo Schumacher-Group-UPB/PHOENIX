@@ -36,6 +36,7 @@
 #include "backend/kernel_runtime.hpp"
 #include "backend/kernel_timing.hpp"
 #include "backend/launch_types.hpp"
+#include "backend/reduce_plan.hpp"
 #include "core/types.hpp"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
@@ -290,6 +291,13 @@ class Dispatcher {
 
     /**
      * @brief Sum of |element|^2 over @p count elements.
+     *
+     * NON-virtual: the two-pass structure, the kernel families, the launch
+     * shapes and the partials layout are all backend-neutral (Reduce::makePlan),
+     * and the readback goes through Buffer::copyOut. The scratch partials live
+     * in a Buffer allocated through getBuffer(), so a backend supplies nothing
+     * reduction-specific at all. Defined in source/backend/dispatcher.cpp.
+     *
      * @param buffer  the device buffer to reduce.
      * @param count   number of ELEMENTS (not bytes) to reduce.
      * @param elem    the device element type. Authoritative: element size and
@@ -300,7 +308,7 @@ class Dispatcher {
      *                how a matrix reduces one subgrid out of its packed buffer.
      * @return        the norm, as a real.
      */
-    virtual Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
+    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
 
     /**
      * @brief Minimum and maximum of |element|^2.
@@ -311,7 +319,7 @@ class Dispatcher {
      * @param offset  start this many ELEMENTS into the buffer's device side.
      * @return        {min, max} of |element|^2, both real.
      */
-    virtual std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
+    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
 
     /**
      * @brief Plain element sum (no abs2 map), kept complex.
@@ -321,7 +329,7 @@ class Dispatcher {
      * @param offset  start this many ELEMENTS into the buffer's device side.
      * @return        the sum of the elements.
      */
-    virtual Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) = 0;
+    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
     /** @} */
 
     /**
@@ -468,6 +476,30 @@ class Dispatcher {
      */
     void launchHaloGridTransfer( KernelRuntime::Family family, void* full_grid, void* subgrid_ptrs,
                                  DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream );
+
+    /**
+     * @brief Shared implementation of the three reduction verbs.
+     *
+     * Launches the plan's two passes on the default submission context (eager,
+     * not recorded into the plan — reductions are host-serialized and their
+     * results are read back immediately), leaving the partials in the reduce
+     * scratch buffer for the caller to decode.
+     *
+     * @param plan   from Reduce::makePlan: families, launch shapes, block count.
+     * @param base   device address of the first element to reduce.
+     * @param count  number of elements to reduce.
+     */
+    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count );
+
+    /**
+     * @brief Ensure the reduction scratch buffer is at least @p bytes large.
+     *
+     * Allocated through getBuffer(PersistentDevice), so the partials belong to
+     * the active backend like every other buffer. Grown on demand, never
+     * shrunk; one dispatcher per solver thread and reductions are
+     * host-serialized, so no synchronization is needed here.
+     */
+    void ensureReduceScratch( size_t bytes );
 
     /**
      * @name Plan primitives: the backend seam of solverSequence
@@ -693,6 +725,16 @@ class Dispatcher {
      * from getBuffer. Subclasses never touch it directly.
      */
     std::unique_ptr<DeviceArguments> params_;
+
+    /**
+     * Reusable device scratch for the two-pass reduction partials, grown on
+     * demand by ensureReduceScratch(). Owned by the base because the reduction
+     * logic is neutral; a concrete backend only supplies the Buffer via
+     * getBuffer(). On a backend whose Buffer holds a device reference (Vulkan),
+     * a subclass destructor must reset this BEFORE tearing that device down.
+     */
+    std::unique_ptr<Buffer> reduce_scratch_;
+    size_t reduce_scratch_bytes_ = 0;
 
    private:
     /**

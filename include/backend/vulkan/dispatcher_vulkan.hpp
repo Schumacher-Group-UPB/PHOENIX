@@ -1,25 +1,24 @@
 #pragma once
 
-// DispatcherVulkan — partially implemented.
+// DispatcherVulkan — the Vulkan realization of the backend-neutral Dispatcher.
 //
-// B234 subplan 21 phase B lands the Vulkan backend in pieces. Working today:
-// the device context (VK::Context), the memory handle (BufferVulkan, so
-// `getBuffer`) and the device FFT (FFTVulkan on VkFFT, so `getFFT`) — all three
-// exercised by PHOENIX_vulkan_test / PHOENIX_vulkan_fft_test. NOT yet present:
-// the kernel runtime (SPIR-V JIT, pipelines, descriptor sets) and therefore the
-// plan verbs, the reductions and the halo transfers, which still throw a
-// sentence naming themselves rather than crashing or silently producing zeros.
+// Fully implemented: the device context (VK::Context), the memory handle
+// (BufferVulkan), the device FFT (FFTVulkan on VkFFT), the SPIR-V kernel runtime
+// (KernelRuntimeVulkan + the vk_kernel_program launch path), the plan verbs
+// (a single reusable command buffer, the Vulkan counterpart of the captured CUDA
+// graph), the reductions and the halo transfers. The reductions and halo
+// transfers are inherited from Dispatcher, not overridden.
 //
 // HOST-COMPILER SAFE and deliberately Vulkan-header free: it is included by
-// source/backend/dispatcher_factory.cu, which nvcc compiles. The Vulkan state
-// (the context) therefore lives behind a pimpl.
+// source/backend/dispatcher_factory.cpp, which the host compiler builds even in
+// a Vulkan-only configuration. The Vulkan state (the context, the plan command
+// buffer, the kernel runtime) therefore lives behind a pimpl.
 
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "backend/dispatcher.hpp"
-#include "backend/reduce_plan.hpp"
 
 namespace PHOENIX {
 
@@ -35,9 +34,9 @@ class DispatcherVulkan final : public Dispatcher {
     std::unique_ptr<Autotuner> makeAutotuner() override;
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
-    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
-    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
-    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
+    // NOTE: the reduction verbs are NOT overridden here — they are
+    // backend-neutral on Dispatcher (source/backend/dispatcher.cpp). Vulkan
+    // only supplies the Buffer they run on, through getBuffer().
 
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
     void fullGridToHalos( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem, const HaloTransferGeometry& geometry, StreamHandle stream = nullptr ) override;
@@ -59,12 +58,8 @@ class DispatcherVulkan final : public Dispatcher {
     void resolveTimestampPairs( unsigned first, unsigned pair_count, std::vector<double>& out_us ) override;
 
    private:
-    // The two reduction passes: shared by all three reduce verbs, which differ
-    // only in the plan they build and in how they decode the result.
-    void runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count );
-
-    // Holds VK::Context (and, later, the kernel runtime + plan command buffer).
-    // Pimpl because this header must not pull vulkan.hpp into the nvcc-compiled
+    // Holds VK::Context (and the kernel runtime + plan command buffer).
+    // Pimpl because this header must not pull vulkan.hpp into the host-compiled
     // dispatcher factory — see the file comment.
     struct Impl;
     std::unique_ptr<Impl> impl_;

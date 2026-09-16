@@ -34,11 +34,14 @@ namespace PHOENIX {
 // memory type exists, VMA hands back ordinary device-local memory and the
 // staging path below is used unchanged.
 //
-// ORDERING INVARIANT for the mapped path: a memcpy into mapped memory carries
-// no synchronization, so the caller must not write while the GPU may still be
-// reading the buffer. The dispatcher guarantees this by retiring the frame slot
-// it is about to reuse at the START of a step (Dispatcher::beginStep), before
-// any host-side parameter update for that step runs.
+// ORDERING INVARIANT for the mapped path: a memcpy into or out of mapped memory
+// carries no synchronization, so the caller must not write while the GPU may
+// still be reading, nor read while the GPU may still be writing.
+// DispatcherVulkan::replayPlan() blocks on the plan's fence before returning, so
+// by the time a step's host-side parameter updates or readbacks run the previous
+// plan has retired. The staged transfer paths are additionally ordered through
+// oneTimeSubmit(); the mapped copyOut() readback of a plan-written buffer is the
+// caller's responsibility (the dispatcher retires the plan first).
 class BufferVulkan final : public BufferBase {
    public:
     BufferVulkan( VK::Context& context, size_t bytes, BufferPersistence flags, const std::string& name );
@@ -92,9 +95,9 @@ class BufferVulkan final : public BufferBase {
     // claim on a small BAR stays negligible even with many such buffers.
     static constexpr size_t kMappedThreshold = 64 * 1024;
 
-    // Allocates the device side if it is not there yet; returns false when the
-    // buffer is empty or the allocation failed (mirrors BufferCUDA, which
-    // reports the failure and hands back a null pointer rather than throwing).
+    // Allocates the device side if it is not there yet; returns false only when
+    // the buffer is empty (bytes_ == 0). An allocation failure aborts the run
+    // through PHOENIX::fatal rather than returning a half-built buffer.
     bool ensureDevice();
 
     VK::Context& context_;

@@ -24,6 +24,7 @@
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
 #include "system/phoenix_cli.hpp"
+#include "misc/commandline_io.hpp"
 #include "bench_harness.hpp"
 #include "bench_kernels.hpp"
 #include "gui_mode.hpp"
@@ -103,24 +104,36 @@ int main( int argc, char* argv[] ) {
     if ( system.test_runstring_roundtrip )
         return PHOENIX::runstringRoundtripTest( system );
 
-    // Isolated kernel benchmark: builds the system from the runstring, measures
-    // each kernel on its own and exits without simulating. First, because it is
-    // the most specific request — a runstring carrying both this and --harness
-    // is asking for per-kernel numbers, not a config matrix.
-    if ( system.benchmark.kernels.enabled )
-        return PHOENIX::BenchKernels::run( system );
+    // Run modes. Every backend/device failure is reported by throwing (see
+    // PHOENIX::fatal in misc/commandline_io.hpp), so the whole dispatch is
+    // wrapped: a FatalError has already printed its pretty message and just
+    // needs the non-zero exit code, while any other exception is reported here.
+    // This replaces a bare std::terminate/abort for run-mode errors.
+    try {
+        // Isolated kernel benchmark: builds the system from the runstring, measures
+        // each kernel on its own and exits without simulating. First, because it is
+        // the most specific request — a runstring carrying both this and --harness
+        // is asking for per-kernel numbers, not a config matrix.
+        if ( system.benchmark.kernels.enabled )
+            return PHOENIX::BenchKernels::run( system );
 
-    // Informal benchmark harness: runs a config matrix headless and exits.
-    // Takes precedence over the normal simulation/GUI path.
-    if ( !system.harness.spec.empty() )
-        return PHOENIX::BenchHarness::run( system );
+        // Informal benchmark harness: runs a config matrix headless and exits.
+        // Takes precedence over the normal simulation/GUI path.
+        if ( !system.harness.spec.empty() )
+            return PHOENIX::BenchHarness::run( system );
 
-    // GUI vs headless is decided by the single disableRender switch (compile-time
-    // SFML_RENDER plus the runtime -norender/-nosfml flags, resolved in
-    // system_initialization.cpp). Both benchmark modes above are headless by
-    // definition and therefore take precedence.
-    if ( !system.disableRender )
-        return PHOENIX::GuiMode::run( system, project, boot_tokens );
+        // GUI vs headless is decided by the single disableRender switch (compile-time
+        // SFML_RENDER plus the runtime -norender/-nosfml flags, resolved in
+        // system_initialization.cpp). Both benchmark modes above are headless by
+        // definition and therefore take precedence.
+        if ( !system.disableRender )
+            return PHOENIX::GuiMode::run( system, project, boot_tokens );
 
-    return PHOENIX::Harness::runSimulation( system, project );
+        return PHOENIX::Harness::runSimulation( system, project );
+    } catch ( const PHOENIX::FatalError& ) {
+        return 1; // already reported by PHOENIX::fatal
+    } catch ( const std::exception& e ) {
+        std::fprintf( stderr, "PHOENIX: %s\n", e.what() );
+        return 1;
+    }
 }

@@ -4,18 +4,13 @@
 #include "backend/cuda/fft_cuda.hpp"
 #include "backend/cuda/rng_cuda.hpp"
 #include "backend/cuda/kernel_runtime_cuda.hpp"
-#include "backend/cuda/cuda_macro.cuh" // PHOENIX::checkCudaError
-
-#include <cuda_fp16.h>
-#include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
 
 #include <iostream>
-#include <limits>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "misc/commandline_io.hpp"
+#include "solver/solver_access.hpp"
 
 namespace PHOENIX {
 
@@ -49,13 +44,15 @@ void DispatcherCUDA::endPlanRecord() {
     kernels_->endCapture();
     cudaGraphInstantiate( &instance_, graph_, NULL, NULL, 0 );
     graph_created_ = true;
-    solver_.parameters_are_dirty.store( false );
-    cudaGraphGetNodes( graph_, nullptr, &num_nodes_ );
-    delete[] nodes_;
-    nodes_ = new cudaGraphNode_t[num_nodes_];
-    cudaGraphGetNodes( graph_, nodes_, &num_nodes_ );
+    solverMarkParametersClean( solver_ );
+    // Node count for the note only; a local vector, not a member — nothing else
+    // needs the nodes.
+    size_t num_nodes = 0;
+    cudaGraphGetNodes( graph_, nullptr, &num_nodes );
+    std::vector<cudaGraphNode_t> nodes( num_nodes );
+    cudaGraphGetNodes( graph_, nodes.data(), &num_nodes );
     if ( !planRecordQuiet() )
-        std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes_ ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+        std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
 }
 
 void DispatcherCUDA::synchronizeDevice() {
@@ -64,12 +61,8 @@ void DispatcherCUDA::synchronizeDevice() {
 
 // ---- per-kernel timing (see Dispatcher for the design) ------------------- //
 
-// A generous ceiling on timed launches per step. Exceeding it drops the extra
-// timings rather than growing without bound during a runaway recording.
-static constexpr unsigned kMaxTimestamps = 8192;
-
 unsigned DispatcherCUDA::timestampCapacity() const {
-    return kMaxTimestamps;
+    return KernelTiming::kMaxTimestampSlots;
 }
 
 void DispatcherCUDA::ensureTimestamps( unsigned index ) {
@@ -83,7 +76,7 @@ void DispatcherCUDA::ensureTimestamps( unsigned index ) {
 }
 
 void DispatcherCUDA::recordTimestamp( unsigned index ) {
-    if ( index >= kMaxTimestamps ) return;
+    if ( index >= KernelTiming::kMaxTimestampSlots ) return;
     ensureTimestamps( index );
     // On the PLAN stream, not the default one. Recording on stream 0 while a
     // capture is in progress on another stream is what made the old code
@@ -119,7 +112,7 @@ void DispatcherCUDA::replayPlan() {
 }
 
 void DispatcherCUDA::invalidate() {
-    solver_.parameters_are_dirty.store( true );
+    solverMarkParametersDirty( solver_ );
 }
 
 std::unique_ptr<Buffer> DispatcherCUDA::getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) {
@@ -139,151 +132,10 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     return std::make_unique<RngCUDA>( *kernels_, *this, engine, solver_.system.block_size );
 }
 
-// ---- Reduction verbs --------------------------------------------------- //
-// Deterministic two-pass block reduction (DSL kernels): pass 1 writes one
-// partial per block, pass 2 (single block) reduces the partials, then the
-// result is copied back. Launches on the default stream (0), exactly like the
-// Thrust reductions they replace — legacy-stream ordering keeps them
-// ordered with the recorded-plan stream without extra synchronization.
-//
-// The kernel-family / launch-shape / partial-count selection is backend-neutral
-// and lives in Reduce::makePlan (include/backend/reduce_plan.hpp); what remains
-// here is the CUDA launch pair and the typed device -> host readback.
-
-namespace {
-
-// The real component type of a device element C++ type (the partial readback
-// type for the abs2/extrema reductions): complex<T> -> T, plain reals -> T.
-template <typename T>
-struct ReduceRealOf {
-    using type = T;
-};
-template <typename R>
-struct ReduceRealOf<thrust::complex<R>> {
-    using type = R;
-};
-
-} // namespace
-
-void DispatcherCUDA::ensureReduceScratch( size_t bytes ) {
-    if ( reduce_scratch_bytes_ >= bytes ) return;
-    if ( reduce_scratch_ ) cudaFree( reduce_scratch_ );
-    cudaMalloc( &reduce_scratch_, bytes );
-    reduce_scratch_bytes_ = bytes;
-}
-
-template <typename T, typename Acc>
-Acc DispatcherCUDA::runReduceSum( const Reduce::Plan& plan, const void* base, Type::uint32 count ) {
-    Acc* partials = static_cast<Acc*>( reduce_scratch_ );
-
-    // Pass 1: per-block partials. The DSL source depends on the element type
-    // (complex vs real) and the map (|.|^2 vs identity).
-    KernelRuntime::MatrixBindings mb;
-    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
-    mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, 0 );
-
-    // Pass 2: single block folds the partials in place (out aliases partials,
-    // exactly like the retired AOT `reduce_sum_finish`).
-    KernelRuntime::MatrixBindings fm;
-    fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    fm.emplace( "out", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, 0 );
-
-    // Read back at the DEVICE precision: complex sums read the device complex
-    // type; the abs2 (and real-sum) partials are reals of the device precision.
-    if constexpr ( std::is_same_v<Acc, Type::complex> ) {
-        T result{};
-        checkCudaError( cudaMemcpy( &result, partials, sizeof( T ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduce: cudaMemcpy (complex result readback)" );
-        return Acc( result.real(), result.imag() );
-    } else {
-        using RealT = typename ReduceRealOf<T>::type;
-        RealT result{};
-        checkCudaError( cudaMemcpy( &result, partials, sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduce: cudaMemcpy (real result readback)" );
-        if constexpr ( std::is_same_v<RealT, __half> )
-            return static_cast<Type::real>( __half2float( result ) );
-        else
-            return static_cast<Type::real>( result );
-    }
-}
-
-template <typename T>
-std::pair<Type::real, Type::real> DispatcherCUDA::runReduceExtrema( const Reduce::Plan& plan, const void* base, Type::uint32 count ) {
-    auto* partials = static_cast<Reduce::MinMax*>( reduce_scratch_ );
-    // The {min, max} pair is stored as two consecutive reals per block (the
-    // DSL layout), so the buffer is 2 * num_blocks reals wide.
-    KernelRuntime::MatrixBindings mb;
-    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
-    mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
-    kernels_->launch( plan.blocks, mb, 0, plan.pass1, "extrema", 0, 0 );
-
-    KernelRuntime::MatrixBindings fm;
-    fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
-    fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
-    kernels_->launch( plan.finish, fm, 0, plan.pass2, "extrema", 0, 0 );
-
-    // Read the {lo, hi} pair at the device real precision.
-    using RealT = typename ReduceRealOf<T>::type;
-    RealT lo{};
-    RealT hi{};
-    checkCudaError( cudaMemcpy( &lo, partials, sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduceExtrema: cudaMemcpy (lo readback)" );
-    checkCudaError( cudaMemcpy( &hi, reinterpret_cast<unsigned char*>( partials ) + sizeof( RealT ), sizeof( RealT ), cudaMemcpyDeviceToHost ), "DispatcherCUDA::runReduceExtrema: cudaMemcpy (hi readback)" );
-    if constexpr ( std::is_same_v<RealT, __half> )
-        return { static_cast<Type::real>( __half2float( lo ) ), static_cast<Type::real>( __half2float( hi ) ) };
-    else
-        return { static_cast<Type::real>( lo ), static_cast<Type::real>( hi ) };
-}
-
-Type::real DispatcherCUDA::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 ) return Type::real( 0 );
-    const size_t element_size = DSL::vectorTypeSize( elem );
-    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( Reduce::scratchBytes( count ) );
-    const Reduce::Plan plan = Reduce::makePlan( elem, count, Reduce::Kind::Norm );
-    switch ( elem ) {
-        case DSL::VectorType::Complex64: return runReduceSum<thrust::complex<double>, Type::real>( plan, base, count );
-        case DSL::VectorType::Complex32: return runReduceSum<thrust::complex<float>, Type::real>( plan, base, count );
-        case DSL::VectorType::Float64:   return runReduceSum<double, Type::real>( plan, base, count );
-        case DSL::VectorType::Float32:   return runReduceSum<float, Type::real>( plan, base, count );
-        case DSL::VectorType::Float16:   return runReduceSum<__half, Type::real>( plan, base, count );
-        default: throw std::runtime_error( "DispatcherCUDA::reduceNorm: unsupported device element type "
-                                           + std::string( DSL::vectorTypeName( elem ) ) );
-    }
-}
-
-std::pair<Type::real, Type::real> DispatcherCUDA::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 ) return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
-    const size_t element_size = DSL::vectorTypeSize( elem );
-    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( Reduce::scratchBytes( count ) );
-    const Reduce::Plan plan = Reduce::makePlan( elem, count, Reduce::Kind::Extrema );
-    switch ( elem ) {
-        case DSL::VectorType::Complex64: return runReduceExtrema<thrust::complex<double>>( plan, base, count );
-        case DSL::VectorType::Complex32: return runReduceExtrema<thrust::complex<float>>( plan, base, count );
-        case DSL::VectorType::Float64:   return runReduceExtrema<double>( plan, base, count );
-        case DSL::VectorType::Float32:   return runReduceExtrema<float>( plan, base, count );
-        case DSL::VectorType::Float16:   return runReduceExtrema<__half>( plan, base, count );
-        default: throw std::runtime_error( "DispatcherCUDA::reduceExtrema: unsupported device element type "
-                                           + std::string( DSL::vectorTypeName( elem ) ) );
-    }
-}
-
-Type::complex DispatcherCUDA::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 ) return Type::complex( 0, 0 );
-    const size_t element_size = DSL::vectorTypeSize( elem );
-    const void* base = static_cast<const char*>( buffer.devicePtr() ) + static_cast<size_t>( offset ) * element_size;
-    ensureReduceScratch( Reduce::scratchBytes( count ) );
-    const Reduce::Plan plan = Reduce::makePlan( elem, count, Reduce::Kind::Sum );
-    switch ( elem ) {
-        case DSL::VectorType::Complex64: return runReduceSum<thrust::complex<double>, Type::complex>( plan, base, count );
-        case DSL::VectorType::Complex32: return runReduceSum<thrust::complex<float>, Type::complex>( plan, base, count );
-        case DSL::VectorType::Float64:   return Type::complex( runReduceSum<double, Type::real>( plan, base, count ), Type::real( 0 ) );
-        case DSL::VectorType::Float32:   return Type::complex( runReduceSum<float, Type::real>( plan, base, count ), Type::real( 0 ) );
-        case DSL::VectorType::Float16:   return Type::complex( runReduceSum<__half, Type::real>( plan, base, count ), Type::real( 0 ) );
-        default: throw std::runtime_error( "DispatcherCUDA::reduceSum: unsupported device element type "
-                                           + std::string( DSL::vectorTypeName( elem ) ) );
-    }
-}
+// The reduction verbs are backend-neutral now (Dispatcher::reduceNorm /
+// reduceExtrema / reduceSum in source/backend/dispatcher.cpp), so CUDA supplies
+// nothing for them: the two-pass launches go through kernels_->launch and the
+// partials live in a Buffer from getBuffer(). See include/backend/reduce_plan.hpp.
 
 // ---- Full-grid <-> subgrid halo transfers ------------------------------ //
 
@@ -302,18 +154,13 @@ void DispatcherCUDA::teardownPlan() {
     if ( instance_ ) cudaGraphExecDestroy( instance_ );
     if ( graph_ )    cudaGraphDestroy( graph_ );
     if ( stream_ )   cudaStreamDestroy( stream_ );
-    if ( reduce_scratch_ ) cudaFree( reduce_scratch_ );
-    delete[] nodes_;
-    instance_           = nullptr;
-    graph_              = nullptr;
-    stream_             = nullptr;
-    reduce_scratch_     = nullptr;
-    reduce_scratch_bytes_ = 0;
-    nodes_              = nullptr;
-    num_nodes_          = 0;
-    graph_created_      = false;
+    instance_      = nullptr;
+    graph_         = nullptr;
+    stream_        = nullptr;
+    graph_created_ = false;
     // Per-subgrid launch argument lists reference the old subgrid pointer
-    // layouts; drop them so they are rebuilt for the re-recorded plan.
+    // layouts; drop them so they are rebuilt for the re-recorded plan. The
+    // reduce scratch is a persistent Buffer now, so it is not freed here.
     kernels_->invalidate();
 }
 

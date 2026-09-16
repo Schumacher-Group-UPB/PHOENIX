@@ -8,7 +8,7 @@
 // Populated by REGISTER_SOLVER (in solver_factory.hpp) at static-init time in
 // the nvcc-compiled iterator translation units. Host-only code (help/summary
 // printing, GUI) reads this instead of including solver_factory.hpp / solver.hpp,
-// which pull in device-only headers (backend/cuda/cuda_macro.cuh, ...).
+// which pull in device-only headers (backend/cuda/*.cu, thrust, ...).
 // Keep this header free of any CUDA/thrust includes.
 namespace PHOENIX {
 

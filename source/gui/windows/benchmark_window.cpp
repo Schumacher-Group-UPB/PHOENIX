@@ -86,22 +86,19 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
     // Live sampling instruments the running execution plan (timestamp nodes via
     // Dispatcher::invalidate) and runs the bandwidth probe. The active backend
-    // must be able to do both. On Vulkan the kernel runtime is not finished, so
-    // invalidate() still throws — gate the whole body off with an explanation
-    // rather than reach it.
+    // must advertise both (BackendCapabilities::supports_live_instrumentation);
+    // gate the whole body off with an explanation rather than reach it on a
+    // backend that cannot.
     const bool live_ok = liveInstrumentationSupported( ctx );
     if ( !live_ok ) {
         ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.9f, 0.75f, 0.3f, 1.f ) ); // warning
-        ImGui::TextWrapped( "Live benchmarking is not available on the '%s' backend. The Vulkan kernel\n"
-                            "runtime is still being implemented (B234 subplan 21 phase B). Restart with\n"
-                            "--backend cuda for live benchmarking, or run 'PHOENIX --benchmark kernels ...'\n"
-                            "headless, which works on every backend.",
+        ImGui::TextWrapped( "Live benchmarking is not available on the '%s' backend. Run\n"
+                            "'PHOENIX --benchmark kernels ...' headless instead, which works on every backend.",
                             ctx.system().backend.c_str() );
         ImGui::PopStyleColor();
         attachTooltip( "Live benchmarking = instrumenting the running execution plan with timestamp nodes\n"
-                       "(Dispatcher::invalidate) plus the bandwidth probe. The Vulkan kernel runtime is not\n"
-                       "finished, so those verbs still throw. The headless '--benchmark kernels' mode does NOT\n"
-                       "depend on this capability and works on every backend." );
+                       "(Dispatcher::invalidate) plus the bandwidth probe. The headless '--benchmark kernels'\n"
+                       "mode does NOT depend on this capability and works on every backend." );
         ImGui::Separator();
     }
 

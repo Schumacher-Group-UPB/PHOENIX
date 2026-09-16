@@ -18,6 +18,7 @@
 
 #include "backend/vulkan/vk_allocation_registry.hpp"
 #include "backend/vulkan/vk_context.hpp"
+#include "misc/commandline_io.hpp"
 
 namespace PHOENIX {
 
@@ -43,7 +44,7 @@ void checkVkFFT( VkFFTResult result, const char* what ) {
         return;
     std::ostringstream message;
     message << what << ": " << getVkFFTErrorString( result ) << " (VkFFT code " << (int)result << ")";
-    throw std::runtime_error( message.str() );
+    fatal( message.str() );
 }
 
 } // namespace

@@ -1,10 +1,11 @@
 #include "backend/cuda/rng_cuda.hpp"
 
 #include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
+#include <thrust/device_ptr.h> // thrust::raw_pointer_cast
 
 #include "backend/kernel_runtime.hpp"
 #include "backend/cuda/launch_shape_cuda.hpp"
-#include "backend/cuda/cuda_macro.cuh"
+#include "misc/bench_sink.hpp"
 #include "kernel/philox.hpp"
 
 namespace PHOENIX {
@@ -16,7 +17,8 @@ namespace PHOENIX {
 namespace {
 
 PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed, curandState* state, const Type::uint32 N ) {
-    GET_THREAD_INDEX( i, N );
+    i = blockIdx.x * blockDim.x + threadIdx.x;
+    if ( i >= N ) return;
     curand_init( seed, i, 0, &state[i] );
 }
 
@@ -26,14 +28,16 @@ PHOENIX_GLOBAL void initialize_random_number_generator( int i, Type::uint32 seed
 // buffers can carry.
 template <typename C>
 PHOENIX_GLOBAL void curand_fill_gaussian( int i, curandState* state, C* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
-    GET_THREAD_INDEX( i, N );
+    i = blockIdx.x * blockDim.x + threadIdx.x;
+    if ( i >= N ) return;
     const float2 r = curand_normal2( &state[i] );
     buffer[i]      = C( r.x * (float)real_amp, r.y * (float)imag_amp );
 }
 
 template <typename C>
 PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, const Type::uint32 N, const Type::real real_amp, const Type::real imag_amp ) {
-    GET_THREAD_INDEX( i, N );
+    i = blockIdx.x * blockDim.x + threadIdx.x;
+    if ( i >= N ) return;
     const float u0 = curand_uniform( &state[i] );
     const float u1 = curand_uniform( &state[i] );
     buffer[i]      = C( ( 2.0f * u0 - 1.0f ) * (float)real_amp, ( 2.0f * u1 - 1.0f ) * (float)imag_amp );
@@ -53,16 +57,16 @@ void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* bu
     if ( elem == DSL::VectorType::Complex32 ) {
         auto* dst = static_cast<thrust::complex<float>*>( buffer );
         if ( gaussian ) {
-            CALL_FULL_KERNEL( curand_fill_gaussian<thrust::complex<float>>, "random_number_gen", grid, block, 0, state, dst, count, real_amp, imag_amp );
+            Bench::launch( "random_number_gen", [&] { curand_fill_gaussian<thrust::complex<float>><<<grid, block, 0, 0>>>( 0, state, dst, count, real_amp, imag_amp ); } );
         } else {
-            CALL_FULL_KERNEL( curand_fill_uniform<thrust::complex<float>>, "random_number_gen", grid, block, 0, state, dst, count, real_amp, imag_amp );
+            Bench::launch( "random_number_gen", [&] { curand_fill_uniform<thrust::complex<float>><<<grid, block, 0, 0>>>( 0, state, dst, count, real_amp, imag_amp ); } );
         }
     } else {
         auto* dst = static_cast<thrust::complex<double>*>( buffer );
         if ( gaussian ) {
-            CALL_FULL_KERNEL( curand_fill_gaussian<thrust::complex<double>>, "random_number_gen", grid, block, 0, state, dst, count, real_amp, imag_amp );
+            Bench::launch( "random_number_gen", [&] { curand_fill_gaussian<thrust::complex<double>><<<grid, block, 0, 0>>>( 0, state, dst, count, real_amp, imag_amp ); } );
         } else {
-            CALL_FULL_KERNEL( curand_fill_uniform<thrust::complex<double>>, "random_number_gen", grid, block, 0, state, dst, count, real_amp, imag_amp );
+            Bench::launch( "random_number_gen", [&] { curand_fill_uniform<thrust::complex<double>><<<grid, block, 0, 0>>>( 0, state, dst, count, real_amp, imag_amp ); } );
         }
     }
 }
@@ -91,10 +95,11 @@ void RngCUDA::generateCurand( void* buffer, Type::uint32 count, DSL::VectorType 
 
     if ( curand_need_init_ || curand_state_.size() != count ) {
         curand_state_.resize( count );
-        CALL_FULL_KERNEL( initialize_random_number_generator, "random_number_init", grid, block, 0, seed_, GET_RAW_PTR( curand_state_ ), count );
+        curandState* state_ptr = thrust::raw_pointer_cast( curand_state_.data() );
+        Bench::launch( "random_number_init", [&] { initialize_random_number_generator<<<grid, block, 0, 0>>>( 0, seed_, state_ptr, count ); } );
         curand_need_init_ = false;
     }
-    auto state = GET_RAW_PTR( curand_state_ );
+    curandState* state = thrust::raw_pointer_cast( curand_state_.data() );
 
     switch ( req.type ) {
         case Compute::Device::NoiseType::Random:

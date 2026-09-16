@@ -1,11 +1,8 @@
 #include "backend/cuda/buffer_cuda.hpp"
 
-#include <cstdlib>
-#include <iostream>
+#include <string>
 
-#include "misc/escape_sequences.hpp"
-#include "misc/commandline_io.hpp"
-#include "backend/cuda/cuda_macro.cuh" // PHOENIX::checkCudaError
+#include "backend/cuda/cuda_error.hpp" // PHOENIX::checkCudaError
 
 namespace PHOENIX {
 
@@ -14,7 +11,13 @@ BufferCUDA::BufferCUDA( size_t bytes, BufferPersistence flags, const std::string
 }
 
 BufferCUDA::~BufferCUDA() {
-    freeDevice();
+    // Teardown must not throw: a destructor unwinding into an active exception
+    // terminates the process. freeDevice() still reports through fatal() when a
+    // caller invokes it explicitly; here the report is printed and swallowed.
+    try {
+        freeDevice();
+    } catch ( const std::exception& ) {
+    }
     freeHost();
 }
 
@@ -24,7 +27,7 @@ void* BufferCUDA::devicePtr() {
         const cudaError_t err = cudaMalloc( &device_, bytes_ );
         if ( err != cudaSuccess ) {
             device_ = nullptr;
-            std::cout << PHOENIX::CLIO::prettyPrint( "BufferCUDA '" + name_ + "': cudaMalloc failed (" + std::to_string( bytes_ ) + " bytes): " + cudaGetErrorString( err ), PHOENIX::CLIO::Control::Error ) << std::endl;
+            fatal( "BufferCUDA '" + name_ + "': cudaMalloc failed (" + std::to_string( bytes_ ) + " bytes): " + cudaGetErrorString( err ) );
         }
     }
     return device_;
@@ -32,8 +35,8 @@ void* BufferCUDA::devicePtr() {
 
 void BufferCUDA::copyIn( size_t offset, size_t bytes, const void* src ) {
     if ( bytes == 0 ) return;
+    // devicePtr() throws on allocation failure, so `d` is valid here.
     void* d = devicePtr();
-    if ( not d ) return;
     checkCudaError( cudaMemcpy( static_cast<unsigned char*>( d ) + offset, src, bytes, cudaMemcpyHostToDevice ), "BufferCUDA '" + name_ + "': cudaMemcpy (copyIn, host->device)" );
 }
 

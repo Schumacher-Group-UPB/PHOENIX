@@ -66,8 +66,8 @@ struct BackendCapabilities {
     /**
      * Whether the backend can be instrumented while a simulation is running:
      * re-recording the execution plan with timestamp nodes (Dispatcher::invalidate)
-     * and running the bandwidth probe. CUDA can; the Vulkan kernel runtime is not
-     * finished (B234 subplan 21 phase B), so its invalidate() still throws. The
+     * and running the bandwidth probe. Both backends support it: CUDA through
+     * graph re-capture, Vulkan through plan re-record + timestamp queries. The
      * GUI gates live-benchmarking / bandwidth-probe UI behind this.
      * Headless --benchmark kernels does NOT depend on this.
      */
@@ -115,11 +115,7 @@ inline const std::vector<BackendCapabilities>& all() {
         // Vulkan backend nothing and produces the same stream for a given seed.
         { "vulkan", "Vulkan", /*fp32*/ true, /*fp64*/ true,
           /*rng*/ { "philox" }, &EscapeSequence::RED,
-          /*live instrumentation*/ false },
-        // Live instrumentation stays false until DispatcherVulkan::invalidate
-        // stops throwing (source/backend/vulkan/dispatcher_vulkan.cpp:159-161);
-        // the GUI gates live benchmarking / the bandwidth probe behind this.
-        // Flip to true when B234 subplan 21 phase B lands.
+          /*live instrumentation*/ true },
 #endif
     };
     return registry;

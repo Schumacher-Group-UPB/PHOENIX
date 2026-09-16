@@ -278,11 +278,19 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             }
             , "Main-Loop" );
     }
+    } catch ( const FatalError& ) {
+        // PHOENIX::fatal() already printed the pretty message; only record the
+        // failure so the run exits non-zero, without printing it twice. (The
+        // worker must not touch error_/state_: the owner thread reads them.)
+        thread_failed_.store( true );
+        st.stop.store( true );
     } catch ( const std::exception& e ) {
         std::cerr << PHOENIX::CLIO::prettyPrint( std::string( "Solver thread exception: " ) + e.what(), PHOENIX::CLIO::Control::FullError ) << std::endl;
+        thread_failed_.store( true );
         st.stop.store( true );
     } catch ( ... ) {
         std::cerr << PHOENIX::CLIO::prettyPrint( "Solver thread exception: unknown (non-std::exception)", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        thread_failed_.store( true );
         st.stop.store( true );
     }
 
@@ -296,6 +304,7 @@ void SimulationSession::startThread() {
     // solver would dereference a null unique_ptr in the worker body.
     if ( !solver_ ) return;
     thread_done_.store( false );
+    thread_failed_.store( false ); // a relaunch must not inherit a prior failure
     state_ = State::Running;
     thread_ = std::thread( &SimulationSession::solverThreadFunc, this, system_.cuda_device );
 }
@@ -303,8 +312,13 @@ void SimulationSession::startThread() {
 void SimulationSession::join() {
     if ( thread_.joinable() ) thread_.join();
     // state_ is a plain member, so it is only ever written from the thread that
-    // owns the session -- the worker sets the atomic thread_done_ flag instead.
-    if ( state_ == State::Running ) state_ = State::Finished;
+    // owns the session -- the worker sets the atomic thread_done_/thread_failed_
+    // flags instead, and they are folded in here (after the join, which is the
+    // happens-before edge for the worker's writes).
+    if ( thread_failed_.load() )
+        state_ = State::Failed;
+    else if ( state_ == State::Running )
+        state_ = State::Finished;
 }
 
 bool SimulationSession::threadFinished() const {

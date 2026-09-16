@@ -1,7 +1,7 @@
 #include "backend/buffer.hpp"
 
 #include <cstdlib>
-#include <iostream>
+#include <string>
 
 #include "misc/commandline_io.hpp"
 
@@ -10,16 +10,18 @@ namespace PHOENIX {
 BufferBase::BufferBase( size_t bytes, BufferPersistence flags, const std::string& name ) : bytes_( bytes ), persistence_( flags ), name_( name ) {
     // At least one persistence flag must be set. Checked here, once, for every
     // backend: a buffer that is transient on both sides has no home for its
-    // contents.
-    if ( not persistentHost() and not persistentDevice() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Buffer '" + name_ + "': at least one of persistent_host / persistent_device must be set.", PHOENIX::CLIO::Control::Error ) << std::endl;
-    }
+    // contents. A programming error, and aborting is consistent with every other
+    // unrecoverable failure in the backend.
+    if ( not persistentHost() and not persistentDevice() )
+        fatal( "Buffer '" + name_ + "': at least one of persistent_host / persistent_device must be set." );
 }
 
 void* BufferBase::hostPtr() {
     if ( not host_ ) {
         if ( bytes_ == 0 ) return nullptr;
         host_ = std::malloc( bytes_ );
+        if ( not host_ )
+            fatal( "Buffer '" + name_ + "': host allocation failed (" + std::to_string( bytes_ ) + " bytes)." );
     }
     return host_;
 }

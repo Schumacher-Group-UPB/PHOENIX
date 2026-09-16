@@ -49,6 +49,11 @@
 
 namespace PHOENIX::KernelTiming {
 
+// Timestamp slots a recorded plan reserves. One timed launch uses TWO (a start
+// and a stop), so this bounds the launches per step that can be timed. Shared by
+// every backend's Dispatcher so the capacity cannot drift between them.
+inline constexpr unsigned kMaxTimestampSlots = 8192;
+
 // How much work to do. The defaults suit a short kernel (a few microseconds);
 // a caller timing something long (a 128 MB bandwidth sweep) wants a much
 // smaller `batch`, since the point of batching is only to drown the submit

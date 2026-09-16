@@ -7,6 +7,7 @@
 #include "backend/vulkan/kernel_runtime_vulkan.hpp"
 
 #include "backend/vulkan/spirv_opcount.hpp"
+#include "backend/vulkan/vk_kernel_program.hpp"
 
 #include <cstring>
 #include <stdexcept>

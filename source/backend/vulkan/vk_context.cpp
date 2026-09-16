@@ -397,9 +397,9 @@ vk::raii::Device Context::createDevice() {
 }
 
 vk::raii::CommandPool Context::createCommandPool() {
-    // eResetCommandBuffer: oneTimeSubmit allocates a fresh buffer per call
-    // today, but the plan recording that lands next will re-record into the
-    // same buffers, and a pool flag cannot be changed later.
+    // eResetCommandBuffer: oneTimeSubmit() re-records its persistent immediate
+    // command buffer in place, and the dispatcher re-records its plan command
+    // buffer, so both need a pool that permits reset.
     const vk::CommandPoolCreateInfo pool_info{
         .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
         .queueFamilyIndex = compute_queue_family_,
@@ -444,23 +444,65 @@ vk::Buffer Context::placeholderBuffer() {
     return placeholder_buffer_;
 }
 
+void Context::ensureImmediateResources() {
+    if ( *immediate_command_ ) return;
+    vk::raii::CommandBuffers buffers(
+        device_, vk::CommandBufferAllocateInfo{ .commandPool = *command_pool_,
+                                                .level = vk::CommandBufferLevel::ePrimary,
+                                                .commandBufferCount = 1 } );
+    immediate_command_ = std::move( buffers.front() );
+    // Signalled so the first wait returns immediately.
+    immediate_fence_ = vk::raii::Fence( device_, vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled } );
+}
+
+void Context::waitForPlan() {
+    vk::Fence fence = nullptr;
+    {
+        const std::lock_guard lock( plan_mutex_ );
+        fence = plan_fence_;
+    }
+    if ( fence )
+        while ( device_.waitForFences( { fence }, VK_TRUE, UINT64_MAX ) == vk::Result::eTimeout ) {}
+}
+
+void Context::submitPlan( vk::CommandBuffer command ) {
+    const std::lock_guard lock( plan_mutex_ );
+    if ( !plan_fence_ ) return;
+    device_.resetFences( { plan_fence_ } );
+    const vk::SubmitInfo submit{ .commandBufferCount = 1, .pCommandBuffers = &command };
+    compute_queue_.submit( { submit }, plan_fence_ );
+}
+
 void Context::oneTimeSubmit( const std::function<void( const vk::raii::CommandBuffer& )>& record ) {
-    const vk::CommandBufferAllocateInfo allocate_info{
-        .commandPool = *command_pool_,
-        .level = vk::CommandBufferLevel::ePrimary,
-        .commandBufferCount = 1,
-    };
-    vk::raii::CommandBuffers command_buffers( device_, allocate_info );
-    const vk::raii::CommandBuffer& command_buffer = command_buffers.front();
+    // One shared buffer, so submissions are serialized. Cheap: the critical
+    // section is host-side recording plus a fence wait, and the callers are
+    // already effectively serialized.
+    //
+    // No plan-fence wait here: the dispatcher's plan is submitted by a BLOCKING
+    // replayPlan() (see DispatcherVulkan), so by the time any immediate work
+    // runs the plan has already retired. That also keeps every vkWaitForFences /
+    // vkResetFences on the plan fence on the solver thread, where the external
+    // synchronization Vulkan requires is trivially satisfied.
+    const std::lock_guard lock( immediate_mutex_ );
+    ensureImmediateResources();
 
-    command_buffer.begin( vk::CommandBufferBeginInfo{ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit } );
-    record( command_buffer );
-    command_buffer.end();
+    // The buffer must be idle before it is reset. Waiting on THIS buffer's fence
+    // rather than the whole queue scopes the wait to the work that actually
+    // matters.
+    while ( device_.waitForFences( { *immediate_fence_ }, VK_TRUE, UINT64_MAX ) == vk::Result::eTimeout ) {}
+    device_.resetFences( { *immediate_fence_ } );
 
-    const vk::CommandBuffer raw = *command_buffer;
+    immediate_command_.reset();
+    immediate_command_.begin( vk::CommandBufferBeginInfo{ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit } );
+    record( immediate_command_ );
+    immediate_command_.end();
+
+    const vk::CommandBuffer raw = *immediate_command_;
     const vk::SubmitInfo submit_info{ .commandBufferCount = 1, .pCommandBuffers = &raw };
-    compute_queue_.submit( submit_info, nullptr );
-    compute_queue_.waitIdle();
+    compute_queue_.submit( submit_info, *immediate_fence_ );
+
+    // Blocking semantics: every caller needs the work complete on return.
+    while ( device_.waitForFences( { *immediate_fence_ }, VK_TRUE, UINT64_MAX ) == vk::Result::eTimeout ) {}
 }
 
 } // namespace PHOENIX::VK

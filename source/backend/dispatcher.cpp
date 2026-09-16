@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -224,6 +226,78 @@ void Dispatcher::launchHaloGridTransfer( KernelRuntime::Family family, void* ful
                                              size_t( geometry.subgrids_columns ) * geometry.subgrids_rows } );
     kernels_->launch( key, m, 0, shape,
                       family == KernelRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
+}
+
+// ---- Reduction verbs --------------------------------------------------- //
+// The whole reduction — plan, both launches and the host readback — is
+// backend-neutral: the two-pass structure and kernel families come from
+// Reduce::makePlan, the partials live in a Buffer from getBuffer(), and the
+// readback is Buffer::copyOut. There is nothing left for a backend to override.
+
+void Dispatcher::ensureReduceScratch( size_t bytes ) {
+    if ( reduce_scratch_ && reduce_scratch_bytes_ >= bytes ) return;
+    reduce_scratch_ = getBuffer( bytes, BufferPersistence::PersistentDevice, "reduce_scratch" );
+    reduce_scratch_bytes_ = bytes;
+}
+
+void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count ) {
+    ensureReduceScratch( Reduce::scratchBytes( count ) );
+    void* partials = reinterpret_cast<void*>( reduce_scratch_->deviceAddress() );
+
+    // Pass 1: per-block partials. The DSL source depends on the element family
+    // (complex vs real) and the map (|.|^2 vs identity), both baked into
+    // plan.blocks by Reduce::makePlan.
+    KernelRuntime::MatrixBindings mb;
+    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
+    mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
+    kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
+
+    // Pass 2: single block folds the partials in place (out aliases partials,
+    // exactly like the retired AOT `reduce_sum_finish`).
+    KernelRuntime::MatrixBindings fm;
+    fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
+    fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
+    kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
+}
+
+Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+    if ( count == 0 ) return Type::real( 0 );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm ), base, count );
+
+    const DSL::VectorType acc = Reduce::realOf( elem ); // |x|^2 partials are always real
+    std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
+}
+
+std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+    if ( count == 0 )
+        return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema ), base, count );
+
+    // MinMax is a flat pair of consecutive reals (partials[0] = lo, [1] = hi).
+    const DSL::VectorType acc = Reduce::realOf( elem );
+    const size_t sz = DSL::vectorTypeSize( acc );
+    std::vector<std::uint8_t> bytes( 2 * sz );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    return { Type::real( Reduce::decodeReal( bytes.data(), acc ) ), Type::real( Reduce::decodeReal( bytes.data() + sz, acc ) ) };
+}
+
+Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+    if ( count == 0 ) return Type::complex( 0, 0 );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum ), base, count );
+
+    const bool is_complex = Reduce::elemFamily( elem ) == KernelRuntime::Elem::Complex;
+    const DSL::VectorType acc = Reduce::realOf( elem );
+    const size_t sz = DSL::vectorTypeSize( acc );
+    std::vector<std::uint8_t> bytes( ( is_complex ? 2 : 1 ) * sz );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    const double re = Reduce::decodeReal( bytes.data(), acc );
+    const double im = is_complex ? Reduce::decodeReal( bytes.data() + sz, acc ) : 0.0;
+    return Type::complex( Type::real( re ), Type::real( im ) );
 }
 
 } // namespace PHOENIX

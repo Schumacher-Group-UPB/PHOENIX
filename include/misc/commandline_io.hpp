@@ -2,6 +2,7 @@
 #include <string>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include "core/types.hpp"
 
 namespace PHOENIX::CLIO {
@@ -197,3 +198,24 @@ void print_break(const widths_t& widths)
 */
 
 } // namespace PHOENIX::CLIO
+
+namespace PHOENIX {
+
+// The one way a backend reports an unrecoverable device/API failure: print the
+// message (same pretty formatting every other error uses) and throw, so the run
+// aborts instead of continuing with corrupted state.
+//
+// A distinct exception type so the top-level handler can tell "already reported"
+// (a fatal()) from "reported for the first time here" (any other exception) and
+// never print the same failure twice.
+class FatalError : public std::runtime_error {
+   public:
+    explicit FatalError( const std::string& what ) : std::runtime_error( what ) {}
+};
+
+[[noreturn]] inline void fatal( const std::string& message ) {
+    std::cout << CLIO::prettyPrint( message, CLIO::Control::FullError ) << std::endl;
+    throw FatalError( message );
+}
+
+} // namespace PHOENIX

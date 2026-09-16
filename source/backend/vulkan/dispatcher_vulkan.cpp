@@ -1,17 +1,15 @@
-// DispatcherVulkan (see the header for what is and is not implemented).
+// DispatcherVulkan (see the header for the implemented surface).
 //
-// The verbs that have a real implementation behind them — getBuffer, getFFT —
-// are wired; the rest throw one sentence naming themselves, so a premature
-// `--backend vulkan` run reports which capability is missing rather than
-// crashing or silently producing zeros.
+// Every Dispatcher verb has a real implementation: the plan verbs record into a
+// single reusable command buffer (the Vulkan counterpart of the captured CUDA
+// graph), the factories create the context-backed Buffer/FFT/RNG, and the
+// reductions and halo transfers are the shared backend-neutral implementations.
+// Nothing here throws "not implemented" any more.
 
 #include "backend/vulkan/dispatcher_vulkan.hpp"
 
-#include <cstdint>
 #include <algorithm>
-#include <cstring>
-#include <limits>
-#include <stdexcept>
+#include <cstdint>
 #include <vector>
 
 #include "backend/autotuner.hpp"
@@ -19,23 +17,11 @@
 #include "backend/vulkan/buffer_vulkan.hpp"
 #include "backend/vulkan/fft_vulkan.hpp"
 #include "backend/vulkan/kernel_runtime_vulkan.hpp"
-#include "backend/reduce_plan.hpp"
 #include "backend/rng_philox.hpp"
 #include "backend/vulkan/vk_context.hpp"
 #include "solver/solver_access.hpp"
 
 namespace PHOENIX {
-
-namespace {
-
-[[noreturn]] void notImplemented( const char* verb ) {
-    throw std::runtime_error( std::string( "DispatcherVulkan::" ) + verb +
-                              ": this Vulkan verb is not implemented yet (B234 subplan 21 phase B is in progress; "
-                              "the device context, buffers and the VkFFT device FFT exist, the kernel runtime does "
-                              "not). Run with --backend cuda." );
-}
-
-} // namespace
 
 // The context is created with the dispatcher: it is the Vulkan equivalent of
 // "select the CUDA device", and every other Vulkan object needs it. Constructing
@@ -89,18 +75,6 @@ struct DispatcherVulkan::Impl {
     bool recorded = false;
     bool recording = false;
 
-    // Reduction partials, grown on demand and reused (one dispatcher per solver
-    // thread, and the reductions are host-serialized).
-    std::unique_ptr<Buffer> reduce_scratch;
-    std::size_t reduce_scratch_bytes = 0;
-
-    void ensureReduceScratch( Dispatcher& dispatcher, std::size_t bytes ) {
-        if ( reduce_scratch && reduce_scratch_bytes >= bytes ) return;
-        reduce_scratch = dispatcher.getBuffer( bytes, BufferPersistence::PersistentDevice, "vk_reduce_scratch" );
-        reduce_scratch->devicePtr(); // force the allocation so the address is live
-        reduce_scratch_bytes = bytes;
-    }
-
     void ensurePlanResources() {
         if ( *pool ) return;
         pool = vk::raii::CommandPool(
@@ -114,6 +88,9 @@ struct DispatcherVulkan::Impl {
         // Created signalled so the first replay's wait returns immediately.
         fence = vk::raii::Fence( context.device(),
                                  vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled } );
+        // Publish it: Context::oneTimeSubmit() waits on it so an immediate
+        // submission is ordered after the asynchronously submitted plan.
+        context.setPlanFence( *fence );
     }
 
     // Blocks until the last submission of the plan has retired. Called before
@@ -149,15 +126,22 @@ DispatcherVulkan::~DispatcherVulkan() {
     // reverse order of dependency, and impl_ goes last.
     teardownPlan();
     kernels_.reset();
-    // The named-parameter vectors are Buffers too, and they live on the BASE
-    // class — so they would otherwise be destroyed after this class's impl_.
+    // The named-parameter vectors and the reduction scratch are Buffers too, and
+    // they live on the BASE class — so they would otherwise be destroyed after
+    // this class's impl_.
     params_.reset();
-    impl_->reduce_scratch.reset();
+    reduce_scratch_.reset();
+    // Drop the context's pointer to the plan fence before impl_ (which owns it)
+    // is destroyed.
+    impl_->context.setPlanFence( nullptr );
     impl_.reset();
 }
 
 void DispatcherVulkan::invalidate() {
-    notImplemented( "invalidate" );
+    // Mirror of DispatcherCUDA: mark the recorded plan stale so the next
+    // solverSequence re-records it. beginPlanRecord() resets and re-records the
+    // command buffer, so no other state has to change here.
+    solverMarkParametersDirty( solver_ );
 }
 
 std::unique_ptr<Buffer> DispatcherVulkan::getBuffer( size_t bytes, BufferPersistence flags, const std::string& name ) {
@@ -184,131 +168,10 @@ std::unique_ptr<Compute::Device::RNG> DispatcherVulkan::getRNG() {
     return std::make_unique<RngPhilox>( *kernels_, *this, solverSystem( solver_ ).block_size );
 }
 
-// ---- Reductions -------------------------------------------------------- //
-//
-// The two-pass structure, the kernels and the launch shapes all come from the
-// neutral Reduce::makePlan, exactly as on CUDA. Only the ends differ: the
-// partials live in a BufferVulkan, and the result comes back through copyOut()
-// instead of cudaMemcpy.
-
-namespace {
-
-// Decodes one device real (already copied into host bytes) as a double.
-// fp16 is unpacked by hand because there is no host half type here; refusing it
-// instead would quietly narrow which precisions this backend can run.
-double readReal( const void* bytes, DSL::VectorType elem ) {
-    switch ( elem ) {
-        case DSL::VectorType::Float64: {
-            double v;
-            std::memcpy( &v, bytes, sizeof( v ) );
-            return v;
-        }
-        case DSL::VectorType::Float32: {
-            float v;
-            std::memcpy( &v, bytes, sizeof( v ) );
-            return double( v );
-        }
-        case DSL::VectorType::Float16: {
-            std::uint16_t h;
-            std::memcpy( &h, bytes, sizeof( h ) );
-            const std::uint32_t sign = std::uint32_t( h >> 15 ) << 31;
-            const std::uint32_t exp = ( h >> 10 ) & 0x1Fu;
-            const std::uint32_t man = h & 0x3FFu;
-            std::uint32_t bits;
-            if ( exp == 0 )
-                bits = man == 0 ? sign : sign | ( ( 127u - 15u + 1u ) << 23 ) | ( man << 13 );
-            else if ( exp == 0x1Fu )
-                bits = sign | 0x7F800000u | ( man << 13 );
-            else
-                bits = sign | ( ( exp + 127u - 15u ) << 23 ) | ( man << 13 );
-            float v;
-            std::memcpy( &v, &bits, sizeof( v ) );
-            return double( v );
-        }
-        default:
-            throw std::runtime_error( std::string( "DispatcherVulkan: reduction readback for element type " ) +
-                                      DSL::vectorTypeName( elem ) + " is not a real type" );
-    }
-}
-
-// The real component type a reduction of `elem` accumulates in.
-DSL::VectorType realOf( DSL::VectorType elem ) {
-    switch ( elem ) {
-        case DSL::VectorType::Complex64: return DSL::VectorType::Float64;
-        case DSL::VectorType::Complex32: return DSL::VectorType::Float32;
-        default: return elem;
-    }
-}
-
-} // namespace
-
-void DispatcherVulkan::runReducePasses( const Reduce::Plan& plan, void* base, Type::uint32 count ) {
-    impl_->ensureReduceScratch( *this, Reduce::scratchBytes( count ) );
-    void* partials = reinterpret_cast<void*>( impl_->reduce_scratch->deviceAddress() );
-
-    KernelRuntime::MatrixBindings mb;
-    mb.emplace( "data", DSL::SlangBuffer{ base, count } );
-    mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
-
-    // Pass 2 folds the partials in place (out aliases partials), as on CUDA.
-    KernelRuntime::MatrixBindings fm;
-    fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    fm.emplace( "out", DSL::SlangBuffer{ partials, plan.num_blocks } );
-    kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
-
-    // The callers read the partials on the HOST immediately after this returns.
-    // Both passes went through the immediate launch path, which submits and
-    // waits, so this is normally redundant -- but the readback's safety must not
-    // rest on that. The scratch buffer is small enough to land in host-visible
-    // memory, where copyOut is a bare memcpy with no implicit wait of its own,
-    // and a pipelined plan submission may still be in flight besides.
-    synchronizeDevice();
-}
-
-Type::real DispatcherVulkan::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 ) return Type::real( 0 );
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() +
-                                          static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm ), base, count );
-
-    const DSL::VectorType acc = realOf( elem ); // |x|^2 partials are always real
-    std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
-    impl_->reduce_scratch->copyOut( 0, bytes.size(), bytes.data() );
-    return Type::real( readReal( bytes.data(), acc ) );
-}
-
-std::pair<Type::real, Type::real> DispatcherVulkan::reduceExtrema( Buffer& buffer, Type::uint32 count,
-                                                                   DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 )
-        return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() +
-                                          static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema ), base, count );
-
-    // MinMax is a flat pair of consecutive reals (partials[0] = lo, [1] = hi).
-    const DSL::VectorType acc = realOf( elem );
-    const std::size_t sz = DSL::vectorTypeSize( acc );
-    std::vector<std::uint8_t> bytes( 2 * sz );
-    impl_->reduce_scratch->copyOut( 0, bytes.size(), bytes.data() );
-    return { Type::real( readReal( bytes.data(), acc ) ), Type::real( readReal( bytes.data() + sz, acc ) ) };
-}
-
-Type::complex DispatcherVulkan::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
-    if ( count == 0 ) return Type::complex( 0, 0 );
-    void* base = reinterpret_cast<void*>( buffer.deviceAddress() +
-                                          static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum ), base, count );
-
-    const bool is_complex = Reduce::elemFamily( elem ) == KernelRuntime::Elem::Complex;
-    const DSL::VectorType acc = realOf( elem );
-    const std::size_t sz = DSL::vectorTypeSize( acc );
-    std::vector<std::uint8_t> bytes( ( is_complex ? 2 : 1 ) * sz );
-    impl_->reduce_scratch->copyOut( 0, bytes.size(), bytes.data() );
-    const double re = readReal( bytes.data(), acc );
-    const double im = is_complex ? readReal( bytes.data() + sz, acc ) : 0.0;
-    return Type::complex( Type::real( re ), Type::real( im ) );
-}
+// The reduction verbs are backend-neutral now (Dispatcher::reduceNorm /
+// reduceExtrema / reduceSum in source/backend/dispatcher.cpp): the partials live
+// in a Buffer from getBuffer(), and the readback is Buffer::copyOut. Vulkan
+// supplies nothing reduction-specific. See include/backend/reduce_plan.hpp.
 
 void DispatcherVulkan::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                        const HaloTransferGeometry& geometry, StreamHandle stream ) {
@@ -339,17 +202,17 @@ void DispatcherVulkan::endPlanRecord() {
 }
 
 void DispatcherVulkan::replayPlan() {
-    // Submit and wait. CUDA can launch its graph asynchronously because the
-    // reductions that follow run on the legacy default stream and are therefore
-    // ordered against it for free; Vulkan has no such implicit ordering, and the
-    // solver reads reduction results on the host each step, so the honest
-    // equivalent is to complete the plan before returning.
-    impl_->waitIdle();
-    impl_->context.device().resetFences( { *impl_->fence } );
-    const vk::CommandBuffer cmd = *impl_->command;
-    const vk::SubmitInfo submit{ .commandBufferCount = 1, .pCommandBuffers = &cmd };
-    impl_->context.computeQueue().submit( { submit }, *impl_->fence );
-    impl_->waitIdle();
+    // Fence-scoped blocking submit — the honest counterpart of CUDA's graph
+    // launch. It BLOCKS because there is no safe way to overlap here: the
+    // solver re-uploads its per-step parameters through host-visible (mapped)
+    // Buffer copies immediately after this, and those buffers are single-
+    // buffered, so the previous plan must have finished reading them before the
+    // next step overwrites them. (CUDA gets the same ordering for free from the
+    // legacy default stream.) submitPlan() resets and submits the fence
+    // together, so it is never left reset-and-unsubmitted.
+    impl_->context.waitForPlan();
+    impl_->context.submitPlan( *impl_->command );
+    impl_->context.waitForPlan();
 }
 
 void DispatcherVulkan::teardownPlan() {
@@ -368,18 +231,13 @@ StreamHandle DispatcherVulkan::planStream() {
 
 // ---- per-kernel timing (see Dispatcher for the design) ------------------- //
 
-namespace {
-// Matches the CUDA ceiling; two slots per timed launch.
-constexpr unsigned kMaxTimestamps = 8192;
-} // namespace
-
 bool DispatcherVulkan::supportsTimestamps() const {
-    impl_->ensureTimestampPool( kMaxTimestamps );
+    impl_->ensureTimestampPool( KernelTiming::kMaxTimestampSlots );
     return impl_->timestamp_period_ns > 0.0;
 }
 
 unsigned DispatcherVulkan::timestampCapacity() const {
-    return supportsTimestamps() ? kMaxTimestamps : 0u;
+    return supportsTimestamps() ? KernelTiming::kMaxTimestampSlots : 0u;
 }
 
 bool DispatcherVulkan::planRecording() const {
@@ -393,12 +251,12 @@ void DispatcherVulkan::resetTimestamps() {
     // itself a command. Doing it at the head of the recording means one reset
     // per re-record rather than one per submit.
     const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
-    cmd.resetQueryPool( *impl_->timestamps, 0, kMaxTimestamps );
+    cmd.resetQueryPool( *impl_->timestamps, 0, KernelTiming::kMaxTimestampSlots );
 }
 
 void DispatcherVulkan::recordTimestamp( unsigned index ) {
     const StreamHandle stream = planStream();
-    if ( !stream || index >= kMaxTimestamps || !supportsTimestamps() ) return;
+    if ( !stream || index >= KernelTiming::kMaxTimestampSlots || !supportsTimestamps() ) return;
     const vk::CommandBuffer cmd( static_cast<VkCommandBuffer>( stream ) );
     // eAllCommands: the timestamp is written once everything previously
     // submitted has completed, which is what brackets a kernel rather than just
@@ -411,8 +269,8 @@ void DispatcherVulkan::resolveTimestampPairs( unsigned first, unsigned pair_coun
     if ( pair_count == 0 || !supportsTimestamps() ) return;
 
     const unsigned begin = 2u * first;
-    if ( begin >= kMaxTimestamps ) return;
-    const unsigned needed = std::min( 2u * pair_count, kMaxTimestamps - begin );
+    if ( begin >= KernelTiming::kMaxTimestampSlots ) return;
+    const unsigned needed = std::min( 2u * pair_count, KernelTiming::kMaxTimestampSlots - begin );
     // Returns a ResultValue: the vector is allocated by vulkan-hpp, not written
     // into one we supply. No eWait flag — the caller has already synchronized,
     // so eNotReady here means a query was never written and the sample is

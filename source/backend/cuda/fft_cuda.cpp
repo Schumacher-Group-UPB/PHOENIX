@@ -9,8 +9,8 @@ namespace PHOENIX {
 
 namespace {
 
-// cuFFT errors are a distinct result channel — CHECK_CUDA_ERROR (cudaGetLastError)
-// does not report them, so translate the result here.
+// cuFFT errors are a distinct result channel — the CUDA runtime error checks do
+// not report them, so translate the result here.
 //
 // cuFFT 12 (CUDA 13) DELETED three long-deprecated enumerators —
 // CUFFT_INCOMPLETE_PARAMETER_LIST, CUFFT_PARSE_ERROR and CUFFT_LICENSE_ERROR —
@@ -44,12 +44,10 @@ const char* cufftErrorString( cufftResult result ) {
     }
 }
 
-// Reports a failed cuFFT call; returns true when `result` is an error.
-bool checkCufft( cufftResult result, const char* what ) {
-    if ( result == CUFFT_SUCCESS )
-        return false;
-    std::cout << PHOENIX::CLIO::prettyPrint( std::string( what ) + ": " + cufftErrorString( result ), PHOENIX::CLIO::Control::FullError ) << std::endl;
-    return true;
+// Reports a failed cuFFT call and aborts the run.
+void checkCufft( cufftResult result, const char* what ) {
+    if ( result != CUFFT_SUCCESS )
+        fatal( std::string( what ) + ": " + cufftErrorString( result ) );
 }
 
 cufftType fftPlanType( DSL::PrecisionCeiling ceiling ) {
@@ -61,16 +59,15 @@ int cufftSign( Compute::Device::FFT::Direction dir ) {
     return dir == Compute::Device::FFT::Direction::inverse ? CUFFT_INVERSE : CUFFT_FORWARD;
 }
 
-// Lookup-or-create a cached plan. Failed creations are reported but not cached,
-// so a later call retries. Shared by the 1D and 2D paths.
+// Lookup-or-create a cached plan. A failed creation aborts (checkCufft), so the
+// cache only ever holds live plans. Shared by the 1D and 2D paths.
 template <typename Key, typename Create>
 cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, Create&& create ) {
     if ( const auto it = cache.find( key ); it != cache.end() )
         return it->second;
 
     cufftHandle plan = 0;
-    if ( checkCufft( create( &plan ), "Error Creating CUDA FFT Plan" ) )
-        return 0;
+    checkCufft( create( &plan ), "Error Creating CUDA FFT Plan" );
     cache.emplace( key, plan );
     return plan;
 }
@@ -78,7 +75,7 @@ cufftHandle getOrCreatePlan( std::map<Key, cufftHandle>& cache, const Key& key, 
 // Precision-dispatched transform execution; in == out for an in-place transform.
 void execute( cufftHandle plan, void* in, void* out, int sign,
               DSL::PrecisionCeiling ceiling ) {
-    if ( plan == 0 ) // plan creation already reported
+    if ( plan == 0 ) // unreachable on a successful creation; defensive only
         return;
     if ( ceiling == DSL::PrecisionCeiling::FP64 )
         checkCufft( cufftExecZ2Z( plan, reinterpret_cast<cufftDoubleComplex*>( in ), reinterpret_cast<cufftDoubleComplex*>( out ), sign ), "FFT Exec" );

@@ -86,7 +86,10 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     // end-run save happens in finish() too.
     session.finish();
 
-    return 0;
+    // A device/API failure on the solver thread aborts the run: the worker
+    // records it and join() folds it into State::Failed, so the process exits
+    // non-zero instead of reporting success after printing an error.
+    return session.state() == SimulationSession::State::Failed ? 1 : 0;
 }
 
 } // namespace PHOENIX::Harness

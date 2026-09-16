@@ -1,4 +1,4 @@
-// The Vulkan launch path (declared in backend/vulkan/kernel_runtime_vulkan.hpp).
+// The Vulkan launch path (declared in backend/vulkan/vk_kernel_program.hpp).
 //
 // Deliberately separate from KernelRuntimeVulkan: this unit depends only on the
 // KernelProgram interface, Vulkan and the DSL, so the pipeline/descriptor/dispatch
@@ -7,7 +7,7 @@
 // this path is the one most likely to fail silently, so being able to test it in
 // isolation is worth the extra file.
 
-#include "backend/vulkan/kernel_runtime_vulkan.hpp"
+#include "backend/vulkan/vk_kernel_program.hpp"
 
 #include <cstring>
 #include <map>

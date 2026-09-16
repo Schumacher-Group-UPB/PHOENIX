@@ -3,24 +3,21 @@
 // CUDA realization of the backend-neutral Dispatcher.
 //
 // Everything generic — the solverSequence flow, the templated RK step verbs, the
-// halo synchronization, the named-parameter verbs and the reduction planning —
-// lives on the base class (include/backend/dispatcher.hpp +
-// include/backend/dispatcher_steps.hpp + include/backend/reduce_plan.hpp).
+// halo synchronization, the named-parameter verbs, the reductions and the
+// full-grid <-> subgrid halo transfers — lives on the base class
+// (include/backend/dispatcher.hpp + include/backend/dispatcher_steps.hpp +
+// include/backend/reduce_plan.hpp).
 // What is genuinely CUDA is:
 //   - the CUDA-graph plan primitives (capture / instantiate / launch / destroy),
-//   - the Buffer / FFT / RNG factories,
-//   - the typed device -> host readback tail of the reductions,
-//   - the full-grid <-> subgrid halo transfer launches.
+//   - the Buffer / FFT / RNG factories.
 
 #include <vector>
 #include "backend/dispatcher.hpp"
 #include "backend/dispatcher_steps.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "backend/cuda/launch_shape_cuda.hpp"
-#include "backend/reduce_plan.hpp"
-#include "backend/reduce_types.hpp"
 #include "core/types.hpp"
-#include "backend/cuda/cuda_macro.cuh"
+#include <cuda_runtime.h>
 #include "solver/solver.hpp"
 
 #include <stdexcept>
@@ -52,13 +49,9 @@ class DispatcherCUDA final : public Dispatcher {
     // selection follows system.rng_engine (philox default, curand opt-in).
     std::unique_ptr<Compute::Device::RNG> getRNG() override;
 
-    // Reduction verbs: two-pass block reduction over the buffer's device side
-    // (DSL kernels). Element type selected by `elem` (the authoritative device
-    // VectorType). Kernel/geometry selection comes from Reduce::makePlan;
-    // implemented in dispatcher_cuda.cu.
-    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
-    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
-    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 ) override;
+    // NOTE: the reduction verbs are NOT overridden here any more — they are
+    // backend-neutral on Dispatcher (source/backend/dispatcher.cpp). CUDA only
+    // supplies the Buffer they run on, through getBuffer().
 
     // Full-grid <-> subgrid halo gather/scatter (DSL kernels).
     void haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
@@ -101,29 +94,10 @@ class DispatcherCUDA final : public Dispatcher {
     void ensureTimestamps( unsigned index );
 
     // CUDA-graph state (moved from Solver).
-    bool             graph_created_ = false;
-    cudaGraph_t      graph_         = nullptr;
-    cudaGraphExec_t  instance_      = nullptr;
-    cudaStream_t     stream_        = nullptr;
-    cudaGraphNode_t* nodes_         = nullptr;
-    size_t           num_nodes_     = 0;
-
-    // Reusable device scratch for reduction partials (one Dispatcher per solver
-    // thread; reductions are host-serialized). Grown on demand, freed in
-    // teardownPlan(). Sizing uses the widest partial type (MinMax == 2 reals).
-    void*  reduce_scratch_       = nullptr;
-    size_t reduce_scratch_bytes_ = 0;
-    void   ensureReduceScratch( size_t bytes );
-
-    // Two-kernel reduction plumbing shared by the reduction verbs. The plan
-    // (families, launch shapes, partial counts) is built backend-neutrally by
-    // Reduce::makePlan; only the typed readback below is CUDA. The accumulator
-    // type Acc is the pass-2 element type (real for abs2, the element type
-    // otherwise).
-    template <typename T, typename Acc>
-    Acc runReduceSum( const Reduce::Plan& plan, const void* base, Type::uint32 count );
-    template <typename T>
-    std::pair<Type::real, Type::real> runReduceExtrema( const Reduce::Plan& plan, const void* base, Type::uint32 count );
+    bool            graph_created_ = false;
+    cudaGraph_t     graph_         = nullptr;
+    cudaGraphExec_t instance_      = nullptr;
+    cudaStream_t    stream_        = nullptr;
 
 };
 

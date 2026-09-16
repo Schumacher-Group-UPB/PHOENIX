@@ -10,9 +10,15 @@
 //
 // HOST-COMPILER SAFE (KernelRuntime::Key + LaunchShape only).
 
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
 #include "backend/kernel_runtime.hpp"
 #include "backend/launch_types.hpp"
 #include "backend/reduce_types.hpp"
+#include "core/half.hpp"
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 
@@ -34,6 +40,47 @@ inline KernelRuntime::Elem elemFamily( DSL::VectorType t ) {
     return ( t == DSL::VectorType::Complex64 || t == DSL::VectorType::Complex32 )
                ? KernelRuntime::Elem::Complex
                : KernelRuntime::Elem::Real;
+}
+
+// The real component type a reduction of `elem` accumulates in: complex types
+// collapse to their real counterpart (Complex64 -> Float64, Complex32 ->
+// Float32), reals are themselves. One mapping, used by the plan and the
+// readback decode alike, so a backend cannot disagree about the partial type.
+inline DSL::VectorType realOf( DSL::VectorType elem ) {
+    switch ( elem ) {
+        case DSL::VectorType::Complex64: return DSL::VectorType::Float64;
+        case DSL::VectorType::Complex32: return DSL::VectorType::Float32;
+        default: return elem;
+    }
+}
+
+// Decode one device real (already copied into host bytes) as a double. The
+// partials buffer is read back as raw bytes on every backend, so this is the
+// single place that knows how the device real types are laid out. fp16 goes
+// through the shared PHOENIX::halfToFloat (core/half.hpp) — the same conversion
+// the matrix precision path uses, which also fixes the subnormal case the old
+// Vulkan-local hand-rolled decode got wrong.
+inline double decodeReal( const void* bytes, DSL::VectorType elem ) {
+    switch ( elem ) {
+        case DSL::VectorType::Float64: {
+            double v;
+            std::memcpy( &v, bytes, sizeof( v ) );
+            return v;
+        }
+        case DSL::VectorType::Float32: {
+            float v;
+            std::memcpy( &v, bytes, sizeof( v ) );
+            return double( v );
+        }
+        case DSL::VectorType::Float16: {
+            std::uint16_t h;
+            std::memcpy( &h, bytes, sizeof( h ) );
+            return double( PHOENIX::halfToFloat( half_t{ h } ) );
+        }
+        default:
+            throw std::runtime_error( std::string( "Reduce::decodeReal: element type " ) +
+                                      DSL::vectorTypeName( elem ) + " is not a real type" );
+    }
 }
 
 // Everything the two launches need, derived from (element type, count, kind).
