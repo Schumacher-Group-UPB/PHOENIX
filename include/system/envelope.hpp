@@ -8,6 +8,7 @@
 
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX {
 
@@ -153,7 +154,7 @@ class Envelope {
             }
             temporal_time_points[c] = filehandler.loadListFromFile( load_path_temporal[c], "temporal" );
             if ( temporal_time_points[c].size() != 3 ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "Error: Temporal envelope must have 3 columns: time, real, imag. PHOENIX_ will most likely crash!", PHOENIX::CLIO::Control::FullWarning ) << std::endl;
+                PHOENIX::print::warn( "Error: Temporal envelope must have 3 columns: time, real, imag. PHOENIX_ will most likely crash!", PHOENIX::print::Style::ColorText );
             }
         }
         // Load Spatial Components

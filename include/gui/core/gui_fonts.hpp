@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "imgui-SFML.h"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -38,9 +39,7 @@ inline void loadUiFont() {
     const std::string path = findExistingFont( candidates, std::size( candidates ) );
 
     if ( path.empty() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint(
-            "No system font found - falling back to the ImGui default font (special characters may render as '?')",
-            PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "No system font found - falling back to the ImGui default font (special characters may render as '?')" );
         return; // no system font -> keep ImGui default
     }
 
@@ -60,9 +59,7 @@ inline void loadUiFont() {
 
     ImFont* font = io.Fonts->AddFontFromFileTTF( path.c_str(), sz, nullptr, ranges );
     if ( !font ) {
-        std::cout << PHOENIX::CLIO::prettyPrint(
-            "Failed to load UI font: " + path + " - keeping the ImGui default font",
-            PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "Failed to load UI font: " + path + " - keeping the ImGui default font" );
         return;
     }
 
@@ -90,11 +87,9 @@ inline void loadUiFont() {
             0,
         };
         if ( io.Fonts->AddFontFromFileTTF( sym_path.c_str(), sz, &cfg, sym_ranges ) ) {
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "Merged symbol font (full glyph coverage): " + sym_path, PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Merged symbol font (full glyph coverage): " + sym_path );
         } else {
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "Failed to merge symbol font: " + sym_path, PHOENIX::CLIO::Control::Warning ) << std::endl;
+            PHOENIX::print::warn( "Failed to merge symbol font: " + sym_path );
         }
     }
 
@@ -103,8 +98,7 @@ inline void loadUiFont() {
     // at the newly added font.
     io.FontDefault = font;
 
-    std::cout << PHOENIX::CLIO::prettyPrint(
-        "Loaded UI font: " + path, PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Loaded UI font: " + path );
 
     // imgui-sfml must re-upload the font atlas after adding a font.
     ImGui::SFML::UpdateFontTexture();

@@ -62,17 +62,17 @@ struct RKTableau {
             }
             out += "\n";
         }
-        out += "          |";
-        for ( int j = 0; j < s; ++j ) out += " --------";
+        out += "         |";
+        for ( int j = 0; j < s; ++j ) out += " -------";
         out += "\n";
-        out += "          |";
+        out += "         |";
         for ( int j = 0; j < s; ++j ) {
             std::snprintf( buf, sizeof( buf ), " %7.4g", b[j] );
             out += buf;
         }
         out += "\n";
         if ( b_hat ) {
-            out += "    b_hat |";
+            out += "   b_hat |";
             for ( int j = 0; j < s; ++j ) {
                 std::snprintf( buf, sizeof( buf ), " %7.4g", ( *b_hat )[j] );
                 out += buf;

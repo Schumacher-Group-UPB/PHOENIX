@@ -2,6 +2,7 @@
 #include <cstring>
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 
 std::vector<char*> PHOENIX::readConfigFromFile( int argc, char** argv ) {
@@ -17,11 +18,11 @@ std::vector<char*> PHOENIX::readConfigFromFile( int argc, char** argv ) {
         return buffer;
 
     while ( ( config = PHOENIX::CLIO::getNextStringInput( argv, argc, "config", ++index ) ) != "" ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Reading configs from file: '" + config + "'", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Reading configs from file: '" + config + "'", PHOENIX::print::Style::Secondary );
 
         // If config file exists, read all lines, split all lines and store them in the argv array
         if ( not std::filesystem::exists( config ) ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Config file '" + config + "' does not exist. Skipping.", PHOENIX::CLIO::Control::FullWarning ) << std::endl;
+            PHOENIX::print::warn( "Config file '" + config + "' does not exist. Skipping.", PHOENIX::print::Style::ColorText );
             return buffer;
         }
 

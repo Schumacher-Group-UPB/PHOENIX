@@ -10,12 +10,13 @@
 #include "misc/kernel_cost.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "compute/host/rng.hpp"
 
 namespace PHOENIX {
 
 void Solver::initialize() {
-    std::cout << CLIO::prettyPrint( "Creating Solver...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Creating Solver..." );
     // Number of subgrid points
     // TODO: make this better, double definition
     system.p.halo_size = halo_size_;
@@ -40,6 +41,10 @@ void Solver::initialize() {
         }
     }
 
+    PHOENIX::print::debug( "Launch shape: block_size=" + std::to_string( system.block_size )
+                         + "  subgrids=" + std::to_string( system.p.subgrids_columns ) + "x" + std::to_string( system.p.subgrids_rows )
+                         + "  halo=" + std::to_string( halo_size_ ) );
+
     // Achievable memory bandwidth, for the benchmark roofline. Only when
     // benchmarking is on: it costs a few tens of ms and is useless otherwise.
     // After tuning, so it runs at the block size the solver will actually use.
@@ -54,17 +59,15 @@ void Solver::initialize() {
                                          : measureBandwidthGBs( *dispatcher_, system.precision, system.block_size );
         KernelCostStore::setPeakBandwidthGBs( gbs );
         if ( gbs > 0.0 )
-            std::cout << CLIO::prettyPrint( std::string( explicit_peak ? "Device bandwidth (given): "
+            PHOENIX::print::info( std::string( explicit_peak ? "Device bandwidth (given): "
                                                                       : "Measured device bandwidth: " )
-                                                + CLIO::to_str( gbs ) + " GB/s",
-                                            CLIO::Control::Info )
-                      << std::endl;
+                                                + CLIO::to_str( gbs ) + " GB/s" );
     }
 
     deriveSubgridGeometry( system.p );
 
-    std::cout << CLIO::prettyPrint( "Building Solver '" + name_ + ": " + description_ + "'", CLIO::Control::Info ) << std::endl;
-    std::cout << CLIO::prettyPrint( "Butcher Tableau:\n" + EscapeSequence::GRAY + butcher_tableau_, CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Building Solver '" + name_ + ": " + description_ + "'" );
+    PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
     // Initialize all matrices
     initializeMatricesFromSystem();
@@ -80,7 +83,7 @@ void Solver::initialize() {
 }
 
 void Solver::initializeMatricesFromSystem() {
-    std::cout << EscapeSequence::BOLD << "-------------------- Initializing Host and Device Matrices ------------------------" << EscapeSequence::RESET << std::endl;
+    PHOENIX::print::info( "-------------------- Initializing Host and Device Matrices ------------------------", PHOENIX::print::Style::Bold );
 
     // First, construct all required host matrices
     // The FFT working buffers (fft_plus/fft_minus) are needed by the SSFM
@@ -100,7 +103,7 @@ void Solver::initializeMatricesFromSystem() {
     initializeHaloMap();
 
     // Initial States
-    std::cout << CLIO::prettyPrint( "Initializing Host Matrices...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing Host Matrices..." );
 
     // Evaluate every envelope (initial state, initial reservoir, pump, pulse,
     // potential, FFT mask) from the current SystemParameters into its device
@@ -162,7 +165,7 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
     }
 
     // Pump Envelopes
-    std::cout << CLIO::prettyPrint( "Initializing Pump Envelopes...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing Pump Envelopes..." );
     for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
         system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
         matrix.pump_plus.hostToDeviceSync( pump );
@@ -173,10 +176,10 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
             solver.dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ), matrix.pump_minus.deviceElemType() );
         }
     }
-    std::cout << CLIO::prettyPrint( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), PHOENIX::print::Style::Secondary );
 
     // Potential Envelopes
-    std::cout << CLIO::prettyPrint( "Initializing Potential Envelopes...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing Potential Envelopes..." );
     for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
         system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
         matrix.potential_plus.hostToDeviceSync( potential );
@@ -187,10 +190,10 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
             solver.dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ), matrix.potential_minus.deviceElemType() );
         }
     }
-    std::cout << CLIO::prettyPrint( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), PHOENIX::print::Style::Secondary );
 
     // Pulse Envelopes
-    std::cout << CLIO::prettyPrint( "Initializing Pulse Envelopes...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing Pulse Envelopes..." );
     for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
         system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
         matrix.pulse_plus.hostToDeviceSync( pulse );
@@ -201,13 +204,13 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
             solver.dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ), matrix.pulse_minus.deviceElemType() );
         }
     }
-    std::cout << CLIO::prettyPrint( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), PHOENIX::print::Style::Secondary );
 
     // FFT Envelopes
     Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 0.0 );
-    std::cout << CLIO::prettyPrint( "Initializing FFT Envelopes...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing FFT Envelopes..." );
     if ( !system.use_fft_mask ) {
-        std::cout << CLIO::prettyPrint( "No fft mask provided.", CLIO::Control::Secondary | CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
     } else {
         system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
         matrix.fft_mask_plus.fromHost( buffer.data() );
@@ -231,14 +234,14 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
 }
 
 void Solver::initializeHaloMap() {
-    std::cout << CLIO::prettyPrint( "Initializing Halo Map...", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Initializing Halo Map..." );
 
     // The cross-subgrid copy map (6 ints per halo cell) is pure geometry —
     // built by the shared helper so the autotuner can rebuild it per candidate
     // layout (see solver/subgrid_geometry.hpp).
     const std::vector<int> halo_map =
         buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
-    std::cout << CLIO::prettyPrint( "Designated number of halo cells: " + std::to_string( halo_map.size() / 6 ), CLIO::Control::Secondary | CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Designated number of halo cells: " + std::to_string( halo_map.size() / 6 ), PHOENIX::print::Style::Secondary );
     // Host copy first (its size drives the launch geometry), then upload.
     matrix.halo_map_host = halo_map;
     matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );

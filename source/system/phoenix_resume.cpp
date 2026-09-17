@@ -3,6 +3,7 @@
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
 #include "system/system_parameters.hpp"
@@ -58,7 +59,7 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
 
     const auto note = [&]( const std::string& m ) {
         if ( log ) log->push_back( m );
-        else std::cout << PHOENIX::CLIO::prettyPrint( m, PHOENIX::CLIO::Control::Info ) << std::endl;
+        else PHOENIX::print::info( m );
     };
 
     // Convert-on-mismatch (D-A2-5): if the saved grid differs from this run's,

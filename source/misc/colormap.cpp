@@ -3,6 +3,7 @@
 #include <iostream>
 #include "misc/colormap.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 
 // TODO: optional: return as tuple (with std::tie(r,g,b)) such that the Color class is not needed outside this class
 ColorPalette::Color &ColorPalette::getColor( double value, bool invert, bool cutoff ) {
@@ -13,7 +14,6 @@ ColorPalette::Color &ColorPalette::getColor( double value, bool invert, bool cut
     if ( invert )
         value = std::abs( 1.0 - value );
     int indx = ( (int)( value * numberOfOutputColors ) ) % numberOfOutputColors;
-    // std::cout << "returning color for index "<< indx << "; r = " << output_colors[indx].r << ", g = " << output_colors[indx].g << ", b = " << output_colors[indx].b <<std::endl;
     return output_colors[indx];
 }
 
@@ -21,7 +21,7 @@ ColorPalette::Color &ColorPalette::getColor( double value, bool invert, bool cut
     Read colormalette from TXT file. Colors can be either hex or r g b values
 */
 void ColorPalette::readColorPaletteFromTXT( std::string filepath, int repetitions ) {
-    std::cout << PHOENIX::CLIO::prettyPrint( "Loading .txt colormap from " + filepath, PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Loading .txt colormap from " + filepath );
     for ( int o = 0; o < repetitions; o++ ) {
         std::ifstream file( filepath );
         std::string str;
@@ -58,7 +58,7 @@ void ColorPalette::readColorPaletteFromTXT( std::string filepath, int repetition
     Reads gnuplot colorpalette .pal, converst contained hex colors to r,g,b and saves them into input_colors array
 */
 void ColorPalette::readColorPaletteFromGnuplotDOTPAL( std::string filepath, int repetitions ) {
-    std::cout << PHOENIX::CLIO::prettyPrint( "Loading .pal gnuplot colormap from " + filepath, PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Loading .pal gnuplot colormap from " + filepath );
     for ( int o = 0; o < repetitions; o++ ) {
         std::ifstream file( filepath );
         std::string str;

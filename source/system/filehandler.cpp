@@ -1,5 +1,6 @@
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/simple_binary.hpp"
 #include <algorithm>
@@ -12,7 +13,7 @@
 PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), workspacePath( "data/" ), outputName( "" ), stopWorker( false ) {
     const auto max_threads = omp_get_max_threads();
     workerThreads.reserve( max_threads );
-    std::cout << PHOENIX::CLIO::prettyPrint( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads...", PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads..." );
     for ( int i = 0; i < max_threads; i++ ) workerThreads.emplace_back( &PHOENIX::FileHandler::processQueue, this );
 }
 
@@ -88,10 +89,10 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         outputFiletype = "mat";
     }
     if ( outputFiletype != "ash" && outputFiletype != "npy" && outputFiletype != "txt"  && outputFiletype != "mat" ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid output file type '" + outputFiletype + "'. Defaulting to 'txt'...", PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "Invalid output file type '" + outputFiletype + "'. Defaulting to 'txt'..." );
         outputFiletype = "txt";
     }
-    std::cout << PHOENIX::CLIO::prettyPrint( "Output file type set to '" + outputFiletype + "'", PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Output file type set to '" + outputFiletype + "'" );
 
     // Verbose output flag
     if ( PHOENIX::CLIO::findInArgv( "-verboseIO", argc, argv ) != -1 ) {
@@ -101,18 +102,18 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     // Creating output directory.
     try {
         std::filesystem::create_directories( outputPath );
-        std::cout << PHOENIX::CLIO::prettyPrint( "Successfully created directory '" + outputPath + "'", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Successfully created directory '" + outputPath + "'" );
     } catch ( std::filesystem::filesystem_error& e ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Error creating directory '" + outputPath + "'", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        PHOENIX::print::error( "Error creating directory '" + outputPath + "'", PHOENIX::print::Style::ColorText );
     }
 
     // Create timeoutput subdirectory if --historyMatrix is passed.
     if ( PHOENIX::CLIO::findInArgv( { "historyMatrix", "hm" }, argc, argv, 0, "--" ) != -1 ) {
         try {
             std::filesystem::create_directories( outputPath + "timeoutput" );
-            std::cout << PHOENIX::CLIO::prettyPrint( "Successfully created sub-directory '" + outputPath + "timeoutput'", PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Successfully created sub-directory '" + outputPath + "timeoutput'" );
         } catch ( std::filesystem::filesystem_error& e ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Error creating directory '" + outputPath + "timeoutput'", PHOENIX::CLIO::Control::FullError ) << std::endl;
+            PHOENIX::print::error( "Error creating directory '" + outputPath + "timeoutput'", PHOENIX::print::Style::ColorText );
         }
     }
 }
@@ -133,12 +134,12 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
             // Leave outputPath at the workspace root rather than pointing it at
             // a directory that does not exist: a run that cannot make its own
             // folder should still be able to write.
-            std::cout << PHOENIX::CLIO::prettyPrint( "Could not create run directory '" + candidate + "'; writing into '" + workspacePath + "'", PHOENIX::CLIO::Control::Warning ) << std::endl;
+            PHOENIX::print::warn( "Could not create run directory '" + candidate + "'; writing into '" + workspacePath + "'" );
             outputPath = workspacePath;
             return outputPath;
         }
         outputPath = candidate;
-        std::cout << PHOENIX::CLIO::prettyPrint( "Run output directory: '" + outputPath + "'", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Run output directory: '" + outputPath + "'" );
         return outputPath;
     }
     outputPath = workspacePath;
@@ -149,7 +150,7 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
 
 void PHOENIX::FileHandler::waitForCompletion() {
     std::unique_lock<std::mutex> lock( queueMutex );
-    std::cout << PHOENIX::CLIO::prettyPrint( "Waiting for FileHandler to finish, " + std::to_string( matrixQueue.size() ) + " items left in queue...", PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Waiting for FileHandler to finish, " + std::to_string( matrixQueue.size() ) + " items left in queue..." );
     completionCondition.wait( lock, [this] { return matrixQueue.empty(); } );
 }
 
@@ -391,7 +392,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
     Type::real re, im;
     if ( not filein.is_open() ) {
 #pragma omp critical
-        std::cout << PHOENIX::CLIO::prettyPrint( "Unable to load '" + filepath + "'", PHOENIX::CLIO::Control::FullWarning ) << std::endl;
+        PHOENIX::print::warn( "Unable to load '" + filepath + "'", PHOENIX::print::Style::ColorText );
         return false;
     }
     // Header
@@ -418,7 +419,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
             }
     }
     filein.close();
-    std::cout << PHOENIX::CLIO::prettyPrint( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'", PHOENIX::CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'" );
     return true;
 }
 
@@ -431,7 +432,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
     Type::real val;
     if ( not filein.is_open() ) {
 #pragma omp critical
-        std::cout << PHOENIX::CLIO::prettyPrint( "Unable to load '" + filepath + "'", PHOENIX::CLIO::Control::FullWarning ) << std::endl;
+        PHOENIX::print::warn( "Unable to load '" + filepath + "'", PHOENIX::print::Style::ColorText );
         return false;
     }
 
@@ -451,13 +452,13 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
         }
     }
     filein.close();
-    std::cout << PHOENIX::CLIO::prettyPrint( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'", PHOENIX::CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'" );
     return true;
 }
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
     if ( !out.is_open() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "File '" + name + "' is not open! Cannot output matrix to file!", PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
         return;
     }
 
@@ -538,7 +539,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
 
     if ( outputLog ) {
 #pragma omp critical
-        std::cout << PHOENIX::CLIO::prettyPrint( "Output " + std::to_string( sub_rows * sub_cols ) + " elements to '" + toPath( name, outputFiletype ) + "'.", PHOENIX::CLIO::Control::Success ) << std::endl;
+        PHOENIX::print::success( "Output " + std::to_string( sub_rows * sub_cols ) + " elements to '" + toPath( name, outputFiletype ) + "'." );
     }
 }
 
@@ -556,7 +557,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, cons
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
     if ( !out.is_open() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "File '" + name + "' is not open! Cannot output matrix to file!", PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
         return;
     }
 
@@ -626,7 +627,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
     }
     if ( outputLog ) {
 #pragma omp critical
-        std::cout << PHOENIX::CLIO::prettyPrint( "Output " + std::to_string( ( row_stop - row_start ) * ( col_stop - col_start ) / increment ) + " elements to '" + toPath( name, outputFiletype ) + "'.", PHOENIX::CLIO::Control::Success ) << std::endl;
+        PHOENIX::print::success( "Output " + std::to_string( ( row_stop - row_start ) * ( col_stop - col_start ) / increment ) + " elements to '" + toPath( name, outputFiletype ) + "'." );
     }
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
@@ -649,7 +650,7 @@ std::vector<std::vector<PHOENIX::Type::real>> PHOENIX::FileHandler::loadListFrom
     std::string line;
     Type::real val;
     if ( not filein.is_open() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Unable to load '" + path + "' for purpose '" + name + "'", PHOENIX::CLIO::Control::FullWarning ) << std::endl;
+        PHOENIX::print::warn( "Unable to load '" + path + "' for purpose '" + name + "'", PHOENIX::print::Style::ColorText );
         return data;
     }
     while ( getline( filein, line ) ) {
@@ -666,7 +667,7 @@ std::vector<std::vector<PHOENIX::Type::real>> PHOENIX::FileHandler::loadListFrom
         }
     }
     filein.close();
-    std::cout << PHOENIX::CLIO::prettyPrint( "Loaded " + std::to_string( data.size() ) + " columns from '" + path + "' for purpose: '" + name + "'", PHOENIX::CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Loaded " + std::to_string( data.size() ) + " columns from '" + path + "' for purpose: '" + name + "'" );
     return data;
 }
 
@@ -674,7 +675,7 @@ void PHOENIX::FileHandler::outputListToFile( const std::string& path, std::vecto
     std::ofstream fileout;
     fileout.open( path, std::ios::out );
     if ( not fileout.is_open() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Unable to open '" + path + "' for purpose '" + name + "' for writing!", PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Unable to open '" + path + "' for purpose '" + name + "' for writing!" );
         return;
     }
     for ( Type::uint32 i = 0; i < data[0].size(); i++ ) {
@@ -688,7 +689,7 @@ void PHOENIX::FileHandler::outputListToFile( const std::string& path, std::vecto
     }
     fileout.flush();
     fileout.close();
-    std::cout << PHOENIX::CLIO::prettyPrint( "Output " + std::to_string( data[0].size() ) + " columns to '" + path + "' - '" + name + "'", PHOENIX::CLIO::Control::Success ) << std::endl;
+    PHOENIX::print::success( "Output " + std::to_string( data[0].size() ) + " columns to '" + path + "' - '" + name + "'" );
 }
 
 std::string PHOENIX::FileHandler::toPath( const std::string& name, const std::string& filetype ) {

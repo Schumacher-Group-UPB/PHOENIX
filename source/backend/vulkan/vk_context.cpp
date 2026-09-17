@@ -17,6 +17,8 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <iostream>
 #include <stdexcept>
 
+#include "misc/print.hpp"
+
 namespace PHOENIX::VK {
 
 namespace {
@@ -124,7 +126,7 @@ bool layerAvailable( const char* name, const std::vector<vk::LayerProperties>& h
 #ifndef NDEBUG
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback( vk::DebugUtilsMessageSeverityFlagBitsEXT, vk::DebugUtilsMessageTypeFlagsEXT,
                                               const vk::DebugUtilsMessengerCallbackDataEXT* data, void* ) {
-    std::clog << "[vulkan] " << ( data && data->pMessage ? data->pMessage : "" ) << std::endl;
+    PHOENIX::print::debug( std::string( "[vulkan] " ) + ( data && data->pMessage ? data->pMessage : "" ) );
     return VK_FALSE;
 }
 #endif

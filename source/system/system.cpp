@@ -8,6 +8,7 @@
 #include "system/filehandler.hpp"
 #include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
 #include "omp.h"
@@ -132,11 +133,15 @@ void PHOENIX::SystemParameters::calculateAuto() {
         p.subgrids_columns = suggested_subgrids_columns;
     }
 
+    PHOENIX::print::debug( "Auto layout: N2=" + std::to_string( p.N2 )
+                         + "  subgrids=" + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows )
+                         + "  dx=" + PHOENIX::CLIO::to_str( p.dx ) + "  dy=" + PHOENIX::CLIO::to_str( p.dy ) );
+
     // Effective mass, scaled with hbar
     p.m_eff_scaled = -0.5 * p.h_bar_s * p.h_bar_s / p.m_eff;
     magic_timestep = 0.5 * p.dx * p.dy / dt_scaling_factor;
     if ( do_overwrite_dt ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Set dt to magic time step: " + std::to_string( magic_timestep ), PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Set dt to magic time step: " + std::to_string( magic_timestep ) );
         p.dt = magic_timestep;
     }
     // Calculate scaled imaginary values
@@ -148,6 +153,12 @@ void PHOENIX::SystemParameters::calculateAuto() {
 }
 
 PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemParameters() {
+    // Resolve the console presentation policy first: the banner below and the
+    // --help renderer both go through PHOENIX::print and must honour --cli
+    // color / progress. init() deliberately does not re-parse it.
+    PHOENIX::parseCliPolicy( argc, argv, cli );
+    PHOENIX::print::configure( cli );
+
     // Check if help is requested
     bool verbose_help = PHOENIX::CLIO::findInArgv( "--helpVerbose", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-hv", argc, argv ) != -1;
     if ( PHOENIX::CLIO::findInArgv( "--help", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-h", argc, argv ) != -1 || verbose_help ) {
@@ -157,7 +168,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         exit( 0 );
     }
 
-    std::cout << EscapeSequence::BOLD << "---------------------------- Inputting System Parameters --------------------------" << EscapeSequence::RESET << std::endl;
+    print::info( "---------------------------- Inputting System Parameters --------------------------", print::Style::Bold );
 
     // Read-In commandline arguments
     init( argc, argv );

@@ -16,6 +16,7 @@
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -194,8 +195,8 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         pr.ok = true;
         return pr;
     } catch ( const std::exception& e ) {
-        std::cout << CLIO::prettyPrint( std::string( instrumented ? "Instrumented" : "Clean" ) +
-                                        " pass failed: " + std::string( e.what() ), CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( std::string( instrumented ? "Instrumented" : "Clean" ) +
+                                        " pass failed: " + std::string( e.what() ) );
         return pr;
     }
 }
@@ -270,38 +271,41 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
 }
 
 void printTable( const std::vector<ConfigResult>& results ) {
-    std::cout << "\n========== Benchmark Harness Summary ==========\n";
-    std::cout << std::left << std::setw( 26 ) << "config"
-               << std::setw( 8 ) << "steps"
-               << std::setw( 13 ) << "median_us"
-               << std::setw( 13 ) << "mean_us"
-               << std::setw( 13 ) << "instr_us"
-               << std::setw( 12 ) << "observer"
-               << std::setw( 14 ) << "kernel_us" << "\n";
-    std::cout << std::string( 99, '-' ) << "\n";
+    std::ostringstream out;
+    out << "\n========== Benchmark Harness Summary ==========\n";
+    out << std::left << std::setw( 26 ) << "config"
+        << std::setw( 8 ) << "steps"
+        << std::setw( 13 ) << "median_us"
+        << std::setw( 13 ) << "mean_us"
+        << std::setw( 13 ) << "instr_us"
+        << std::setw( 12 ) << "observer"
+        << std::setw( 14 ) << "kernel_us" << "\n";
+    out << std::string( 99, '-' ) << "\n";
     for ( const auto& r : results ) {
         std::ostringstream obs;
         obs << std::fixed << std::setprecision( 1 ) << std::showpos << r.observerOverheadPct() << "%";
-        std::cout << std::left << std::setw( 26 ) << r.label
-                  << std::setw( 8 ) << r.steps
-                  << std::setw( 13 ) << std::fixed << std::setprecision( 3 ) << r.wall_median_us
-                  << std::setw( 13 ) << r.wall_mean_us
-                  << std::setw( 13 ) << r.instr_median_us
-                  << std::setw( 12 ) << obs.str()
-                  << std::setw( 14 ) << sumKernelMeans( r.kernels ) << "\n";
+        out << std::left << std::setw( 26 ) << r.label
+            << std::setw( 8 ) << r.steps
+            << std::setw( 13 ) << std::fixed << std::setprecision( 3 ) << r.wall_median_us
+            << std::setw( 13 ) << r.wall_mean_us
+            << std::setw( 13 ) << r.instr_median_us
+            << std::setw( 12 ) << obs.str()
+            << std::setw( 14 ) << sumKernelMeans( r.kernels ) << "\n";
     }
-    std::cout << std::string( 99, '-' ) << "\n";
-    std::cout << "  median/mean = per-step wall time of the CLEAN pass (no --benchmark); this is the\n"
-                 "                number that should match a plain CLI run of the same runstring.\n"
-                 "  instr_us    = same measurement with --benchmark on, which is where kernel_us comes from.\n"
-                 "  observer    = how much the instrumentation itself costs. It is NOT comparable across\n"
-                 "                backends: CUDA carries per-kernel event nodes inside the captured graph,\n"
-                 "                Vulkan writes timestamps into an already-serial command buffer.\n"
-                 "  kernel_us   = sum of per-kernel means, measured during the instrumented pass.\n";
+    out << std::string( 99, '-' ) << "\n";
+    out << "  median/mean = per-step wall time of the CLEAN pass (no --benchmark); this is the\n"
+           "                number that should match a plain CLI run of the same runstring.\n"
+           "  instr_us    = same measurement with --benchmark on, which is where kernel_us comes from.\n"
+           "  observer    = how much the instrumentation itself costs. It is NOT comparable across\n"
+           "                backends: CUDA carries per-kernel event nodes inside the captured graph,\n"
+           "                Vulkan writes timestamps into an already-serial command buffer.\n"
+           "  kernel_us   = sum of per-kernel means, measured during the instrumented pass.\n";
 
     // Per-config per-kernel breakdown (now includes medians).
     for ( const auto& r : results )
-        std::cout << "\n" << BenchmarkExport::textSummary( r.meta, r.kernels ) << "\n";
+        out << "\n" << BenchmarkExport::textSummary( r.meta, r.kernels ) << "\n";
+
+    PHOENIX::print::raw( out.str() );
 }
 
 void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
@@ -310,7 +314,7 @@ void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
     const bool new_file = !std::filesystem::exists( path );
     std::ofstream f( path, std::ios::app );
     if ( !f.is_open() ) {
-        std::cout << CLIO::prettyPrint( "Cannot write summary CSV " + path, CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Cannot write summary CSV " + path );
         return;
     }
     if ( new_file )
@@ -340,7 +344,7 @@ void writeReportFile( const std::string& out_dir, const std::string& run_id,
     const std::string path = out_dir + "benchmark_harness_" + run_id + ".txt";
     std::ofstream f( path );
     if ( !f.is_open() ) {
-        std::cout << CLIO::prettyPrint( "Cannot write harness report " + path, CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Cannot write harness report " + path );
         return;
     }
     f << "========== PHOENIX Benchmark Harness Report ==========\n";
@@ -410,13 +414,13 @@ int run( const SystemParameters& system ) {
     std::error_code ec;
     std::filesystem::create_directories( out_dir, ec );
     if ( ec ) {
-        std::cout << CLIO::prettyPrint( "Cannot create harness output dir " + out_dir, CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Cannot create harness output dir " + out_dir );
         return 1;
     }
 
     std::ifstream spec( cfg.spec );
     if ( !spec.is_open() ) {
-        std::cout << CLIO::prettyPrint( "Cannot open harness spec file " + cfg.spec, CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Cannot open harness spec file " + cfg.spec );
         return 1;
     }
 
@@ -428,19 +432,19 @@ int run( const SystemParameters& system ) {
         configs.push_back( std::move( toks ) );
     }
     if ( configs.empty() ) {
-        std::cout << CLIO::prettyPrint( "Harness spec contains no configs", CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Harness spec contains no configs" );
         return 1;
     }
 
     const std::string run_id = BenchmarkExport::makeRunId();
-    std::cout << CLIO::prettyPrint( "Benchmark harness: " + std::to_string( configs.size() ) + " config(s), warmup=" +
+    PHOENIX::print::info( "Benchmark harness: " + std::to_string( configs.size() ) + " config(s), warmup=" +
                                     std::to_string( cfg.warmup ) + ", reps=" + std::to_string( cfg.reps ) +
-                                    ", results -> " + out_dir, CLIO::Control::Info ) << std::endl;
+                                    ", results -> " + out_dir );
 
     std::vector<ConfigResult> results;
     size_t index = 0;
     for ( const auto& toks : configs ) {
-        std::cout << CLIO::prettyPrint( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) + "] " + join( toks ), CLIO::Control::Secondary ) << std::endl;
+        PHOENIX::print::info( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) + "] " + join( toks ), PHOENIX::print::Style::Secondary );
         runOneConfig( toks, cfg, out_dir, index, run_id, work_path, results );
         // The config's SystemParameters is destroyed inside runOneConfig; the
         // FileHandler worker is joined by then, so the scratch dir can go.
@@ -449,15 +453,15 @@ int run( const SystemParameters& system ) {
     }
 
     if ( results.empty() ) {
-        std::cout << CLIO::prettyPrint( "No config completed — aborting report", CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "No config completed — aborting report" );
         return 1;
     }
 
     printTable( results );
     appendSummaryCsv( out_dir, run_id, results );
     writeReportFile( out_dir, run_id, cfg, results );
-    std::cout << CLIO::prettyPrint( "Harness summary appended to " + out_dir + "benchmark_harness.csv", CLIO::Control::Info ) << std::endl;
-    std::cout << CLIO::prettyPrint( "Harness report written to " + out_dir + "benchmark_harness_" + run_id + ".txt", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Harness summary appended to " + out_dir + "benchmark_harness.csv" );
+    PHOENIX::print::info( "Harness report written to " + out_dir + "benchmark_harness_" + run_id + ".txt" );
     return 0;
 }
 

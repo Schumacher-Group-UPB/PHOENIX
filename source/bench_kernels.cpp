@@ -25,6 +25,7 @@
 #include "backend/reduce_plan.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/kernel_cost.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -115,9 +116,7 @@ Evictor makeEvictor( Solver& solver, const SystemParameters& system ) {
         ev.shape = defaultLaunchShape( system.block_size, std::uint32_t( count ) );
         ev.ready = true;
     } catch ( const std::exception& e ) {
-        std::cout << CLIO::prettyPrint( std::string( "Cold-cache measurement unavailable: " ) + e.what(),
-                                        CLIO::Control::Warning )
-                  << std::endl;
+        PHOENIX::print::warn( std::string( "Cold-cache measurement unavailable: " ) + e.what() );
         ev.ready = false;
     }
     return ev;
@@ -273,7 +272,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
         disp.synchronizeDevice();
 
         if ( captured.empty() ) {
-            std::cout << CLIO::prettyPrint( "No kernel launches captured — nothing to benchmark.", CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "No kernel launches captured — nothing to benchmark." );
             return out;
         }
 
@@ -293,12 +292,12 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
 
         out.captured_launches = int( captured.size() );
         out.distinct_kernels = int( order.size() );
-        std::cout << CLIO::prettyPrint( "Captured " + std::to_string( captured.size() ) + " launches in one step (" +
-                                        std::to_string( order.size() ) + " distinct kernels)", CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Captured " + std::to_string( captured.size() ) + " launches in one step (" +
+                                        std::to_string( order.size() ) + " distinct kernels)" );
 
         const Evictor evictor = makeEvictor( *solver, system );
         if ( cfg.cold && !evictor.ready )
-            std::cout << CLIO::prettyPrint( "Cold column disabled (evictor unavailable)", CLIO::Control::Warning ) << std::endl;
+            PHOENIX::print::warn( "Cold column disabled (evictor unavailable)" );
         out.cold_available = cfg.cold && evictor.ready;
 
         // Every per-row eviction baseline, collected as they are measured. Their
@@ -324,7 +323,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             double baseline = 0.0;
             measureOne( disp, system, evictor, [&]( StreamHandle s ) { jit.replayCaptured( c, s ); }, row, &baseline );
             noteBaseline( baseline );
-            std::cout << CLIO::prettyPrint( "  " + label + ": " + CLIO::to_str( row.hot.median_us ) + " us", CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "  " + label + ": " + CLIO::to_str( row.hot.median_us ) + " us", PHOENIX::print::Style::Secondary );
             step_rows.push_back( std::move( row ) );
         }
 
@@ -370,8 +369,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                     // legitimate stop, not a failure of the whole mode: the
                     // captured bindings carry the real K array, sized for this
                     // iterator's k_max.
-                    std::cout << CLIO::prettyPrint( "  sum order " + std::to_string( n ) + " skipped: " + e.what(),
-                                                    CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "  sum order " + std::to_string( n ) + " skipped: " + e.what() );
                     break;
                 }
             }
@@ -437,7 +435,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 reduce_rows.push_back( std::move( row ) );
             }
         } catch ( const std::exception& e ) {
-            std::cout << CLIO::prettyPrint( std::string( "Reduction section skipped: " ) + e.what(), CLIO::Control::Warning ) << std::endl;
+            PHOENIX::print::warn( std::string( "Reduction section skipped: " ) + e.what() );
         }
 
         // ---- 5. Resolve the cost model ----------------------------------- //
@@ -471,7 +469,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
 
         out.peak_gbs = KernelCostStore::peakBandwidthGBs();
     } catch ( const std::exception& e ) {
-        std::cout << CLIO::prettyPrint( std::string( "Kernel measurement failed: " ) + e.what(), CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( std::string( "Kernel measurement failed: " ) + e.what() );
     }
     return out;
 }
@@ -561,8 +559,7 @@ void appendCsv( const std::string& out_dir, const std::string& run_id, const Res
 } // namespace
 
 int run( SystemParameters& system ) {
-    std::cout << CLIO::prettyPrint( "Isolated kernel benchmark — does not simulate; results are discarded.",
-                                    CLIO::Control::Warning ) << std::endl;
+    PHOENIX::print::warn( "Isolated kernel benchmark — does not simulate; results are discarded." );
 
     std::string out_dir = system.benchmark.path.empty() ? system.filehandler.outputPath + "benchmarks/" : system.benchmark.path;
     if ( !out_dir.empty() && out_dir.back() != '/' && out_dir.back() != '\\' ) out_dir += '/';
@@ -578,15 +575,15 @@ int run( SystemParameters& system ) {
 
         const std::string run_id = BenchmarkExport::makeRunId();
         const std::string text = formatReport( results, system, run_id );
-        std::cout << text << std::endl;
+        PHOENIX::print::raw( text + "\n" );
 
         const std::string path = out_dir + "kernel_bench_" + run_id + ".txt";
         std::ofstream f( path );
         if ( f.is_open() ) {
             f << text;
-            std::cout << CLIO::prettyPrint( "Kernel benchmark report written to " + path, CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Kernel benchmark report written to " + path );
         } else {
-            std::cout << CLIO::prettyPrint( "Cannot write kernel benchmark report " + path, CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "Cannot write kernel benchmark report " + path );
         }
 
         appendCsv( out_dir, run_id, results, BenchmarkExport::collectMetadata( system ) );
@@ -594,7 +591,7 @@ int run( SystemParameters& system ) {
         solver->finalize();
         return 0;
     } catch ( const std::exception& e ) {
-        std::cout << CLIO::prettyPrint( std::string( "Isolated kernel benchmark failed: " ) + e.what(), CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( std::string( "Isolated kernel benchmark failed: " ) + e.what() );
         return 1;
     }
 }

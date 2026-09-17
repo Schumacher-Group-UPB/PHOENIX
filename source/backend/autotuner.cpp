@@ -36,6 +36,7 @@
 #include "dsl/kernel_args.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
 
@@ -431,11 +432,9 @@ void Autotuner::applyResult( const Result& r ) {
         solver_.system.p.subgrids_columns = r.subgrid_cols;
         solver_.system.p.subgrids_rows = r.subgrid_rows;
     }
-    std::cout << CLIO::prettyPrint( "Autotuned: block_size=" + std::to_string( solver_.system.block_size )
+    PHOENIX::print::info( "Autotuned: block_size=" + std::to_string( solver_.system.block_size )
                                         + "  subgrids=" + std::to_string( solver_.system.p.subgrids_columns )
-                                        + "x" + std::to_string( solver_.system.p.subgrids_rows ),
-                                    CLIO::Control::Info )
-              << std::endl;
+                                        + "x" + std::to_string( solver_.system.p.subgrids_rows ) );
 }
 
 void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& rows, bool from_cache ) const {
@@ -451,9 +450,7 @@ void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& ro
         const std::string file = ( std::filesystem::path( dir ) / "autotune.txt" ).string();
         std::ofstream out( file );
         if ( !out ) {
-            std::cout << CLIO::prettyPrint( "Autotune: could not write the report to " + file,
-                                            CLIO::Control::Warning )
-                      << std::endl;
+            PHOENIX::print::warn( "Autotune: could not write the report to " + file );
             return;
         }
 
@@ -514,15 +511,11 @@ void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& ro
         out << "\nThe machine-readable result lives in the JIT disk cache; this file is a record.\n";
         out.close();
 
-        std::cout << CLIO::prettyPrint( "Autotune report written to " + file,
-                                        CLIO::Control::Secondary | CLIO::Control::Info )
-                  << std::endl;
+        PHOENIX::print::info( "Autotune report written to " + file, PHOENIX::print::Style::Secondary );
     } catch ( const std::exception& e ) {
         // A report is a courtesy. Failing to write it must not cost the run the
         // tuning it just paid for.
-        std::cout << CLIO::prettyPrint( std::string( "Autotune: report not written (" ) + e.what() + ")",
-                                        CLIO::Control::Warning )
-                  << std::endl;
+        PHOENIX::print::warn( std::string( "Autotune: report not written (" ) + e.what() + ")" );
     }
 }
 
@@ -546,15 +539,11 @@ void Autotuner::apply() {
         // cache for good. Either path says which one it took, so a run that
         // "did not seem to tune" can be told apart from one that reused a value.
         if ( sys.autotune.force ) {
-            std::cout << CLIO::prettyPrint( "Autotune: forced fresh sweep (ignoring cached configuration)",
-                                            CLIO::Control::Secondary | CLIO::Control::Info )
-                      << std::endl;
+            PHOENIX::print::info( "Autotune: forced fresh sweep (ignoring cached configuration)", PHOENIX::print::Style::Secondary );
         } else {
             Result cached;
             if ( loadCached( cached ) ) {
-                std::cout << CLIO::prettyPrint( "Autotune: using cached configuration",
-                                                CLIO::Control::Secondary | CLIO::Control::Info )
-                          << std::endl;
+                PHOENIX::print::info( "Autotune: using cached configuration", PHOENIX::print::Style::Secondary );
                 applyResult( cached );
                 writeReport( cached, {}, /*from_cache=*/true );
                 return;
@@ -564,10 +553,8 @@ void Autotuner::apply() {
         const auto cands = candidates();
         if ( cands.size() <= 1 ) return; // nothing to choose between
 
-        std::cout << CLIO::prettyPrint( "Autotuning " + std::to_string( cands.size() )
-                                            + " launch configurations...",
-                                        CLIO::Control::Info )
-                  << std::endl;
+        PHOENIX::print::info( "Autotuning " + std::to_string( cands.size() )
+                                            + " launch configurations..." );
 
         // Sweep. Compare against the current config too, so tuning can only
         // improve (or confirm) the status quo.
@@ -578,11 +565,9 @@ void Autotuner::apply() {
         for ( const auto& c : cands ) {
             const double proxy = timeCandidate( c );
             rows.push_back( { c, proxy } );
-            std::cout << CLIO::prettyPrint( "  autotune: block=" + std::to_string( c.block )
+            PHOENIX::print::info( "  autotune: block=" + std::to_string( c.block )
                                                 + "  subgrids=" + std::to_string( c.cols ) + "x" + std::to_string( c.rows )
-                                                + "  proxy=" + CLIO::to_str( proxy ) + " us/step",
-                                            CLIO::Control::Secondary | CLIO::Control::Info )
-                      << std::endl;
+                                                + "  proxy=" + CLIO::to_str( proxy ) + " us/step", PHOENIX::print::Style::Secondary );
             if ( best_us < 0.0 || proxy < best_us ) {
                 best_us = proxy;
                 best = { c.block, c.cols, c.rows };
@@ -600,9 +585,7 @@ void Autotuner::apply() {
     } catch ( const std::exception& e ) {
         // Best-effort: a tuning failure (compile error, toolchain hiccup) must
         // never break the run — the current launch config stays in place.
-        std::cerr << CLIO::prettyPrint( std::string( "Autotune skipped: " ) + e.what(),
-                                        CLIO::Control::Warning )
-                  << std::endl;
+        PHOENIX::print::warn( std::string( "Autotune skipped: " ) + e.what() );
         sys.block_size = block_before;
         sys.p.subgrids_columns = cols_before;
         sys.p.subgrids_rows = rows_before;

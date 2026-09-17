@@ -12,6 +12,7 @@
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "backend/backend.hpp"
 #ifdef _OPENMP
 #include <omp.h>
@@ -320,6 +321,15 @@ inline const std::vector<ParameterDescriptor>& all() {
           .arg_signature = "no arguments",
           .details = "Disables all live graphical output. The solver runs headless; file output is unaffected.",
           .examples = "-norender" },
+
+        { .cli_key = "-headless",
+          .display_name = "Headless run",
+          .tooltip = "No window + linear 10% console progress (implies -norender and --cli less)",
+          .category = ParamCategory::Files,
+          .type = ParamType::Bool,
+          .arg_signature = "no arguments",
+          .details = "Convenience for the common headless/HPC invocation: implies -norender/-nosfml and --cli less (linear milestone progress instead of the live status block). An explicit --cli progress/loglevel keyword still wins. File output is unaffected.",
+          .examples = "-headless\n-headless --cli progress json (milestone JSON records instead of text)" },
 
         // ---- Time Control ----
         { .cli_key = "--tstep",
@@ -669,11 +679,9 @@ inline const std::vector<ParameterDescriptor>& all() {
                   }
               }
               s.rng_engine = available.front();
-              std::cout << CLIO::prettyPrint( "RNG engine '" + e + "' is not available on backend '" + s.backend +
+              PHOENIX::print::error( "RNG engine '" + e + "' is not available on backend '" + s.backend +
                                                   "' (available: " + BackendRegistry::rngEngineNames( s.backend ) +
-                                                  "); falling back to '" + s.rng_engine + "'.",
-                                              CLIO::Control::Error )
-                        << std::endl;
+                                                  "); falling back to '" + s.rng_engine + "'." );
           },
           .gpu_only = true },
 
@@ -689,7 +697,7 @@ inline const std::vector<ParameterDescriptor>& all() {
               if ( e == "random" || e == "gauss" || e == "perlin" ) {
                   s.noise_type = e;
               } else {
-                  std::cout << CLIO::prettyPrint( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'.", CLIO::Control::Error ) << std::endl;
+                  PHOENIX::print::error( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'." );
                   s.noise_type = "gauss";
               }
           } },
@@ -764,7 +772,7 @@ inline const std::vector<ParameterDescriptor>& all() {
               else if ( e == "fp32" ) s.precision = DSL::PrecisionCeiling::FP32;
               else if ( e == "fp64" ) s.precision = DSL::PrecisionCeiling::FP64;
               else {
-                  std::cout << CLIO::prettyPrint( "Unknown precision '" + e + "' (expected 'fp16', 'fp32' or 'fp64'); falling back to 'fp32'.", CLIO::Control::Error ) << std::endl;
+                  PHOENIX::print::error( "Unknown precision '" + e + "' (expected 'fp16', 'fp32' or 'fp64'); falling back to 'fp32'." );
                   s.precision = DSL::PrecisionCeiling::FP32;
               }
           },
@@ -791,7 +799,7 @@ inline const std::vector<ParameterDescriptor>& all() {
               if ( BackendRegistry::isAvailable( e ) ) {
                   s.backend = e;
               } else {
-                  std::cout << CLIO::prettyPrint( "Unknown/disabled backend '" + e + "' (available: " + BackendRegistry::availableNames() + "); falling back to '" + BackendRegistry::defaultBackend().name + "'.", CLIO::Control::Error ) << std::endl;
+                  PHOENIX::print::error( "Unknown/disabled backend '" + e + "' (available: " + BackendRegistry::availableNames() + "); falling back to '" + BackendRegistry::defaultBackend().name + "'." );
                   s.backend = BackendRegistry::defaultBackend().name;
               }
           },
@@ -1038,6 +1046,16 @@ inline const std::vector<ParameterDescriptor>& all() {
           .details = "Dumps each DSL kernel exactly as it is handed to the JIT compiler: the emitted Slang source, with geometry, feature flags and baked scalars already substituted, so what you read is what gets compiled. Written once per distinct kernel (on compile, not per launch). Keywords stop at the next dash-prefixed flag.",
           .examples = "--debug kernels (dump every kernel)\n--debug kernels sum* (only the summation kernels)\n--debug kernels gp_scalar* cuda stdout (physics kernels, Slang + CUDA, also to console)",
           .sub_rows = "kernels [<glob>]	Dump the generated kernels; the optional glob filters by family or entry name\npath	Absolute output-dir override (default: <--path>/debug/kernels/)\nstdout	Also print each kernel source to the console\ncuda	Also dump slangc's CUDA translation (what NVRTC compiles)" },
+
+        { .cli_key = "--cli",
+          .display_name = "Console output policy",
+          .tooltip = "Verbosity, interim-progress style, colour, cadence and logfile for the terminal",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .arg_signature = "[verbose | less | mute] [loglevel <error|warn|info|debug>] [progress <live|milestones|json|plain|off>] [every <s>] [symbols <blocks|shade|line|ascii|none>] [logttl <s>] [logs <n>] [nocolor | color <auto|always|never>] [logfile <path> | nologfile] [width <cols>]",
+          .details = "Console presentation policy, two independent axes. VERBOSITY decides what is logged (error < warn < info < debug). PROGRESS decides how interim progress is drawn: 'live' is a bordered box rewritten about once a second (progress bar, the last few still-recent log lines, runtime and configuration stats); 'milestones' prints one plain-text line per crossed 10%; 'json'/'plain' emit machine-readable records for HPC monitoring; 'off' disables interim progress entirely.\nThe shorthands set both axes at once: 'verbose' = debug verbosity; 'less' = info verbosity + milestone progress (linear, log-friendly); 'mute' = error verbosity + no progress (only errors and the final result are printed). Explicit 'loglevel'/'progress' keywords override whichever shorthand came before them.\nThe live box shows a log line only while it is recent: it disappears again after 'logttl' seconds (default 10). 'logs <n>' sets how many of those recent lines are shown (default 2, max 20; 0 hides the log area). 'symbols' picks the bar glyphs — 'blocks' is the original PHOENIX bar (▇ filled blue / ▇ gray), 'shade' █/░, 'line' ━/─, 'ascii' #/. , 'none' drops the bar for a bare percentage.\nDefaults: on a TTY the live box; when stdout is redirected, milestone text. Colour is auto-disabled when stdout is not a TTY, when NO_COLOR is set, or when TERM=dumb; 'color always' forces it back on. 'logfile <path>' tees every buffered line to a file (ANSI stripped). Keywords stop at the next dash-prefixed flag. -headless is shorthand for -norender plus --cli less.",
+          .examples = "--cli less (linear 10% progress; all normal logs)\n--cli mute (only errors + the final summary)\n--cli progress json every 5 (JSON record every 5s, non-TTY-friendly)\n--cli symbols ascii logs 4 nocolor logfile run.log",
+          .sub_rows = "verbose	Debug-level logging\nless	Info-level logging + 10% milestone progress (linear)\nmute	Error-level logging only + no interim progress\nloglevel <level>	error | warn | info | debug\nprogress <mode>	live | milestones | json | plain | off\nevery <s>	Live redraw cadence in seconds (default 1.0)\nsymbols <set>	blocks (default) | shade | line | ascii | none\nlogttl <s>	Seconds a log line stays in the live box (default 10)\nlogs <n>	Recent log lines shown in the live box (default 2, max 20)\nnocolor / color <mode>	Disable colour / auto | always | never\nlogfile <path> / nologfile	Tee the buffered log to a file / disable it\nwidth <cols>	Override the detected terminal width (0 = auto)" },
 
         { .cli_key = "--jit",
           .display_name = "JIT compile policy",

@@ -1,10 +1,15 @@
 # PHOENIX DSL kernel -- gp_scalar (RK physics RHS), full feature set
 #
-# Op-for-op mirror of the AOT scalar + TE/TM branches in
+# Mirror of the AOT scalar + TE/TM branches in the retired
 # include/kernel/kernel_gp_compute.cuh (`gp_scalar`), using the thrust-exact
-# prelude ops. Feature selection is compile-time baked: the body is gated by
-# #if PHOENIX_USE_* defines that the skeleton emits from EmitConfig.flag_defines,
-# so the runtime 6-boolean dispatch becomes baked booleans at codegen.
+# prelude ops. The TE/TM cross operator is a deliberate correction versus the
+# AOT: hamilton_cross_plus builds J+ = delta_LT (del_x - i del_y)^2 acting on
+# in_wf_minus (and hamilton_cross_minus J- = delta_LT (del_x + i del_y)^2 on
+# in_wf_plus), matching the documented spin-orbit model; the AOT had the mixed
+# derivative sign flipped. Feature selection is compile-time baked: the body is
+# gated by #if PHOENIX_USE_* defines that the skeleton emits from
+# EmitConfig.flag_defines, so the runtime 6-boolean dispatch becomes baked
+# booleans at codegen.
 #
 # Scalar ABI (vector-loads): every unbaked scalar reads
 # `arguments.<type>[index]` in the order below. `w` (RK stage abscissa) is a
@@ -79,10 +84,10 @@ out_rv_minus : complex64 | complex32 & matrix
     var horizontal_minus = cmul_scalar(cadd(in_wf_minus[i + 1], in_wf_minus[i - 1]), one_over_dx2);
     var vertical_minus = cmul_scalar(cadd(in_wf_minus[i + row_stride], in_wf_minus[i - row_stride]), one_over_dy2);
     var cross_scale = cdiv_scalar(cdiv_scalar(half_i, dx), dy);
-    var hamilton_cross_plus = cadd(
+    var hamilton_cross_plus = csub(
         csub(horizontal_minus, vertical_minus),
         cmul(cross_scale, csub(csub(cadd(in_wf_minus[i + row_stride + 1], in_wf_minus[i - row_stride - 1]), in_wf_minus[i + row_stride - 1]), in_wf_minus[i - row_stride + 1])));
-    var hamilton_cross_minus = csub(
+    var hamilton_cross_minus = cadd(
         csub(horizontal_plus, vertical_plus),
         cmul(cross_scale, csub(csub(cadd(in_wf_plus[i + row_stride + 1], in_wf_plus[i - row_stride - 1]), in_wf_plus[i + row_stride - 1]), in_wf_plus[i - row_stride + 1])));
     var hamilton_regular_plus = cadd(cadd(cmul_scalar(p_wf, m2_over_dx2_p_dy2), horizontal_plus), vertical_plus);

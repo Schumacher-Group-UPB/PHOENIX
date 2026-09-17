@@ -20,6 +20,9 @@ add_executable(PHOENIX_vulkan_kernel_test
     "${PROJECT_SOURCE_DIR}/source/backend/buffer.cpp"
     "${PROJECT_SOURCE_DIR}/source/backend/vulkan/vk_kernel_layout.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
+    # commandline_io.cpp and phoenix_dsl_parser (slang_frontend.cpp) both route
+    # through PHOENIX::print (source/misc/print.cpp).
+    "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
 
 # The launch path only — NOT kernel_runtime_vulkan.cpp, which is Solver-bound

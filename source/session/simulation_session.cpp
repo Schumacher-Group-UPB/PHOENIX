@@ -8,6 +8,7 @@
 #include "compute/device.hpp"
 #include "misc/benchmark_export.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
@@ -285,11 +286,11 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         thread_failed_.store( true );
         st.stop.store( true );
     } catch ( const std::exception& e ) {
-        std::cerr << PHOENIX::CLIO::prettyPrint( std::string( "Solver thread exception: " ) + e.what(), PHOENIX::CLIO::Control::FullError ) << std::endl;
+        PHOENIX::print::error( std::string( "Solver thread exception: " ) + e.what(), PHOENIX::print::Style::ColorText );
         thread_failed_.store( true );
         st.stop.store( true );
     } catch ( ... ) {
-        std::cerr << PHOENIX::CLIO::prettyPrint( "Solver thread exception: unknown (non-std::exception)", PHOENIX::CLIO::Control::FullError ) << std::endl;
+        PHOENIX::print::error( "Solver thread exception: unknown (non-std::exception)", PHOENIX::print::Style::ColorText );
         thread_failed_.store( true );
         st.stop.store( true );
     }
@@ -306,6 +307,10 @@ void SimulationSession::startThread() {
     thread_done_.store( false );
     thread_failed_.store( false ); // a relaunch must not inherit a prior failure
     state_ = State::Running;
+    PHOENIX::print::debug( "Simulation session starting on backend '" + system_.backend + "'" );
+    // Own the terminal for the run: the print module buffers logs into the
+    // live status block (or emits milestone lines) until finishCMD/endcli.
+    PHOENIX::print::begincli();
     thread_ = std::thread( &SimulationSession::solverThreadFunc, this, system_.cuda_device );
 }
 
@@ -344,6 +349,9 @@ void SimulationSession::stop() {
     // joins them, and the runtime is destroyed with the Dispatcher the solver
     // owns.
     solver_.reset();
+
+    // Idempotent: also covers the destructor path, where finish() may not run.
+    PHOENIX::print::endcli();
 }
 
 bool SimulationSession::saveOnFinish() const {
@@ -377,11 +385,9 @@ void SimulationSession::finish() {
                                         : system_.benchmark.path;
         const auto run_id = PHOENIX::BenchmarkExport::exportRun( system_, out_dir );
         if ( !run_id.empty() )
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "Benchmark exported: " + out_dir + "benchmark_" + run_id + ".json/.csv/_series.csv",
-                PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Benchmark exported: " + out_dir + "benchmark_" + run_id + ".json/.csv/_series.csv" );
         else
-            std::cerr << PHOENIX::CLIO::prettyPrint( "Benchmark export failed", PHOENIX::CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "Benchmark export failed" );
 
         if ( system_.benchmark.verbose ) {
             PHOENIX::BenchmarkExport::AggregateOptions opts;
@@ -389,7 +395,7 @@ void SimulationSession::finish() {
             opts.warmup = system_.benchmark.warmup;
             const auto meta    = PHOENIX::BenchmarkExport::collectMetadata( system_ );
             const auto kernels = PHOENIX::BenchmarkExport::aggregateKernels( opts );
-            std::cout << PHOENIX::BenchmarkExport::textSummary( meta, kernels ) << std::endl;
+            PHOENIX::print::plain( PHOENIX::BenchmarkExport::textSummary( meta, kernels ) );
         }
     }
 
@@ -402,9 +408,8 @@ void SimulationSession::finish() {
     if ( system_.analysis_requested ) {
         const size_t written = analysis_.finish( system_.filehandler.outputPath );
         if ( written > 0 )
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "Analysis exported: " + std::to_string( written ) + " file(s) to "
-                + system_.filehandler.outputPath + "analysis/", PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Analysis exported: " + std::to_string( written ) + " file(s) to "
+                + system_.filehandler.outputPath + "analysis/" );
     }
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
@@ -426,14 +431,11 @@ void SimulationSession::finish() {
                                          ? system_.filehandler.workspacePath + base + ".phoenix"
                                          : project_export_path_;
             if ( PHOENIX::PhoenixProject::save( path, data, err ) )
-                std::cout << PHOENIX::CLIO::prettyPrint( "Project saved: " + path,
-                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
+                PHOENIX::print::info( "Project saved: " + path );
             else
-                std::cerr << PHOENIX::CLIO::prettyPrint( "Project save failed: " + err,
-                                                         PHOENIX::CLIO::Control::Error ) << std::endl;
+                PHOENIX::print::error( "Project save failed: " + err );
         } else {
-            std::cerr << PHOENIX::CLIO::prettyPrint( "Project save (state gather) failed: " + err,
-                                                     PHOENIX::CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "Project save (state gather) failed: " + err );
         }
     }
 }

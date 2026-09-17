@@ -4,6 +4,7 @@
 #include <mutex>
 #include "core/types.hpp"
 #include "solver/solver.hpp"
+#include "misc/print.hpp"
 
 // TODO: to ensure the async call outputs the correct matrices, we need to make sure the lambda takes a *copy* of the host arrays.
 // This will be fine, because copying 100MB in memory is much faster than writing to disk.
@@ -72,7 +73,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
 }
 
 void PHOENIX::Solver::outputInitialMatrices() {
-    std::cout << "--------------------------- Outputting Initial Matrices ---------------------------" << std::endl;
+    PHOENIX::print::info( "--------------------------- Outputting Initial Matrices ---------------------------", PHOENIX::print::Style::Bold );
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x, system.p.L_y, system.p.dx, system.p.dy, system.p.t );
     // Output Matrices to file
     // Output Matrices to file

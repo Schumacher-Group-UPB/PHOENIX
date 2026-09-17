@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "solver/solver_access.hpp"
 
 namespace PHOENIX {
@@ -35,7 +36,7 @@ void DispatcherCUDA::beginPlanRecord() {
     cudaStreamBeginCapture( stream_, cudaStreamCaptureModeGlobal );
     plan_recording_ = true;
     if ( !planRecordQuiet() )
-        std::cout << PHOENIX::CLIO::prettyPrint( "Capturing CUDA Graph", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Capturing CUDA Graph", PHOENIX::print::Style::Secondary );
 }
 
 void DispatcherCUDA::endPlanRecord() {
@@ -52,7 +53,7 @@ void DispatcherCUDA::endPlanRecord() {
     std::vector<cudaGraphNode_t> nodes( num_nodes );
     cudaGraphGetNodes( graph_, nodes.data(), &num_nodes );
     if ( !planRecordQuiet() )
-        std::cout << PHOENIX::CLIO::prettyPrint( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::print::Style::Secondary );
 }
 
 void DispatcherCUDA::synchronizeDevice() {

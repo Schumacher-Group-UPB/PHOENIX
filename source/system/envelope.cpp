@@ -3,6 +3,7 @@
 #include <limits>
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
 #include "system/filehandler.hpp"
@@ -158,11 +159,11 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
 
     while ( ( index = PHOENIX::CLIO::findInArgv( all_keys, argc, argv, index, "--" ) ) != -1 ) {
         // Spacial Component
-        std::cout << PHOENIX::CLIO::prettyPrint( "Parsing envelope '" + key + "'", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+        PHOENIX::print::info( "Parsing envelope '" + key + "'", PHOENIX::print::Style::Secondary );
         // If first argument is "load", save the next argument as the path to the file to load!
         if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", ++index ) == "load" ) {
             auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-            std::cout << PHOENIX::CLIO::prettyPrint( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             // Ampltitude.
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             // Behaviour
@@ -228,7 +229,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         auto t_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_peek", index );
                         if ( t_peek == "load" ) {
                             t_load_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_path", index );
-                            std::cout << PHOENIX::CLIO::prettyPrint( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + t_load_path + "'", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+                            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + t_load_path + "'", PHOENIX::print::Style::Secondary );
                         } else {
                             t_type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
                             t_t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
@@ -262,14 +263,14 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 }
 
                 ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
-                std::cout << PHOENIX::CLIO::prettyPrint( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::CLIO::Control::Success | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+                PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
                 if ( temporal_handled ) {
                     if ( t_load_path != "" ) {
                         ret.addTemporal( t_load_path );
                     } else {
                         ret.addTemporal( t_t0, t_sigma, t_freq, t_type );
-                        std::cout << PHOENIX::CLIO::prettyPrint( "Added Temporal Component '" + t_type + "' to Envelope '" + key + "'", PHOENIX::CLIO::Control::Success | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+                        PHOENIX::print::success( "Added Temporal Component '" + t_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
                     }
                 } else {
                     ret.addTemporal( 0, 0, 0, "constant" );
@@ -317,7 +318,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, leg_ads_mode, leg_ads_value );
         }
 
-        std::cout << PHOENIX::CLIO::prettyPrint( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::CLIO::Control::Success | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+        PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
         // If the next argument is "time", then we read the temporal component if time is not false
         auto next = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_next", index );
@@ -329,7 +330,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
         }
         if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", index ) == "load" ) {
             auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-            std::cout << PHOENIX::CLIO::prettyPrint( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             ret.addTemporal( path );
         } else {
             index--;
@@ -340,7 +341,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
             freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
             ret.addTemporal( t0, sigma, freq, s_type );
-            std::cout << PHOENIX::CLIO::prettyPrint( "Added Temporal Component '" + s_type + "' to Envelope '" + key + "'", PHOENIX::CLIO::Control::Success | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::success( "Added Temporal Component '" + s_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
         }
     }
 
@@ -480,17 +481,17 @@ std::string PHOENIX::Envelope::toString() const {
             if ( load_path[i] == "" ) {
                 os << b << "  Spatial Envelope " << i << ":" << std::endl
                    << "    " << b << "Generated from Parameters:" << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Amplitude: ", std::to_string( amp[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Width X: ", std::to_string( width_x[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Width Y: ", std::to_string( width_y[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "At X: ", std::to_string( x[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "At Y: ", std::to_string( y[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Momentum k0_x: ", std::to_string( k0_x[i] ), "1/mum", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Momentum k0_y: ", std::to_string( k0_y[i] ), "1/mum", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Gauss Exponent: ", std::to_string( exponent[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Type: ", s_type[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Polarization: ", s_pol[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::CLIO::unifyLength( "Behavior: ", s_behavior[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Amplitude: ", std::to_string( amp[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Width X: ", std::to_string( width_x[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Width Y: ", std::to_string( width_y[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "At X: ", std::to_string( x[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "At Y: ", std::to_string( y[i] ), unit, 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Momentum k0_x: ", std::to_string( k0_x[i] ), "1/mum", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Momentum k0_y: ", std::to_string( k0_y[i] ), "1/mum", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Gauss Exponent: ", std::to_string( exponent[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Type: ", s_type[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Polarization: ", s_pol[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
+                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Behavior: ", s_behavior[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
             } else {
                 os << b << "  Envelope " << i << ":" << std::endl << b << EscapeSequence::GRAY << "     Loaded from: " << load_path[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Scaling Amp: " << amp[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Behavior: " << s_behavior[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Polarization: " << s_pol[i] << EscapeSequence::RESET << std::endl;
             }

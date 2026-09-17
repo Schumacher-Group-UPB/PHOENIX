@@ -25,6 +25,7 @@
 #include "system/filehandler.hpp"
 #include "system/phoenix_cli.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "bench_harness.hpp"
 #include "bench_kernels.hpp"
 #include "gui_mode.hpp"
@@ -74,7 +75,7 @@ int main( int argc, char* argv[] ) {
     {
         std::string err;
         if ( !PHOENIX::applyProjectDirective( arg_strings, project, boot_tokens, err ) ) {
-            std::fprintf( stderr, "PHOENIX: %s\n", err.c_str() );
+            PHOENIX::print::error( err );
             return 1;
         }
     }
@@ -92,7 +93,7 @@ int main( int argc, char* argv[] ) {
     try {
         system_ptr = std::make_unique<PHOENIX::SystemParameters>( (int)arg_argv.size(), arg_argv.data() );
     } catch ( const std::exception& e ) {
-        std::fprintf( stderr, "PHOENIX: %s\n", e.what() );
+        PHOENIX::print::error( e.what() );
         return 1;
     }
     PHOENIX::SystemParameters& system = *system_ptr;
@@ -109,6 +110,13 @@ int main( int argc, char* argv[] ) {
     // wrapped: a FatalError has already printed its pretty message and just
     // needs the non-zero exit code, while any other exception is reported here.
     // This replaces a bare std::terminate/abort for run-mode errors.
+    {
+        const char* mode = system.benchmark.kernels.enabled ? "isolated kernel benchmark"
+                         : !system.harness.spec.empty()       ? "benchmark harness"
+                         : !system.disableRender              ? "interactive GUI"
+                                                              : "headless simulation";
+        PHOENIX::print::debug( std::string( "Run mode: " ) + mode + "  (argv " + std::to_string( arg_argv.size() ) + " tokens)" );
+    }
     try {
         // Isolated kernel benchmark: builds the system from the runstring, measures
         // each kernel on its own and exits without simulating. First, because it is
@@ -133,7 +141,7 @@ int main( int argc, char* argv[] ) {
     } catch ( const PHOENIX::FatalError& ) {
         return 1; // already reported by PHOENIX::fatal
     } catch ( const std::exception& e ) {
-        std::fprintf( stderr, "PHOENIX: %s\n", e.what() );
+        PHOENIX::print::error( e.what() );
         return 1;
     }
 }

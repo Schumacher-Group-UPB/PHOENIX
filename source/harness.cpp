@@ -6,6 +6,7 @@
 #include "system/system_parameters.hpp"
 #include "misc/solver_thread.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
 #include "system/change_timeline.hpp"
@@ -21,8 +22,7 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     // owns what is specific to it (the test hook, the timeline load and --project).
     PHOENIX::SimulationSession session( system );
     if ( !session.initializeSolver() ) {
-        std::cerr << PHOENIX::CLIO::prettyPrint( "Solver initialization failed: " + session.error(),
-                                                 PHOENIX::CLIO::Control::FullError ) << std::endl;
+        PHOENIX::print::error( "Solver initialization failed: " + session.error(), PHOENIX::print::Style::ColorText );
         return 1;
     }
 
@@ -32,8 +32,7 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     // this flag produces identical output to one without it.
     if ( system.test_backend_migration ) {
         if ( !session.solver()->migrateBackend( system.backend ) ) {
-            std::cerr << PHOENIX::CLIO::prettyPrint(
-                "Backend migration round-trip failed", PHOENIX::CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "Backend migration round-trip failed" );
             return 1;
         }
     }
@@ -44,14 +43,11 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     if ( project.verb == ProjectDirective::Verb::Import ) {
         std::string load_err;
         if ( !PHOENIX::applyLoadedProject( session, project, load_err ) ) {
-            std::cerr << PHOENIX::CLIO::prettyPrint( "--project import failed: " + load_err,
-                                                     PHOENIX::CLIO::Control::FullError ) << std::endl;
+            PHOENIX::print::error( "--project import failed: " + load_err, PHOENIX::print::Style::ColorText );
             return 1;
         }
-        std::cout << PHOENIX::CLIO::prettyPrint(
-            project.replay ? "Project replayed from t=0: " + project.file
-                           : "Project resumed: " + project.file,
-            PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( project.replay ? "Project replayed from t=0: " + project.file
+                           : "Project resumed: " + project.file );
     } else if ( project.verb == ProjectDirective::Verb::Export ) {
         session.setProjectExport( project.export_path, project.export_profile );
     } else {
@@ -62,12 +58,10 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
     // Load timeline for replay if --timeline was provided
     if ( !system.timeline_filepath.empty() ) {
         if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
-                + " events from " + system.timeline_filepath, PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
+                + " events from " + system.timeline_filepath );
         } else {
-            std::cerr << PHOENIX::CLIO::prettyPrint(
-                "Timeline: failed to load " + system.timeline_filepath, PHOENIX::CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "Timeline: failed to load " + system.timeline_filepath );
         }
     }
 

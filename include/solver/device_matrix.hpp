@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <fstream>
+#include <sstream>
 #include <algorithm>
 #include <cstring>
 #include <type_traits>
@@ -16,6 +17,7 @@
 #include "misc/escape_sequences.hpp"
 #include "solver/device_matrix_base.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
 #include "dsl/kernel_args.hpp"
@@ -247,7 +249,7 @@ class DeviceMatrix : DeviceMatrixBase {
             if ( not dispatcher_ )
                 throw std::runtime_error( "DeviceMatrix::fullGridBuffer: matrix not constructed" );
             if ( global_matrix_creation_log )
-                std::cout << PHOENIX::CLIO::prettyPrint( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+                PHOENIX::print::info( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::print::Style::Secondary );
             auto buf = std::make_unique<TaggedDeviceBuffer>();
             buf->construct( *dispatcher_, device_elem_, total_size_host, name + "_fullgrid", BufferPersistence::PersistentDevice );
             it = device_data_full.emplace( key, std::move( buf ) ).first;
@@ -486,7 +488,7 @@ class DeviceMatrix : DeviceMatrixBase {
         markHostAllocated();
         // Log this action
         if ( global_matrix_transfer_log ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Copied " + std::to_string( data.size() ) + " elements to '" + getName() + "'.", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Copied " + std::to_string( data.size() ) + " elements to '" + getName() + "'.", PHOENIX::print::Style::Secondary );
         }
         // Return this pointer
         return *this;
@@ -503,7 +505,7 @@ class DeviceMatrix : DeviceMatrixBase {
         markHostAllocated();
         // Log this action
         if ( global_matrix_transfer_log ) {
-            std::cout << PHOENIX::CLIO::prettyPrint( "Copied '" + other.getName() + "' to '" + getName() + "'", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Copied '" + other.getName() + "' to '" + getName() + "'", PHOENIX::print::Style::Secondary );
         }
         // Return this pointer
         return *this;
@@ -532,7 +534,7 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( host_allocated_ )   global_total_host_mb -= size_in_mb_host * num_matrices;
         // Log this action. Mostly for simple debugging.
         if ( global_matrix_creation_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Freeing " + std::to_string( num_matrices ) + "x" + std::to_string( rows ) + "x" + std::to_string( rows ) + " matrix '" + name + "'. Total allocated space: " + std::to_string( global_total_host_mb ) + "MB (host), " + std::to_string( global_total_device_mb ) + "MB (device)", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Freeing " + std::to_string( num_matrices ) + "x" + std::to_string( rows ) + "x" + std::to_string( rows ) + " matrix '" + name + "'. Total allocated space: " + std::to_string( global_total_host_mb ) + "MB (host), " + std::to_string( global_total_device_mb ) + "MB (device)", PHOENIX::print::Style::Secondary );
         // Clear the Host data
         host_data.clear();
         // Free the device buffers (unique_ptr handles the deallocation)
@@ -600,10 +602,8 @@ class DeviceMatrix : DeviceMatrixBase {
         is_constructed = true;
         // Log this action.
         if ( global_matrix_creation_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Allocating " + std::to_string( size_in_mb_device ) + " MB for " + std::to_string( num_matrices ) + "x(" + std::to_string( rows ) + "+" + std::to_string( 2 * halo_size ) + ")x(" + std::to_string( cols ) + "+" + std::to_string( 2 * halo_size ) + ")" + " device matrix '" + name + "' with halo " + std::to_string( halo_size ) + " and " + std::to_string( total_num_subgrids ) +
-                                                         " total subgrids, persistence " + std::to_string( (int)persistence_ ) + ".",
-                                                     PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary )
-                      << std::endl;
+            PHOENIX::print::info( "Allocating " + std::to_string( size_in_mb_device ) + " MB for " + std::to_string( num_matrices ) + "x(" + std::to_string( rows ) + "+" + std::to_string( 2 * halo_size ) + ")x(" + std::to_string( cols ) + "+" + std::to_string( 2 * halo_size ) + ")" + " device matrix '" + name + "' with halo " + std::to_string( halo_size ) + " and " + std::to_string( total_num_subgrids ) +
+                                                         " total subgrids, persistence " + std::to_string( (int)persistence_ ) + ".", PHOENIX::print::Style::Secondary );
         // Create one Buffer per subgrid. The device allocation is lazy per the
         // persistence flags (persistent_device is allocated now via ensureDevice).
         device_buffers_.resize( total_num_subgrids );
@@ -665,7 +665,7 @@ class DeviceMatrix : DeviceMatrixBase {
             return *this;
         // Log this action
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ").", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ").", PHOENIX::print::Style::Secondary );
         syncHostToDevice( matrix );
         if ( not persistentHost() ) freeHost();
         // Return this pointer.
@@ -676,7 +676,7 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ", keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ", keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
         syncHostToDevice( matrix );
         if ( not keep_host ) freeHost();
         return *this;
@@ -694,7 +694,7 @@ class DeviceMatrix : DeviceMatrixBase {
             return *this;
         // Log this data
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Device to Host Sync for matrix '" + name + "'.", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Device to Host Sync for matrix '" + name + "'.", PHOENIX::print::Style::Secondary );
         syncDeviceToHost( matrix );
         if ( not persistentHost() ) freeHost();
         // Return this pointer
@@ -705,7 +705,7 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Device to Host Sync for matrix '" + name + "' (keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Device to Host Sync for matrix '" + name + "' (keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
         syncDeviceToHost( matrix );
         if ( not keep_host ) freeHost();
         return *this;
@@ -718,11 +718,12 @@ class DeviceMatrix : DeviceMatrixBase {
         syncDeviceToHost( 0 );
         const size_t nrows = std::min<size_t>( subgrid_rows_with_halo, 10 );
         for ( size_t i = 0; i < nrows; i++ ) {
+            std::ostringstream row;
             for ( size_t j = 0; j < subgrid_cols_with_halo; j++ ) {
                 if ( i * subgrid_cols_with_halo + j >= total_size_host ) break;
-                std::cout << host_data[i * subgrid_cols_with_halo + j] << " ";
+                row << host_data[i * subgrid_cols_with_halo + j] << " ";
             }
-            std::cout << std::endl;
+            PHOENIX::print::debug( row.str() );
         }
     }
     // output device subgrids to files
@@ -809,7 +810,7 @@ class DeviceMatrix : DeviceMatrixBase {
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
         dispatcher_->haloToFullGrid( out, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }
@@ -832,7 +833,7 @@ class DeviceMatrix : DeviceMatrixBase {
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
         if ( global_matrix_transfer_log )
-            std::cout << PHOENIX::CLIO::prettyPrint( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::CLIO::Control::Info | PHOENIX::CLIO::Control::Secondary ) << std::endl;
+            PHOENIX::print::info( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
         dispatcher_->fullGridToHalos( in, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }

@@ -33,6 +33,7 @@
 #include "dsl/summation_emitter.hpp"
 #include "misc/bench_sink.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "solver/solver_access.hpp"
 #include "kernels_gen.hpp"
 
@@ -184,9 +185,7 @@ long long msSince( std::chrono::steady_clock::time_point start ) {
 // Secondary/info-level console line shared by the compile paths (inline and the
 // async worker).
 void printNote( const std::string& msg ) {
-    std::cout << PHOENIX::CLIO::prettyPrint( msg,
-                                             PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info )
-              << std::endl;
+    PHOENIX::print::info( msg, PHOENIX::print::Style::Secondary );
 }
 
 } // namespace
@@ -897,8 +896,7 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
     std::error_code ec;
     std::filesystem::create_directories( dir, ec );
     if ( ec ) {
-        std::cerr << PHOENIX::CLIO::prettyPrint( "--debug kernels: cannot create '" + dir + "': " + ec.message(),
-                                                 PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "--debug kernels: cannot create '" + dir + "': " + ec.message() );
         return;
     }
 
@@ -907,7 +905,7 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
     { // exact source, no added header — this file is byte-identical to slangc's input
         std::ofstream out( file, std::ios::binary );
         if ( !out ) {
-            std::cerr << PHOENIX::CLIO::prettyPrint( "--debug kernels: cannot write '" + file + "'", PHOENIX::CLIO::Control::Error ) << std::endl;
+            PHOENIX::print::error( "--debug kernels: cannot write '" + file + "'" );
             return;
         }
         out << meta.source;
@@ -918,9 +916,9 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
     }
 
     if ( solverSystem( solver_ ).debug.to_stdout )
-        std::cout << "\n// ===== " << stem << " =====\n" << meta.source << std::endl;
+        PHOENIX::print::plain( "\n// ===== " + stem + " =====\n" + meta.source );
 
-    std::cout << PHOENIX::CLIO::prettyPrint( "Dumped kernel " + stem + ".slang", PHOENIX::CLIO::Control::Secondary | PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Dumped kernel " + stem + ".slang", PHOENIX::print::Style::Secondary );
 }
 
 // `--debug kernels cuda`: the backend's low-level intermediate, i.e. what the

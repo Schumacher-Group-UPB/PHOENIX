@@ -10,6 +10,7 @@
 #include "backend/backend.hpp"
 #include "backend/dispatcher_factory.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "solver/solver_access.hpp"
 
 namespace PHOENIX {
@@ -177,7 +178,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     }
 
     if ( system.use_adaptive_timestep && system.use_adaptive_timestep != is_adaptive_ ) {
-        std::cout << CLIO::prettyPrint( "Cannot use variable time step with this solver.", CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Cannot use variable time step with this solver." );
         system.use_adaptive_timestep = false;
     }
 
@@ -352,11 +353,11 @@ void Solver::restoreMatricesFromHost() {
 bool Solver::migrateBackend( const std::string& target_backend ) {
     const auto* target = BackendRegistry::find( target_backend );
     if ( !target ) {
-        std::cout << CLIO::prettyPrint( "Backend '" + target_backend + "' is not available (available: " + BackendRegistry::availableNames() + ").", CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Backend '" + target_backend + "' is not available (available: " + BackendRegistry::availableNames() + ")." );
         return false;
     }
     if ( system.backend != target_backend ) {
-        std::cout << CLIO::prettyPrint( "Live migration to backend '" + target_backend + "' is not implemented yet (single-backend phase).", CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Live migration to backend '" + target_backend + "' is not implemented yet (single-backend phase)." );
         return false;
     }
 
@@ -364,7 +365,7 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
     // invalidate the recorded plan so the next solverSequence re-records.
     // A multi-backend build replaces the invalidate step with allocation on
     // the new backend.
-    std::cout << CLIO::prettyPrint( "Migrating backend '" + target_backend + "' (round-trip via host mirror)", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Migrating backend '" + target_backend + "' (round-trip via host mirror)" );
     drainMatricesToHost();
     dispatcher().invalidate();
     restoreMatricesFromHost();

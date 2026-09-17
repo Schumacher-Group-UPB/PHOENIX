@@ -9,6 +9,7 @@
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/envelope.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX {
 
@@ -115,7 +116,7 @@ bool ChangeTimeline::loadFromFile( const std::string& path ) {
         applyTimelineJson( *this, j );
         return true;
     } catch ( const nlohmann::json::exception& ex ) {
-        std::cerr << "ChangeTimeline: JSON parse error in " << path << ": " << ex.what() << std::endl;
+        PHOENIX::print::error( "ChangeTimeline: JSON parse error in " + path + ": " + ex.what() );
         return false;
     }
 }
@@ -127,7 +128,7 @@ bool ChangeTimeline::loadFromString( const std::string& json ) {
         applyTimelineJson( *this, j );
         return true;
     } catch ( const nlohmann::json::exception& ex ) {
-        std::cerr << "ChangeTimeline: JSON parse error: " << ex.what() << std::endl;
+        PHOENIX::print::error( std::string( "ChangeTimeline: JSON parse error: " ) + ex.what() );
         return false;
     }
 }
@@ -139,26 +140,26 @@ bool applyParameterChange( SystemParameters& sys, const std::string& key, const 
         if ( key != d.cli_key ) continue;
         matched = true;
         if ( !d.runtime_updatable ) {
-            std::cerr << "ChangeTimeline: key '" << key << "' is not runtime-updatable" << std::endl;
+            PHOENIX::print::error( "ChangeTimeline: key '" + key + "' is not runtime-updatable" );
             continue;
         }
         if ( d.requires_restart || d.multi_value || !d.set ) {
-            std::cerr << "ChangeTimeline: key '" << key << "' is not live-applicable (requires restart / multi-value / no setter)" << std::endl;
+            PHOENIX::print::error( "ChangeTimeline: key '" + key + "' is not live-applicable (requires restart / multi-value / no setter)" );
             continue;
         }
         try {
             d.set( sys, parseParamValue( d.type, value ) );
             applied = true;
-            std::cout << "ChangeTimeline: " << key << " = " << value << std::endl;
+            PHOENIX::print::info( "ChangeTimeline: " + key + " = " + value );
         } catch ( const std::exception& ex ) {
-            std::cerr << "ChangeTimeline: failed to apply '" << value
-                      << "' for '" << key << "': " << ex.what() << std::endl;
+            PHOENIX::print::error( "ChangeTimeline: failed to apply '" + value
+                                   + "' for '" + key + "': " + ex.what() );
         }
     }
     if ( !matched )
-        std::cerr << "ChangeTimeline: unknown key '" << key << "'" << std::endl;
+        PHOENIX::print::error( "ChangeTimeline: unknown key '" + key + "'" );
     else if ( !applied )
-        std::cerr << "ChangeTimeline: key '" << key << "' matched but not applicable" << std::endl;
+        PHOENIX::print::error( "ChangeTimeline: key '" + key + "' matched but not applicable" );
     return applied;
 }
 
@@ -178,7 +179,7 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
 
         if ( key != "pulse" && key != "pump" && key != "potential" && key != "mask" &&
              key != "fftMask" && key != "initialState" && key != "initialReservoir" ) {
-            std::cerr << "ChangeTimeline: unknown envelope target '" << e.key << "'" << std::endl;
+            PHOENIX::print::error( "ChangeTimeline: unknown envelope target '" + e.key + "'" );
             return;
         }
 
@@ -192,15 +193,15 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
         else if ( key == "initialReservoir" ) target = &sys.initial_reservoir;
 
         if ( target->size() > 0 )
-            std::cout << "ChangeTimeline: applied envelope " << key
-                      << " (" << target->size() << " spatial, "
-                      << target->groupSize() << " temporal groups)" << std::endl;
+            PHOENIX::print::info( "ChangeTimeline: applied envelope " + key
+                                  + " (" + std::to_string( target->size() ) + " spatial, "
+                                  + std::to_string( target->groupSize() ) + " temporal groups)" );
         else
-            std::cout << "ChangeTimeline: cleared envelope " << key << std::endl;
+            PHOENIX::print::info( "ChangeTimeline: cleared envelope " + key );
         return;
     }
 
-    std::cerr << "ChangeTimeline: unhandled category for key '" << e.key << "'" << std::endl;
+    PHOENIX::print::error( "ChangeTimeline: unhandled category for key '" + e.key + "'" );
 }
 
 } // namespace PHOENIX

@@ -8,6 +8,7 @@
 #include <SFML/Window/WindowBase.hpp>
 
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "resources/logo_png.hpp"
 
 namespace PHOENIX::Gui {
@@ -23,10 +24,7 @@ void applyAppIcon( sf::WindowBase& window ) {
         loaded = true;
         if ( !img.loadFromMemory( PHOENIX::Misc::Resources::logo_png.data(),
                                   PHOENIX::Misc::Resources::logo_png.size() ) ) {
-            std::cout << CLIO::prettyPrint(
-                             "Failed to decode embedded logo; window icon left as default.",
-                             CLIO::Control::Warning )
-                      << std::endl;
+            PHOENIX::print::warn( "Failed to decode embedded logo; window icon left as default." );
         }
     }
 

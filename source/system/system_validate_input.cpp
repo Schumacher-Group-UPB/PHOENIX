@@ -2,6 +2,7 @@
 #include "system/system_parameters.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 
 // TODO: make sure this does the right things for every possible input.
 
@@ -13,7 +14,7 @@
 void PHOENIX::SystemParameters::validateInputs() {
     // Warnings
     if ( output_every < 2 * p.dt ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Output Interval = " + PHOENIX::CLIO::to_str( output_every ) + " is very small! This may lead to slower runtimes due to extensive caching.", PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "Output Interval = " + PHOENIX::CLIO::to_str( output_every ) + " is very small! This may lead to slower runtimes due to extensive caching." );
     }
     // Also: make sure Envelopes are constructed using try:catch blocks. if PHOENIX tries to read an envelope but fails, it should display a bright yellow message
     // Maybe split envelope read-in and evaluation into two parts? read in in init, evaluate in validateInputs?
@@ -24,7 +25,7 @@ void PHOENIX::SystemParameters::validateInputs() {
     // first — a GUI Launch report should list everything that is wrong at once.
     std::string reasons;
     const auto fail = [&]( const std::string& msg ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( msg, PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( msg );
         if ( !reasons.empty() ) reasons += " ";
         reasons += msg;
     };
@@ -46,7 +47,7 @@ void PHOENIX::SystemParameters::validateInputs() {
     if ( dt_min < 0 )
         fail( "dt_min = " + PHOENIX::CLIO::to_str( dt_min ) + " cannot be negative!" );
     if ( abs( p.dt > 1.1 * magic_timestep ) ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?", PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?" );
     }
 
     if ( !reasons.empty() )

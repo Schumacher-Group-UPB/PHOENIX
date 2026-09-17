@@ -12,6 +12,7 @@
 #include <thread>
 #include "solver/solver.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/phoenix_project.hpp"
 #include <nlohmann/json.hpp>
@@ -108,8 +109,7 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
                         Type::uint32 N_c, Type::uint32 N_r, double t ) {
     std::ofstream out( path, std::ios::out );
     if ( !out.is_open() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Unable to open snapshot file '" + path + "'",
-                                                 PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( "Unable to open snapshot file '" + path + "'" );
         return;
     }
     out << "# SIZE " << N_c << " " << N_r << " LX 0 LY 0 DX 0 DY 0 TIME " << t << " :: PHOENIX_ MATRIX\n";
@@ -229,14 +229,11 @@ void SnapshotManager::take( Solver& solver ) {
             snapshots.erase( snapshots.begin() );
         }
         selected = (int)snapshots.size() - 1;
-        std::cout << CLIO::prettyPrint(
-                         "Snapshot cap (" + std::to_string( max_snapshots ) +
-                             ") reached; oldest snapshot(s) trimmed.",
-                         CLIO::Control::Info )
-                  << std::endl;
+        PHOENIX::print::info( "Snapshot cap (" + std::to_string( max_snapshots ) +
+                             ") reached; oldest snapshot(s) trimmed." );
     }
 
-    std::cout << CLIO::prettyPrint( "Snapshot taken!", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Snapshot taken!" );
 }
 
 std::size_t SnapshotManager::storedBytes() const {
@@ -275,7 +272,7 @@ void SnapshotManager::removeSelected( Solver& ) {
     snapshots.erase( snapshots.begin() + selected );
     if ( selected >= (int)snapshots.size() )
         selected = (int)snapshots.size() - 1;
-    std::cout << CLIO::prettyPrint( "Snapshot deleted.", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Snapshot deleted." );
 }
 
 void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
@@ -291,14 +288,11 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     // state that is not the one that was captured — so refuse instead. A
     // snapshot from before this field existed has N_c == 0 and is not checked.
     if ( s.N_c != 0 && ( s.N_c != sys.p.N_c || s.N_r != sys.p.N_r ) ) {
-        std::cout << CLIO::prettyPrint(
-                         "Cannot restore snapshot '" + s.label + "': it was taken on a " +
+        PHOENIX::print::error( "Cannot restore snapshot '" + s.label + "': it was taken on a " +
                              std::to_string( s.N_c ) + "x" + std::to_string( s.N_r ) +
                              " grid, but the current run uses " + std::to_string( sys.p.N_c ) + "x" +
                              std::to_string( sys.p.N_r ) +
-                             ". Relaunch with the original grid size to restore it.",
-                         CLIO::Control::Error )
-                  << std::endl;
+                             ". Relaunch with the original grid size to restore it." );
         return;
     }
 
@@ -334,7 +328,7 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
             mat.reservoir_minus.setFromHost( s.rv_minus );
     }
     sys.p.t = s.time;
-    std::cout << CLIO::prettyPrint( "Restored snapshot: " + s.label, CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Restored snapshot: " + s.label );
 }
 
 void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
@@ -426,7 +420,7 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     if ( do_matrices )  parts += "matrices";
     if ( do_params )    parts += ( parts.empty() ? "" : ", " ) + std::string( "params" );
     if ( do_envelopes ) parts += ( parts.empty() ? "" : ", " ) + std::string( "envelopes" );
-    std::cout << CLIO::prettyPrint( "Reset to Initial (" + parts + ")!", CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Reset to Initial (" + parts + ")!" );
 }
 
 void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {

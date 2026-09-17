@@ -6,6 +6,8 @@
 #include <vector>
 #include <string>
 
+#include "misc/print.hpp"
+
 class ColorPalette {
    public:
     class Color {
@@ -32,7 +34,7 @@ class ColorPalette {
     template<typename Iterable>
     void readColorPaletteFromMemory(Iterable container, int repetitions = 1) {
         if (container.size() % 3 != 0) {
-            std::cerr << "Error: RGB data size is not a multiple of 3." << std::endl;
+            PHOENIX::print::error( "RGB data size is not a multiple of 3." );
             return;
         }
         

@@ -10,6 +10,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "misc/print.hpp"
+
 namespace PHOENIX::DSL {
 
 namespace {
@@ -109,7 +111,7 @@ SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTa
     cmd += " -line-directive-mode none -I " + tool.prelude_dir;
     if ( want_reflection ) cmd += " -reflection-json \"" + refl_path + "\"";
     cmd += " -o \"" + out_path + "\" \"" + slang_path + "\"";
-    if ( !tool.quiet ) std::printf( "  slangc: %s\n", cmd.c_str() );
+    if ( !tool.quiet ) PHOENIX::print::debug( "slangc: " + cmd );
 
     const int rc = std::system( cmd.c_str() );
     if ( rc != 0 || !fileExists( out_path ) )

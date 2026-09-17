@@ -188,6 +188,7 @@ class SystemParameters {
     // needs. These aliases keep the historical `SystemParameters::JitConfig`
     // spelling of every existing call site valid.
     using BenchmarkConfig = PHOENIX::BenchmarkConfig;
+    using CliConfig       = PHOENIX::CliConfig;
     using DebugConfig     = PHOENIX::DebugConfig;
     using JitConfig       = PHOENIX::JitConfig;
     using AutotuneConfig  = PHOENIX::AutotuneConfig;
@@ -196,6 +197,9 @@ class SystemParameters {
     // RUNTIME benchmark configuration — see BenchmarkConfig in
     // system/config/benchmark_config.hpp.
     BenchmarkConfig benchmark;
+
+    // --cli — see CliConfig in system/config/cli_config.hpp.
+    CliConfig cli;
 
     // --debug — see DebugConfig in system/config/debug_config.hpp.
     DebugConfig debug;
@@ -323,5 +327,13 @@ class SystemParameters {
  * (0 = round trip is a fixed point).
  */
 int runstringRoundtripTest( const SystemParameters& system );
+
+/**
+ * Parse the `--cli` keyword block (and the `-headless` shorthand) from argv into
+ * `cli`. Called once from the SystemParameters(argc, argv) constructor before the
+ * --help branch and before init(), so print::configure() can apply the requested
+ * colour/progress policy to the banner and --help too.
+ */
+void parseCliPolicy( int argc, char** argv, CliConfig& cli );
 
 } // namespace PHOENIX

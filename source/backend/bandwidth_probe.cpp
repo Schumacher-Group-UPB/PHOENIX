@@ -8,6 +8,7 @@
 #include "backend/kernel_timing.hpp"
 #include "backend/launch_types.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX {
 
@@ -79,9 +80,7 @@ double measureBandwidthGBs( Dispatcher& dispatcher, DSL::PrecisionCeiling precis
     } catch ( const std::exception& e ) {
         // Best-effort: without a bandwidth figure the benchmark simply omits the
         // percentages. Losing the run over a diagnostic would be absurd.
-        std::cout << CLIO::prettyPrint( std::string( "Bandwidth probe skipped: " ) + e.what(),
-                                        CLIO::Control::Warning )
-                  << std::endl;
+        PHOENIX::print::warn( std::string( "Bandwidth probe skipped: " ) + e.what() );
         return 0.0;
     }
 }

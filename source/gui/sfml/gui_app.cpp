@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/solver_thread.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
@@ -935,7 +936,7 @@ class GuiApp {
         popouts_.shutdown();
         const std::string msg = loadLayout( path, ctx_ );
         if ( !msg.empty() )
-            std::cout << CLIO::prettyPrint( msg, CLIO::Control::Warning ) << std::endl;
+            PHOENIX::print::warn( msg );
     }
 
     bool doFrame() {
@@ -1130,7 +1131,7 @@ PhoenixGUI::~PhoenixGUI() = default;
 
 void PhoenixGUI::init() {
     if ( session_.system().disableRender ) {
-        std::cout << CLIO::prettyPrint( "SFML Renderer disabled", CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "SFML Renderer disabled" );
         return;
     }
     impl_ = std::make_unique<Gui::GuiApp>( session_, project_, boot_tokens_ );

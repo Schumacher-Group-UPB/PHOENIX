@@ -11,6 +11,7 @@
 #include "system/parameter_registry.hpp"
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
 #include "backend/backend.hpp"
@@ -50,6 +51,111 @@ size_t parseSizeBytes( const std::string& s ) {
 }
 
 } // namespace
+
+// --cli verbose | less | mute
+//       loglevel <error|warn|info|debug>
+//       progress <live|milestones|json|plain|off>
+//       every <seconds>
+//       nocolor | color <auto|always|never>
+//       logfile <path> | nologfile
+//       width <cols>
+// Console presentation policy. Keyword grammar matches the --benchmark block;
+// keywords stop at the next dash-prefixed flag. The shorthands set both axes
+// (verbose = debug; less = info + milestones; mute = error + off); explicit
+// `loglevel` / `progress` keywords override them.
+//
+// A free function, called once from the SystemParameters(argc, argv) constructor
+// BEFORE the --help branch and before init(), so the banner and --help obey the
+// requested colour policy (print::configure resolves Auto against the terminal).
+void PHOENIX::parseCliPolicy( int argc, char** argv, CliConfig& cli ) {
+    bool progress_explicit = false;
+    bool loglevel_explicit = false;
+
+    int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-cli", "--cli" }, argc, argv );
+    if ( flag_idx != -1 ) {
+        const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+        bool kw = false;
+        std::string sval;
+        for ( int i = flag_idx + 1; i < block_end; ) {
+            const int before = i;
+            if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+
+            kw = false;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "verbose", kw ) ) {
+                cli.loglevel = CliConfig::LogLevel::Debug; loglevel_explicit = true; continue;
+            }
+            kw = false;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "less", kw ) ) {
+                cli.loglevel = CliConfig::LogLevel::Info; loglevel_explicit = true;
+                cli.progress = CliConfig::Progress::Milestones; progress_explicit = true; continue;
+            }
+            kw = false;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "mute", kw ) ) {
+                cli.loglevel = CliConfig::LogLevel::Error; loglevel_explicit = true;
+                cli.progress = CliConfig::Progress::Off; progress_explicit = true; continue;
+            }
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "loglevel", sval, "cli" ) ) {
+                if ( sval == "error" )                              cli.loglevel = CliConfig::LogLevel::Error;
+                else if ( sval == "warn" || sval == "warning" )     cli.loglevel = CliConfig::LogLevel::Warn;
+                else if ( sval == "info" )                          cli.loglevel = CliConfig::LogLevel::Info;
+                else if ( sval == "debug" )                         cli.loglevel = CliConfig::LogLevel::Debug;
+                else PHOENIX::print::warn( "Unknown --cli loglevel '" + sval + "' (expected error|warn|info|debug); ignored" );
+                loglevel_explicit = true;
+                continue;
+            }
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "progress", sval, "cli" ) ) {
+                if ( sval == "live" )            cli.progress = CliConfig::Progress::Live;
+                else if ( sval == "milestones" ) cli.progress = CliConfig::Progress::Milestones;
+                else if ( sval == "json" )       cli.progress = CliConfig::Progress::Json;
+                else if ( sval == "plain" )      cli.progress = CliConfig::Progress::Plain;
+                else if ( sval == "off" )        cli.progress = CliConfig::Progress::Off;
+                else PHOENIX::print::warn( "Unknown --cli progress '" + sval + "' (expected live|milestones|json|plain|off); ignored" );
+                progress_explicit = true;
+                continue;
+            }
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", cli.every, "cli" ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "logttl", cli.log_ttl, "cli" ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "logs", cli.log_lines, "cli" ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "width", cli.width, "cli" ) ) continue;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "logfile", cli.logfile, "cli" ) ) continue;
+            kw = false;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nologfile", kw ) ) { cli.logfile.clear(); continue; }
+            kw = false;
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nocolor", kw ) ) { cli.color = CliConfig::Color::Never; continue; }
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "color", sval, "cli" ) ) {
+                if ( sval == "auto" )        cli.color = CliConfig::Color::Auto;
+                else if ( sval == "always" ) cli.color = CliConfig::Color::Always;
+                else if ( sval == "never" )  cli.color = CliConfig::Color::Never;
+                else PHOENIX::print::warn( "Unknown --cli color '" + sval + "' (expected auto|always|never); ignored" );
+                continue;
+            }
+            if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "symbols", sval, "cli" ) ) {
+                if ( sval == "blocks" )      cli.symbols = CliConfig::Symbols::Blocks;
+                else if ( sval == "shade" )  cli.symbols = CliConfig::Symbols::Shade;
+                else if ( sval == "line" )   cli.symbols = CliConfig::Symbols::Line;
+                else if ( sval == "ascii" )  cli.symbols = CliConfig::Symbols::Ascii;
+                else if ( sval == "none" )   cli.symbols = CliConfig::Symbols::None;
+                else PHOENIX::print::warn( "Unknown --cli symbols '" + sval + "' (expected blocks|shade|line|ascii|none); ignored" );
+                continue;
+            }
+
+            if ( i == before ) {
+                PHOENIX::print::warn( "Unknown --cli keyword '" + std::string( argv[i] ) + "' ignored" );
+                i++;
+            }
+        }
+    }
+
+    // -headless: no window + linear 10% progress. Convenience for the common
+    // headless/HPC invocation; an explicit --cli keyword above still wins.
+    if ( PHOENIX::CLIO::findInArgv( "-headless", argc, argv ) != -1 ) {
+        if ( !progress_explicit ) cli.progress = CliConfig::Progress::Milestones;
+        if ( !loglevel_explicit ) cli.loglevel = CliConfig::LogLevel::Info;
+    }
+
+    // Keep the number of log rows within what the renderer supports.
+    cli.log_lines = std::clamp( cli.log_lines, 0, 20 );
+}
 
 void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Initialize system
@@ -121,11 +227,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // --tstep additionally disables the magic-timestep overwrite in calculateAuto().
     if ( ( index = PHOENIX::CLIO::findInArgv( { "tstep", "dt" }, argc, argv, 0, "--" ) ) != -1 ) {
         do_overwrite_dt = false;
-        std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ), PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ) );
     }
 
     if ( use_adaptive_timestep )
-        std::cout << PHOENIX::CLIO::prettyPrint( "Adaptive timestep enabled", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Adaptive timestep enabled" );
 
     // Grid geometry
     if ( ( index = PHOENIX::CLIO::findInArgv( { "L", "gridlength", "xmax" }, argc, argv, 0, "--" ) ) != -1 ) {
@@ -147,9 +253,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // We can also disable to SFML renderer by using the --nosfml flag.
+    // -headless implies it (no window + linear console progress).
     disableRender = true;
 #ifdef SFML_RENDER
-    if ( PHOENIX::CLIO::findInArgv( "-nosfml", argc, argv ) == -1 and PHOENIX::CLIO::findInArgv( "-norender", argc, argv ) == -1 )
+    if ( PHOENIX::CLIO::findInArgv( "-nosfml", argc, argv ) == -1 and PHOENIX::CLIO::findInArgv( "-norender", argc, argv ) == -1
+         and PHOENIX::CLIO::findInArgv( "-headless", argc, argv ) == -1 )
         disableRender = false;
 #endif
 
@@ -164,7 +272,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             dt_schedule.emplace_back( std::stod( t_str ), std::stod( dt_str ) );
         }
         std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
-        std::cout << PHOENIX::CLIO::prettyPrint( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries" );
     }
     if ( ( index = PHOENIX::CLIO::findInArgv( "--rkvdt", argc, argv ) ) != -1 ) {
         dt_min = PHOENIX::CLIO::getNextInput( argv, argc, "dt_min", ++index );
@@ -178,7 +286,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         auto str_seed = PHOENIX::CLIO::getNextStringInput( argv, argc, "random_seed", index );
         if ( str_seed != "random" ) {
             random_seed = (Type::uint32)std::stod( str_seed );
-            std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten random seed to " + std::to_string( random_seed ), PHOENIX::CLIO::Control::Info ) << std::endl;
+            PHOENIX::print::info( "Overwritten random seed to " + std::to_string( random_seed ) );
         }
     }
 
@@ -278,9 +386,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     } else if ( isBlockSeparator( argv[index] ) ) {
                         ++index; // config-file line separator token
                     } else {
-                        std::cout << PHOENIX::CLIO::prettyPrint(
-                            "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end/intervalPs); ignored.",
-                            PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end/intervalPs); ignored." );
                         ++index;
                     }
                 }
@@ -305,7 +411,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     p.t = 0.0;
     if ( ( index = PHOENIX::CLIO::findInArgv( "--t0", argc, argv ) ) != -1 ) {
         p.t = PHOENIX::CLIO::getNextInput( argv, argc, "t0", ++index );
-        std::cout << PHOENIX::CLIO::prettyPrint( "Overwritten (initial) t to " + PHOENIX::CLIO::to_str( p.t ), PHOENIX::CLIO::Control::Warning ) << std::endl;
+        PHOENIX::print::warn( "Overwritten (initial) t to " + PHOENIX::CLIO::to_str( p.t ) );
     }
 
     // Even though one probably shouldn't do this, here we read the electron charge, hbar and electron mass from the commandline
@@ -409,7 +515,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( i == before ) { i++; }
             }
             if ( spec.matrix.empty() ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--trackPoint requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--trackPoint requires a matrix name" );
             } else {
                 if ( spec.tag.empty() )
                     spec.tag = "point" + std::to_string( analysis_point_tracks.size() + 1 );
@@ -459,7 +565,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( i == before ) { i++; }
             }
             if ( spec.matrix.empty() ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--trackCut requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--trackCut requires a matrix name" );
             } else {
                 if ( spec.tag.empty() )
                     spec.tag = "cut" + std::to_string( analysis_cut_tracks.size() + 1 );
@@ -493,7 +599,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( i == before ) { i++; }
             }
             if ( spec.matrix.empty() ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--matrixStats requires a matrix name", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--matrixStats requires a matrix name" );
             } else {
                 if ( spec.tag.empty() )
                     spec.tag = "stats" + std::to_string( analysis_matrix_stats.size() + 1 );
@@ -536,7 +642,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", benchmark.path, "benchmark kernels" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "nocold", nocold ) ) continue;
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark kernels keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --benchmark kernels keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
@@ -545,14 +651,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             // in-situ timestamping it exists to replace. Turning both on would
             // put event nodes back into the very plans it batches.
             benchmark.enabled = false;
-            std::cout << PHOENIX::CLIO::prettyPrint( "Isolated kernel benchmark: warmup=" + std::to_string( kb.warmup ) +
+            PHOENIX::print::info( "Isolated kernel benchmark: warmup=" + std::to_string( kb.warmup ) +
                                                      "  batch=" + std::to_string( kb.batch ) + "  reps=" + std::to_string( kb.reps ) +
                                                      "  maxorder=" + ( kb.maxorder > 0 ? std::to_string( kb.maxorder ) : std::string( "<iterator k_max>" ) ) +
                                                      ( kb.cold ? "  hot+cold" : "  hot only" ) +
                                                      ( kb.flushmb > 0 ? "  flush=" + std::to_string( kb.flushmb ) + "MB" : "" ) +
                                                      ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
-                                                     ( benchmark.path.empty() ? "" : "  path='" + benchmark.path + "'" ),
-                                                     PHOENIX::CLIO::Control::Info ) << std::endl;
+                                                     ( benchmark.path.empty() ? "" : "  path='" + benchmark.path + "'" ) );
         } else if ( flag_idx != -1 ) {
             benchmark.enabled = true;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
@@ -571,27 +676,31 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "max-space", max_space_text, "benchmark" ) ) {
                     benchmark.max_space = parseSizeBytes( max_space_text );
                     if ( benchmark.max_space == 0 )
-                        std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --benchmark max-space value '" + max_space_text + "' — using default 1 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                        PHOENIX::print::warn( "Invalid --benchmark max-space value '" + max_space_text + "' — using default 1 GB" );
                     continue;
                 }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "verbose", verbose ) ) continue;
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --benchmark keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --benchmark keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
             benchmark.verbose = verbose ? 1 : 0;
-            std::cout << PHOENIX::CLIO::prettyPrint( "Benchmarking enabled" + ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
+            PHOENIX::print::info( "Benchmarking enabled" + ( benchmark.filter.empty() ? "" : "  filter='" + benchmark.filter + "'" ) +
                                                      "  window=[" + PHOENIX::CLIO::to_str( benchmark.from ) + ".." +
                                                      ( benchmark.to > 0.0 ? PHOENIX::CLIO::to_str( benchmark.to ) : std::string( "t_end" ) ) + "] ps" +
                                                      ( benchmark.path.empty() ? "" : "  path='" + benchmark.path + "'" ) +
                                                      ( benchmark.warmup > 0 ? "  warmup=" + std::to_string( benchmark.warmup ) : "" ) +
                                                      ( benchmark.iter > 0 ? "  iter=" + std::to_string( benchmark.iter ) : "" ) +
                                                      "  max-space=" + std::to_string( benchmark.maxSpaceBytes() / ( 1024ull * 1024 ) ) + "MB" +
-                                                     ( benchmark.verbose ? "  verbose" : "" ),
-                                                     PHOENIX::CLIO::Control::Info ) << std::endl;
+                                                     ( benchmark.verbose ? "  verbose" : "" ) );
         }
     }
+
+    // The --cli presentation policy was already parsed and applied by
+    // parseCliPolicy() in the SystemParameters(argc, argv) constructor, before
+    // the --help branch and this call, so the banner and --help obey it. It is
+    // not re-parsed here (that would double the "Read input" log lines).
 
     // --debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]
     // Developer inspection of the JIT pipeline. Keyword grammar matches the
@@ -623,7 +732,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stdout", debug.to_stdout ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "cuda", debug.dump_cuda ) ) continue;
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --debug keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --debug keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
@@ -631,13 +740,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             // to do nothing quietly.
             if ( !saw_topic ) {
                 debug.dump_kernels = true;
-                std::cout << PHOENIX::CLIO::prettyPrint( "--debug given without a topic — assuming 'kernels'", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--debug given without a topic — assuming 'kernels'" );
             }
             if ( debug.dump_kernels )
-                std::cout << PHOENIX::CLIO::prettyPrint( "Kernel dumping enabled" + ( debug.filter.empty() ? "" : "  filter='" + debug.filter + "'" ) +
+                PHOENIX::print::info( "Kernel dumping enabled" + ( debug.filter.empty() ? "" : "  filter='" + debug.filter + "'" ) +
                                                          ( debug.path.empty() ? "" : "  path='" + debug.path + "'" ) +
-                                                         ( debug.dump_cuda ? "  +cuda" : "" ) + ( debug.to_stdout ? "  +stdout" : "" ),
-                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
+                                                         ( debug.dump_cuda ? "  +cuda" : "" ) + ( debug.to_stdout ? "  +stdout" : "" ) );
         }
     }
 
@@ -701,21 +809,20 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     continue;
                 }
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --jit keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --jit keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
             // Bare `--jit` selects nothing; say so rather than silently doing nothing.
             if ( !saw_keyword )
-                std::cout << PHOENIX::CLIO::prettyPrint( "--jit given without a keyword — using the defaults", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--jit given without a keyword — using the defaults" );
             if ( jit.workers < 1 ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--jit workers must be at least 1 — using 1", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--jit workers must be at least 1 — using 1" );
                 jit.workers = 1;
             }
             if ( jit.no_cache && !jit.cache_dir.empty() )
-                std::cout << PHOENIX::CLIO::prettyPrint( "--jit nocache overrides cache '" + jit.cache_dir + "'", PHOENIX::CLIO::Control::Warning ) << std::endl;
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                             std::string( "JIT policy: " ) +
+                PHOENIX::print::warn( "--jit nocache overrides cache '" + jit.cache_dir + "'" );
+            PHOENIX::print::info( std::string( "JIT policy: " ) +
                                  ( jit.stall == JitConfig::Stall::Always ? "stall"
                                    : jit.stall == JitConfig::Stall::After
                                        ? "stallfor " + PHOENIX::CLIO::to_str( jit.stall_for ) + " ps"
@@ -725,9 +832,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                  ( jit.always_recompile ? "  alwaysrecompile" : "" ) +
                                  ( jit.prewarm ? "" : "  noprewarm" ) +
                                  ( jit.workers > 1 ? "  workers=" + std::to_string( jit.workers ) : "" ) +
-                                 ( jit.verbose ? "  verbose" : "" ),
-                             PHOENIX::CLIO::Control::Info )
-                      << std::endl;
+                                 ( jit.verbose ? "  verbose" : "" ) );
         }
     }
 
@@ -789,28 +894,27 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                             const int b = std::stoi( argv[i] );
                             if ( b > 0 ) autotune.block_sizes.push_back( (Type::uint32)b );
                         } catch ( const std::exception& ) {
-                            std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --autotune block size '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                            PHOENIX::print::warn( "Invalid --autotune block size '" + std::string( argv[i] ) + "' ignored" );
                         }
                     }
                     continue;
                 }
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --autotune keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --autotune keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
             if ( autotune.block_sizes.empty() )
                 autotune.block_sizes = { 128, 256, 512, 1024 };
             if ( autotune.warmup < 0 ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--autotune warmup must be >= 0 — using 10", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--autotune warmup must be >= 0 — using 10" );
                 autotune.warmup = 10;
             }
             if ( autotune.reps < 1 ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--autotune reps must be >= 1 — using 30", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--autotune reps must be >= 1 — using 30" );
                 autotune.reps = 30;
             }
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                             std::string( "Autotuning: " ) + ( autotune.enabled ? "enabled" : "disabled" ) +
+            PHOENIX::print::info( std::string( "Autotuning: " ) + ( autotune.enabled ? "enabled" : "disabled" ) +
                                  "  blocks=" + [&] {
                                      std::string s;
                                      for ( size_t i = 0; i < autotune.block_sizes.size(); ++i ) {
@@ -821,9 +925,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                  }() +
                                  "  warmup=" + std::to_string( autotune.warmup ) + "  reps=" + std::to_string( autotune.reps ) +
                                  ( autotune.force ? "  force=yes (ignoring cached result)" : "" ) +
-                                 "  report=" + ( autotune.path.empty() ? "<--path>/autotune.txt (default)" : "'" + autotune.path + "'" ),
-                             PHOENIX::CLIO::Control::Info )
-                      << std::endl;
+                                 "  report=" + ( autotune.path.empty() ? "<--path>/autotune.txt (default)" : "'" + autotune.path + "'" ) );
         }
     }
 
@@ -843,7 +945,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "threads", threads, "filehandler" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "lru", lru_text, "filehandler" ) ) continue;
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --filehandler keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --filehandler keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
@@ -851,22 +953,19 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( threads >= 1 ) {
                 filehandler.setReadThreadCount( (std::size_t)threads );
             } else if ( threads != -1 ) {
-                std::cout << PHOENIX::CLIO::prettyPrint( "--filehandler threads must be >= 1 — using 2", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--filehandler threads must be >= 1 — using 2" );
             }
             if ( !lru_text.empty() ) {
                 const size_t bytes = parseSizeBytes( lru_text );
                 if ( bytes > 0 ) {
                     filehandler.setMatrixCacheLimit( bytes );
                 } else {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Invalid --filehandler lru value '" + lru_text + "' — using default 2 GB", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Invalid --filehandler lru value '" + lru_text + "' — using default 2 GB" );
                 }
             }
 
-            std::cout << PHOENIX::CLIO::prettyPrint(
-                             "FileHandler read pool: threads=" + std::to_string( filehandler.readThreadCount() ) +
-                                 "  cache-limit=" + std::to_string( filehandler.matrixCacheLimit() / ( 1024ull * 1024 ) ) + " MB",
-                             PHOENIX::CLIO::Control::Info )
-                      << std::endl;
+            PHOENIX::print::info( "FileHandler read pool: threads=" + std::to_string( filehandler.readThreadCount() ) +
+                                 "  cache-limit=" + std::to_string( filehandler.matrixCacheLimit() / ( 1024ull * 1024 ) ) + " MB" );
         }
     }
 
@@ -887,17 +986,16 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", harness.path, "harness" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "detail", harness.detail ) ) continue;
                 if ( i == before ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "Unknown --harness keyword '" + std::string( argv[i] ) + "' ignored", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "Unknown --harness keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
                 }
             }
             if ( harness.spec.empty() )
-                std::cout << PHOENIX::CLIO::prettyPrint( "--harness needs a spec file as its first argument", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                PHOENIX::print::warn( "--harness needs a spec file as its first argument" );
             else
-                std::cout << PHOENIX::CLIO::prettyPrint( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
+                PHOENIX::print::info( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
                                                          "  reps=" + std::to_string( harness.reps ) + "  path=" + ( harness.path.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.path + "'" ) +
-                                                         ( harness.detail ? "  detail" : "" ),
-                                                         PHOENIX::CLIO::Control::Info ) << std::endl;
+                                                         ( harness.detail ? "  detail" : "" ) );
         }
     }
 
@@ -915,14 +1013,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         use_potentials = true;
         use_fft_mask   = true;
         // use_stochastic intentionally NOT forced: requires nonzero amplitude to be physically valid
-        std::cout << PHOENIX::CLIO::prettyPrint( "Dense mode: all matrices allocated at startup", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Dense mode: all matrices allocated at startup" );
     }
 
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using Reservoir: " + std::to_string( use_reservoir ), PHOENIX::CLIO::Control::Info ) << std::endl;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using Pumps: " + std::to_string( use_pumps ), PHOENIX::CLIO::Control::Info ) << std::endl;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using Pulses: " + std::to_string( use_pulses ), PHOENIX::CLIO::Control::Info ) << std::endl;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using Potentials: " + std::to_string( use_potentials ), PHOENIX::CLIO::Control::Info ) << std::endl;
-    std::cout << PHOENIX::CLIO::prettyPrint( "Using Stochastic: " + std::to_string( use_stochastic ), PHOENIX::CLIO::Control::Info ) << std::endl;
+    PHOENIX::print::info( "Using Reservoir: " + std::to_string( use_reservoir ) );
+    PHOENIX::print::info( "Using Pumps: " + std::to_string( use_pumps ) );
+    PHOENIX::print::info( "Using Pulses: " + std::to_string( use_pulses ) );
+    PHOENIX::print::info( "Using Potentials: " + std::to_string( use_potentials ) );
+    PHOENIX::print::info( "Using Stochastic: " + std::to_string( use_stochastic ) );
 
     // Startup backend capability report: active backend, precision support,
     // compute devices, and available RNG engines.
@@ -945,7 +1043,7 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
             PHOENIX::Type::real ads_dt;
             if ( env.ads_mode[i] == AdsMode::Auto ) {
                 if ( ( env.temporal[g] & Temporal::Constant ) || env.sigma[g] <= 0 ) {
-                    std::cout << PHOENIX::CLIO::prettyPrint( "ads=auto: skipping component with Constant or zero-sigma temporal", PHOENIX::CLIO::Control::Warning ) << std::endl;
+                    PHOENIX::print::warn( "ads=auto: skipping component with Constant or zero-sigma temporal" );
                     continue;
                 }
                 ads_dt = env.sigma[g] / 10.0;
@@ -996,7 +1094,7 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
                                         [&]( const auto& a, const auto& b ) { return nearly_equal( a.first, b.first ) && nearly_equal( a.second, b.second ); } ),
                            dt_schedule.end() );
 
-        std::cout << PHOENIX::CLIO::prettyPrint( "Final dt schedule has " + std::to_string( dt_schedule.size() ) + " entries", PHOENIX::CLIO::Control::Info ) << std::endl;
+        PHOENIX::print::info( "Final dt schedule has " + std::to_string( dt_schedule.size() ) + " entries" );
     }
 }
 
@@ -1291,10 +1389,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
 int PHOENIX::runstringRoundtripTest( const SystemParameters& system ) {
     const std::string a = system.toRunstring();
 
-    std::cout << EscapeSequence::BOLD
-              << "--------------------------- Runstring Round Trip (A) -----------------------------"
-              << EscapeSequence::RESET << std::endl;
-    std::cout << a << std::flush;
+    PHOENIX::print::info( "--------------------------- Runstring Round Trip (A) -----------------------------", PHOENIX::print::Style::Bold );
+    PHOENIX::print::raw( a );
 
     // Tokenized exactly the way readConfigFromFile() flattens a config file:
     // whitespace-split, '#' starts a comment, and every line contributes one
@@ -1325,10 +1421,8 @@ int PHOENIX::runstringRoundtripTest( const SystemParameters& system ) {
     SystemParameters reparsed( (int)argv.size(), argv.data() );
     const std::string b = reparsed.toRunstring();
 
-    std::cout << EscapeSequence::BOLD
-              << "--------------------------- Runstring Round Trip (B) -----------------------------"
-              << EscapeSequence::RESET << std::endl;
-    std::cout << b << std::flush;
+    PHOENIX::print::info( "--------------------------- Runstring Round Trip (B) -----------------------------", PHOENIX::print::Style::Bold );
+    PHOENIX::print::raw( b );
 
     const auto split = []( const std::string& s ) {
         std::vector<std::string> out;
@@ -1349,11 +1443,11 @@ int PHOENIX::runstringRoundtripTest( const SystemParameters& system ) {
     }
 
     if ( diffs.empty() ) {
-        std::cout << PHOENIX::CLIO::prettyPrint( "Runstring round trip PASS (" + std::to_string( la.size() ) + " lines, A == B)", PHOENIX::CLIO::Control::FullSuccess ) << std::endl;
+        PHOENIX::print::success( "Runstring round trip PASS (" + std::to_string( la.size() ) + " lines, A == B)", PHOENIX::print::Style::ColorText );
         return 0;
     }
-    std::cout << PHOENIX::CLIO::prettyPrint( "Runstring round trip FAIL: " + std::to_string( diffs.size() ) + " differing line(s)", PHOENIX::CLIO::Control::FullError ) << std::endl;
+    PHOENIX::print::error( "Runstring round trip FAIL: " + std::to_string( diffs.size() ) + " differing line(s)", PHOENIX::print::Style::ColorText );
     for ( const auto& d : diffs )
-        std::cout << PHOENIX::CLIO::prettyPrint( d, PHOENIX::CLIO::Control::Error ) << std::endl;
+        PHOENIX::print::error( d );
     return 1;
 }

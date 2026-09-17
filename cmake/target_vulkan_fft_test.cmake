@@ -25,6 +25,8 @@ add_executable(PHOENIX_vulkan_fft_test
     # BufferVulkan reports allocation failures through the project's pretty
     # console output, exactly like BufferCUDA does.
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
+    # ...which routes through PHOENIX::print (source/misc/print.cpp).
+    "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
 
 target_include_directories(PHOENIX_vulkan_fft_test PRIVATE "${PROJECT_SOURCE_DIR}/include")

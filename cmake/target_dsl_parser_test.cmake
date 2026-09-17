@@ -50,6 +50,8 @@ add_custom_target(PHOENIX_dsl_parser_ref_emit
 # --- the harness executable (host-only) ---
 add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
+    # phoenix_dsl_parser (slang_frontend.cpp) routes through PHOENIX::print.
+    "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
 
 target_include_directories(PHOENIX_dsl_parser_test PRIVATE

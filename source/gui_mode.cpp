@@ -7,6 +7,7 @@
     #include "core/types.hpp"
     #include "gui/phoenix_gui.hpp"
     #include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
     #include "misc/solver_thread.hpp"
     #include "session/simulation_session.hpp"
     #include "solver/solver.hpp"
@@ -40,8 +41,7 @@ int run( SystemParameters& system, const ProjectDirective& project,
     // change.
     if ( system.start_immediately ) {
         if ( !boot.initializeSolver() ) {
-            std::cerr << PHOENIX::CLIO::prettyPrint( "Solver initialization failed: " + boot.error(),
-                                                     PHOENIX::CLIO::Control::FullError ) << std::endl;
+            PHOENIX::print::error( "Solver initialization failed: " + boot.error(), PHOENIX::print::Style::ColorText );
             return 1;
         }
 
@@ -50,12 +50,10 @@ int run( SystemParameters& system, const ProjectDirective& project,
         // window is built from a runstring, which carries no timeline file.
         if ( !system.timeline_filepath.empty() ) {
             if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
-                std::cout << PHOENIX::CLIO::prettyPrint(
-                    "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
-                    + " events from " + system.timeline_filepath, PHOENIX::CLIO::Control::Info ) << std::endl;
+                PHOENIX::print::info( "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
+                    + " events from " + system.timeline_filepath );
             } else {
-                std::cerr << PHOENIX::CLIO::prettyPrint(
-                    "Timeline: failed to load " + system.timeline_filepath, PHOENIX::CLIO::Control::Error ) << std::endl;
+                PHOENIX::print::error( "Timeline: failed to load " + system.timeline_filepath );
             }
         }
     }
