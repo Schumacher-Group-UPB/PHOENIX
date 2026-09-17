@@ -27,6 +27,18 @@ namespace PHOENIX::DSL {
 
 enum class SummationMode { SumToInput, AddToInput, Error };
 
+// Elements each thread processes in a summation kernel. The summation kernels
+// are pure element-wise (no neighbours), so processing several elements per
+// thread is free of any boundary subtlety: the body maps a flat domain index to
+// `i` itself and the arithmetic per element is unchanged, so the result is
+// bit-identical. 2 is the chosen width (the launch is halved, the per-element
+// index cost is amortized, and each thread has two independent memory streams).
+//
+// Both the emitter (which bakes PHOENIX_EPT and emits the loop) and the
+// dispatcher (which sizes the launch) read this one constant, so the two can
+// never disagree.
+inline constexpr int kSummationElementsPerThread = 2;
+
 struct SummationOptions {
     std::vector<double> weights;   // Butcher coefficients; w_k multiplies K-stage k
     SummationMode mode = SummationMode::SumToInput;
@@ -34,6 +46,9 @@ struct SummationOptions {
     bool include_dw = false;
     bool include_reservoir = false;
     bool reset = true;             // Error mode only: overwrite (true) or accumulate (false)
+    // Elements per thread (see kSummationElementsPerThread). 1 keeps the classic
+    // one-element body; >1 emits the flat-index loop over the vectorized prologue.
+    int elements_per_thread = 1;
     // Declared type range for the K-stage/in/out buffers (complex or real).
     // Scalar params (dt, weights, dw coefficients) are derived from this via
     // the real-projected types so buffer and scalars always resolve to the

@@ -15,9 +15,30 @@ sdata : float64 | float32
 -- Kernel --
     sdata[local_tid] = cabs2(data[i]);
     GroupMemoryBarrierWithGroupSync();
+#if PHOENIX_TARGET_CUDA
+    // Shared tree down to one warp's worth of partials, then a barrier-free
+    // shuffle finish (CUDA wave size is 32). Vulkan keeps the shared-tree path.
+    for (int s = PHOENIX_BLOCK_SIZE / 2; s >= 32; s >>= 1)
+    {
+        if (local_tid < s) sdata[local_tid] += sdata[local_tid + s];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (local_tid < 32)
+    {
+        var v = sdata[local_tid];
+        [unroll]
+        for (int s = 16; s > 0; s >>= 1)
+        {
+            var other = WaveReadLaneAt(v, (local_tid + s) & 31);
+            if (local_tid < s) v += other;
+        }
+        if (local_tid == 0) partials[group_id] = v;
+    }
+#else
     for (int s = PHOENIX_BLOCK_SIZE / 2; s > 0; s >>= 1)
     {
         if (local_tid < s) sdata[local_tid] += sdata[local_tid + s];
         GroupMemoryBarrierWithGroupSync();
     }
     if (local_tid == 0) partials[group_id] = sdata[0];
+#endif

@@ -559,6 +559,24 @@ static void unitSummation() {
     CHECK( ke.source.find( "RWStructuredBuffer<float> rk_error" ) != std::string::npos, "error buffer is real RW" );
     CHECK( ke.source.find( "RWStructuredBuffer<complex<float>> rk_error" ) == std::string::npos, "error buffer not complex" );
 
+    // Multi-element: the vectorized body loops over a flat domain index, bakes
+    // PHOENIX_EPT, and the prologue no longer declares `i`.
+    SummationOptions ov = opts;
+    ov.elements_per_thread = kSummationElementsPerThread;
+    const SummationSpec specv = emitSummationSource( ov );
+    EmitConfig cfgv = cfg;
+    cfgv.elements_per_thread = ov.elements_per_thread;
+    cfgv.bake_set = specv.baked_weights;
+    const DslKernel kv = emitKernel( specv.source, cfgv );
+    const std::string ept_lit = std::to_string( kSummationElementsPerThread );
+    CHECK( kv.source.find( "#define PHOENIX_EPT " + ept_lit ) != std::string::npos, "EPT define baked" );
+    CHECK( kv.source.find( "phx_tidx * PHOENIX_EPT" ) != std::string::npos, "vectorized loop over the flat index" );
+    CHECK( kv.source.find( "phx_domain" ) != std::string::npos, "domain bound present" );
+    CHECK( kv.source.find( "const int i = phx_row_offset" ) == std::string::npos, "vectorized prologue does not declare i" );
+    // The classic (EPT=1) source keeps the single-element prologue and no loop.
+    CHECK( k.source.find( "const int i = phx_row_offset" ) != std::string::npos, "classic prologue declares i" );
+    CHECK( k.source.find( "PHOENIX_EPT" ) == std::string::npos, "classic source has no EPT define" );
+
     CHECK_THROWS( emitSummationSource( SummationOptions{} ), "no weights refused" );
 }
 
@@ -1311,6 +1329,84 @@ static void roundTripSummation( const Device& dev, int n ) {
     }
 }
 
+// Multi-element summation: the vectorized kernel must visit every domain
+// element exactly once and produce the host reference. Both the loop and the
+// index mapping are what is under test here.
+static void roundTripSummationVectorized( const Device& dev, int n ) {
+    std::printf( "-- device: vectorized summation (EPT=%d) --\n", PHOENIX::DSL::kSummationElementsPerThread );
+    const int halo = 1;
+    const int row_offset = n + 2 * halo;
+    const size_t padded = size_t( row_offset ) * row_offset;
+    const double weights[4] = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+    const float dt = 0.001f;
+
+    PHOENIX::DSL::SummationOptions opts;
+    opts.weights.assign( weights, weights + 4 );
+    opts.mode = PHOENIX::DSL::SummationMode::SumToInput;
+    opts.elements_per_thread = PHOENIX::DSL::kSummationElementsPerThread;
+    const PHOENIX::DSL::SummationSpec spec = PHOENIX::DSL::emitSummationSource( opts );
+
+    PHOENIX::DSL::EmitConfig cfg;
+    cfg.kernel_name = "sum_vec";
+    cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    cfg.geometry = { n, n, halo, 0, row_offset };
+    cfg.bake_set = spec.baked_weights;
+    cfg.elements_per_thread = opts.elements_per_thread;
+    const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( spec.source, cfg );
+    CHECK( k.source.find( "PHOENIX_EPT" ) != std::string::npos, "vectorized summation bakes EPT" );
+    CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
+
+    std::srand( 5150 );
+    std::vector<C2> hk( 4 * padded ), hin( padded );
+    for ( C2& c : hk ) { c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f; c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f; }
+    for ( C2& c : hin ) { c.re = float( std::rand() % 20001 ) / 20000.0f - 1.0f; c.im = float( std::rand() % 20001 ) / 20000.0f - 1.0f; }
+
+    void* k_dev = nullptr; void* in_dev = nullptr; void* out_dev = nullptr;
+    cudaCheck( cudaMalloc( &k_dev, 4 * padded * sizeof( C2 ) ), "malloc k" );
+    cudaCheck( cudaMalloc( &in_dev, padded * sizeof( C2 ) ), "malloc in" );
+    cudaCheck( cudaMalloc( &out_dev, padded * sizeof( C2 ) ), "malloc out" );
+    cudaCheck( cudaMemset( out_dev, 0x5A, padded * sizeof( C2 ) ), "poison out" );
+    cudaCheck( cudaMemcpy( k_dev, hk.data(), 4 * padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy k" );
+    cudaCheck( cudaMemcpy( in_dev, hin.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy in" );
+
+    std::map<PHOENIX::DSL::VectorType, std::vector<std::uint8_t>> args;
+    std::vector<std::uint8_t> bytes( sizeof( float ) );
+    std::memcpy( bytes.data(), &dt, sizeof( float ) );
+    args[PHOENIX::DSL::VectorType::Float32] = std::move( bytes );
+
+    OwnedArgVectors owned;
+    auto plan = makeLaunchPlan( k, { { "k", k_dev }, { "in", in_dev }, { "out", out_dev } }, padded, args, owned );
+    const int domain = n * n;
+    const int ept = PHOENIX::DSL::kSummationElementsPerThread;
+    const int threads = ( domain + ept - 1 ) / ept;
+    const int grid = ( threads + 255 ) / 256;
+    launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync vectorized sum" );
+
+    std::vector<C2> hd( padded );
+    cudaCheck( cudaMemcpy( hd.data(), out_dev, padded * sizeof( C2 ), cudaMemcpyDeviceToHost ), "pull out" );
+
+    double max_rel = 0.0;
+    for ( int r = 0; r < n; ++r )
+        for ( int c = 0; c < n; ++c ) {
+            const size_t idx = size_t( row_offset ) * ( r + 1 ) + 1 + c;
+            double rr = 0.0, ri = 0.0;
+            for ( int s = 0; s < 4; ++s ) {
+                rr += weights[s] * hk[size_t( s ) * padded + idx].re;
+                ri += weights[s] * hk[size_t( s ) * padded + idx].im;
+            }
+            const double ore = (double)hin[idx].re + (double)dt * rr;
+            const double oim = (double)hin[idx].im + (double)dt * ri;
+            const double den = std::max( { std::abs( ore ), std::abs( oim ), 1e-30 } );
+            max_rel = std::max( { max_rel, std::abs( (double)hd[idx].re - ore ) / den,
+                                  std::abs( (double)hd[idx].im - oim ) / den } );
+        }
+    std::printf( "  vectorized sum maxRel %.3e\n", max_rel );
+    CHECK( max_rel < 1e-5, "vectorized summation matches host reference (every element visited once)" );
+
+    cudaFree( k_dev ); cudaFree( in_dev ); cudaFree( out_dev );
+}
+
 static void roundTripDatatypeSmoke( const Device& dev ) {
     std::printf( "-- device: datatype smoke (int64 + float16 scalars) --\n" );
     const int n = 8;
@@ -2028,6 +2124,7 @@ int main( int argc, char** argv ) {
         roundTripSummationStageOffset( dev, 96 );
 
         roundTripSummation( dev, 256 );
+        roundTripSummationVectorized( dev, 96 );
         roundTripDatatypeSmoke( dev );
         roundTripDeviceArguments( dev );
         emitCompileUtilityKernels( dev );

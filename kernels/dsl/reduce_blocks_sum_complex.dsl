@@ -14,6 +14,9 @@ sdata : complex64 | complex32
 -- Kernel --
     sdata[local_tid] = data[i];
     GroupMemoryBarrierWithGroupSync();
+    // NOTE: the shuffle finish used by the real reduce kernels is not available
+    // here: WaveReadLaneAt has no overload for the prelude's complex<T> struct
+    // (only scalars/vectors/matrices). The portable shared-memory tree stays.
     for (int s = PHOENIX_BLOCK_SIZE / 2; s > 0; s >>= 1)
     {
         if (local_tid < s) sdata[local_tid] = cadd(sdata[local_tid], sdata[local_tid + s]);

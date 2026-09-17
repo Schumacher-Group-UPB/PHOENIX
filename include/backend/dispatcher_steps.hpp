@@ -18,9 +18,20 @@
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "core/types.hpp"
+#include "dsl/summation_emitter.hpp"
 #include "solver/solver.hpp"
 
 namespace PHOENIX {
+
+// Launch shape for the summation families. They process
+// kSummationElementsPerThread elements per thread (the vectorized skeleton
+// prologue is in effect), so the launch covers ceil(domain/ept) threads. The
+// physics kernel is one element per thread and keeps defaultLaunchShape.
+inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N_c, Type::uint32 N_r, Type::uint32 ch ) {
+    const Type::uint32 domain = ( N_c + 2 * ch ) * ( N_r + 2 * ch );
+    const Type::uint32 ept = Type::uint32( DSL::kSummationElementsPerThread );
+    return defaultLaunchShape( block_size, ( domain + ept - 1 ) / ept );
+}
 
 template <Type::uint32 Index>
 void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
@@ -92,7 +103,7 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& matrix = solver_.matrix;
 
     const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "intermediateSumK" );
-    const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
+    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
     // JIT path: the DSL SumToInput kernel (out = in + dt*sum).
@@ -153,7 +164,7 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& matrix = solver_.matrix;
 
     const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "finalSumK" );
-    const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
+    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
     // JIT path: the DSL AddToInput kernel (io += dt*sum).
@@ -208,7 +219,7 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     auto& matrix = solver_.matrix;
 
     const Type::uint32 current_halo = system.p.halo_size;
-    const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
+    const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
     // JIT path: the DSL Error kernel (rk_error += |dt*sum|^2).

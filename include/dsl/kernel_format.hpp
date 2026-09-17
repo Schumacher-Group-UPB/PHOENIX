@@ -248,6 +248,13 @@ struct EmitConfig {
     std::map<std::string, std::string> type_aliases; // "$T" -> "complex64 | complex32"
     int block_size = 256;
     SkeletonKind kind = SkeletonKind::Subgrid; // addressing prologue shape
+    /** Elements each thread processes (1 = one element per thread, the classic
+     *  shape). >1 selects the vectorized prologue: the kernel is launched over
+     *  ceil(domain/ept) threads and the BODY is responsible for its own loop over
+     *  `phx_t = phx_tidx * ept + e`, mapping each flat domain index to `i`. Only
+     *  the summation emitter opts in today (see kSummationElementsPerThread); the
+     *  body must therefore not assume the skeleton declares `i`. */
+    int elements_per_thread = 1;
     /** Which backend this emission is for; baked as the PHOENIX_TARGET_* defines
      *  so the body can select a backend-specialized section. Defaults to CUDA so
      *  existing call sites keep their emitted source semantics. */

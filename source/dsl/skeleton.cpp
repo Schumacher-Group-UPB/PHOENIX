@@ -84,8 +84,27 @@ const char* kLinearPrologue = R"SLANG(
     const int group_id = phx_tidx / PHOENIX_BLOCK_SIZE;
 )SLANG";
 
-const char* prologueFor( SkeletonKind kind ) {
-    return kind == SkeletonKind::Linear ? kLinearPrologue : kCudaPrologue;
+// Vectorized prologue (EmitConfig::elements_per_thread > 1): the launch covers
+// ceil(domain/ept) threads and the BODY loops over its own elements. It exposes
+// the flat thread index `phx_tidx`, the flat domain size `phx_domain` and the
+// two strides; it deliberately does NOT declare `i`, because each element has
+// its own. Only the summation emitter opts in today.
+const char* kVectorPrologue = R"SLANG(
+    const int phx_N_c = PHOENIX_GEOM_N_C;
+    const int phx_N_r = PHOENIX_GEOM_N_R;
+    const int phx_halo = PHOENIX_GEOM_HALO;
+    const int phx_ch = PHOENIX_GEOM_CH;
+    const int phx_row_offset = PHOENIX_GEOM_ROW_OFFSET;
+
+    const int phx_tidx = int(tid.x);
+    const int phx_domain = (phx_N_c + 2 * phx_ch) * (phx_N_r + 2 * phx_ch);
+    const int row_stride = phx_row_offset;
+    const int stage_stride = phx_row_offset * (phx_N_r + 2 * phx_halo);
+)SLANG";
+
+const char* prologueFor( SkeletonKind kind, int elements_per_thread ) {
+    if ( kind == SkeletonKind::Linear ) return kLinearPrologue;
+    return elements_per_thread > 1 ? kVectorPrologue : kCudaPrologue;
 }
 
 } // namespace
@@ -129,6 +148,11 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     // Block size (numthreads); the Linear prologue and the -- Shared -- arrays
     // size off the same baked define so the two always agree.
     out.defines["PHOENIX_BLOCK_SIZE"] = std::to_string( cfg.block_size );
+
+    // Elements per thread: only meaningful (and only emitted) when the
+    // vectorized prologue is in effect; the body reads it as its loop bound.
+    if ( cfg.elements_per_thread > 1 )
+        out.defines["PHOENIX_EPT"] = std::to_string( cfg.elements_per_thread );
 
     // Baked feature-flag booleans: `#define NAME 0|1` consumed by `#if NAME`
     // blocks in the body. Validated like baked scalars so no
@@ -231,7 +255,7 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     }
     src += "    uint3 tid : SV_DispatchThreadID)\n{\n";
 
-    src += prologueFor( cfg.kind );
+    src += prologueFor( cfg.kind, cfg.elements_per_thread );
     src += "\n";
     src += body;
     src += "\n}\n";

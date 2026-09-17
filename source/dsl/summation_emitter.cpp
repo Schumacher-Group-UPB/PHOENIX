@@ -82,7 +82,10 @@ std::string dwTerm( bool include_reservoir ) {
     return "w_sum * random_number[i] * sqrt(gamma_c / (4.0 * dV))";
 }
 
-std::string buildBody( const SummationOptions& o ) {
+// The per-element body: the weighted K-sum and the mode's update, using `i` as
+// the (already resolved) element index. This is the whole body for the classic
+// one-element-per-thread kernel; the multi-element path calls it inside a loop.
+std::string coreBody( const SummationOptions& o ) {
     const std::size_t n = o.weights.size();
     std::string b;
     b += "    var res = ";
@@ -120,6 +123,29 @@ std::string buildBody( const SummationOptions& o ) {
                 b += "    rk_error[i] = rk_error[i] + cabs2(dt * res);\n";
             break;
     }
+    return b;
+}
+
+// The full body. With elements_per_thread > 1 the vectorized prologue is in
+// effect: it declares `phx_tidx` / `phx_domain` / `row_stride` / `stage_stride`
+// but NOT `i`, and this loop maps each flat domain index to the padded subgrid
+// index itself. The per-element arithmetic is untouched, so the result is
+// identical to the one-element kernel.
+std::string buildBody( const SummationOptions& o ) {
+    if ( o.elements_per_thread <= 1 ) return coreBody( o );
+
+    std::string b;
+    b += "    var phx_W = PHOENIX_GEOM_N_C + 2 * PHOENIX_GEOM_CH;\n";
+    b += "    for (int phx_e = 0; phx_e < PHOENIX_EPT; ++phx_e)\n";
+    b += "    {\n";
+    b += "        var phx_t = phx_tidx * PHOENIX_EPT + phx_e;\n";
+    b += "        if (phx_t >= phx_domain) break;\n";
+    b += "        var phx_r = phx_t / phx_W;\n";
+    b += "        var phx_c = phx_t % phx_W;\n";
+    b += "        var i = row_stride * (phx_r + PHOENIX_GEOM_HALO - PHOENIX_GEOM_CH)"
+         " + (PHOENIX_GEOM_HALO - PHOENIX_GEOM_CH) + phx_c;\n";
+    b += coreBody( o );
+    b += "    }\n";
     return b;
 }
 

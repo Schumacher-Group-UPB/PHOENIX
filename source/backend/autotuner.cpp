@@ -34,6 +34,7 @@
 #include "dsl/hash.hpp"
 #include "dsl/jit_cache.hpp"
 #include "dsl/kernel_args.hpp"
+#include "dsl/summation_emitter.hpp"
 #include "misc/commandline_io.hpp"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
@@ -313,7 +314,14 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         sm.emplace( "random_number", DSL::SlangBuffer{ rbase, stage_stride } );
         sm.emplace( "reservoir_plus", DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    const double sum_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( sum, sm, 0, pshape, "autotune", 0, s ); },
+    // The summation kernel processes kSummationElementsPerThread elements per
+    // thread, so it is launched over ceil(domain/ept) threads — NOT the physics
+    // shape. Timing it with the physics shape would launch up to 2x the threads
+    // (half of them immediately out of range), overstating the summation cost.
+    const Type::uint32 sum_domain = ( sys.p.subgrid_N_c + 2 * ch ) * ( sys.p.subgrid_N_r + 2 * ch );
+    const Type::uint32 sum_ept = Type::uint32( DSL::kSummationElementsPerThread );
+    const LaunchShape sshape = defaultLaunchShape( sys.block_size, ( sum_domain + sum_ept - 1 ) / sum_ept );
+    const double sum_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( sum, sm, 0, sshape, "autotune", 0, s ); },
                                             tuningOptions( sys ) ).median_us;
 
     // ---- halo sync (whole grid, once per step) ---- //

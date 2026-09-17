@@ -15,25 +15,45 @@
 
 struct complex<T> where T : IFloat
 {
-    T r;
-    T i;
+    // Storage as a 2-lane vector, not two loose scalars. A complex element then
+    // loads/stores as ONE vectorized access (float2 / double2 on CUDA, vec2 in
+    // SPIR-V) instead of two scalar accesses, which halves the load/store
+    // instruction count on every complex buffer. The layout is unchanged
+    // ({re, im} == {v.x, v.y}), and the arithmetic below still works on the
+    // scalar lanes, so the emitted math is identical.
+    //
+    // `r` / `i` stay the field spelling used throughout the prelude and bodies;
+    // they are zero-storage properties over the lanes.
+    vector<T, 2> v;
+
+    property T r
+    {
+        get { return v.x; }
+        set { v.x = newValue; }
+    }
+
+    property T i
+    {
+        get { return v.y; }
+        set { v.y = newValue; }
+    }
 
     __init()
     {
-        r = T(0);
-        i = T(0);
+        v.x = T(0);
+        v.y = T(0);
     }
 
     __init(T r_, T i_)
     {
-        r = r_;
-        i = i_;
+        v.x = r_;
+        v.y = i_;
     }
 
     __init(T s)
     {
-        r = s;
-        i = T(0);
+        v.x = s;
+        v.y = T(0);
     }
 }
 

@@ -366,7 +366,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             opts.include_dw = key.stochastic;
             opts.include_reservoir = key.reservoir;
             opts.reset = key.reset;
+            opts.elements_per_thread = DSL::kSummationElementsPerThread;
             opts.buffer_types = { DSL::VectorType::Complex32, DSL::VectorType::Complex64 };
+            cfg.elements_per_thread = opts.elements_per_thread;
             const DSL::SummationSpec spec = DSL::emitSummationSource( opts );
             cfg.bake_set = spec.baked_weights;
             meta = DSL::emitKernel( spec.source, cfg );
