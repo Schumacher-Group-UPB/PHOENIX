@@ -54,49 +54,47 @@ void SSFM::step( bool variable_time_step ) {
         key.reservoir = system.use_reservoir;
         return key;
     };
-    auto linearBindings = [&]() {
+    // Accessor resolution (subplan 06): the SSFM kernels come from the system
+    // document, so their bindings are `in_<component>` / `out_<component>` over
+    // the declared state list. The reservoir input/output pair differs per
+    // stage: nonlinear reads the current reservoir and writes the advanced
+    // buffer; independent reads the advanced buffer and writes the current
+    // reservoir (the swap). Wavefunctions always read the FFT spectrum and
+    // write the spatial result.
+    auto ssfmBindings = [&]( bool input_from_buffer_reservoir, bool output_to_buffer_reservoir ) {
         KernelRuntime::MatrixBindings m;
-        m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
-        m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
-        m.emplace( "out_wf_plus", matrix.wavefunction_plus.binding( dp.wavefunction_plus, full ) );
-        m.emplace( "out_wf_minus", matrix.wavefunction_minus.binding( dp.wavefunction_minus, full ) );
+        for ( int ci : matrix.registry().stateComponents() ) {
+            const std::string& n = matrix.registry().slot( (std::size_t)ci ).name;
+            const bool minus = StateBindings::isMinus( n );
+            if ( StateBindings::isReservoir( n ) ) {
+                DeviceMatrix<Type::complex>& in_rv = input_from_buffer_reservoir
+                    ? ( minus ? matrix.buffer_reservoir_minus : matrix.buffer_reservoir_plus )
+                    : ( minus ? matrix.reservoir_minus : matrix.reservoir_plus );
+                void* in_p = input_from_buffer_reservoir
+                    ? ( minus ? dp.buffer_reservoir_minus : dp.buffer_reservoir_plus )
+                    : ( minus ? dp.reservoir_minus : dp.reservoir_plus );
+                m.emplace( StateBindings::in( n ), in_rv.binding( in_p, full ) );
+                DeviceMatrix<Type::complex>& out_rv = output_to_buffer_reservoir
+                    ? ( minus ? matrix.buffer_reservoir_minus : matrix.buffer_reservoir_plus )
+                    : ( minus ? matrix.reservoir_minus : matrix.reservoir_plus );
+                void* out_p = output_to_buffer_reservoir
+                    ? ( minus ? dp.buffer_reservoir_minus : dp.buffer_reservoir_plus )
+                    : ( minus ? dp.reservoir_minus : dp.reservoir_plus );
+                m.emplace( StateBindings::out( n ), out_rv.binding( out_p, full ) );
+            } else {
+                m.emplace( StateBindings::in( n ),
+                           DSL::SlangBuffer{ minus ? dp.fft_minus : dp.fft_plus, full,
+                                             ( minus ? matrix.fft_minus : matrix.fft_plus ).elemSize() } );
+                DeviceMatrix<Type::complex>& wf = minus ? matrix.wavefunction_minus : matrix.wavefunction_plus;
+                m.emplace( StateBindings::out( n ), wf.binding( minus ? dp.wavefunction_minus : dp.wavefunction_plus, full ) );
+            }
+        }
+        bindEnvelopeInputs( m, *this, matrix, dp, n_pumps, n_pulses, n_potentials, full, dp.random_number, full );
         return m;
     };
-    auto nonlinearBindings = [&]() {
-        KernelRuntime::MatrixBindings m;
-        m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
-        m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
-        m.emplace( "in_rv_plus", matrix.reservoir_plus.binding( dp.reservoir_plus, full ) );
-        m.emplace( "in_rv_minus", matrix.reservoir_minus.binding( dp.reservoir_minus, full ) );
-        m.emplace( "out_wf_plus", matrix.wavefunction_plus.binding( dp.wavefunction_plus, full ) );
-        m.emplace( "out_wf_minus", matrix.wavefunction_minus.binding( dp.wavefunction_minus, full ) );
-        m.emplace( "out_rv_plus", matrix.buffer_reservoir_plus.binding( dp.buffer_reservoir_plus, full ) );
-        m.emplace( "out_rv_minus", matrix.buffer_reservoir_minus.binding( dp.buffer_reservoir_minus, full ) );
-        m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * full ) );
-        m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * full ) );
-        m.emplace( "potential_amp", DSL::SlangBuffer{ dev_potential_oscillation.amp.devicePtr(), n_potentials, dev_potential_oscillation.amp.elemSize() } );
-        m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * full ) );
-        m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * full ) );
-        m.emplace( "pump_amp", DSL::SlangBuffer{ dev_pump_oscillation.amp.devicePtr(), n_pumps, dev_pump_oscillation.amp.elemSize() } );
-        m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, full } );
-        return m;
-    };
-    auto independentBindings = [&]() {
-        KernelRuntime::MatrixBindings m;
-        m.emplace( "in_wf_plus", DSL::SlangBuffer{ dp.fft_plus, full, matrix.fft_plus.elemSize() } );
-        m.emplace( "in_wf_minus", DSL::SlangBuffer{ dp.fft_minus, full, matrix.fft_minus.elemSize() } );
-        m.emplace( "in_rv_plus", matrix.buffer_reservoir_plus.binding( dp.buffer_reservoir_plus, full ) );
-        m.emplace( "in_rv_minus", matrix.buffer_reservoir_minus.binding( dp.buffer_reservoir_minus, full ) );
-        m.emplace( "out_wf_plus", matrix.wavefunction_plus.binding( dp.wavefunction_plus, full ) );
-        m.emplace( "out_wf_minus", matrix.wavefunction_minus.binding( dp.wavefunction_minus, full ) );
-        m.emplace( "out_rv_plus", matrix.reservoir_plus.binding( dp.reservoir_plus, full ) );
-        m.emplace( "out_rv_minus", matrix.reservoir_minus.binding( dp.reservoir_minus, full ) );
-        m.emplace( "pulse_plus", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * full ) );
-        m.emplace( "pulse_minus", matrix.pulse_minus.binding( dp.pulse_minus, n_pulses * full ) );
-        m.emplace( "pulse_amp", DSL::SlangBuffer{ dev_pulse_oscillation.amp.devicePtr(), n_pulses, dev_pulse_oscillation.amp.elemSize() } );
-        m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, full } );
-        return m;
-    };
+    auto linearBindings = [&]() { return ssfmBindings( false, false ); };
+    auto nonlinearBindings = [&]() { return ssfmBindings( false, true ); };
+    auto independentBindings = [&]() { return ssfmBindings( true, false ); };
 
     // Linear Half Step
     fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );

@@ -234,6 +234,11 @@ struct GuardDecl {
 struct BindingDecl {
     std::string name;
     bool is_output = false; // out(...) vs in(...)
+    // True for an `in(<matrix>)` / `out(<matrix>)` accessor, false for a bare
+    // matrix reference (an auxiliary/input matrix named directly in the body).
+    // The emitter binds accessors as `in_<name>` / `out_<name>` and bare
+    // references under the matrix's own name.
+    bool accessor = false;
     int line = 0;
 };
 
@@ -241,8 +246,9 @@ struct KernelBlock {
     KernelKind kind = KernelKind::Compute;
     std::vector<BindingDecl> inputs;
     std::vector<BindingDecl> outputs;
-    std::vector<std::string> scalars; // declared parameter names referenced by the body
-    std::string body;                 // verbatim Slang
+    std::vector<std::string> scalars;     // declared parameter names referenced by the body
+    std::vector<std::string> identifiers; // every identifier in the body (declaration order)
+    std::string body;                     // verbatim Slang
     int line = 0;
 };
 

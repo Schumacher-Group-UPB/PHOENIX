@@ -17,6 +17,7 @@
 
 #include "backend/dispatcher.hpp"
 #include "backend/kernel_runtime.hpp"
+#include "backend/state_bindings.hpp"
 #include "core/types.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "solver/solver.hpp"
@@ -32,6 +33,39 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
     const Type::uint32 domain = ( N_c + 2 * ch ) * ( N_r + 2 * ch );
     const Type::uint32 ept = Type::uint32( DSL::kSummationElementsPerThread );
     return defaultLaunchShape( block_size, ( domain + ept - 1 ) / ept );
+}
+
+// Bind the bare (non-accessor) envelope / temporal-amplitude / noise matrices a
+// physics or SSFM kernel references by name. Both the GP-scalar (no suffix) and
+// GP-TE/TM (plus/minus) spellings are supplied; a kernel declares only the ones
+// it uses, so the extras are inert. Shared by the RK step verb and the SSFM
+// iterator (subplan 06).
+inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
+                                MatrixContainer& matrix, const MatrixContainer::Pointers& dp,
+                                size_t n_pumps, size_t n_pulses, size_t n_potentials,
+                                size_t stage_stride, void* random_number, size_t random_count ) {
+    auto amp = []( auto& osc, size_t n ) {
+        return DSL::SlangBuffer{ osc.amp.devicePtr(), n, osc.amp.elemSize() };
+    };
+    auto ampNext = []( auto& osc, size_t n ) {
+        return DSL::SlangBuffer{ osc.amp_next.devicePtr(), n, osc.amp_next.elemSize() };
+    };
+    m.emplace( "pump", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
+    m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
+    m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * stage_stride ) );
+    m.emplace( "pulse", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
+    m.emplace( "pulse_plus", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
+    m.emplace( "pulse_minus", matrix.pulse_minus.binding( dp.pulse_minus, n_pulses * stage_stride ) );
+    m.emplace( "potential", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
+    m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
+    m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * stage_stride ) );
+    m.emplace( "pump_amp", amp( solver.dev_pump_oscillation, n_pumps ) );
+    m.emplace( "pump_amp_next", ampNext( solver.dev_pump_oscillation, n_pumps ) );
+    m.emplace( "pulse_amp", amp( solver.dev_pulse_oscillation, n_pulses ) );
+    m.emplace( "pulse_amp_next", ampNext( solver.dev_pulse_oscillation, n_pulses ) );
+    m.emplace( "potential_amp", amp( solver.dev_potential_oscillation, n_potentials ) );
+    m.emplace( "potential_amp_next", ampNext( solver.dev_potential_oscillation, n_potentials ) );
+    m.emplace( "random_number", DSL::SlangBuffer{ random_number, random_count } );
 }
 
 template <Type::uint32 Index>
@@ -64,27 +98,27 @@ void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
     key.stochastic = system.use_stochastic;
 
     KernelRuntime::MatrixBindings m;
-    m.emplace( "in_wf_plus", select( wf_input, false ).binding( select( wf_input, false ).getDevicePtr( subgrid ), stage_stride ) );
-    m.emplace( "in_wf_minus", select( wf_input, true ).binding( select( wf_input, true ).getDevicePtr( subgrid ), stage_stride ) );
-    m.emplace( "in_rv_plus", select( rv_input, false ).binding( select( rv_input, false ).getDevicePtr( subgrid ), stage_stride ) );
-    m.emplace( "in_rv_minus", select( rv_input, true ).binding( select( rv_input, true ).getDevicePtr( subgrid ), stage_stride ) );
-    m.emplace( "out_wf_plus", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
-    m.emplace( "out_wf_minus", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
-    m.emplace( "out_rv_plus", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
-    m.emplace( "out_rv_minus", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
-    m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
-    m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * stage_stride ) );
-    m.emplace( "pulse_plus", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
-    m.emplace( "pulse_minus", matrix.pulse_minus.binding( dp.pulse_minus, n_pulses * stage_stride ) );
-    m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
-    m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * stage_stride ) );
-    m.emplace( "pump_amp", DSL::SlangBuffer{ solver_.dev_pump_oscillation.amp.devicePtr(), n_pumps, solver_.dev_pump_oscillation.amp.elemSize() } );
-    m.emplace( "pump_amp_next", DSL::SlangBuffer{ solver_.dev_pump_oscillation.amp_next.devicePtr(), n_pumps, solver_.dev_pump_oscillation.amp_next.elemSize() } );
-    m.emplace( "pulse_amp", DSL::SlangBuffer{ solver_.dev_pulse_oscillation.amp.devicePtr(), n_pulses, solver_.dev_pulse_oscillation.amp.elemSize() } );
-    m.emplace( "pulse_amp_next", DSL::SlangBuffer{ solver_.dev_pulse_oscillation.amp_next.devicePtr(), n_pulses, solver_.dev_pulse_oscillation.amp_next.elemSize() } );
-    m.emplace( "potential_amp", DSL::SlangBuffer{ solver_.dev_potential_oscillation.amp.devicePtr(), n_potentials, solver_.dev_potential_oscillation.amp.elemSize() } );
-    m.emplace( "potential_amp_next", DSL::SlangBuffer{ solver_.dev_potential_oscillation.amp_next.devicePtr(), n_potentials, solver_.dev_potential_oscillation.amp_next.elemSize() } );
-    m.emplace( "random_number", DSL::SlangBuffer{ dp.random_number, system.p.subgrid_N2_with_halo } );
+    // State accessors: `in(<component>)` -> current/buffer per the KInput
+    // selection, `out(<component>)` -> the k-stage. Driven by the declared state
+    // component list (subplan 06), not by literal GP names.
+    for ( int ci : matrix.registry().stateComponents() ) {
+        const std::string& n = matrix.registry().slot( (std::size_t)ci ).name;
+        const bool minus = StateBindings::isMinus( n );
+        if ( StateBindings::isReservoir( n ) ) {
+            DeviceMatrix<Type::complex>& cur = select( rv_input, minus );
+            m.emplace( StateBindings::in( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
+            DeviceMatrix<Type::complex>& k = minus ? matrix.k_reservoir_minus : matrix.k_reservoir_plus;
+            m.emplace( StateBindings::out( n ), k.binding( k.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+        } else {
+            DeviceMatrix<Type::complex>& cur = select( wf_input, minus );
+            m.emplace( StateBindings::in( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
+            DeviceMatrix<Type::complex>& k = minus ? matrix.k_wavefunction_minus : matrix.k_wavefunction_plus;
+            m.emplace( StateBindings::out( n ), k.binding( k.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+        }
+    }
+    // Bare input/auxiliary matrices referenced by name in the body.
+    bindEnvelopeInputs( m, solver_, matrix, dp, n_pumps, n_pulses, n_potentials, stage_stride,
+                        dp.random_number, system.p.subgrid_N2_with_halo );
 
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );
 }

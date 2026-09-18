@@ -567,6 +567,7 @@ void scanBody( const std::string& body, int start_line,
                         BindingDecl b;
                         b.name = target;
                         b.is_output = ( id == "out" );
+                        b.accessor = true;
                         b.line = line;
                         if ( b.is_output ) outputs.push_back( std::move( b ) );
                         else inputs.push_back( std::move( b ) );
@@ -1252,17 +1253,34 @@ void Parser::validate() {
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( k.body, k.line + 1, in, out, ids );
+        // D-C1-43: a state matrix is reachable only through in()/out(). A bare
+        // state reference (the accessor scanner consumes its target, so a state
+        // name surviving in `ids` is bare) is a document error.
+        for ( const std::string& id : ids ) {
+            const int mi = doc.findMatrix( id );
+            if ( mi >= 0 && doc.matrices[(std::size_t)mi].role == MatrixRole::State )
+                error( k.line, 1, where + ": state matrix '" + id + "' must be accessed with in()/out()" );
+        }
         add_bare( k.inputs, ids );
         std::unordered_set<std::string> seen;
         k.scalars.clear();
-        for ( const std::string& id : ids )
+        k.identifiers.clear();
+        std::unordered_set<std::string> seen_ids;
+        for ( const std::string& id : ids ) {
+            if ( seen_ids.insert( id ).second ) k.identifiers.push_back( id );
             if ( doc.findParameter( id ) >= 0 && seen.insert( id ).second ) k.scalars.push_back( id );
+        }
     }
     if ( doc.summation ) {
         check_bindings( doc.summation->bindings, "summation hook" );
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( doc.summation->body, doc.summation->line + 1, in, out, ids );
+        for ( const std::string& id : ids ) {
+            const int mi = doc.findMatrix( id );
+            if ( mi >= 0 && doc.matrices[(std::size_t)mi].role == MatrixRole::State )
+                error( doc.summation->line, 1, "summation hook: state matrix '" + id + "' must be accessed with in()/out()" );
+        }
         add_bare( doc.summation->bindings, ids );
     }
 }

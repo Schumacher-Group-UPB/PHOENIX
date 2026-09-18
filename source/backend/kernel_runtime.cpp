@@ -36,6 +36,8 @@
 #include "misc/print.hpp"
 #include "solver/solver_access.hpp"
 #include "solver/subgrid_geometry.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/definition/kernel_binding.hpp"
 #include "kernels_gen.hpp"
 
 namespace PHOENIX {
@@ -361,6 +363,19 @@ static void bakeReduceStride( DSL::EmitConfig& cfg, const KernelRuntime::Key& ke
 KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::string& kstr ) {
     auto& system = solverSystem( solver_ );
 
+    // C1 subplan 06: the physics/SSFM kernels come from the ACTIVE system
+    // document (embedded or external), not from the CMake-embedded .dsl files.
+    // `in()`/`out()` accessors are resolved to concrete matrix bindings and the
+    // solver scalars are declared from the host catalog.
+    const auto documentSource = [&]( System::KernelKind kind, const char* what ) -> DSL::DslSource {
+        const System::SystemDocument& doc = System::activeDocument();
+        const System::KernelBlock* block = doc.kernel( kind );
+        if ( !block )
+            throw std::runtime_error( std::string( "KernelRuntime: active system '" ) + doc.name
+                                      + "' has no " + what + " kernel block" );
+        return System::dslSourceFromKernelBlock( doc, *block, System::solverScalarCatalog() );
+    };
+
     DSL::EmitConfig cfg;
     cfg.kernel_name = std::string( familyName( key.family ) ) + "_" + DSL::hex64( DSL::fnv1a64( kstr ) );
     cfg.ceiling = ceiling();
@@ -376,8 +391,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.flag_defines = physicsFlags( key );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             cfg.bake_set["w"] = literal( key.w );
-            bakeScalars( kDslSource_gp_scalar, cfg );
-            meta = DSL::emitKernel( kDslSource_gp_scalar, cfg.kernel_name, cfg );
+            const DSL::DslSource src = documentSource( System::KernelKind::Compute, "compute" );
+            bakeScalars( src, cfg );
+            meta = DSL::emitKernel( src, cfg );
             break;
         }
         case Family::SumToInput:
@@ -408,8 +424,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) } };
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
-            bakeScalars( kDslSource_gp_scalar_linear_fourier, cfg );
-            meta = DSL::emitKernel( kDslSource_gp_scalar_linear_fourier, cfg.kernel_name, cfg );
+            const DSL::DslSource src = documentSource( System::KernelKind::SsfmLinear, "SSFM linear" );
+            bakeScalars( src, cfg );
+            meta = DSL::emitKernel( src, cfg );
             break;
         }
         case Family::Nonlinear: {
@@ -418,8 +435,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
-            bakeScalars( kDslSource_gp_scalar_nonlinear, cfg );
-            meta = DSL::emitKernel( kDslSource_gp_scalar_nonlinear, cfg.kernel_name, cfg );
+            const DSL::DslSource src = documentSource( System::KernelKind::SsfmNonlinear, "SSFM nonlinear" );
+            bakeScalars( src, cfg );
+            meta = DSL::emitKernel( src, cfg );
             break;
         }
         case Family::Independent: {
@@ -428,8 +446,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
-            bakeScalars( kDslSource_gp_scalar_independent, cfg );
-            meta = DSL::emitKernel( kDslSource_gp_scalar_independent, cfg.kernel_name, cfg );
+            const DSL::DslSource src = documentSource( System::KernelKind::SsfmIndependent, "SSFM independent" );
+            bakeScalars( src, cfg );
+            meta = DSL::emitKernel( src, cfg );
             break;
         }
         // ---- utility families ----
@@ -557,6 +576,11 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     // shape requesting Y (occupancy/launch-bounds differ), so two block sizes of
     // the same family+geometry are distinct variants, not interchangeable ones.
     geo += "|bs" + std::to_string( cfg.block_size );
+    // The active system is part of the variant GROUP: the physics/SSFM kernels
+    // now come from the system document, so two different systems with the same
+    // Key emit genuinely different kernels and must never serve as each other's
+    // async fallback.
+    geo += "|sys" + System::activeDocument().name;
 
     // The variant group ("family_geo") is the FULL codegen identity minus the
     // baked immediates: kstr (every codegen selector — family, stage, w, flags,
@@ -1026,10 +1050,9 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
 // per stage). Complex scalars bake as `complex<T>(re, im)`. The baked values are
 // part of the compiled artifact, so a change recompiles (the emitted source
 // hash is part of the kernel identity).
-void KernelRuntime::bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const {
+void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg ) const {
     if ( !solverSystem( solver_ ).bake_parameters ) return;
-    const DSL::DslSource parsed = DSL::parseDslSource( source, cfg.kernel_name, &cfg.type_aliases );
-    for ( const auto& s : parsed.scalars ) {
+    for ( const DSL::DeclaredScalar& s : src.scalars ) {
         if ( s.name == "t" || s.name == "dt" || s.name == "t_max" ) continue;
         if ( s.name == "w" ) continue;
         const ScalarValue v = scalarValue( s.name );

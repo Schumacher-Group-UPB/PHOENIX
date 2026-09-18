@@ -52,6 +52,9 @@
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "backend/device_arguments.hpp"
+#include "system/definition/system_document.hpp"
+#include "system/definition/kernel_binding.hpp"
+#include "systems_gen.hpp"
 
 #ifdef PHOENIX_BACKEND_CUDA
     #include "backend/cuda/jit_compiler.hpp"
@@ -2192,6 +2195,168 @@ static void roundTripHalo( const Device& dev ) {
 // main
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// C1 subplan 06: system-document -> DSL kernel binding
+// ---------------------------------------------------------------------------
+
+static void unitDocumentKernel() {
+    std::printf( "-- unit: system document kernel binding --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+
+    // Accessor rewrite: comments and string literals are untouched, whitespace
+    // around the accessor is tolerated, bare identifiers are not touched.
+    {
+        const std::string body =
+            "// in(psi) stays\n"
+            "var a = in(psi)[i]; /* out(n)[i] */\n"
+            "var s = \"in(psi)\";\n"
+            "var b = out(psi)[i];\n"
+            "var index = in( n )[i];\n";
+        const std::string rw = rewriteKernelAccessors( body );
+        CHECK( rw.find( "// in(psi) stays" ) != std::string::npos, "accessor rewrite leaves line comments" );
+        CHECK( rw.find( "/* out(n)[i] */" ) != std::string::npos, "accessor rewrite leaves block comments" );
+        CHECK( rw.find( "\"in(psi)\"" ) != std::string::npos, "accessor rewrite leaves strings" );
+        CHECK( rw.find( "var a = in_psi[i];" ) != std::string::npos, "in(psi) rewritten" );
+        CHECK( rw.find( "var b = out_psi[i];" ) != std::string::npos, "out(psi) rewritten" );
+        CHECK( rw.find( "var index = in_n[i];" ) != std::string::npos, "whitespace in accessor tolerated" );
+    }
+
+    // The embedded built-ins parse through the one system parser.
+    const SystemParseResult gp = parseSystemSource( kSystemSource_gpscalar, "gpscalar" );
+    const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
+    CHECK( gp.ok(), "gpscalar embedded system parses" );
+    CHECK( te.ok(), "gptetm embedded system parses" );
+    if ( !gp.ok() || !te.ok() ) return;
+
+    const ScalarCatalog& cat = solverScalarCatalog();
+    const KernelBlock* compute = gp.document.kernel( KernelKind::Compute );
+    CHECK( compute != nullptr, "gpscalar has a compute kernel block" );
+    if ( compute ) {
+        const DSL::DslSource src = dslSourceFromKernelBlock( gp.document, *compute, cat );
+        const auto hasMatrix = []( const std::vector<DSL::DeclaredMatrix>& v, const std::string& n ) {
+            for ( const DSL::DeclaredMatrix& m : v )
+                if ( m.name == n ) return true;
+            return false;
+        };
+        const auto hasScalar = [&]( const std::string& n ) {
+            for ( const DSL::DeclaredScalar& s : src.scalars )
+                if ( s.name == n ) return true;
+            return false;
+        };
+        CHECK( hasMatrix( src.inputs, "in_psi" ), "compute input in_psi" );
+        CHECK( hasMatrix( src.inputs, "in_n" ), "compute input in_n" );
+        CHECK( hasMatrix( src.outputs, "out_psi" ), "compute output out_psi" );
+        CHECK( hasMatrix( src.inputs, "pump" ), "bare pump matrix" );
+        CHECK( hasScalar( "m_eff_scaled" ) && hasScalar( "g_c" ) && hasScalar( "w" ),
+               "compute scalars declared from the catalog" );
+        CHECK( !hasScalar( "L_x" ), "unreferenced catalog scalars omitted" );
+
+        // Emit with every feature flag on so each #if block is exercised.
+        DSL::EmitConfig cfg;
+        cfg.kernel_name = "gpscalar_compute";
+        cfg.ceiling = DSL::PrecisionCeiling::FP32;
+        cfg.geometry = { 64, 64, 1, 1, 66 };
+        cfg.bake_set["w"] = "0.5";
+        cfg.flag_defines = { { "PHOENIX_USE_TETM", "0" }, { "PHOENIX_USE_RESERVOIR", "1" },
+                             { "PHOENIX_USE_PUMP", "1" }, { "PHOENIX_USE_PULSE", "1" },
+                             { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+        const DSL::DslKernel k = DSL::emitKernel( src, cfg );
+        CHECK( k.source.find( "StructuredBuffer<complex<float>> in_psi" ) != std::string::npos, "emitted in_psi param" );
+        CHECK( k.source.find( "RWStructuredBuffer<complex<float>> out_psi" ) != std::string::npos, "emitted out_psi param" );
+        CHECK( k.source.find( "StructuredBuffer<complex<float>> in_n" ) != std::string::npos, "emitted in_n param" );
+        CHECK( k.source.find( "StructuredBuffer<float> pump" ) != std::string::npos, "emitted bare pump param" );
+        CHECK( k.source.find( "arguments.float32" ) != std::string::npos, "scalars vector-loaded" );
+        CHECK( k.source.find( "in_psi[i]" ) != std::string::npos, "accessor body rewritten" );
+    }
+
+    // gptetm compute carries the twin accessors and bare twin envelopes.
+    if ( const KernelBlock* tc = te.document.kernel( KernelKind::Compute ) ) {
+        const DSL::DslSource src = dslSourceFromKernelBlock( te.document, *tc, cat );
+        const auto has = []( const std::vector<DSL::DeclaredMatrix>& v, const std::string& n ) {
+            for ( const DSL::DeclaredMatrix& m : v )
+                if ( m.name == n ) return true;
+            return false;
+        };
+        CHECK( has( src.inputs, "in_psi_plus" ) && has( src.inputs, "in_psi_minus" ), "gptetm twin inputs" );
+        CHECK( has( src.outputs, "out_psi_plus" ) && has( src.outputs, "out_psi_minus" ), "gptetm twin outputs" );
+        CHECK( has( src.inputs, "pump_plus" ) && has( src.inputs, "pump_minus" ), "gptetm bare twin pump" );
+    }
+
+    // The built-ins declare the full SSFM set (capability gate, D-C1-22).
+    CHECK( gp.document.hasSsfm() && te.document.hasSsfm(), "built-ins declare all three SSFM blocks" );
+
+    // D-C1-43: a non-state accessor is a clear parse error.
+    {
+        const std::string bad =
+            "-- Matrices --\n"
+            "psi : complex32 & matrix & state\n"
+            "aux : complex32 & matrix & auxiliary\n"
+            "-- Kernel --\n"
+            "    out(aux)[i] = in(psi)[i];\n";
+        const SystemParseResult r = parseSystemSource( bad, "bad" );
+        CHECK( !r.ok(), "non-state accessor rejected" );
+        bool found = false;
+        for ( const Diagnostic& d : r.diagnostics )
+            if ( d.message.find( "only valid for a state matrix" ) != std::string::npos ) found = true;
+        CHECK( found, "non-state accessor diagnostic" );
+    }
+}
+
+#ifdef PHOENIX_BACKEND_CUDA
+// Emit + compile (slangc -> NVRTC) every document kernel family for both
+// built-in systems. This is the per-family compile gate for subplan 06: a body
+// or accessor-resolution change that breaks a family fails here, not at run
+// time. All feature flags are on so every #if block is compiled.
+static void compileDocumentKernels( const Device& dev ) {
+    std::printf( "-- device: system-document kernel emit + compile --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+    const ScalarCatalog& cat = solverScalarCatalog();
+
+    struct SystemFixture {
+        const char* name;
+        const char* text;
+    };
+    const SystemFixture systems[] = {
+        { "gpscalar", kSystemSource_gpscalar },
+        { "gptetm", kSystemSource_gptetm },
+    };
+    const KernelKind kinds[] = { KernelKind::Compute, KernelKind::SsfmLinear,
+                                 KernelKind::SsfmNonlinear, KernelKind::SsfmIndependent };
+    const char* kind_names[] = { "compute", "ssfm_linear", "ssfm_nonlinear", "ssfm_independent" };
+
+    for ( const SystemFixture& sys : systems ) {
+        const SystemParseResult r = parseSystemSource( sys.text, sys.name );
+        CHECK( r.ok(), ( std::string( sys.name ) + " parses" ).c_str() );
+        if ( !r.ok() ) continue;
+        for ( int ki = 0; ki < 4; ++ki ) {
+            const KernelBlock* block = r.document.kernel( kinds[ki] );
+            if ( !block ) continue;
+            const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
+            DSL::EmitConfig cfg;
+            const bool ssfm = ( kinds[ki] != KernelKind::Compute );
+            cfg.kernel_name = std::string( sys.name ) + "_" + kind_names[ki];
+            cfg.ceiling = DSL::PrecisionCeiling::FP32;
+            cfg.geometry = ssfm ? PHOENIX::DSL::GridGeometry{ 96, 96, 0, 0, 96 }
+                                : PHOENIX::DSL::GridGeometry{ 96, 96, 1, 1, 98 };
+            cfg.bake_set["w"] = "0.5";
+            cfg.flag_defines = { { "PHOENIX_USE_TETM", "1" }, { "PHOENIX_USE_RESERVOIR", "1" },
+                                 { "PHOENIX_USE_PUMP", "1" }, { "PHOENIX_USE_PULSE", "1" },
+                                 { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+            const std::string label = std::string( "doc " ) + sys.name + " " + kind_names[ki];
+            try {
+                const DSL::DslKernel k = DSL::emitKernel( src, cfg );
+                (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_" + kind_names[ki] );
+                CHECK( true, ( label + " emits + compiles" ).c_str() );
+            } catch ( const std::exception& e ) {
+                CHECK( false, ( label + ": " + e.what() ).c_str() );
+            }
+        }
+    }
+}
+#endif // PHOENIX_BACKEND_CUDA
+
 int main( int argc, char** argv ) {
     setvbuf( stdout, nullptr, _IONBF, 0 );
     (void)argc;
@@ -2208,6 +2373,7 @@ int main( int argc, char** argv ) {
     unitSummation();
     unitDeviceArguments();
     unitJitCache();
+    unitDocumentKernel();
 
 #ifdef PHOENIX_BACKEND_CUDA
     try {
@@ -2241,6 +2407,7 @@ int main( int argc, char** argv ) {
         roundTripDatatypeSmoke( dev );
         roundTripDeviceArguments( dev );
         emitCompileUtilityKernels( dev );
+        compileDocumentKernels( dev );
         roundTripStridedReduce( dev );
         unitHaloMapSpans();
         roundTripHalo( dev );

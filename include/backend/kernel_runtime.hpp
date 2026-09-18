@@ -481,7 +481,7 @@ class KernelRuntime {
     // instead of once per lookup (it renders a dozen doubles).
     CompiledKernel& kernel( const Key& key, const std::string& key_str );
     void syncKernelScalars( CompiledKernel& ck, const std::map<std::string, ScalarValue>* overrides );
-    void bakeScalars( const std::string& source, DSL::EmitConfig& cfg ) const;
+    void bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg ) const;
     DSL::KernelArgList& arglist( CompiledKernel& ck, const MatrixBindings& matrices, Type::uint32 subgrid );
     ScalarValue scalarValue( const std::string& name ) const;
     DSL::PrecisionCeiling ceiling() const;

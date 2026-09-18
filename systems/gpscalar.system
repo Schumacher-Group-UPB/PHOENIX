@@ -95,8 +95,8 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #if PHOENIX_USE_POTENTIAL
         [unroll]
         for (int k = 0; k < n_potentials; ++k) {
-            var potential = potential[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
-            wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential, one_over_h_bar_s), wf_mi));
+            var potential_val = potential[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
+            wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential_val, one_over_h_bar_s), wf_mi));
         }
     #endif
 
@@ -142,8 +142,8 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     // MARK: Wavefunction
     var result = cmake(g_c * in_psi_norm, -h_bar_s * 0.5 * gamma_c);
     for (int k = 0; k < n_potentials; ++k) {
-        var potential = potential[i + k * stage_stride] * potential_amp[k];
-        result = cadd(result, potential);
+        var potential_val = potential[i + k * stage_stride] * potential_amp[k];
+        result = cadd(result, potential_val);
     }
     result = cadd(result, cmul_scalar(in_rv, g_r));
     result = cadd(result, cmul(cmul_scalar(cmul_scalar(cmul_scalar(imag_unit, h_bar_s), 0.5), R), in_rv));
@@ -169,8 +169,8 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 -- Kernel SSFM Independent --
     var result = csub(in(psi)[i], in(psi)[i]);
     for (int k = 0; k < n_pulses; ++k) {
-        var pulse = pulse[i + k * stage_stride];
-        result = cadd(result, cmul(cmul_scalar(cmul_scalar(pulse, one_over_h_bar_s), dt), pulse_amp[k]));
+        var pulse_val = pulse[i + k * stage_stride];
+        result = cadd(result, cmul(cmul_scalar(cmul_scalar(pulse_val, one_over_h_bar_s), dt), pulse_amp[k]));
     }
     if (stochastic_amplitude > 0.0) {
         var in_rv = csub(in(psi)[i], in(psi)[i]);

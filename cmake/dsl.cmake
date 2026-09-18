@@ -175,12 +175,12 @@ endfunction()
 
 # The embedded kernel sources live next to the solver; generated at configure
 # time so the main binary (PHOENIX_DSL=ON) can include them.
+#
+# The physics kernels (gp_scalar / the SSFM trio) are NOT embedded any more:
+# since C1 subplan 06 they come from the active system document
+# (systems/*.system, kernels/dsl/*.dsl remain the authored reference).
 phoenix_embed_dsl_sources(
     "${CMAKE_BINARY_DIR}/dsl/kernels_gen.hpp"
-    "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar.dsl"
-    "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_linear_fourier.dsl"
-    "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_nonlinear.dsl"
-    "${PROJECT_SOURCE_DIR}/kernels/dsl/gp_scalar_independent.dsl"
     # Utility families: FFT shift/mask, Philox RNG noise, block reductions, halo.
     "${PROJECT_SOURCE_DIR}/kernels/dsl/fft_mask.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/fft_shift.dsl"

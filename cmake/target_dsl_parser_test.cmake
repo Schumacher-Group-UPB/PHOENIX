@@ -50,12 +50,17 @@ add_custom_target(PHOENIX_dsl_parser_ref_emit
 # --- the harness executable (host-only) ---
 add_executable(PHOENIX_dsl_parser_test
     "${PROJECT_SOURCE_DIR}/tests/dsl/parser/parser_test_main.cpp"
+    # C1 subplan 06: the document -> DSL source bridge (accessor resolution +
+    # scalar catalog) and the system-file parser it consumes. Host-only.
+    "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/kernel_binding.cpp"
     # phoenix_dsl_parser (slang_frontend.cpp) routes through PHOENIX::print.
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
 
 target_include_directories(PHOENIX_dsl_parser_test PRIVATE
     "${PROJECT_SOURCE_DIR}/include"
+    "${CMAKE_BINARY_DIR}/system"   # generated: systems_gen.hpp (embedded built-ins)
 )
 
 target_compile_definitions(PHOENIX_dsl_parser_test PRIVATE
