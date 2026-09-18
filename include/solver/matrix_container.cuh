@@ -83,6 +83,48 @@ struct MatrixContainer {
     // Ordered indices of the declared `state` matrices (consumed by 10/11).
     std::vector<int> stateComponents() const { return registry_.stateComponents(); }
 
+    // C1 subplan 09: resolve a declared matrix slot name to the concrete typed
+    // storage it is bound to — the same mapping constructAll() allocates by.
+    // The GUI registries use this to stay document-driven without duplicating
+    // the GP member names. `bound` is false for declared-but-unbound slots (the
+    // temporal-amplitude matrices, owned by subplan 08's amplitude vector).
+    // `state` marks a state component and carries its `initial_state_*` host
+    // vector so the envelope registry can bind the initial-condition target.
+    struct SlotHandle {
+        DeviceMatrix<Type::complex>*      complex_mat  = nullptr;
+        DeviceMatrix<Type::real>*         real_mat     = nullptr;
+        Type::host_vector<Type::complex>* initial_host = nullptr;
+        bool                              state        = false;
+        bool                              bound        = false;
+    };
+
+    SlotHandle handleFor( const std::string& name ) {
+        SlotHandle h;
+        auto stateComplex = [&]( DeviceMatrix<Type::complex>& m, Type::host_vector<Type::complex>& init ) {
+            h.complex_mat  = &m;
+            h.initial_host = &init;
+            h.state        = true;
+            h.bound        = true;
+        };
+        if ( name == "psi" || name == "psi_plus" )        { stateComplex( wavefunction_plus, initial_state_plus ); return h; }
+        if ( name == "psi_minus" )                        { stateComplex( wavefunction_minus, initial_state_minus ); return h; }
+        if ( name == "n" || name == "n_plus" )            { stateComplex( reservoir_plus, initial_reservoir_plus ); return h; }
+        if ( name == "n_minus" )                          { stateComplex( reservoir_minus, initial_reservoir_minus ); return h; }
+        if ( name == "pump" || name == "pump_plus" )      { h.real_mat = &pump_plus;      h.bound = true; return h; }
+        if ( name == "pump_minus" )                       { h.real_mat = &pump_minus;     h.bound = true; return h; }
+        if ( name == "pulse" || name == "pulse_plus" )    { h.complex_mat = &pulse_plus;  h.bound = true; return h; }
+        if ( name == "pulse_minus" )                      { h.complex_mat = &pulse_minus; h.bound = true; return h; }
+        if ( name == "potential" || name == "potential_plus" ) { h.real_mat = &potential_plus;  h.bound = true; return h; }
+        if ( name == "potential_minus" )                  { h.real_mat = &potential_minus; h.bound = true; return h; }
+        if ( name == "fft" || name == "fft_plus" )        { h.complex_mat = &fft_display_plus;  h.bound = true; return h; }
+        if ( name == "fft_minus" )                        { h.complex_mat = &fft_display_minus; h.bound = true; return h; }
+        if ( name == "fft_mask" || name == "fft_mask_plus" ) { h.real_mat = &fft_mask_display_plus;  h.bound = true; return h; }
+        if ( name == "fft_mask_minus" )                   { h.real_mat = &fft_mask_display_minus; h.bound = true; return h; }
+        if ( name == "rk_error" )                         { h.real_mat = &rk_error;       h.bound = true; return h; }
+        if ( name == "dW" || name == "random_number" )    { h.complex_mat = &random_number; h.bound = true; return h; }
+        return h;
+    }
+
 // User Defined Matrices
 #ifdef MATRIX_LIST
     #define DEFINE_MATRIX( type, name ) PHOENIX::DeviceMatrix<type> name;

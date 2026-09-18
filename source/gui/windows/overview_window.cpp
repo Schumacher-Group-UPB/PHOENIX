@@ -11,6 +11,7 @@
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "system/envelope.hpp"
+#include "system/definition/envelope_registry.hpp"
 #include "analysis/matrix_stats.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
@@ -26,12 +27,16 @@ namespace PHOENIX::Gui {
 
 void EnvelopeHistorySet::build( SystemParameters& sys ) {
     histories.clear();
-    if ( sys.use_pumps )
-        histories.push_back( { "pump",      {}, {} } );
-    if ( sys.use_pulses )
-        histories.push_back( { "pulse",     {}, {} } );
-    if ( sys.use_potentials )
-        histories.push_back( { "potential", {}, {} } );
+
+    // One history per declared temporal envelope slot (C1 subplan 09). The
+    // label is the slot name; the amplitude vector is read back from the
+    // system's envelope registry in sample().
+    const auto& reg = sys.envelope_registry;
+    for ( int i : reg.temporalSlots() ) {
+        EnvelopeHistory h;
+        h.label = reg.slot( (std::size_t)i ).name;
+        histories.push_back( std::move( h ) );
+    }
 }
 
 void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
@@ -61,9 +66,8 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     };
 
     for ( auto& h : histories ) {
-        if      ( h.label == "pump"      ) record( h, sys.pump );
-        else if ( h.label == "pulse"     ) record( h, sys.pulse );
-        else if ( h.label == "potential" ) record( h, sys.potential );
+        Envelope* env = sys.envelope_registry.envelope( h.label );
+        if ( env ) record( h, *env );
     }
 }
 

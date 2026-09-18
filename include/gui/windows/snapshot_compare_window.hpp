@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 #include "imgui.h"
 #include "gui/widgets/plot_controls.hpp"
 #include "analysis/snapshot_compare.hpp"
@@ -49,6 +50,17 @@ class SnapshotCompareWindow {
 
     // Which matrix field is compared (shared by both sides).
     enum class FieldId { WfPlus = 0, WfMinus = 1, RvPlus = 2, RvMinus = 3 };
+
+    // One selectable field: a snapshot vector plus its declared-matrix label.
+    struct FieldEntry {
+        FieldId     id;
+        std::string label;
+    };
+
+    // Build the field list from the active system document's declared `state`
+    // matrices (mapped onto the snapshot vectors). Falls back to the legacy four
+    // when nothing maps, so the window stays usable for an unknown system.
+    std::vector<FieldEntry> buildFieldEntries() const;
 
     // Resolve one side's host field data + grid + human label. Returns false
     // when unavailable (no solver for Live, empty disk-only snapshot, a field

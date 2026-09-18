@@ -13,9 +13,16 @@ class Solver;
 
 namespace PHOENIX::Gui {
 
-// One entry for every matrix the GUI can display.
+// One entry for every matrix the GUI can display. Built from the active system
+// document's declared matrix slots (C1 subplan 09): `name` is the declared name,
+// `label` the display name, `group` the declared grouping tag (empty when none)
+// and `role` the declared MatrixRole (as an int, to keep this header free of the
+// system-document include). Device pointers are attached by build(Solver&).
 struct MatrixDescriptor {
-    std::string                label;
+    std::string                name;              // declared matrix name
+    std::string                label;             // display label (derived from name)
+    std::string                group;             // declared group tag ("" when none)
+    int                        role       = 0;    // System::MatrixRole as int
     DeviceMatrix<Type::complex>* complex_mat = nullptr;
     DeviceMatrix<Type::real>*    real_mat    = nullptr;
     bool                       is_phase    = false;
@@ -26,8 +33,9 @@ struct MatrixDescriptor {
 
 class MatrixRegistry {
    public:
-    // Populate from all matrices the solver exposes (twin-mode and feature
-    // dependent entries included but flagged unavailable where appropriate).
+    // Populate from the active system document's declared matrix slots, resolving
+    // each slot to its concrete device storage (twin-mode and feature-dependent
+    // slots included but flagged unavailable where appropriate).
     void build( Solver& solver );
 
     // Null every device pointer and mark every row unavailable, KEEPING the

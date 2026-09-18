@@ -3,13 +3,16 @@
 #include "gui/windows/snapshot_compare_window.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 #include "imgui.h"
 #include "imspinner.h"
 #include "solver/solver.hpp"
+#include "system/definition/active_system.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/solver_control.hpp"
@@ -38,6 +41,41 @@ const Type::host_vector<Type::complex>* snapshotField( const SnapshotManager::Sn
 }
 
 } // namespace
+
+std::vector<SnapshotCompareWindow::FieldEntry> SnapshotCompareWindow::buildFieldEntries() const {
+    std::vector<FieldEntry> out;
+
+    const System::SystemDocument& doc = System::activeDocument();
+
+    // Map a declared state-matrix name onto the snapshot vector it corresponds
+    // to. The Snapshot struct is still GP-shaped (arbitrary components land in
+    // subplan 10), so this is the one place the declared names meet the fixed
+    // storage.
+    auto classify = []( const std::string& raw ) -> std::optional<FieldId> {
+        std::string n;
+        for ( char c : raw ) {
+            const char l = (char)std::tolower( (unsigned char)c );
+            if ( l == '_' || l == ' ' || l == '-' ) continue;
+            n += l;
+        }
+        const bool minus = raw.size() >= 6 && raw.compare( raw.size() - 6, 6, "_minus" ) == 0;
+        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
+            return minus ? FieldId::WfMinus : FieldId::WfPlus;
+        if ( n == "n" || n.find( "reservoir" ) != std::string::npos )
+            return minus ? FieldId::RvMinus : FieldId::RvPlus;
+        return std::nullopt;
+    };
+
+    for ( int mi : doc.stateMatrices() ) {
+        const std::string& name = doc.matrices[(std::size_t)mi].name;
+        if ( auto f = classify( name ) ) out.push_back( { *f, name } );
+    }
+    if ( out.empty() ) {
+        out = { { FieldId::WfPlus, "wavefunction +" }, { FieldId::WfMinus, "wavefunction -" },
+                { FieldId::RvPlus, "reservoir +" },    { FieldId::RvMinus, "reservoir -" } };
+    }
+    return out;
+}
 
 void SnapshotCompareWindow::openCompareSnapshot( GuiContext& ctx, int snapshot_index ) {
     side_a_ = { SourceType::Snapshot, snapshot_index };
@@ -217,7 +255,15 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         auto&     sys = ctx.system();
         const double dx = sys.p.L_x / (double)a_N_;
         const double dy = sys.p.L_y / (double)a_Nr_;
-        metrics_ = Analysis::compareFields( a_data_, b_data_, a_N_, a_Nr_, dx, dy,
+        // The energy approximation is a GP functional: only offer it when the
+        // active system declares the parameters it needs (C1 subplan 09). An
+        // arbitrary system gets the difference/overlap metrics but no energy row.
+        const System::SystemDocument& doc = System::activeDocument();
+        const bool has_energy = doc.findParameter( "h_bar_s" ) >= 0
+                             && doc.findParameter( "m_eff" )   >= 0
+                             && doc.findParameter( "g_c" )     >= 0;
+        metrics_ = Analysis::compareFields( a_data_, b_data_, a_N_, a_Nr_,
+                                            has_energy ? dx : 0.0, has_energy ? dy : 0.0,
                                             sys.p.h_bar, sys.p.m_eff, sys.p.g_c );
         metrics_valid_ = metrics_.valid;
     }
@@ -396,14 +442,26 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
     {
-        static const char* field_names[] = { "wavefunction +", "wavefunction -", "reservoir +", "reservoir -" };
+        const std::vector<FieldEntry> fields = buildFieldEntries();
+        int cur = 0;
+        for ( int i = 0; i < (int)fields.size(); ++i )
+            if ( fields[i].id == field_ ) { cur = i; break; }
+        field_int_ = cur;
+
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Field" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 150.f );
-        if ( ImGui::Combo( "##cmp_field", &field_int_, field_names, 4 ) ) {
-            field_  = (FieldId)field_int_;
-            changed = true;
+        if ( ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
+            for ( int i = 0; i < (int)fields.size(); ++i ) {
+                const bool sel = ( i == cur );
+                if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
+                    field_  = fields[i].id;
+                    changed = true;
+                }
+                if ( sel ) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
         }
     }
     ImGui::SameLine();
@@ -561,8 +619,12 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
                 ImGui::EndTable();
             }
         }
-        ImGui::TextDisabled( "overlap = 1 and diff = 0 for identical fields; energy uses a documented "
-                             "GP approximation." );
+        if ( metrics_.has_energy )
+            ImGui::TextDisabled( "overlap = 1 and diff = 0 for identical fields; energy uses a documented "
+                                 "GP approximation." );
+        else
+            ImGui::TextDisabled( "overlap = 1 and diff = 0 for identical fields; this system declares no "
+                                 "energy functional, so the energy row is omitted." );
     }
 
     endWindow();

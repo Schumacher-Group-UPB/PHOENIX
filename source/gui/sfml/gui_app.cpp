@@ -53,45 +53,32 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Normalise a matrix name (lowercase, strip _/space/-) and classify it into a
-// {family, minus} pair — the same semantics as the headless SolverMatrixSource,
-// so a --trackPoint/--trackCut/--matrixStats spec resolves the same row whether
-// it is rendered by the GUI or written by the headless engine.
-int matrixFamily( const std::string& raw, bool* minus ) {
+// Normalise a matrix name (lowercase, strip _/space/-) so a CLI analysis spec
+// can name a matrix by its declared name or its display label.
+std::string normalizeMatrixName( const std::string& raw ) {
     std::string n;
     for ( char c : raw ) {
         const char l = (char)std::tolower( (unsigned char)c );
         if ( l == '_' || l == ' ' || l == '-' ) continue;
         n += l;
     }
-    if ( !n.empty() && n.back() == '+' ) n.pop_back();
-
-    *minus = false;
-    if ( n.find( "minus" ) != std::string::npos ) *minus = true;
-    const auto e = raw.find_last_not_of( " \t" );
-    if ( e != std::string::npos && raw[e] == '-' ) *minus = true;
-
-    if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos ) return 0;
-    if ( n.find( "reservoir" ) != std::string::npos || n == "n" ) return 1;
-    if ( n.find( "pump" ) != std::string::npos ) return 2;
-    if ( n.find( "potential" ) != std::string::npos ) return 3;
-    if ( n.find( "pulse" ) != std::string::npos ) return 4;
-    if ( n.find( "fftmask" ) != std::string::npos ) return 5;
-    if ( n.find( "fft" ) != std::string::npos ) return 6;
-    if ( n.find( "rkerror" ) != std::string::npos ) return 7;
-    return -1;
+    return n;
 }
 
 // Index of the MatrixRegistry row matching `name`, or -1 when no row does.
+// Resolution is document-driven: the declared matrix name first, then the
+// display label, then the declared group tag (first member). No GP name table.
 int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
-    bool minus = false;
-    const int fam = matrixFamily( name, &minus );
-    if ( fam < 0 ) return -1;
-    for ( int i = 0; i < ctx.matrices.count(); ++i ) {
-        bool lminus = false;
-        if ( matrixFamily( ctx.matrices[i].label, &lminus ) == fam && lminus == minus )
+    const std::string want = normalizeMatrixName( name );
+    if ( want.empty() ) return -1;
+
+    for ( int i = 0; i < ctx.matrices.count(); ++i )
+        if ( normalizeMatrixName( ctx.matrices[i].name ) == want ) return i;
+    for ( int i = 0; i < ctx.matrices.count(); ++i )
+        if ( normalizeMatrixName( ctx.matrices[i].label ) == want ) return i;
+    for ( int i = 0; i < ctx.matrices.count(); ++i )
+        if ( !ctx.matrices[i].group.empty() && normalizeMatrixName( ctx.matrices[i].group ) == want )
             return i;
-    }
     return -1;
 }
 
@@ -251,8 +238,7 @@ class GuiApp {
     // CLI analysis specs (--trackPoint / --trackCut / --matrixStats), so a
     // headless-style runstring launched into the GUI shows the same analysis
     // windows. The spec's `matrix` name is resolved against the active Matrix
-    // Registry labels with the same family/polarity rules the headless engine
-    // uses (see matrixFamily/findMatrixRow above).
+    // Registry labels with a document-driven resolver (see findMatrixRow above).
     void registerCliAnalysis() {
         if ( cli_analysis_registered_ ) return;
         if ( !session_->hasSolver() ) return; // labels need a built registry for isComplex()
