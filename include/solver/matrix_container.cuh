@@ -6,6 +6,7 @@
 #include "solver/subgrid_geometry.hpp"
 #include "backend/dispatcher.hpp"
 #include "solver/tagged_device_buffer.hpp"
+#include "solver/state_components.hpp"
 #include "system/definition/matrix_registry.hpp"
 #include "system/definition/active_system.hpp"
 
@@ -78,6 +79,39 @@ struct MatrixContainer {
     // the concrete DeviceMatrix members above are the typed handle cache the
     // solver hot path uses during migration (subplan 10 makes them generic).
     PHOENIX::System::MatrixRegistry registry_;
+
+    // C1 subplan 10: a resolved state component. Built once in constructAll()
+    // from the declared `state` slots (in declaration order), so the solver
+    // operations (swap/drain/restore/normalize/FFT-filter) iterate handles
+    // rather than naming GP matrices. The pointer fields are the typed handle
+    // cache during the migration; only constructAll() still knows which GP
+    // member a declared name maps to.
+    struct StateComponent {
+        std::string name;    // declared matrix name
+        int slot_index = -1; // index into registry_.slots()
+        bool normalize = false; // `& normalize`: imaginary-time normalization target
+
+        // Optional FFT filter scratch (from an `fft filter_by <mask>` slot bound
+        // to this component). `has_fft` is false when the component has none.
+        bool has_fft = false;
+        TaggedDeviceBuffer* fft = nullptr;
+        TaggedDeviceBuffer* fft_mask = nullptr;
+
+        // Current/buffer/k-stage storage and the initial-condition host vector.
+        DeviceMatrix<Type::complex>* current = nullptr;
+        DeviceMatrix<Type::complex>* buffer = nullptr;
+        DeviceMatrix<Type::complex>* kstage = nullptr;
+        Type::host_vector<Type::complex>* initial = nullptr;
+
+        DeviceMatrix<Type::complex>& matrixFor( BufferRole role ) const {
+            return role == BufferRole::Buffer ? *buffer : *current;
+        }
+    };
+
+    // The ordered declared state components (D-C1-12/13). Empty until
+    // constructAll() runs.
+    std::vector<StateComponent> state_components_;
+    const std::vector<StateComponent>& components() const { return state_components_; }
 
     const PHOENIX::System::MatrixRegistry& registry() const { return registry_; }
     // Ordered indices of the declared `state` matrices (consumed by 10/11).
@@ -181,6 +215,38 @@ struct MatrixContainer {
         build.use_stochastic = use_stochastic;
         build.guards = guard_defines;
         registry_.build( PHOENIX::System::activeDocument(), build );
+        state_components_.clear();
+
+        // C1 subplan 10: append a declared state component to the ordered handle
+        // list as its storage is constructed. `normalize` is read from the
+        // declared slot (D-C1-28).
+        auto addComponent = [&]( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
+                                 PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
+                                 PHOENIX::Type::host_vector<Type::complex>& init ) {
+            StateComponent c;
+            c.name = name;
+            c.slot_index = registry_.find( name );
+            if ( c.slot_index >= 0 )
+                c.normalize = registry_.slot( (std::size_t)c.slot_index ).normalize;
+            c.current = &cur;
+            c.buffer = &buf;
+            c.kstage = &k;
+            c.initial = &init;
+            state_components_.push_back( c );
+        };
+
+        // Bind a component's FFT scratch/mask (declared on an `fft filter_by`
+        // slot). Matched by name: gpscalar spells the component `psi`/`n`,
+        // gptetm `psi_plus`/`psi_minus`/... .
+        auto bindFft = [&]( const std::string& component_name, PHOENIX::TaggedDeviceBuffer& fft,
+                            PHOENIX::TaggedDeviceBuffer& mask ) {
+            for ( StateComponent& c : state_components_ ) {
+                if ( c.name != component_name ) continue;
+                c.has_fft = true;
+                c.fft = &fft;
+                c.fft_mask = &mask;
+            }
+        };
 
         auto constructSubgridComplex = [&]( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
             m.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, name, groups, p );
@@ -201,6 +267,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_wavefunction_plus, "buffer_wavefunction_plus", 1, display );
                 initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_wavefunction_plus, "k_wavefunction_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                addComponent( n, wavefunction_plus, buffer_wavefunction_plus, k_wavefunction_plus, initial_state_plus );
                 continue;
             }
             if ( n == "psi_minus" ) {
@@ -208,6 +275,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_wavefunction_minus, "buffer_wavefunction_minus", 1, display );
                 initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_wavefunction_minus, "k_wavefunction_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                addComponent( n, wavefunction_minus, buffer_wavefunction_minus, k_wavefunction_minus, initial_state_minus );
                 continue;
             }
             if ( n == "n" || n == "n_plus" ) {
@@ -215,6 +283,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_reservoir_plus, "buffer_reservoir_plus", 1, display );
                 initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_reservoir_plus, "k_reservoir_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                addComponent( n, reservoir_plus, buffer_reservoir_plus, k_reservoir_plus, initial_reservoir_plus );
                 continue;
             }
             if ( n == "n_minus" ) {
@@ -222,6 +291,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_reservoir_minus, "buffer_reservoir_minus", 1, display );
                 initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_reservoir_minus, "k_reservoir_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                addComponent( n, reservoir_minus, buffer_reservoir_minus, k_reservoir_minus, initial_reservoir_minus );
                 continue;
             }
 
@@ -256,12 +326,15 @@ struct MatrixContainer {
                 if ( !use_fft ) continue;
                 fft_plus.construct( dispatcher, complex_elem, N_c * N_r, "fft_plus", compute );
                 fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_plus", 1, display );
+                bindFft( "psi", fft_plus, fft_mask_plus );
+                bindFft( "psi_plus", fft_plus, fft_mask_plus );
                 continue;
             }
             if ( n == "fft_minus" ) {
                 if ( !use_fft ) continue;
                 fft_minus.construct( dispatcher, complex_elem, N_c * N_r, "fft_minus", compute );
                 fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_minus", 1, display );
+                bindFft( "psi_minus", fft_minus, fft_mask_minus );
                 continue;
             }
             if ( n == "fft_mask" || n == "fft_mask_plus" ) {

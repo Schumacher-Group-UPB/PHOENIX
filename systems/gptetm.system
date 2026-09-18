@@ -25,10 +25,10 @@ h_bar_s : float64 | float32 = 6.5821195e-4 live
 stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
 
 -- Matrices --
-psi_plus : complex64 | complex32 & matrix & state & output & group psi & default 0.0
-psi_minus : complex64 | complex32 & matrix & state & group psi & default 0.0
-n_plus : complex64 | complex32 & matrix & state & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
-n_minus : complex64 | complex32 & matrix & state & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
+psi_plus : complex64 | complex32 & matrix & state & output & normalize & group psi & default 0.0
+psi_minus : complex64 | complex32 & matrix & state & normalize & group psi & default 0.0
+n_plus : complex64 | complex32 & matrix & state & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
+n_minus : complex64 | complex32 & matrix & state & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
 pump_plus : float64 | float32 | float16 & matrix & input & group pump & default 0.0
 pump_minus : float64 | float32 | float16 & matrix & input & group pump & default 0.0
 pulse_plus : complex64 | complex32 & matrix & input & group pulse & default 0.0

@@ -115,6 +115,14 @@ void Solver::initializeMatricesFromSystem() {
     Type::uint32 potential_size = std::max( min_slots, (Type::uint32)system.potential.groupSize() );
     matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
 
+    // C1 subplan 10: report the resolved declared state component list. This is
+    // what swap/drain/restore/normalize/FFT-filter iterate; the diagnostics make
+    // the mapping visible under --cli verbose (no per-step cost).
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        PHOENIX::print::debug( "State component '" + c.name + "'" + ( c.normalize ? " [normalize]" : "" ) +
+                               ( c.has_fft ? " [fft]" : "" ) );
+    }
+
     // Halo Map
     initializeHaloMap();
 

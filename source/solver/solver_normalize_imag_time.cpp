@@ -1,39 +1,21 @@
 
 #include "core/types.hpp"
+#include <cmath>
 #include <iostream>
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::normalizeImaginaryTimePropagation() {
-    // Calculate sums
-    Type::real sum_psi_plus = matrix.wavefunction_plus.norm();
-    Type::real sum_res_plus = matrix.reservoir_plus.norm();
+    // C1 subplan 10 / D-C1-28: the normalization targets are the declared state
+    // components annotated `& normalize` (GP marks the wavefunction and the
+    // reservoir). Iterating the component handles removes the GP name
+    // hard-coding; the annotation decides which components participate.
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( !c.normalize ) continue;
 
-    if ( sum_psi_plus < 1e-10 )
-        sum_psi_plus = 1.0;
-    if ( sum_res_plus < 1e-10 )
-        sum_res_plus = 1.0;
+        Type::real sum = c.current->norm();
+        if ( sum < 1e-10 ) sum = 1.0;
 
-    sum_psi_plus = std::sqrt( system.imag_time_amplitude / ( sum_psi_plus * system.p.dV ) );
-    sum_res_plus = std::sqrt( system.imag_time_amplitude / ( sum_res_plus * system.p.dV ) );
-
-    matrix.wavefunction_plus.transform( [sum_psi_plus] PHOENIX_HOST_DEVICE( Type::complex val ) { return val * sum_psi_plus; } );
-    matrix.reservoir_plus.transform( [sum_res_plus] PHOENIX_HOST_DEVICE( Type::complex val ) { return val * sum_res_plus; } );
-
-    if ( not system.use_twin_mode )
-        return;
-
-    // Calculate sums
-    Type::real sum_psi_minus = matrix.wavefunction_minus.norm();
-    Type::real sum_res_minus = matrix.reservoir_minus.norm();
-
-    if ( sum_psi_minus < 1e-10 )
-        sum_psi_minus = 1.0;
-    if ( sum_res_minus < 1e-10 )
-        sum_res_minus = 1.0;
-
-    sum_psi_minus = std::sqrt( system.imag_time_amplitude / ( sum_psi_minus * system.p.dV ) );
-    sum_res_minus = std::sqrt( system.imag_time_amplitude / ( sum_res_minus * system.p.dV ) );
-
-    matrix.wavefunction_minus.transform( [sum_psi_minus] PHOENIX_HOST_DEVICE( Type::complex val ) { return val * sum_psi_minus; } );
-    matrix.reservoir_minus.transform( [sum_res_minus] PHOENIX_HOST_DEVICE( Type::complex val ) { return val * sum_res_minus; } );
+        const Type::real scale = std::sqrt( system.imag_time_amplitude / ( sum * system.p.dV ) );
+        c.current->transform( [scale] PHOENIX_HOST_DEVICE( Type::complex val ) { return val * scale; } );
+    }
 }

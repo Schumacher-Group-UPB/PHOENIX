@@ -1,32 +1,27 @@
+#include <string>
+
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
 
 /*
- * This function calculates the Fast Fourier Transformation of Psi+ and Psi-
- * and saves the result in dev_fft_plus and dev_fft_minus. These values can
- * then be grabbed using the getDeviceArrays() function. The FFT is then
- * shifted such that k = 0 is in the center of the FFT matrix. Then, the
- * FFT Filter is applied to the FFT, and the FFT is shifted back. Finally,
- * the inverse FFT is calculated and the result is saved in dev_current_Psi_Plus
- * and dev_current_Psi_Minus. The FFT Arrays are shifted once again for
- * visualization purposes.
- * NOTE/OPTIMIZATION: The Shift->Filter->Shift function will be changed later
- * to a cached filter mask, which itself will be shifted.
+ * This function calculates the Fast Fourier Transformation of every declared
+ * state component that carries an FFT filter (a `fft filter_by <mask>` slot
+ * bound to it, C1 subplan 10 / D-C1-28), saves the result in the component's
+ * fft scratch buffer, applies the cached k-space mask and transforms back. The
+ * forward transform happens unconditionally because the fft buffers are also
+ * the GUI's k-space display; only the mask/inverse half is conditional.
  */
 
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
-    const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
+    const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
 
-    matrix.wavefunction_plus.toFull( matrix.fft_plus.devicePtr() );
-    // Calculate the actual FFTs
-    fft_->transform_2d( matrix.fft_plus.devicePtr(), matrix.fft_plus.devicePtr(), system.p.N_c, system.p.N_r, FFTDirection::forward );
-
-    // Do the FFT and the shifting here already for visualization only
-    if ( system.use_twin_mode ) {
-        matrix.wavefunction_minus.toFull( matrix.fft_minus.devicePtr() );
-        fft_->transform_2d( matrix.fft_minus.devicePtr(), matrix.fft_minus.devicePtr(), system.p.N_c, system.p.N_r, FFTDirection::forward );
+    // Forward transform every FFT-capable component (also the visualization).
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( !c.has_fft ) continue;
+        c.current->toFull( c.fft->devicePtr() );
+        fft_->transform_2d( c.fft->devicePtr(), c.fft->devicePtr(), system.p.N_c, system.p.N_r, FFTDirection::forward );
     }
 
     if ( not apply_mask )
@@ -41,16 +36,13 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
         m.emplace( "mask", DSL::SlangBuffer{ mask_data, full } );
         dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
     };
-    mask( "FFT Mask Plus", matrix.fft_plus.devicePtr(), matrix.fft_mask_plus.devicePtr() );
-    if ( system.use_twin_mode )
-        mask( "FFT Mask Minus", matrix.fft_minus.devicePtr(), matrix.fft_mask_minus.devicePtr() );
 
-    // Transform back.
-    fft_->transform_2d( matrix.fft_plus.devicePtr(), matrix.wavefunction_plus.fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
-    matrix.wavefunction_plus.toSubgrids();
-
-    if ( system.use_twin_mode ) {
-        fft_->transform_2d( matrix.fft_minus.devicePtr(), matrix.wavefunction_minus.fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
-        matrix.wavefunction_minus.toSubgrids();
+    // Mask and transform back, one component at a time.
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( !c.has_fft ) continue;
+        const std::string label = "FFT Mask " + c.name;
+        mask( label.c_str(), c.fft->devicePtr(), c.fft_mask->devicePtr() );
+        fft_->transform_2d( c.fft->devicePtr(), c.current->fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );
+        c.current->toSubgrids();
     }
 }

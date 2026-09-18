@@ -353,20 +353,12 @@ void Solver::setRngEngine( const std::string& engine ) {
 }
 
 void Solver::drainMatricesToHost() {
-    auto drain = []( auto& m ) { m.deviceToHostSync( 0, /*keep_host=*/true ); };
-    drain( matrix.wavefunction_plus );
-    drain( matrix.buffer_wavefunction_plus );
-    if ( system.use_reservoir ) {
-        drain( matrix.reservoir_plus );
-        drain( matrix.buffer_reservoir_plus );
-    }
-    if ( system.use_twin_mode ) {
-        drain( matrix.wavefunction_minus );
-        drain( matrix.buffer_wavefunction_minus );
-        if ( system.use_reservoir ) {
-            drain( matrix.reservoir_minus );
-            drain( matrix.buffer_reservoir_minus );
-        }
+    // C1 subplan 10: iterate the declared state components (current + buffer)
+    // instead of naming GP matrices. The active slot set already encodes the
+    // reservoir/twin gating, so no `use_reservoir`/`use_twin_mode` branch here.
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        c.current->deviceToHostSync( 0, /*keep_host=*/true );
+        c.buffer->deviceToHostSync( 0, /*keep_host=*/true );
     }
     // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
     // MIGRATION path, so it must work on whichever backend is currently live.
@@ -374,23 +366,13 @@ void Solver::drainMatricesToHost() {
 }
 
 void Solver::restoreMatricesFromHost() {
-    auto restore = [&]( auto& m ) {
-        m.hostToDeviceSync( 0, /*keep_host=*/false );
-        dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs(), m.deviceElemType() );
-    };
-    restore( matrix.wavefunction_plus );
-    restore( matrix.buffer_wavefunction_plus );
-    if ( system.use_reservoir ) {
-        restore( matrix.reservoir_plus );
-        restore( matrix.buffer_reservoir_plus );
-    }
-    if ( system.use_twin_mode ) {
-        restore( matrix.wavefunction_minus );
-        restore( matrix.buffer_wavefunction_minus );
-        if ( system.use_reservoir ) {
-            restore( matrix.reservoir_minus );
-            restore( matrix.buffer_reservoir_minus );
-        }
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        auto restore = [&]( DeviceMatrix<Type::complex>& m ) {
+            m.hostToDeviceSync( 0, /*keep_host=*/false );
+            dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs(), m.deviceElemType() );
+        };
+        restore( *c.current );
+        restore( *c.buffer );
     }
     // Neutral verb, not cudaDeviceSynchronize: drain/restore is the backend
     // MIGRATION path, so it must work on whichever backend is currently live.
@@ -420,12 +402,9 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
 }
 
 void Solver::swapBuffers() {
-    matrix.wavefunction_plus.swap( matrix.buffer_wavefunction_plus );
-    matrix.reservoir_plus.swap( matrix.buffer_reservoir_plus );
-    if ( system.use_twin_mode ) {
-        matrix.wavefunction_minus.swap( matrix.buffer_wavefunction_minus );
-        matrix.reservoir_minus.swap( matrix.buffer_reservoir_minus );
-    }
+    // C1 subplan 10: swap current<->buffer for every declared state component.
+    for ( const MatrixContainer::StateComponent& c : matrix.components() )
+        c.current->swap( *c.buffer );
 }
 
 } // namespace PHOENIX
