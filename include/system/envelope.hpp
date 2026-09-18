@@ -137,8 +137,12 @@ class Envelope {
         }
     };
 
-    void calculate( PHOENIX::Type::real* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0 );
-    void calculate( PHOENIX::Type::complex* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0 );
+    // `clear` controls multi-slot stacking (C1 subplan 08): the first slot that
+    // writes a matrix clears it and applies `default_value_if_no_mask` when no
+    // component matches; subsequent slots accumulate onto the existing contents
+    // and never write the default. A single evaluate keeps clear = true.
+    void calculate( PHOENIX::Type::real* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true );
+    void calculate( PHOENIX::Type::complex* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true );
 
     // Evaluates all the current temporal envelopes and stores them in the temporal_envelope vector
     void updateTemporal( const PHOENIX::Type::real t );
@@ -169,9 +173,9 @@ class Envelope {
         }
     }
     template <class FH, typename T>
-    void calculate( FH& filehandler, T* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0 ) {
+    void calculate( FH& filehandler, T* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true ) {
         prepareCache( filehandler, dim );
-        calculate( buffer, group, polarization, dim, default_value_if_no_mask );
+        calculate( buffer, group, polarization, dim, default_value_if_no_mask, clear );
     }
 
     bool readInTemporal( const std::string& key ) {

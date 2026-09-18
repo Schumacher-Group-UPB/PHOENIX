@@ -1,5 +1,6 @@
 #include <memory>
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,6 +20,12 @@ namespace PHOENIX {
 
 void Solver::initialize() {
     PHOENIX::print::info( "Creating Solver..." );
+
+    // C1 subplan 08: one amplitude buffer pair per declared temporal envelope
+    // slot. Built here so the binding layer and the count scalars see them
+    // before the first step.
+    initializeTemporalAmplitudes();
+
     // Number of subgrid points
     // TODO: make this better, double definition
     system.p.halo_size = halo_size_;
@@ -153,92 +160,111 @@ void Solver::initializeMatricesFromSystem() {
     //////////////////////////////////////////////////
 }
 
-void reinitializeEnvelopeMatrices( Solver& solver ) {
+namespace {
+
+// Upload one declared envelope slot into every matrix in its resolved target
+// set (C1 subplan 08). The target set and per-target polarization come from the
+// registry; `cleared` tracks which matrices already received a slot, so the
+// first slot that writes a matrix clears it and later slots stack onto it in
+// declaration order.
+void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
+                         std::set<std::string>& cleared ) {
     auto& system = solver.system;
     auto& matrix = solver.matrix;
+    Envelope* env = slot.envelope;
+    if ( !env || env->size() == 0 ) return;
 
-    Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
+    const System::SystemDocument& doc = System::activeDocument();
+    const Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
 
-    // First, check whether we should adjust the starting states to match a mask.
-    // This initializes the initial-state HOST buffers, which "reset matrices"
-    // restores the wavefunction/reservoir from. They are inputs, not state —
-    // recomputed here so a reset-envelopes + reset-matrices is a genuinely fresh
-    // start under the current parameters.
-    system.initial_state.calculate( system.filehandler, matrix.initial_state_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
-    if ( system.use_reservoir )
-        system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_plus.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim );
-    if ( system.use_twin_mode ) {
-        system.initial_state.calculate( system.filehandler, matrix.initial_state_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
-        if ( system.use_reservoir )
-            system.initial_reservoir.calculate( system.filehandler, matrix.initial_reservoir_minus.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim );
-    }
+    // Shift a freshly uploaded FFT filter into place (DSL fft_shift kernel).
+    const LaunchShape shift_shape = solver.getLaunchParameters( system.p.N_c, system.p.N_r );
+    auto shift = [&]( const char* name, void* data ) {
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::FftShift;
+        KernelRuntime::MatrixBindings m;
+        m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
+        solver.dispatcher().jit().launch( key, m, 0, shift_shape, name, 0, 0 );
+    };
 
-    // Pump Envelopes
-    PHOENIX::print::info( "Initializing Pump Envelopes..." );
-    for ( int pump = 0; pump < system.pump.groupSize(); pump++ ) {
-        system.pump.calculate( system.filehandler, matrix.pump_plus.getHostPtr( pump ), pump, Envelope::Polarization::Plus, dim );
-        matrix.pump_plus.hostToDeviceSync( pump );
-        solver.dispatcher().synchronizeHalos( 0, matrix.pump_plus.getSubgridDevicePtrs( pump ), matrix.pump_plus.deviceElemType() );
-        if ( system.use_twin_mode ) {
-            system.pump.calculate( system.filehandler, matrix.pump_minus.getHostPtr( pump ), pump, Envelope::Polarization::Minus, dim );
-            matrix.pump_minus.hostToDeviceSync( pump );
-            solver.dispatcher().synchronizeHalos( 0, matrix.pump_minus.getSubgridDevicePtrs( pump ), matrix.pump_minus.deviceElemType() );
+    for ( const System::EnvelopeTarget& t : system.envelope_registry.targets( doc, slot ) ) {
+        const std::string& n = t.matrix;
+        const Envelope::Polarization pol = t.polarization;
+
+        const System::MatrixSlot* ms = matrix.registry().slot( n );
+        if ( ms && !ms->active ) continue; // guard-gated matrix not allocated
+
+        const bool clear = cleared.insert( n ).second;
+
+        // State-initial host vectors: initialState / initialReservoir.
+        if ( n == "psi" || n == "psi_plus" || n == "psi_minus" ) {
+            Type::complex* dst = ( pol == Envelope::Polarization::Minus ) ? matrix.initial_state_minus.data()
+                                                                          : matrix.initial_state_plus.data();
+            if ( dst ) env->calculate( system.filehandler, dst, Envelope::AllGroups, pol, dim, 0.0, clear );
+            continue;
         }
-    }
-    PHOENIX::print::success( "Succesfull, designated number of pump groups: " + std::to_string( system.pump.groupSize() ), PHOENIX::print::Style::Secondary );
-
-    // Potential Envelopes
-    PHOENIX::print::info( "Initializing Potential Envelopes..." );
-    for ( int potential = 0; potential < system.potential.groupSize(); potential++ ) {
-        system.potential.calculate( system.filehandler, matrix.potential_plus.getHostPtr( potential ), potential, Envelope::Polarization::Plus, dim );
-        matrix.potential_plus.hostToDeviceSync( potential );
-        solver.dispatcher().synchronizeHalos( 0, matrix.potential_plus.getSubgridDevicePtrs( potential ), matrix.potential_plus.deviceElemType() );
-        if ( system.use_twin_mode ) {
-            system.potential.calculate( system.filehandler, matrix.potential_minus.getHostPtr( potential ), potential, Envelope::Polarization::Minus, dim );
-            matrix.potential_minus.hostToDeviceSync( potential );
-            solver.dispatcher().synchronizeHalos( 0, matrix.potential_minus.getSubgridDevicePtrs( potential ), matrix.potential_minus.deviceElemType() );
+        if ( n == "n" || n == "n_plus" || n == "n_minus" ) {
+            Type::complex* dst = ( pol == Envelope::Polarization::Minus ) ? matrix.initial_reservoir_minus.data()
+                                                                          : matrix.initial_reservoir_plus.data();
+            if ( dst ) env->calculate( system.filehandler, dst, Envelope::AllGroups, pol, dim, 0.0, clear );
+            continue;
         }
-    }
-    PHOENIX::print::success( "Succesfull, designated number of potential groups: " + std::to_string( system.potential.groupSize() ), PHOENIX::print::Style::Secondary );
 
-    // Pulse Envelopes
-    PHOENIX::print::info( "Initializing Pulse Envelopes..." );
-    for ( int pulse = 0; pulse < system.pulse.groupSize(); pulse++ ) {
-        system.pulse.calculate( system.filehandler, matrix.pulse_plus.getHostPtr( pulse ), pulse, Envelope::Polarization::Plus, dim );
-        matrix.pulse_plus.hostToDeviceSync( pulse );
-        solver.dispatcher().synchronizeHalos( 0, matrix.pulse_plus.getSubgridDevicePtrs( pulse ), matrix.pulse_plus.deviceElemType() );
-        if ( system.use_twin_mode ) {
-            system.pulse.calculate( system.filehandler, matrix.pulse_minus.getHostPtr( pulse ), pulse, Envelope::Polarization::Minus, dim );
-            matrix.pulse_minus.hostToDeviceSync( pulse );
-            solver.dispatcher().synchronizeHalos( 0, matrix.pulse_minus.getSubgridDevicePtrs( pulse ), matrix.pulse_minus.deviceElemType() );
-        }
-    }
-    PHOENIX::print::success( "Succesfull, designated number of pulse groups: " + std::to_string( system.pulse.groupSize() ), PHOENIX::print::Style::Secondary );
-
-    // FFT Envelopes
-    Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 0.0 );
-    PHOENIX::print::info( "Initializing FFT Envelopes..." );
-    if ( !system.use_fft_mask ) {
-        PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
-    } else {
-        system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Plus, dim, 1.0 /* Default if no mask is applied */ );
-        matrix.fft_mask_plus.fromHost( buffer.data() );
-        // Shift the filter (JIT path: the DSL fft_shift kernel).
-        const LaunchShape shape = solver.getLaunchParameters( system.p.N_c, system.p.N_r );
-        auto shift = [&]( const char* name, void* data ) {
-            KernelRuntime::Key key;
-            key.family = KernelRuntime::Family::FftShift;
-            KernelRuntime::MatrixBindings m;
-            m.emplace( "data", DSL::SlangBuffer{ data, size_t( system.p.N_c ) * system.p.N_r } );
-            solver.dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
+        // Per-group input matrices. The slot's own temporal groups drive the
+        // layers, bounded by what the matrix was allocated with.
+        const int groups = ms ? std::min( env->groupSize(), ms->group_count ) : 0;
+        auto uploadReal = [&]( DeviceMatrix<Type::real>& m ) {
+            for ( int g = 0; g < groups; g++ ) {
+                env->calculate( system.filehandler, m.getHostPtr( g ), g, pol, dim, 0.0, clear );
+                m.hostToDeviceSync( g );
+                solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+            }
         };
-        shift( "FFT Shift Plus", matrix.fft_mask_plus.devicePtr() );
-        if ( system.use_twin_mode ) {
-            system.fft_mask.calculate( system.filehandler, buffer.data(), Envelope::AllGroups, Envelope::Polarization::Minus, dim, 1.0 /* Default if no mask is applied */ );
-            matrix.fft_mask_minus.fromHost( buffer.data() );
-            // Shift the filter
-            shift( "FFT Shift Minus", matrix.fft_mask_minus.devicePtr() );
+        auto uploadComplex = [&]( DeviceMatrix<Type::complex>& m ) {
+            for ( int g = 0; g < groups; g++ ) {
+                env->calculate( system.filehandler, m.getHostPtr( g ), g, pol, dim, 0.0, clear );
+                m.hostToDeviceSync( g );
+                solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+            }
+        };
+
+        if ( n == "pump" || n == "pump_plus" ) { uploadReal( matrix.pump_plus ); continue; }
+        if ( n == "pump_minus" ) { uploadReal( matrix.pump_minus ); continue; }
+        if ( n == "pulse" || n == "pulse_plus" ) { uploadComplex( matrix.pulse_plus ); continue; }
+        if ( n == "pulse_minus" ) { uploadComplex( matrix.pulse_minus ); continue; }
+        if ( n == "potential" || n == "potential_plus" ) { uploadReal( matrix.potential_plus ); continue; }
+        if ( n == "potential_minus" ) { uploadReal( matrix.potential_minus ); continue; }
+
+        // FFT filter: evaluate into a real host buffer (default 1.0) and shift.
+        if ( n == "fft_mask" || n == "fft_mask_plus" || n == "fft_mask_minus" ) {
+            TaggedDeviceBuffer& dst = ( pol == Envelope::Polarization::Minus ) ? matrix.fft_mask_minus : matrix.fft_mask_plus;
+            if ( dst.count() == 0 ) continue; // not allocated (FFT off)
+            Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 1.0 );
+            env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups, pol, dim, 1.0 /* Default if no mask is applied */, clear );
+            dst.fromHost( buffer.data() );
+            shift( pol == Envelope::Polarization::Minus ? "FFT Shift Minus" : "FFT Shift Plus", dst.devicePtr() );
+            continue;
         }
+    }
+}
+
+} // namespace
+
+void reinitializeEnvelopeMatrices( Solver& solver ) {
+    auto& system = solver.system;
+
+    // C1 subplan 08: drive the upload from the declared envelope slots. A slot
+    // resolves to its target set (matrix + `group` members) and writes each
+    // target with the matching per-component polarization; multiple slots
+    // targeting one matrix stack in declaration order.
+    std::set<std::string> cleared;
+    for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
+        if ( !slot.envelope || slot.envelope->size() == 0 ) {
+            if ( slot.name == "fftMask" )
+                PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
+            continue;
+        }
+        uploadEnvelopeSlot( solver, slot, cleared );
     }
 }
 

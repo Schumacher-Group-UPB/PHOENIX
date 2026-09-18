@@ -356,9 +356,9 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
  * This is only done at the beginning of the program and on the CPU.
  * Temporarily copying the results is probably fine.
  */
-void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear ) {
     std::unique_ptr<PHOENIX::Type::complex[]> tmp_buffer = std::make_unique<PHOENIX::Type::complex[]>( dim.N_c * dim.N_r );
-    calculate( tmp_buffer.get(), group, polarization, dim, default_value_if_no_mask );
+    calculate( tmp_buffer.get(), group, polarization, dim, default_value_if_no_mask, clear );
 // Transfer tmp_buffer to buffer as complex numbers
 #pragma omp parallel for
     for ( int i = 0; i < dim.N_c * dim.N_r; i++ ) {
@@ -366,12 +366,13 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group,
     }
 }
 
-void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear ) {
 #pragma omp parallel for schedule( static )
     for ( int row = 0; row < dim.N_r; row++ ) {
         for ( int col = 0; col < dim.N_c; col++ ) {
             int i = row * dim.N_c + col;
-            buffer[i] = PHOENIX::Type::complex( 0.0, 0.0 );
+            if ( clear )
+                buffer[i] = PHOENIX::Type::complex( 0.0, 0.0 );
             bool has_been_set = false;
             for ( int c = 0; c < amp.size(); c++ ) {
                 // If the group identifier does not match, skip the mask
@@ -440,8 +441,9 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                     buffer[i] = contribution;
             }
             // If no mask has been applied, set the value to the default value.
-            // This ensures the mask is always initialized
-            if ( not has_been_set )
+            // This ensures the mask is always initialized. On an accumulating
+            // (stacking) pass the previous slot's contribution is kept instead.
+            if ( not has_been_set && clear )
                 buffer[i] = PHOENIX::Type::complex( default_value_if_no_mask, 0 );
         }
     }

@@ -175,20 +175,6 @@ double lookupIdentifier( const std::string& name, const PHOENIX::SystemParameter
     throw std::runtime_error( "derived formula: unknown identifier '" + name + "'" );
 }
 
-// The SystemParameters Envelope member a declared envelope slot names. The
-// built-in slots use the legacy CLI keys; subplan 08 makes the slot->Envelope
-// mapping fully declarative. An unknown slot is treated as empty.
-const PHOENIX::Envelope* envelopeSlotFor( const PHOENIX::SystemParameters& sys, const std::string& slot ) {
-    if ( slot == "pulse" )            return &sys.pulse;
-    if ( slot == "pump" )             return &sys.pump;
-    if ( slot == "potential" )        return &sys.potential;
-    if ( slot == "mask" )             return &sys.mask;
-    if ( slot == "fftMask" || slot == "fft_mask" ) return &sys.fft_mask;
-    if ( slot == "initialState" || slot == "initState" ) return &sys.initial_state;
-    if ( slot == "initialReservoir" || slot == "initReservoir" ) return &sys.initial_reservoir;
-    return nullptr;
-}
-
 } // namespace
 
 namespace PHOENIX {
@@ -320,7 +306,7 @@ void SystemParameters::evaluateSystemGuards() {
         }
     };
     ctx.envelope_nonempty = [this]( const std::string& name ) -> bool {
-        const Envelope* e = envelopeSlotFor( *this, name );
+        const Envelope* e = envelopeSlot( name );
         return e && e->size() > 0;
     };
 
@@ -347,6 +333,37 @@ void SystemParameters::evaluateSystemGuards() {
     if ( no_reservoir ) use_reservoir = false;
 
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
+}
+
+Envelope* SystemParameters::builtinEnvelopeSlot( const std::string& name ) {
+    if ( name == "pulse" )            return &pulse;
+    if ( name == "pump" )             return &pump;
+    if ( name == "potential" )        return &potential;
+    if ( name == "mask" )             return &mask;
+    if ( name == "fftMask" || name == "fft_mask" ) return &fft_mask;
+    if ( name == "initialState" || name == "initState" ) return &initial_state;
+    if ( name == "initialReservoir" || name == "initReservoir" ) return &initial_reservoir;
+    return nullptr;
+}
+
+void SystemParameters::buildEnvelopeRegistry( int argc, char** argv ) {
+    const System::SystemDocument& doc = System::activeDocument();
+    envelope_registry.build(
+        doc,
+        [this]( const std::string& name ) -> Envelope* { return builtinEnvelopeSlot( name ); },
+        [argc, argv]( const System::EnvelopeSlot& s ) -> Envelope {
+            return Envelope::fromCommandlineArguments( argc, argv, s.name, s.temporal );
+        } );
+}
+
+Envelope* SystemParameters::envelopeSlot( const std::string& name ) {
+    if ( Envelope* e = envelope_registry.envelope( name ) ) return e;
+    return builtinEnvelopeSlot( name );
+}
+
+const Envelope* SystemParameters::envelopeSlot( const std::string& name ) const {
+    if ( const Envelope* e = envelope_registry.envelope( name ) ) return e;
+    return const_cast<SystemParameters*>( this )->builtinEnvelopeSlot( name );
 }
 
 std::string SystemParameters::toSystemRunstring() const {

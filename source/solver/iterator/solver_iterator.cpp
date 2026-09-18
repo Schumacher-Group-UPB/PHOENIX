@@ -38,16 +38,17 @@ void PHOENIX::Solver::updateKernelTime() {
         dst.ensure( *dispatcher_, osc_type, host.size(), "osc" );
         dst.fromHostComplex( host.data(), host.size() );
     };
-    system.pulse.updateTemporal( system.p.t );
-    system.potential.updateTemporal( system.p.t );
-    system.pump.updateTemporal( system.p.t );
-    upload_osc( dev_pulse_oscillation.amp, system.pulse.temporal_envelope );
-    upload_osc( dev_potential_oscillation.amp, system.potential.temporal_envelope );
-    upload_osc( dev_pump_oscillation.amp, system.pump.temporal_envelope );
-    system.pulse.updateTemporal( system.p.t + system.p.dt );
-    system.potential.updateTemporal( system.p.t + system.p.dt );
-    system.pump.updateTemporal( system.p.t + system.p.dt );
-    upload_osc( dev_pulse_oscillation.amp_next, system.pulse.temporal_envelope );
-    upload_osc( dev_potential_oscillation.amp_next, system.potential.temporal_envelope );
-    upload_osc( dev_pump_oscillation.amp_next, system.pump.temporal_envelope );
+    // C1 subplan 08: one amplitude vector per declared temporal slot (the fixed
+    // pulse/pump/potential triple is gone). Each slot's Envelope is evaluated at
+    // t and t+dt; the kernels interpolate with the stage abscissa w.
+    for ( auto& ta : dev_temporal_amplitudes ) {
+        if ( !ta.envelope ) continue;
+        ta.envelope->updateTemporal( system.p.t );
+        upload_osc( ta.amp, ta.envelope->temporal_envelope );
+    }
+    for ( auto& ta : dev_temporal_amplitudes ) {
+        if ( !ta.envelope ) continue;
+        ta.envelope->updateTemporal( system.p.t + system.p.dt );
+        upload_osc( ta.amp_next, ta.envelope->temporal_envelope );
+    }
 }

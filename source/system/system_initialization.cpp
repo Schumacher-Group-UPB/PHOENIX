@@ -1019,6 +1019,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // compute devices, and available RNG engines.
     printCapabilities();
 
+    // C1 subplan 08: resolve the declared envelope slots to their Envelopes now
+    // that the fixed members are parsed. Arbitrary slots are parsed from
+    // `--<slot> ...` and owned by the registry. Guard evaluation and the solver
+    // consume this registry instead of the fixed name table.
+    buildEnvelopeRegistry( argc, argv );
+
     ///////////////////////////////////////
     // Custom Envelope Read-Ins go here! //
     ///////////////////////////////////////
@@ -1250,14 +1256,16 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( !use_reservoir && ( pump.size() > 0 || initial_reservoir.size() > 0 ) )
         ss << "-noReservoir\n";
 
-    // Envelopes
-    if ( pump.size() > 0 )            ss << pump.toRunstring( "pump" );
-    if ( potential.size() > 0 )       ss << potential.toRunstring( "potential" );
-    if ( pulse.size() > 0 )           ss << pulse.toRunstring( "pulse" );
-    if ( mask.size() > 0 )            ss << mask.toRunstring( "mask" );
-    if ( fft_mask.size() > 0 )        ss << fft_mask.toRunstring( "fftMask" );
-    if ( initial_state.size() > 0 )   ss << initial_state.toRunstring( "initialState" );
-    if ( initial_reservoir.size() > 0 ) ss << initial_reservoir.toRunstring( "initialReservoir" );
+    // Envelopes (C1 subplan 08): every declared slot serialises under its own
+    // name. The built-in slot names match the legacy CLI keys, so a built-in
+    // runstring is unchanged; an arbitrary slot is emitted as `--<slot> ...`.
+    // `mask` is a fixed member that no built-in declares as a slot, so it is
+    // still emitted explicitly (a missing emission broke the round-trip).
+    for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
+        if ( !s.envelope || s.envelope->size() == 0 ) continue;
+        ss << s.envelope->toRunstring( s.name );
+    }
+    if ( mask.size() > 0 ) ss << mask.toRunstring( "mask" );
 
     // Headless analysis tooling. Emitted so a config file / .phoenix project /
     // GUI relaunch (which rebuild a run from toRunstring) preserves the tracking.

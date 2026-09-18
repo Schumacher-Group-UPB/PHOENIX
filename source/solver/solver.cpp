@@ -24,13 +24,16 @@ std::size_t solverHaloMapSize( const Solver& solver ) {
     return solver.matrix.halo_map_host.size();
 }
 std::size_t solverPumpCount( const Solver& solver ) {
-    return solver.dev_pump_oscillation.amp.count();
+    return solver.temporalAmplitudeCount( "pump" );
 }
 std::size_t solverPulseCount( const Solver& solver ) {
-    return solver.dev_pulse_oscillation.amp.count();
+    return solver.temporalAmplitudeCount( "pulse" );
 }
 std::size_t solverPotentialCount( const Solver& solver ) {
-    return solver.dev_potential_oscillation.amp.count();
+    return solver.temporalAmplitudeCount( "potential" );
+}
+std::size_t solverTemporalSlotCount( const Solver& solver, const std::string& slot ) {
+    return solver.temporalAmplitudeCount( slot );
 }
 void solverMarkParametersDirty( Solver& solver ) {
     solver.parameters_are_dirty.store( true );
@@ -56,6 +59,29 @@ Solver::~Solver() {
 
 Dispatcher& Solver::dispatcher() {
     return *dispatcher_;
+}
+
+void Solver::initializeTemporalAmplitudes() {
+    dev_temporal_amplitudes.clear();
+    const System::EnvelopeRegistry& reg = system.envelope_registry;
+    for ( int si : reg.temporalSlots() ) {
+        const System::EnvelopeSlot& s = reg.slot( (std::size_t)si );
+        TemporalAmplitude ta;
+        ta.slot = s.name;
+        ta.envelope = s.envelope; // resolved once; no per-step name lookup
+        dev_temporal_amplitudes.push_back( std::move( ta ) );
+    }
+}
+
+const TaggedDeviceBuffer* Solver::temporalAmplitude( const std::string& slot ) const {
+    for ( const auto& ta : dev_temporal_amplitudes )
+        if ( ta.slot == slot ) return &ta.amp;
+    return nullptr;
+}
+
+std::size_t Solver::temporalAmplitudeCount( const std::string& slot ) const {
+    const TaggedDeviceBuffer* b = temporalAmplitude( slot );
+    return b ? b->count() : 0;
 }
 
 // CUDA event lifetime management for the benchmark event pool. Declarations are

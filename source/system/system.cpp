@@ -241,17 +241,20 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     captureEnv( "fftMask",          fft_mask );
     captureEnv( "initialState",     initial_state );
     captureEnv( "initialReservoir", initial_reservoir );
+    // C1 subplan 08: arbitrary declared slots are captured too, so "Reset to
+    // Initial" restores them. Built-in names are already captured above.
+    for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
+        if ( !s.envelope || s.envelope->size() == 0 ) continue;
+        if ( initial_envelopes_.find( s.name ) != initial_envelopes_.end() ) continue;
+        initial_envelopes_[s.name] = s.envelope->toRunstring( s.name );
+    }
 }
 
 void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const std::string& runstring ) {
-    Envelope* target = nullptr;
-    if      ( key == "pulse"            ) target = &pulse;
-    else if ( key == "pump"             ) target = &pump;
-    else if ( key == "potential"        ) target = &potential;
-    else if ( key == "mask"             ) target = &mask;
-    else if ( key == "fftMask"          ) target = &fft_mask;
-    else if ( key == "initialState"     ) target = &initial_state;
-    else if ( key == "initialReservoir" ) target = &initial_reservoir;
+    // C1 subplan 08: built-in keys map onto the fixed members; an arbitrary
+    // declared slot owns its Envelope in the registry.
+    Envelope* target = builtinEnvelopeSlot( key );
+    if ( !target ) target = envelope_registry.envelope( key );
     if ( !target ) return;
 
     if ( runstring.empty() ) { *target = Envelope{}; return; }

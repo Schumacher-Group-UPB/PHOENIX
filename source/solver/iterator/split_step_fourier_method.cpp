@@ -30,9 +30,6 @@ void SSFM::step( bool variable_time_step ) {
     MatrixContainer::Pointers dp = matrix.pointers( 0 );
     auto& jit = dispatcher().jit();
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
-    const size_t n_potentials = dev_potential_oscillation.amp.count();
-    const size_t n_pulses = dev_pulse_oscillation.amp.count();
-    const size_t n_pumps = dev_pump_oscillation.amp.count();
 
     auto linearKey = [&]() {
         KernelRuntime::Key key;
@@ -89,7 +86,7 @@ void SSFM::step( bool variable_time_step ) {
                 m.emplace( StateBindings::out( n ), wf.binding( minus ? dp.wavefunction_minus : dp.wavefunction_plus, full ) );
             }
         }
-        bindEnvelopeInputs( m, *this, matrix, dp, n_pumps, n_pulses, n_potentials, full, dp.random_number, full );
+        bindEnvelopeInputs( m, *this, matrix, dp, full, dp.random_number, full );
         return m;
     };
     auto linearBindings = [&]() { return ssfmBindings( false, false ); };

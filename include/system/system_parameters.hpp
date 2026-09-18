@@ -14,6 +14,7 @@
 #include "system/param_value.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
+#include "system/definition/envelope_registry.hpp"
 #include "system/change_timeline.hpp"
 #include "system/config/run_configs.hpp"
 #include "misc/timeit.hpp"
@@ -291,6 +292,13 @@ class SystemParameters {
     // Envelope ReadIns
     PHOENIX::Envelope pulse, pump, mask, initial_state, initial_reservoir, fft_mask, potential;
 
+    // C1 subplan 08: the declared envelope slots (from the active system
+    // document), each resolved to its Envelope. The built-in slot names borrow
+    // the fixed members above; an arbitrary declared slot owns its Envelope
+    // here. Built at the end of init(); drives the temporal amplitudes, the
+    // per-slot upload and the guard `empty`/`not empty` leaves.
+    System::EnvelopeRegistry envelope_registry;
+
     FileHandler filehandler;
 
     // Default Constructor; Initializes all variables to their default values
@@ -354,6 +362,19 @@ class SystemParameters {
     // (C1 subplan 05). Called once from the argv constructor, after
     // evaluateDerivedFormulas() so a guard may reference a derived parameter.
     void evaluateSystemGuards();
+
+    // ---- C1 subplan 08: declared envelope slots ----
+    //
+    // buildEnvelopeRegistry() resolves every `-- Envelopes --` slot to its
+    // Envelope: the built-in slot names borrow the fixed members, anything else
+    // is parsed from `--<slot> ...` and owned by the registry. Called at the end
+    // of init(), before evaluateSystemGuards().
+    void buildEnvelopeRegistry( int argc, char** argv );
+    Envelope* envelopeSlot( const std::string& name );
+    const Envelope* envelopeSlot( const std::string& name ) const;
+    // The fixed member a built-in slot name maps onto (nullptr when not one).
+    Envelope* builtinEnvelopeSlot( const std::string& name );
+
     // Guard result (0/1); 0 when the guard is not declared.
     int guardValue( const std::string& name ) const {
         const auto it = guard_defines.find( name );

@@ -11,6 +11,7 @@
 // host-safe on its own.
 
 #include <cstddef>
+#include <string>
 
 #include "system/system_parameters.hpp"
 
@@ -31,6 +32,9 @@ std::size_t solverHaloMapSize( const Solver& solver );
 std::size_t solverPumpCount( const Solver& solver );
 std::size_t solverPulseCount( const Solver& solver );
 std::size_t solverPotentialCount( const Solver& solver );
+// The declared temporal slot's amplitude count, for the general `n_<slot>`
+// scalar form. 0 when the slot is not a declared temporal envelope.
+std::size_t solverTemporalSlotCount( const Solver& solver, const std::string& slot );
 
 // parameters_are_dirty: makes the dispatcher re-record the execution plan at
 // the next step boundary (set when a newly compiled variant is installed).

@@ -1051,6 +1051,12 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     if ( name == "n_pumps" ) return re( double( solverPumpCount( solver_ ) ) );
     if ( name == "n_pulses" ) return re( double( solverPulseCount( solver_ ) ) );
     if ( name == "n_potentials" ) return re( double( solverPotentialCount( solver_ ) ) );
+    // C1 subplan 08: general `n_<slot>` for an arbitrary declared temporal
+    // envelope slot (the built-in names above keep their historical spellings).
+    if ( name.size() > 2 && name[0] == 'n' && name[1] == '_' ) {
+        const std::size_t count = solverTemporalSlotCount( solver_, name.substr( 2 ) );
+        if ( count > 0 ) return re( double( count ) );
+    }
 
     // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;
     // also provided here so the -bake path and the explicit bake agree. A real

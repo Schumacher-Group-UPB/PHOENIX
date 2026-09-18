@@ -74,17 +74,36 @@ class Solver : public PHOENIX::Bench::Sink {
     std::unique_ptr<Dispatcher> dispatcher_;
 
     /**
-     * @brief One temporal envelope's amplitude vectors for the current step.
+     * @brief One declared temporal envelope slot's amplitude vectors.
      *
-     * Bound by the RK/SSFM kernels as `*_amp` (at t) and `*_amp_next` (at t+dt);
-     * both are refilled every step by updateKernelTime(). The DEVICE element type
-     * follows the run's complex ceiling (Complex32/Complex64); the host upload
-     * converts from the fp64 source of truth.
+     * Bound by the RK/SSFM kernels as `<slot>_amp` (at t) and `<slot>_amp_next`
+     * (at t+dt); both are refilled every step by updateKernelTime(). The DEVICE
+     * element type follows the run's complex ceiling (Complex32/Complex64); the
+     * host upload converts from the fp64 source of truth.
+     *
+     * C1 subplan 08: one entry per declared temporal slot, built from the
+     * system document's envelope registry — the retired fixed
+     * pulse/pump/potential triple is gone. The built-in slot names (`pulse`,
+     * `pump`, `potential`) keep the historical binding names, so the emitted
+     * GP kernels are unchanged.
      */
-    struct TemporalEvelope {
+    struct TemporalAmplitude {
         PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes evaluated at t
         PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes evaluated at t + dt
-    } dev_pulse_oscillation, dev_pump_oscillation, dev_potential_oscillation;
+        std::string slot;                     ///< declared envelope slot name (binding key)
+        Envelope* envelope = nullptr;         ///< resolved source (no per-step name lookup)
+    };
+    std::vector<TemporalAmplitude> dev_temporal_amplitudes;
+
+    // Build dev_temporal_amplitudes from the system's declared temporal slots.
+    // Called once from Solver::initialize() (before the first step).
+    void initializeTemporalAmplitudes();
+
+    // The amplitude buffers of a declared temporal slot; nullptr when the slot
+    // is not a temporal envelope. Used by the binding layer and the count
+    // scalars (n_pumps/n_pulses/n_potentials and their general `n_<slot>` form).
+    const PHOENIX::TaggedDeviceBuffer* temporalAmplitude( const std::string& slot ) const;
+    std::size_t temporalAmplitudeCount( const std::string& slot ) const;
 
     /** All compute matrices (device, plus host mirrors where persistence asks for them). */
     MatrixContainer matrix;

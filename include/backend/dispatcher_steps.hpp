@@ -42,14 +42,13 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
 // iterator (subplan 06).
 inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
                                 MatrixContainer& matrix, const MatrixContainer::Pointers& dp,
-                                size_t n_pumps, size_t n_pulses, size_t n_potentials,
                                 size_t stage_stride, void* random_number, size_t random_count ) {
-    auto amp = []( auto& osc, size_t n ) {
-        return DSL::SlangBuffer{ osc.amp.devicePtr(), n, osc.amp.elemSize() };
-    };
-    auto ampNext = []( auto& osc, size_t n ) {
-        return DSL::SlangBuffer{ osc.amp_next.devicePtr(), n, osc.amp_next.elemSize() };
-    };
+    // Spatial envelope matrices keep the GP spellings (the built-in kernels
+    // reference them by name). Their group counts are the declared temporal
+    // slot counts (C1 subplan 08).
+    const size_t n_pumps = solver.temporalAmplitudeCount( "pump" );
+    const size_t n_pulses = solver.temporalAmplitudeCount( "pulse" );
+    const size_t n_potentials = solver.temporalAmplitudeCount( "potential" );
     m.emplace( "pump", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
     m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
     m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * stage_stride ) );
@@ -59,12 +58,14 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
     m.emplace( "potential", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
     m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
     m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * stage_stride ) );
-    m.emplace( "pump_amp", amp( solver.dev_pump_oscillation, n_pumps ) );
-    m.emplace( "pump_amp_next", ampNext( solver.dev_pump_oscillation, n_pumps ) );
-    m.emplace( "pulse_amp", amp( solver.dev_pulse_oscillation, n_pulses ) );
-    m.emplace( "pulse_amp_next", ampNext( solver.dev_pulse_oscillation, n_pulses ) );
-    m.emplace( "potential_amp", amp( solver.dev_potential_oscillation, n_potentials ) );
-    m.emplace( "potential_amp_next", ampNext( solver.dev_potential_oscillation, n_potentials ) );
+    // C1 subplan 08: every declared temporal slot binds its amplitude vectors as
+    // `<slot>_amp` / `<slot>_amp_next`. The built-in slot names reproduce the
+    // historical pump_amp/pulse_amp/potential_amp bindings, so the emitted GP
+    // kernels are unchanged; an arbitrary temporal slot gets its own binding.
+    for ( auto& ta : solver.dev_temporal_amplitudes ) {
+        m.emplace( ta.slot + "_amp", DSL::SlangBuffer{ ta.amp.devicePtr(), ta.amp.count(), ta.amp.elemSize() } );
+        m.emplace( ta.slot + "_amp_next", DSL::SlangBuffer{ ta.amp_next.devicePtr(), ta.amp_next.count(), ta.amp_next.elemSize() } );
+    }
     // C1 subplan 07: the regen noise matrix is `dW` (renamed from the retired
     // hard-coded `random_number`); the SSFM independent kernel and the GP
     // summation hook both read it.
@@ -114,9 +115,6 @@ void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
     // JIT path: gp_scalar DSL kernel, compiled once per
     // (stage -> ch/w, feature flags). Matrix bindings follow the AOT io layout.
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    const size_t n_pumps = solver_.dev_pump_oscillation.amp.count();
-    const size_t n_pulses = solver_.dev_pulse_oscillation.amp.count();
-    const size_t n_potentials = solver_.dev_potential_oscillation.amp.count();
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     KernelRuntime::Key key;
@@ -151,7 +149,7 @@ void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
         }
     }
     // Bare input/auxiliary matrices referenced by name in the body.
-    bindEnvelopeInputs( m, solver_, matrix, dp, n_pumps, n_pulses, n_potentials, stage_stride,
+    bindEnvelopeInputs( m, solver_, matrix, dp, stage_stride,
                         dp.random_number, system.p.subgrid_N2_with_halo );
 
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );
