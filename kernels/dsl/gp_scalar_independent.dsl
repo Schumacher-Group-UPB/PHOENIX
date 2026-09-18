@@ -18,7 +18,7 @@ in_rv_minus : complex64 | complex32 & matrix
 pulse_plus : complex64 | complex32 & matrix
 pulse_minus : complex64 | complex32 & matrix
 pulse_amp : complex64 | complex32 & matrix
-random_number : complex64 | complex32 & matrix
+dW : complex64 | complex32 & matrix
 dt : float64 | float32
 one_over_h_bar_s : float64 | float32
 minus_i_over_h_bar_s : complex64 | complex32
@@ -45,7 +45,7 @@ out_rv_minus : complex64 | complex32 & matrix
         #if PHOENIX_USE_RESERVOIR
             in_rv = in_rv_plus[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out_wf_plus[i] = cadd(in_wf_plus[i], result);
@@ -61,7 +61,7 @@ out_rv_minus : complex64 | complex32 & matrix
         #if PHOENIX_USE_RESERVOIR
             in_rv = in_rv_minus[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out_wf_minus[i] = cadd(in_wf_minus[i], result);
@@ -76,7 +76,7 @@ out_rv_minus : complex64 | complex32 & matrix
         #if PHOENIX_USE_RESERVOIR
             in_rv = out_rv_plus[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out_wf_plus[i] = cadd(in_wf_plus[i], result);

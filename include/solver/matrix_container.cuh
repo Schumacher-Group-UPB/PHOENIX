@@ -234,9 +234,13 @@ struct MatrixContainer {
                 fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_minus", 1, display );
                 continue;
             }
-            if ( n == "random_number" ) {
-                constructSubgridComplex( random_number, "random_number", 1, compute );
-                random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "random_number_full", compute );
+            // C1 subplan 07: the regen noise matrix is `dW` (renamed from the
+            // retired hard-coded `random_number`). Its storage is the existing
+            // per-subgrid `random_number` + full-grid `random_number_full`
+            // staging buffer the device RNG fills.
+            if ( n == "dW" || n == "random_number" ) {
+                constructSubgridComplex( random_number, "dW", 1, compute );
+                random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "dW_full", compute );
                 continue;
             }
             if ( n == "rk_error" ) {

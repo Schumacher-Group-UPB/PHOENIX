@@ -238,6 +238,10 @@ std::string KernelRuntime::Key::cacheKey() const {
         if ( i ) s += ',';
         s += literal( weights[i] );
     }
+    // C1 subplan 07: the summation hook is selected per state component, so the
+    // component is part of the codegen identity (empty for every other family,
+    // which keeps their keys unchanged).
+    if ( !hook_target.empty() ) s += "|h:" + hook_target;
     return s;
 }
 
@@ -402,17 +406,31 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), key.ch,
                              int( system.p.subgrid_row_offset ) };
+            // C1 subplan 07: the summation kernel now carries the active
+            // system's summation hook for this component (text injected at
+            // codegen). The feature-flag defines must be baked so the hook's
+            // `#if PHOENIX_USE_*` blocks resolve exactly like the physics body.
+            cfg.flag_defines = physicsFlags( key );
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             DSL::SummationOptions opts;
             opts.weights = key.weights;
             opts.mode = key.family == Family::SumToInput ? DSL::SummationMode::SumToInput
                        : key.family == Family::AddToInput ? DSL::SummationMode::AddToInput
                                                           : DSL::SummationMode::Error;
             opts.complex_dt = key.complex_dt;
-            opts.include_dw = key.stochastic;
-            opts.include_reservoir = key.reservoir;
             opts.reset = key.reset;
             opts.elements_per_thread = DSL::kSummationElementsPerThread;
             opts.buffer_types = { DSL::VectorType::Complex32, DSL::VectorType::Complex64 };
+            // Gate the hook's inputs on the SAME flags the body's `#if` blocks
+            // resolve against (physicsFlags(key)), not the startup guard
+            // snapshot: a live stochastic/reservoir toggle updates the key
+            // without re-evaluating the guards, and a mismatch would emit a
+            // reference to an undeclared matrix.
+            std::map<std::string, int> hook_guards = system.guard_defines;
+            hook_guards["PHOENIX_USE_RESERVOIR"] = key.reservoir ? 1 : 0;
+            hook_guards["PHOENIX_USE_STOCHASTIC"] = key.stochastic ? 1 : 0;
+            System::applySummationHook( System::activeDocument(), System::solverScalarCatalog(),
+                                        hook_guards, key.hook_target, opts );
             cfg.elements_per_thread = opts.elements_per_thread;
             const DSL::SummationSpec spec = DSL::emitSummationSource( opts );
             cfg.bake_set = spec.baked_weights;

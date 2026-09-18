@@ -254,6 +254,7 @@ struct KernelBlock {
 
 struct SummationHook {
     std::vector<BindingDecl> bindings;
+    std::vector<std::string> identifiers; // every identifier in the body (declaration order)
     std::string body;
     int line = 0;
 };

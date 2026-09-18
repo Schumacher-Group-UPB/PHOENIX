@@ -132,6 +132,10 @@ class KernelRuntime {
         bool complex_dt = false;    // summation: -i*dt update
         bool reset = true;          // error only: overwrite (true) vs accumulate
         std::vector<double> weights;// summation: Butcher coefficients
+        // C1 subplan 07: the state component a summation kernel writes. Selects
+        // the system summation-hook statements for `out(<hook_target>)` and is
+        // part of the kernel identity (plus and minus variants differ).
+        std::string hook_target;
         // ---- utility families ----
         Elem elem = Elem::Complex;  // halo / reduce element type
         ReduceMap map = ReduceMap::Sum; // reduce pass-1 map

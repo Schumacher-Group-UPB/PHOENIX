@@ -21,10 +21,12 @@
 //
 // Host-only and backend-neutral.
 
+#include <map>
 #include <string>
 #include <vector>
 
 #include "dsl/kernel_format.hpp"
+#include "dsl/summation_emitter.hpp"
 #include "system/definition/system_document.hpp"
 
 namespace PHOENIX::System {
@@ -70,5 +72,16 @@ std::string rewriteKernelAccessors( const std::string& body );
 // already validated it); an unknown matrix reference is skipped.
 DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const KernelBlock& block,
                                          const ScalarCatalog& catalog );
+
+// C1 subplan 07: fill `opts`'s summation-hook fields from the active system
+// document's `-- Summation Hook --` for state component `component`. No-op when
+// there is no hook or the hook is empty. `guard_defines` (the evaluated guard
+// map) filters the hook's matrix inputs: an input whose matrix is not allocated
+// is not declared, so the hook body's `#if` must gate its use. The emitter
+// selects only the statements writing `out(<component>)`, so one system-wide
+// hook can feed several per-component summation kernels.
+void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog,
+                         const std::map<std::string, int>& guard_defines,
+                         const std::string& component, DSL::SummationOptions& opts );
 
 } // namespace PHOENIX::System

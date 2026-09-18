@@ -39,7 +39,6 @@ potential_amp_next : complex64 | complex32 & matrix & input & default 0.0
 fft : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask
 fft_mask : float64 | float32 | float16 & matrix & input & default 1.0
 rk_error : float64 | float32 & matrix & auxiliary & default 0.0
-random_number : complex64 | complex32 & matrix & auxiliary & only_when PHOENIX_USE_STOCHASTIC
 dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
 
 -- Envelopes --
@@ -177,7 +176,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
         #if PHOENIX_USE_RESERVOIR
             in_rv = out(n)[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out(psi)[i] = cadd(in(psi)[i], result);
@@ -187,4 +186,10 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #endif
 
 -- Summation Hook --
-    out(psi)[i] = out(psi)[i] + dW[i];
+#if PHOENIX_USE_STOCHASTIC
+    #if PHOENIX_USE_RESERVOIR
+        out(psi)[i] = out(psi)[i] + w_sum * dW[i] * csqrt((R * in(n)[i] + gamma_c) / (4.0 * dV));
+    #else
+        out(psi)[i] = out(psi)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
+    #endif
+#endif

@@ -12,10 +12,13 @@
 //   AddToInput   io[i]  +=     dt * sum(...)        (io readwrite, in-place)
 //   Error        rk_error[i] =[+=] abs2(dt * sum(...))
 // `complex_dt` applies the step as -i*dt (cmi_conjugate(dt * res) — bitwise the
-// thrust `complex(0, -dt) * res` the AOT uses). `include_dw` adds the
-// stochastic noise term (non-reservoir: sqrt(gamma_c/(4*dV)); reservoir:
-// sqrt((R*reservoir_plus + gamma_c)/(4*dV))). The dw term and the real/complex
-// mixing it needs use the prelude ops added for it.
+// thrust `complex(0, -dt) * res` the AOT uses).
+//
+// C1 subplan 07: equation-specific non-RK terms are no longer hard-coded here.
+// The system document's `-- Summation Hook --` (a verbatim DSL fragment using
+// `in()`/`out()` accessors) is injected after the weighted K-sum / dt update.
+// The GP Langevin term that used to live in `dwTerm()` is now that hook; the
+// emitter knows nothing about stochastic noise, reservoirs or GP names.
 
 #include <map>
 #include <string>
@@ -39,12 +42,17 @@ enum class SummationMode { SumToInput, AddToInput, Error };
 // never disagree.
 inline constexpr int kSummationElementsPerThread = 2;
 
+// One extra matrix or scalar the summation hook references, already resolved to
+// its emitted binding name (`in(n)` -> "in_n"; a bare `dW` stays "dW").
+struct SummationHookBinding {
+    std::string name;
+    std::vector<VectorType> types; // highest-first
+};
+
 struct SummationOptions {
     std::vector<double> weights;   // Butcher coefficients; w_k multiplies K-stage k
     SummationMode mode = SummationMode::SumToInput;
     bool complex_dt = false;
-    bool include_dw = false;
-    bool include_reservoir = false;
     bool reset = true;             // Error mode only: overwrite (true) or accumulate (false)
     // Elements per thread (see kSummationElementsPerThread). 1 keeps the classic
     // one-element body; >1 emits the flat-index loop over the vectorized prologue.
@@ -54,6 +62,25 @@ struct SummationOptions {
     // the real-projected types so buffer and scalars always resolve to the
     // same precision under any ceiling (prelude ops require matching T).
     std::vector<VectorType> buffer_types = { VectorType::Complex32, VectorType::Complex64 };
+
+    // ---- C1 subplan 07: system summation hook ----
+    //
+    // A verbatim DSL fragment appended after the dt update. It uses `in()`/
+    // `out()` accessors against state matrices plus bare auxiliary names.
+    // `hook_target` is the state component this kernel writes: statements that
+    // assign `out(<target>)` are selected, and that accessor is bound to the
+    // kernel's own output (`out` for SumToInput, `io` for AddToInput);
+    // `in(<target>)` binds to the kernel's input and `in(<other>)` to an extra
+    // `in_<other>` input. Empty `hook_body` = no hook (pre-change behaviour).
+    //
+    // The body may carry `#if`/`#else`/`#endif` directives (e.g. the GP hook
+    // gates the reservoir read and the whole term on the baked feature flags);
+    // selection preserves the directive structure. `hook_inputs`/`hook_scalars`
+    // are the extra bindings the hook references, already resolved and typed.
+    std::string hook_body;
+    std::string hook_target;
+    std::vector<SummationHookBinding> hook_inputs;
+    std::vector<SummationHookBinding> hook_scalars;
 };
 
 struct SummationSpec {

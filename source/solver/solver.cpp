@@ -195,32 +195,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     bench_plan_idx_ = 0;
     bench_extra_idx_ = 0;
 
-    // If required, calculate new set of random numbers.
-    // TODO: move this back into subgrids, because for large number of subgrids this will look very correlated!
-    if ( system.evaluateStochastic() ) {
-        const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
-
-        Compute::Device::NoiseRequest req;
-        req.type              = Compute::Device::noiseTypeFromString( system.noise_type );
-        req.width             = system.p.N_c;
-        req.height            = system.p.N_r;
-        req.correlation_length = system.noise_correlation_length;
-        req.dx                = system.p.dx;
-        req.dy                = system.p.dy;
-
-        // Generate the WHOLE-grid noise field, then scatter it into the
-        // per-subgrid buffers. Generating on the full grid keeps correlated
-        // noise continuous across subgrid boundaries, and the per-subgrid
-        // scatter gives every subgrid an independent slice (the old single
-        // shared padded-subgrid buffer repeated the same pattern in all of
-        // them). Halos are synchronized from neighbours afterwards, exactly
-        // like the wavefunction.
-        rng_->generateNoise( matrix.random_number_full.devicePtr(), system.p.N2,
-                             matrix.random_number_full.elem(), amp, amp, req );
-        matrix.random_number.toSubgrids( matrix.random_number_full.devicePtr() );
-        if ( system.p.halo_size > 0 )
-            dispatcher().synchronizeHalos( 0, matrix.random_number.getSubgridDevicePtrs(), matrix.random_number.deviceElemType() );
-    }
+    // Re-evaluate the active `& regen` matrices (the stochastic `dW`) before the
+    // step. This stays outside the recorded plan (interface_spec §7) and is a
+    // no-op when no regen guard is active.
+    regenerateRegenMatrices();
 
     updateKernelTime();
 
@@ -249,6 +227,43 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     benchFlush();
 
     return true;
+}
+
+void Solver::regenerateRegenMatrices() {
+    if ( !system.evaluateStochastic() ) return;
+
+    // A `& regen` matrix re-evaluates its init layers every iteration, but only
+    // while its guard is active (D-C1-45). Today the only bound regen matrix is
+    // the RNG-backed `dW`; a generic re-evaluation of arbitrary init layers
+    // arrives with the arbitrary-component work (subplan 10). Regeneration is
+    // deliberately outside the recorded plan (interface_spec §7).
+    const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
+
+    Compute::Device::NoiseRequest req;
+    req.type               = Compute::Device::noiseTypeFromString( system.noise_type );
+    req.width              = system.p.N_c;
+    req.height             = system.p.N_r;
+    req.correlation_length = system.noise_correlation_length;
+    req.dx                 = system.p.dx;
+    req.dy                 = system.p.dy;
+
+    for ( const auto& slot : matrix.registry().slots() ) {
+        if ( !slot.regen || !slot.active ) continue;
+        if ( slot.name != "dW" && slot.name != "random_number" ) continue;
+
+        // Generate the WHOLE-grid noise field, then scatter it into the
+        // per-subgrid buffers. Generating on the full grid keeps correlated
+        // noise continuous across subgrid boundaries, and the per-subgrid
+        // scatter gives every subgrid an independent slice. Halos are
+        // synchronized from neighbours afterwards, exactly like the
+        // wavefunction.
+        rng_->generateNoise( matrix.random_number_full.devicePtr(), system.p.N2,
+                             matrix.random_number_full.elem(), amp, amp, req );
+        matrix.random_number.toSubgrids( matrix.random_number_full.devicePtr() );
+        if ( system.p.halo_size > 0 )
+            dispatcher().synchronizeHalos( 0, matrix.random_number.getSubgridDevicePtrs(),
+                                           matrix.random_number.deviceElemType() );
+    }
 }
 
 bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_steps ) {

@@ -18,7 +18,7 @@ potential_amp : complex64 | complex32 & matrix
 pump_plus : float64 | float32 | float16 & matrix
 pump_minus : float64 | float32 | float16 & matrix
 pump_amp : complex64 | complex32 & matrix
-random_number : complex64 | complex32 & matrix
+dW : complex64 | complex32 & matrix
 dt : float64 | float32
 one_over_h_bar_s : float64 | float32
 g_c : float64 | float32

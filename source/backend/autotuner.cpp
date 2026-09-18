@@ -39,6 +39,7 @@
 #include "misc/print.hpp"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
+#include "system/definition/active_system.hpp"
 
 namespace PHOENIX {
 
@@ -322,15 +323,32 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     sum.stochastic = sys.use_stochastic;
     sum.reservoir = sys.use_reservoir;
     sum.weights = { 1.0 };
+    // C1 subplan 07: select the system summation hook for the primary
+    // wavefunction component so the timed kernel includes the hook arithmetic.
+    // Derived from the active document (the matrix registry is not built yet at
+    // autotune time).
+    {
+        const System::SystemDocument& doc = System::activeDocument();
+        for ( int ci : doc.stateMatrices() ) {
+            const std::string& n = doc.matrices[(std::size_t)ci].name;
+            if ( n == "n" || n.rfind( "n_", 0 ) == 0 ) continue;
+            if ( n.find( "minus" ) != std::string::npos ) continue;
+            sum.hook_target = n;
+            break;
+        }
+    }
     jit.kernelSync( sum );
 
     KernelRuntime::MatrixBindings sm;
     sm.emplace( "in", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "out", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "k", DSL::SlangBuffer{ cbase, stage_stride } );
-    if ( sys.use_stochastic ) {
-        sm.emplace( "random_number", DSL::SlangBuffer{ rbase, stage_stride } );
-        sm.emplace( "reservoir_plus", DSL::SlangBuffer{ cbase, stage_stride } );
+    if ( sys.use_stochastic )
+        sm.emplace( "dW", DSL::SlangBuffer{ rbase, stage_stride } );
+    if ( sys.use_reservoir ) {
+        sm.emplace( "in_n", DSL::SlangBuffer{ cbase, stage_stride } );
+        sm.emplace( "in_n_plus", DSL::SlangBuffer{ cbase, stage_stride } );
+        sm.emplace( "in_n_minus", DSL::SlangBuffer{ cbase, stage_stride } );
     }
     // The summation kernel processes kSummationElementsPerThread elements per
     // thread, so it is launched over ceil(domain/ept) threads — NOT the physics

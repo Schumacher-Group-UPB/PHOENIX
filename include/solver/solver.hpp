@@ -518,6 +518,17 @@ class Solver : public PHOENIX::Bench::Sink {
      */
     bool iterate( bool force_fixed_time_step = false);
 
+    /**
+     * @brief Re-evaluate every active `& regen` matrix's init layers.
+     *
+     * Called once per step before the step is recorded/launched, and stays
+     * OUTSIDE the recorded execution plan (interface_spec §7): the kernels then
+     * read the freshly regenerated buffer. A `regen` slot whose guard is
+     * inactive is skipped entirely (no work, buffer untouched). C1 subplan 07;
+     * only the RNG-backed `dW` is bound so far.
+     */
+    void regenerateRegenMatrices();
+
     /** @return the iterator's registered name, i.e. the --iterator key. */
     std::string name() const {
         return name_;

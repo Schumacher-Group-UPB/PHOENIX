@@ -316,7 +316,7 @@ static void testBuiltins() {
     CHECK( gt.ok(), "gptetm parses" );
     CHECK( gt.document.name == "gptetm", "gptetm metadata" );
     CHECK( gt.document.params.size() == 10, "gptetm has ten parameters" );
-    CHECK( gt.document.matrices.size() == 23, "gptetm has the plus/minus matrix set" );
+    CHECK( gt.document.matrices.size() == 22, "gptetm has the plus/minus matrix set" );
     const MatrixDecl* gtm = gt.document.matrix( "psi_minus" );
     CHECK( gtm && gtm->role == MatrixRole::State && !gtm->only_when, "gptetm psi_minus unconditional" );
     CHECK( gt.document.stateMatrices().size() == 4, "gptetm four state components" );

@@ -1143,6 +1143,7 @@ void Parser::addSummation( const std::string& body, int line_no ) {
     scanBody( body, line_no + 1, inputs, outputs, ids );
     hook.bindings = std::move( inputs );
     hook.bindings.insert( hook.bindings.end(), outputs.begin(), outputs.end() );
+    hook.identifiers = std::move( ids );
     doc.summation = std::move( hook );
 }
 

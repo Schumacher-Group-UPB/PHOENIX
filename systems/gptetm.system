@@ -46,7 +46,6 @@ fft_minus : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask_
 fft_mask_plus : float64 | float32 | float16 & matrix & input & default 1.0
 fft_mask_minus : float64 | float32 | float16 & matrix & input & default 1.0
 rk_error : float64 | float32 & matrix & auxiliary & default 0.0
-random_number : complex64 | complex32 & matrix & auxiliary & only_when PHOENIX_USE_STOCHASTIC
 dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
 
 -- Envelopes --
@@ -287,7 +286,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
         #if PHOENIX_USE_RESERVOIR
             in_rv = in(n_plus)[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out(psi_plus)[i] = cadd(in(psi_plus)[i], result);
@@ -303,11 +302,18 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
         #if PHOENIX_USE_RESERVOIR
             in_rv = in(n_minus)[i];
         #endif
-        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        var dw = cmul(dW[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
         result = cadd(result, dw);
     }
     out(psi_minus)[i] = cadd(in(psi_minus)[i], result);
 
 -- Summation Hook --
-    out(psi_plus)[i] = out(psi_plus)[i] + dW[i];
-    out(psi_minus)[i] = out(psi_minus)[i] + dW[i];
+#if PHOENIX_USE_STOCHASTIC
+    #if PHOENIX_USE_RESERVOIR
+        out(psi_plus)[i] = out(psi_plus)[i] + w_sum * dW[i] * csqrt((R * in(n_plus)[i] + gamma_c) / (4.0 * dV));
+        out(psi_minus)[i] = out(psi_minus)[i] + w_sum * dW[i] * csqrt((R * in(n_plus)[i] + gamma_c) / (4.0 * dV));
+    #else
+        out(psi_plus)[i] = out(psi_plus)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
+        out(psi_minus)[i] = out(psi_minus)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
+    #endif
+#endif

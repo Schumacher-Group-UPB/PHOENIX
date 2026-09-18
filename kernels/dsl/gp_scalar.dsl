@@ -24,7 +24,7 @@
 #   out_rv_plus/minus  - k_reservoir_plus/minus slot (Index-1)
 #   pump/pulse/potential_* - stacked envelope snapshot buffers
 #   *_amp / *_amp_next - temporal-envelope amplitude vectors
-#   random_number      - per-step stochastic noise buffer
+#   dW      - per-step stochastic noise buffer
 
 -- Input --
 in_wf_plus : complex64 | complex32 & matrix
@@ -43,7 +43,7 @@ pulse_amp : complex64 | complex32 & matrix
 pulse_amp_next : complex64 | complex32 & matrix
 potential_amp : complex64 | complex32 & matrix
 potential_amp_next : complex64 | complex32 & matrix
-random_number : complex64 | complex32 & matrix
+dW : complex64 | complex32 & matrix
 m_eff_scaled : float64 | float32
 m2_over_dx2_p_dy2 : float64 | float32
 one_over_dy2 : float64 | float32

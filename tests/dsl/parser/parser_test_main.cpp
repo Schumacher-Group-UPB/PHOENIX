@@ -583,6 +583,86 @@ static void unitSummation() {
     CHECK_THROWS( emitSummationSource( SummationOptions{} ), "no weights refused" );
 }
 
+// C1 subplan 07: the system `-- Summation Hook --` is injected into the single
+// per-component summation kernel. The retired `dwTerm()` arithmetic must be
+// reproduced exactly by the GP hook, the reservoir read must gate on the baked
+// feature flags, and a per-component slice must not leak another component's
+// statement.
+static void unitSummationHook() {
+    std::printf( "-- unit: summation hook (system document -> emitter) --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::DSL;
+    using namespace PHOENIX::System;
+
+    const SystemParseResult gp = parseSystemSource( kSystemSource_gpscalar, "gpscalar" );
+    CHECK( gp.ok() && gp.document.summation.has_value(), "gpscalar hook present" );
+    if ( !gp.ok() || !gp.document.summation ) return;
+
+    const ScalarCatalog& cat = solverScalarCatalog();
+
+    const auto usedOf = []( const DslKernel& k, const std::string& n ) {
+        for ( const Binding& b : k.bindings )
+            if ( b.name == n ) return b.used;
+        return false;
+    };
+
+    const auto emitFor = [&]( const SystemDocument& doc, const std::string& component,
+                              bool reservoir, bool stochastic ) {
+        SummationOptions opts;
+        opts.weights = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+        opts.mode = SummationMode::SumToInput;
+        const std::map<std::string, int> guards = { { "PHOENIX_USE_RESERVOIR", reservoir ? 1 : 0 },
+                                                    { "PHOENIX_USE_STOCHASTIC", stochastic ? 1 : 0 } };
+        applySummationHook( doc, cat, guards, component, opts );
+        const SummationSpec spec = emitSummationSource( opts );
+        EmitConfig cfg;
+        cfg.kernel_name = "hook_test";
+        cfg.ceiling = PrecisionCeiling::FP32;
+        cfg.geometry = { 8, 8, 1, 0, 10 };
+        cfg.bake_set = spec.baked_weights;
+        // Bake the hook's scalars so the emitted arithmetic reads with names
+        // (an unbaked scalar is rewritten to `arguments.float32[n]`).
+        cfg.bake_set["R"] = "1.0";
+        cfg.bake_set["gamma_c"] = "0.15";
+        cfg.bake_set["dV"] = "0.01";
+        cfg.flag_defines = { { "PHOENIX_USE_RESERVOIR", reservoir ? "1" : "0" },
+                             { "PHOENIX_USE_STOCHASTIC", stochastic ? "1" : "0" } };
+        return emitKernel( spec.source, cfg );
+    };
+
+    // Stochastic + reservoir: the exact retired dwTerm() expression, with `dW`
+    // in place of `random_number` and `in(n)` in place of `reservoir_plus`.
+    const DslKernel k = emitFor( gp.document, "psi", true, true );
+    CHECK( k.source.find( "w_sum * dW[i] * csqrt((R * in_n[i] + gamma_c) / (4.0 * dV))" ) != std::string::npos,
+           "hook reproduces the retired dwTerm arithmetic" );
+    CHECK( k.source.find( "StructuredBuffer<complex<float>> dW" ) != std::string::npos, "hook declares dW input" );
+    CHECK( k.source.find( "StructuredBuffer<complex<float>> in_n" ) != std::string::npos, "hook declares in_n input" );
+    CHECK( usedOf( k, "dW" ) && usedOf( k, "in_n" ), "reservoir+stochastic hook uses dW and in_n" );
+
+    // Stochastic without reservoir: the no-reservoir branch; `in_n` is absent.
+    const DslKernel knr = emitFor( gp.document, "psi", false, true );
+    CHECK( knr.source.find( "w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV))" ) != std::string::npos,
+           "no-reservoir branch injected" );
+    // The `#if` block is retained textually (the downstream compiler resolves
+    // it); the reservoir input is not declared/used when the guard is off.
+    CHECK( !usedOf( knr, "in_n" ), "no in_n when the reservoir is off" );
+
+    // Stochastic off: the hook is dead, so no dW binding is declared/used.
+    const DslKernel koff = emitFor( gp.document, "psi", true, false );
+    CHECK( !usedOf( koff, "dW" ), "no dW when stochastic is off" );
+
+    // gptetm: the per-component slice keeps only its own statement.
+    const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
+    CHECK( te.ok() && te.document.summation.has_value(), "gptetm hook present" );
+    if ( te.ok() && te.document.summation ) {
+        const DslKernel kte = emitFor( te.document, "psi_minus", true, true );
+        CHECK( kte.source.find( "out[i] = out[i] + w_sum * dW[i] * csqrt((R * in_n_plus[i] + gamma_c) / (4.0 * dV));" )
+                   != std::string::npos,
+               "gptetm minus slice binds in_n_plus" );
+        CHECK( kte.source.find( "psi_plus" ) == std::string::npos, "gptetm minus slice drops the plus statement" );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // DeviceArguments unit checks — host-only, in-memory Buffer.
 // ---------------------------------------------------------------------------
@@ -2353,6 +2433,44 @@ static void compileDocumentKernels( const Device& dev ) {
                 CHECK( false, ( label + ": " + e.what() ).c_str() );
             }
         }
+
+        // C1 subplan 07: the system summation hook must emit + compile for every
+        // wavefunction component and every reservoir/stochastic combination.
+        const std::map<std::string, int> combos[] = {
+            { { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_STOCHASTIC", 1 } },
+            { { "PHOENIX_USE_RESERVOIR", 0 }, { "PHOENIX_USE_STOCHASTIC", 1 } },
+            { { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_STOCHASTIC", 0 } },
+        };
+        for ( int ci : r.document.stateMatrices() ) {
+            const MatrixDecl& m = r.document.matrices[(std::size_t)ci];
+            if ( m.name == "n" || m.name.rfind( "n_", 0 ) == 0 ) continue; // wavefunctions only
+            int combo = 0;
+            for ( const auto& guards : combos ) {
+                DSL::SummationOptions opts;
+                opts.weights = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+                opts.mode = DSL::SummationMode::SumToInput;
+                opts.elements_per_thread = DSL::kSummationElementsPerThread;
+                applySummationHook( r.document, cat, guards, m.name, opts );
+                DSL::EmitConfig cfg;
+                cfg.kernel_name = "doc_" + std::string( sys.name ) + "_sum_hook_" + std::to_string( combo );
+                cfg.ceiling = DSL::PrecisionCeiling::FP32;
+                cfg.geometry = { 96, 96, 1, 1, 98 };
+                cfg.elements_per_thread = opts.elements_per_thread;
+                cfg.bake_set = DSL::emitSummationSource( opts ).baked_weights;
+                for ( const auto& [g, v] : guards ) cfg.flag_defines[g] = v ? "1" : "0";
+                const std::string label = std::string( "doc " ) + sys.name + " sum hook " + m.name
+                                        + " combo" + std::to_string( combo );
+                try {
+                    const DSL::DslKernel k = DSL::emitKernel( DSL::emitSummationSource( opts ).source, cfg );
+                    (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_sumhook_"
+                                                     + m.name + "_" + std::to_string( combo ) );
+                    CHECK( true, ( label + " emits + compiles" ).c_str() );
+                } catch ( const std::exception& e ) {
+                    CHECK( false, ( label + ": " + e.what() ).c_str() );
+                }
+                ++combo;
+            }
+        }
     }
 }
 #endif // PHOENIX_BACKEND_CUDA
@@ -2371,6 +2489,7 @@ int main( int argc, char** argv ) {
     unitFlagDefines();
     unitBackendSections();
     unitSummation();
+    unitSummationHook();
     unitDeviceArguments();
     unitJitCache();
     unitDocumentKernel();

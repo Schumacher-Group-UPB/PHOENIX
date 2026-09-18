@@ -162,4 +162,52 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
     return src;
 }
 
+namespace {
+
+// A hook matrix input is declared only when the matrix is allocated. The guard
+// map is authoritative; an unknown guard keeps the matrix present (the same
+// default MatrixRegistry::evaluateGate uses).
+bool hookMatrixActive( const MatrixDecl& m, const std::map<std::string, int>& guards ) {
+    if ( !m.only_when ) return true;
+    const auto it = guards.find( *m.only_when );
+    return it == guards.end() ? true : it->second != 0;
+}
+
+} // namespace
+
+void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog,
+                         const std::map<std::string, int>& guard_defines,
+                         const std::string& component, DSL::SummationOptions& opts ) {
+    if ( component.empty() || !doc.summation || doc.summation->body.empty() ) return;
+
+    const SummationHook& hook = *doc.summation;
+    opts.hook_body = hook.body;
+    opts.hook_target = component;
+    opts.hook_inputs.clear();
+    opts.hook_scalars.clear();
+
+    // Extra matrix inputs: `in(<other state>)` -> in_<other>, bare auxiliary
+    // references keep their name. `in`/`out` of the target itself bind to the
+    // kernel's own input/output and are not extra inputs; `out(<other>)` cannot
+    // be served by a per-component kernel and is ignored here (the emitter
+    // throws if such a statement survives selection).
+    std::unordered_set<std::string> added;
+    for ( const BindingDecl& b : hook.bindings ) {
+        const MatrixDecl* m = doc.matrix( b.name );
+        if ( !m ) continue;
+        if ( b.accessor && b.name == component ) continue;
+        if ( b.accessor && b.is_output ) continue;
+        const std::string name = b.accessor ? ( "in_" + b.name ) : b.name;
+        if ( !added.insert( name ).second ) continue;
+        if ( !hookMatrixActive( *m, guard_defines ) ) continue;
+        opts.hook_inputs.push_back( { name, m->types } );
+    }
+
+    // Scalars: every catalog entry the hook body references, in catalog order.
+    std::unordered_set<std::string> ids( hook.identifiers.begin(), hook.identifiers.end() );
+    for ( const ScalarTypeEntry& e : catalog.entries )
+        if ( ids.count( e.name ) )
+            opts.hook_scalars.push_back( { e.name, e.types } );
+}
+
 } // namespace PHOENIX::System

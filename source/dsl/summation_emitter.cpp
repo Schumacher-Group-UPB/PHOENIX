@@ -6,7 +6,10 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <cctype>
 #include <cstddef>
+#include <functional>
+#include <vector>
 
 namespace PHOENIX::DSL {
 
@@ -76,10 +79,222 @@ std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string
     return lhs + " = " + rhs + " + dt * res;\n";
 }
 
-std::string dwTerm( bool include_reservoir ) {
-    if ( include_reservoir )
-        return "w_sum * random_number[i] * csqrt((R * reservoir_plus[i] + gamma_c) / (4.0 * dV))";
-    return "w_sum * random_number[i] * sqrt(gamma_c / (4.0 * dV))";
+bool isIdentStartCh( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
+bool isIdentCharCh( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
+
+// True when `stmt` contains an `out(<target>)` accessor (exact name match).
+bool containsOutAccessor( const std::string& stmt, const std::string& target ) {
+    const std::size_t n = stmt.size();
+    std::size_t i = 0;
+    while ( i < n ) {
+        const char c = stmt[i];
+        if ( c == '/' && i + 1 < n && ( stmt[i + 1] == '/' || stmt[i + 1] == '*' ) ) {
+            const std::size_t end = stmt[i + 1] == '/' ? stmt.find( '\n', i ) : stmt.find( "*/", i + 2 );
+            i = end == std::string::npos ? n : end + ( stmt[i + 1] == '/' ? 0 : 2 );
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) {
+            const std::size_t end = stmt.find( c, i + 1 );
+            i = end == std::string::npos ? n : end + 1;
+            continue;
+        }
+        if ( isIdentStartCh( static_cast<unsigned char>( c ) ) ) {
+            std::size_t j = i + 1;
+            while ( j < n && isIdentCharCh( static_cast<unsigned char>( stmt[j] ) ) ) ++j;
+            const std::string id = stmt.substr( i, j - i );
+            if ( id == "out" ) {
+                std::size_t k = j;
+                while ( k < n && std::isspace( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
+                if ( k < n && stmt[k] == '(' ) {
+                    ++k;
+                    while ( k < n && std::isspace( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
+                    const std::size_t m0 = k;
+                    while ( k < n && isIdentCharCh( static_cast<unsigned char>( stmt[k] ) ) ) ++k;
+                    const std::string name = stmt.substr( m0, k - m0 );
+                    std::size_t t = k;
+                    while ( t < n && std::isspace( static_cast<unsigned char>( stmt[t] ) ) ) ++t;
+                    if ( name == target && t < n && stmt[t] == ')' ) return true;
+                }
+            }
+            i = j;
+            continue;
+        }
+        ++i;
+    }
+    return false;
+}
+
+// Split the hook body into top-level items and keep only the statements that
+// assign `out(<target>)`, preserving the `#if`/`#else`/`#endif` structure that
+// wraps them. A branch that ends up empty is dropped; a directive whose both
+// branches are empty disappears entirely. Comments and string/char literals are
+// opaque. This is what lets one system-wide hook feed per-component summation
+// kernels (e.g. the TE/TM hook writes both `out(psi_plus)` and
+// `out(psi_minus)`; each kernel gets only its own statement).
+std::string sliceHookBody( const std::string& body, const std::string& target ) {
+    // Line-oriented: directives are line-based, statements end at a top-level
+    // `;`. The hook grammar is simple enough that this is exact.
+    std::vector<std::string> lines;
+    {
+        std::size_t start = 0;
+        while ( start <= body.size() ) {
+            std::size_t nl = body.find( '\n', start );
+            if ( nl == std::string::npos ) {
+                lines.push_back( body.substr( start ) );
+                break;
+            }
+            lines.push_back( body.substr( start, nl - start ) );
+            start = nl + 1;
+        }
+    }
+    const auto trimmed = []( const std::string& s ) {
+        std::size_t a = 0, b = s.size();
+        while ( a < b && std::isspace( static_cast<unsigned char>( s[a] ) ) ) ++a;
+        while ( b > a && std::isspace( static_cast<unsigned char>( s[b - 1] ) ) ) --b;
+        return s.substr( a, b - a );
+    };
+    const auto directive = [&]( const std::string& line ) -> std::string {
+        const std::string t = trimmed( line );
+        if ( t.size() < 2 || t[0] != '#' ) return {};
+        std::size_t j = 1;
+        while ( j < t.size() && std::isalpha( static_cast<unsigned char>( t[j] ) ) ) ++j;
+        return t.substr( 1, j - 1 );
+    };
+
+    std::function<std::string( std::size_t, std::size_t )> parse = [&]( std::size_t begin, std::size_t end ) -> std::string {
+        std::string out;
+        std::size_t i = begin;
+        while ( i < end ) {
+            const std::string dir = directive( lines[i] );
+            if ( dir == "if" ) {
+                // Find the matching #else / #endif at this nesting level.
+                int depth = 1;
+                std::size_t j = i + 1, else_at = std::string::npos;
+                for ( ; j < end && depth > 0; ++j ) {
+                    const std::string d = directive( lines[j] );
+                    if ( d == "if" ) ++depth;
+                    else if ( d == "endif" ) --depth;
+                    else if ( d == "else" && depth == 1 ) else_at = j;
+                }
+                const std::size_t endif_at = ( j > 0 ) ? j - 1 : i; // j points past #endif
+                const std::size_t then_end = else_at == std::string::npos ? endif_at : else_at;
+                const std::string then_body = parse( i + 1, then_end );
+                const std::string else_body = else_at == std::string::npos
+                                                  ? std::string()
+                                                  : parse( else_at + 1, endif_at );
+                if ( !then_body.empty() || !else_body.empty() ) {
+                    out += lines[i] + "\n";
+                    out += then_body;
+                    if ( else_at != std::string::npos ) {
+                        out += lines[else_at] + "\n";
+                        out += else_body;
+                    }
+                    out += lines[endif_at] + "\n";
+                }
+                i = endif_at + 1;
+                continue;
+            }
+            if ( dir == "else" || dir == "endif" ) { // unmatched at this level: skip
+                ++i;
+                continue;
+            }
+            // Accumulate one statement up to and including the top-level `;`.
+            std::string stmt;
+            std::size_t k = i;
+            while ( k < end ) {
+                stmt += lines[k] + "\n";
+                if ( trimmed( lines[k] ).find( ';' ) != std::string::npos ) break;
+                ++k;
+            }
+            if ( containsOutAccessor( stmt, target ) ) out += stmt;
+            i = k + 1;
+        }
+        return out;
+    };
+
+    return parse( 0, lines.size() );
+}
+
+// Rewrite the hook's accessors to concrete binding names. `out(<target>)` and
+// `in(<target>)` bind to the kernel's own output/input; `in(<other>)` becomes
+// the extra input `in_<other>`; `out(<other>)` cannot be served by this kernel
+// and throws (the slicer should already have removed it).
+std::string rewriteHookAccessors( const std::string& body, const std::string& target,
+                                  const std::string& in_binding, const std::string& out_binding ) {
+    std::string out;
+    out.reserve( body.size() + 32 );
+    const std::size_t n = body.size();
+    std::size_t i = 0;
+    while ( i < n ) {
+        const char c = body[i];
+        if ( c == '/' && i + 1 < n && body[i + 1] == '/' ) {
+            const std::size_t nl = body.find( '\n', i );
+            const std::size_t end = nl == std::string::npos ? n : nl;
+            out.append( body, i, end - i );
+            i = end;
+            continue;
+        }
+        if ( c == '/' && i + 1 < n && body[i + 1] == '*' ) {
+            const std::size_t close = body.find( "*/", i + 2 );
+            const std::size_t end = close == std::string::npos ? n : close + 2;
+            out.append( body, i, end - i );
+            i = end;
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) {
+            const std::size_t close = body.find( c, i + 1 );
+            const std::size_t end = close == std::string::npos ? n : close + 1;
+            out.append( body, i, end - i );
+            i = end;
+            continue;
+        }
+        if ( isIdentStartCh( static_cast<unsigned char>( c ) ) ) {
+            std::size_t j = i + 1;
+            while ( j < n && isIdentCharCh( static_cast<unsigned char>( body[j] ) ) ) ++j;
+            const std::string id = body.substr( i, j - i );
+            if ( id == "in" || id == "out" ) {
+                std::size_t k = j;
+                while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                if ( k < n && body[k] == '(' ) {
+                    ++k;
+                    while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                    const std::size_t m0 = k;
+                    while ( k < n && isIdentCharCh( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                    const std::string name = body.substr( m0, k - m0 );
+                    std::size_t t = k;
+                    while ( t < n && std::isspace( static_cast<unsigned char>( body[t] ) ) ) ++t;
+                    if ( !name.empty() && t < n && body[t] == ')' ) {
+                        if ( id == "out" ) {
+                            if ( name != target )
+                                throw std::runtime_error( "emitSummationSource: summation hook writes out("
+                                                          + name + ") but this kernel is for out(" + target + ")" );
+                            out += out_binding;
+                        } else {
+                            out += ( name == target ) ? in_binding : ( "in_" + name );
+                        }
+                        i = t + 1;
+                        continue;
+                    }
+                }
+            }
+            out.append( body, i, j - i );
+            i = j;
+            continue;
+        }
+        out.push_back( c );
+        ++i;
+    }
+    return out;
+}
+
+// The resolved hook text for this kernel, or empty when there is nothing to do.
+std::string hookSnippet( const SummationOptions& o ) {
+    if ( o.hook_body.empty() ) return {};
+    const std::string sliced = sliceHookBody( o.hook_body, o.hook_target );
+    if ( sliced.empty() ) return {};
+    const std::string in_binding = o.mode == SummationMode::AddToInput ? "io" : "in";
+    const std::string out_binding = o.mode == SummationMode::AddToInput ? "io" : "out";
+    return rewriteHookAccessors( sliced, o.hook_target, in_binding, out_binding );
 }
 
 // The per-element body: the weighted K-sum and the mode's update, using `i` as
@@ -95,25 +310,9 @@ std::string coreBody( const SummationOptions& o ) {
     switch ( o.mode ) {
         case SummationMode::SumToInput:
             b += dtUpdate( o.complex_dt, "out[i]", "in[i]" );
-            if ( o.include_dw ) {
-                b += "    var w_sum = w0";
-                for ( std::size_t k = 1; k < n; ++k ) b += " + w" + std::to_string( k );
-                b += ";\n";
-                b += "    out[i] = out[i] + ";
-                b += dwTerm( o.include_reservoir );
-                b += ";\n";
-            }
             break;
         case SummationMode::AddToInput:
             b += dtUpdate( o.complex_dt, "io[i]", "io[i]" );
-            if ( o.include_dw ) {
-                b += "    var w_sum = w0";
-                for ( std::size_t k = 1; k < n; ++k ) b += " + w" + std::to_string( k );
-                b += ";\n";
-                b += "    io[i] = io[i] + ";
-                b += dwTerm( o.include_reservoir );
-                b += ";\n";
-            }
             break;
         case SummationMode::Error:
             // cabs2 is the prelude's complex |z|^2 (abs2 is not defined there).
@@ -122,6 +321,20 @@ std::string coreBody( const SummationOptions& o ) {
             else
                 b += "    rk_error[i] = rk_error[i] + cabs2(dt * res);\n";
             break;
+    }
+
+    // C1 subplan 07: inject the system hook after the dt update. `w_sum` (the
+    // sum of the Butcher weights) is the conventional coefficient the GP
+    // Langevin term multiplies by; it is provided unconditionally so a hook may
+    // use it. The hook itself is opaque to this emitter.
+    if ( o.mode != SummationMode::Error ) {
+        const std::string hook = hookSnippet( o );
+        if ( !hook.empty() ) {
+            b += "    var w_sum = w0";
+            for ( std::size_t k = 1; k < n; ++k ) b += " + w" + std::to_string( k );
+            b += ";\n";
+            b += hook;
+        }
     }
     return b;
 }
@@ -183,12 +396,15 @@ SummationSpec emitSummationSource( const SummationOptions& opts ) {
 
     add_scalar( "dt", real );
     for ( std::size_t k = 0; k < n; ++k ) add_scalar( "w" + std::to_string( k ), real );
-    if ( opts.include_dw ) {
-        add_matrix( "random_number", real, false );
-        if ( opts.include_reservoir ) add_matrix( "reservoir_plus", opts.buffer_types, false );
-        add_scalar( "gamma_c", real );
-        add_scalar( "R", real );
-        add_scalar( "dV", real );
+
+    // C1 subplan 07: the hook's extra matrices/scalars are declared as inputs.
+    // They are only added when the hook actually contributes to this kernel, so
+    // a component the hook does not touch carries no extra signature.
+    if ( !hookSnippet( opts ).empty() ) {
+        for ( const SummationHookBinding& b : opts.hook_inputs )
+            add_matrix( b.name, b.types, false );
+        for ( const SummationHookBinding& s : opts.hook_scalars )
+            add_scalar( s.name, s.types );
     }
 
     src.body = buildBody( opts );

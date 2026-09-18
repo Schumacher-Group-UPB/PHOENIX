@@ -333,8 +333,10 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
         ImGui::SetNextItemWidth( 110.f );
         // Apply on Enter/de-focus only, so typing a multi-digit value doesn't
         // pause the solver (and recapture CUDA graphs) per keystroke.
-        if ( ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g",
-                                 ImGuiInputTextFlags_EnterReturnsTrue ) )
+        // InputScalar() asserts on ImGuiInputTextFlags_EnterReturnsTrue (it is
+        // an InputText-only flag), so use the deactivate-after-edit test.
+        ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" );
+        if ( ImGui::IsItemDeactivatedAfterEdit() )
             new_val = out_every_d;
         attachTooltip( "Download matrix data from the device every N ps (0 = disabled)." );
         ImGui::SameLine();
