@@ -2,15 +2,22 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
+#include <iomanip>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <variant>
 #include <vector>
+#include "system/param_value.hpp"
 #include "system/system_parameters.hpp"
+#include "system/definition/active_system.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "backend/backend.hpp"
@@ -27,12 +34,10 @@ namespace PHOENIX {
 // getter must NOT be moved between them — that would silently rearrange the GUI.
 // The rest were added for the documentation-only entries the help used to render
 // by hand.
-enum class ParamCategory { Files, Time, Numerics, Physics, SIScaling, Solver, Output, Envelope, Modes, Misc };
+// `System` is the section for parameters declared by the active system
+// document (C1 subplan 03). Its rows are rendered under "System: <name>".
+enum class ParamCategory { Files, Time, Numerics, Physics, SIScaling, Solver, Output, Envelope, Modes, Misc, System };
 enum class ParamType { Real, Int, Bool, String };
-
-// A registry parameter value. Typed so a single descriptor can drive editing,
-// config loading, and timeline replay regardless of the underlying member type.
-using ParamValue = std::variant<Type::real, int, bool, std::string>;
 
 // Human-readable category section header.
 inline const char* categoryTitle( ParamCategory c ) {
@@ -51,6 +56,7 @@ inline const char* categoryTitle( ParamCategory c ) {
         case ParamCategory::SIScaling: return "SI Scalings";
         case ParamCategory::Envelope:  return "Envelopes";
         case ParamCategory::Modes:     return "Benchmarking & Modes";
+        case ParamCategory::System:    return "System parameters";
     }
     return "Misc";
 }
@@ -135,7 +141,7 @@ inline std::string joinComma( const std::vector<std::string>& v ) {
 }
 
 struct ParameterDescriptor {
-    const char* cli_key = nullptr;        // Canonical CLI key, e.g. "--gammaC"
+    const char* cli_key = nullptr;        // Canonical CLI key, e.g. "--tmax"
     const char* display_name = nullptr;   // Human-readable label
     const char* tooltip = nullptr;        // Optional hover tooltip (nullptr = none)
     ParamCategory category = ParamCategory::Misc;
@@ -165,6 +171,12 @@ struct ParameterDescriptor {
      *  relaunch is unaffected by how the current process happened to be started.
      *  Such entries still need a setter, because the CLI parser writes them. */
     bool launch_directive = false;
+
+    /** Declared by the active system document (C1 subplan 03). Its value is set
+     *  through the `--system <name> <param> <value>` grammar, never as a
+     *  top-level `--flag`, so applyParametersFromArgv skips it. It still has a
+     *  get/set (the generic store) so the GUI and timeline replay edit it. */
+    bool system_scoped = false;
 
     bool is_flag = false;               // CLI arg carries no value (e.g. -adaptive)
     bool multi_value = false;             // CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load
@@ -260,12 +272,30 @@ inline auto setSt( std::string SystemParameters::*m ) { return [m]( SystemParame
 
 namespace ParameterRegistry {
 
-inline const std::vector<ParameterDescriptor>& all() {
+// The built-in, system-independent descriptors: files/paths, time control,
+// numerics (grid), solver, output, SI scalings, envelope grammar and the
+// benchmarking/mode keyword blocks (D-C1-30). System physics parameters are
+// NOT here — they come from the active system document via systemParameters().
+inline const std::vector<ParameterDescriptor>& generalParameters() {
     using K = SystemParameters::KernelParameters;
     using S = SystemParameters;
     using namespace detail;
 
     static const std::vector<ParameterDescriptor> registry = {
+        // ---- System selection (C1) ----
+        // The declaration + the inline values are parsed by
+        // SystemParameters::resolveActiveSystem / applySystemParameterValues
+        // before the generic pass, so this entry documents without setting.
+        { .cli_key = "--system",
+          .display_name = "System definition",
+          .tooltip = "Select the system definition and set its parameters inline",
+          .category = ParamCategory::System,
+          .type = ParamType::String,
+          .arg_signature = "<name|path> [<param> <value> ...]",
+          .details = "Selects the system definition: a built-in name (gpscalar, gptetm) or a path to a .system file. The declared parameters may be set inline as <param> <value> pairs directly after the name, up to the next dash-prefixed flag. Use --help to list the selected system's parameters.",
+          .examples = "--system gpscalar gamma_c 1.5 gamma_r 0.25\n--system ./my.system\n--system gptetm",
+          .default_fn = []( S& s ) { return s.system_name; } },
+
         // ---- Files & Paths (documentation-only: parsed by FileHandler) ----
         { .cli_key = "--path",
           .display_name = "Working folder",
@@ -440,140 +470,8 @@ inline const std::vector<ParameterDescriptor>& all() {
           .set = []( S& s, const ParamValue& v ) { s.dt_schedule = decodeDtSchedule( std::get<std::string>( v ) ); },
           .multi_value = true },
 
-        // ---- Physics ----
-        { .cli_key = "--gammaC",
-          .display_name = "Gamma C (\xce\xb3_c)",
-          .tooltip = "Polariton decay rate [ps\xE2\x81\xBB\xC2\xB9], must be \xE2\x89\xA5 0",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::gamma_c ),
-          .set = setK( &K::gamma_c ),
-          .min = Type::real( 0 ),
-          .aliases = "gamma_C gammac gamma_c",
-          .kernel_member = &K::gamma_c,
-          .arg_signature = "<double>",
-          .unit = "ps^-1",
-          .details = "Damping coefficient for the wavefunction.",
-          .examples = "--gammaC 0.1 (sets the damping coefficient to 0.1ps^-1)" },
-
-        { .cli_key = "--gammaR",
-          .display_name = "Gamma R (\xce\xb3_r)",
-          .tooltip = "Reservoir decay rate [ps\xE2\x81\xBB\xC2\xB9], must be \xE2\x89\xA5 0",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::gamma_r ),
-          .set = setK( &K::gamma_r ),
-          .min = Type::real( 0 ),
-          .aliases = "gamma_R gammar gamma_r",
-          .kernel_member = &K::gamma_r,
-          .arg_signature = "<double>",
-          .unit = "ps^-1",
-          .details = "Damping coefficient for the reservoir.",
-          .examples = "--gammaR 0.1 (sets the reservoir damping coefficient to 0.1ps^-1)" },
-
-        { .cli_key = "--gc",
-          .display_name = "g_c",
-          .tooltip = "Polariton-polariton interaction strength [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2], can be negative",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::g_c ),
-          .set = setK( &K::g_c ),
-          .aliases = "g_c",
-          .kernel_member = &K::g_c,
-          .arg_signature = "<double>",
-          .unit = "eV mum^2",
-          .details = "Nonlinear coefficient for the wavefunction.",
-          .examples = "--gc 0.1 (sets the nonlinear coefficient to 0.1 eV mum^2)" },
-
-        { .cli_key = "--gr",
-          .display_name = "g_r",
-          .tooltip = "Polariton-reservoir interaction strength [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2]",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::g_r ),
-          .set = setK( &K::g_r ),
-          .aliases = "g_r",
-          .kernel_member = &K::g_r,
-          .arg_signature = "<double>",
-          .unit = "eV mum^2",
-          .details = "Nonlinear coefficient for the reservoir.",
-          .examples = "--gr 0.1 (sets the reservoir nonlinear coefficient to 0.1 eV mum^2)" },
-
-        { .cli_key = "--R",
-          .display_name = "R",
-          .tooltip = "Stimulated scattering rate from reservoir to polariton mode [ps\xE2\x81\xBB\xC2\xB9 \xCE\xBCm\xC2\xB2]",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::R ),
-          .set = setK( &K::R ),
-          .min = Type::real( 0 ),
-          .aliases = "R",
-          .kernel_member = &K::R,
-          .arg_signature = "<double>",
-          .unit = "ps^-1 mum^2",
-          .details = "Relaxation rate from the reservoir into the condensate.",
-          .examples = "--R 0.1 (sets the relaxation rate to 0.1 ps^-1 mum^2)" },
-
-        { .cli_key = "--g_pm",
-          .display_name = "g_pm",
-          .tooltip = "TE-TM cross-polarisation coupling (only active in twin mode)",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::g_pm ),
-          .set = setK( &K::g_pm ),
-          .aliases = "gpm g_PM",
-          .kernel_member = &K::g_pm,
-          .arg_signature = "<double>",
-          .details = "Nonlinear coefficient for TE/TM splitting. Only active in twin mode (-tetm).",
-          .examples = "--g_pm 0.1 (sets the TE/TM splitting coefficient to 0.1)" },
-
-        { .cli_key = "--deltaLT",
-          .display_name = "delta_LT",
-          .tooltip = "TE-TM energy splitting [meV] (only active in twin mode)",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::delta_LT ),
-          .set = setK( &K::delta_LT ),
-          .aliases = "delta_LT deltalt dlt",
-          .kernel_member = &K::delta_LT,
-          .arg_signature = "<double>",
-          .unit = "eV",
-          .details = "Energy difference for TE/TM splitting. Only active in twin mode (-tetm).",
-          .examples = "--deltaLT 0.1 (sets the TE/TM splitting energy difference to 0.1 eV)" },
-
-        { .cli_key = "--meff",
-          .display_name = "m_eff",
-          .tooltip = "Effective mass ratio relative to free exciton-polariton mass (1 = standard), must be \xE2\x89\xA0 0",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::m_eff ),
-          .set = setK( &K::m_eff ),
-          .aliases = "m_eff",
-          .kernel_member = &K::m_eff,
-          .arg_signature = "<double>",
-          .details = "Effective mass for the wavefunction.",
-          .examples = "--meff 0.1 (sets the effective mass to 0.1)" },
-
-        { .cli_key = "--dw",
-          .display_name = "Stochastic amplitude",
-          .tooltip = "Amplitude of the stochastic noise term added at each timestep; 0 = no noise. CLI also accepts a distribution keyword after the amplitude: --dw AMP [random|gauss|perlin] [corrLength].",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getK( &K::stochastic_amplitude ),
-          .set = setK( &K::stochastic_amplitude ),
-          .multi_value = true,
-          .min = Type::real( 0 ),
-          .aliases = "dw",
-          .kernel_member = &K::stochastic_amplitude },
+        // Physics parameters are declared by the active system document
+        // (systemParameters() below) and set via --system <name> <param> <value>.
 
         // ---- SI Scalings (documentation-only: applied in calculateAuto) ----
         { .cli_key = "--hbar",
@@ -607,17 +505,6 @@ inline const std::vector<ParameterDescriptor>& all() {
           .arg_signature = "<double>",
           .details = "SI electron charge value.",
           .examples = "--e 1 (sets the electron charge to 1)" },
-
-        { .cli_key = "--hbar_scaled",
-          .display_name = "Scaled hbar",
-          .tooltip = "Scaled hbar; derived from m_eff and hbar",
-          .category = ParamCategory::SIScaling,
-          .type = ParamType::Real,
-          .get = getK( &K::h_bar_s ),
-          .aliases = "hbarscaled hbars",
-          .arg_signature = "<double>",
-          .details = "Scaled hbar value. Calculated automatically from the effective mass and the hbar value; set it only to override that calculation.",
-          .examples = "--hbar_scaled 0.1 (sets the scaled hbar value to 0.1)" },
 
         // ---- Solver ----
         { .cli_key = "--iterator",
@@ -1292,6 +1179,98 @@ inline const std::vector<ParameterDescriptor>& all() {
     return registry;
 }
 
+// ---------------------------------------------------------------------------
+// System-derived descriptors (C1 subplan 03)
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+// Stable storage for the strings owned by runtime-generated descriptors.
+// ParameterDescriptor stores `const char*`; system descriptors are synthesized
+// from the document, so their strings must outlive the descriptors. A deque
+// never invalidates references to existing elements on push_back.
+inline const char* intern( const std::string& s ) {
+    static std::deque<std::string> pool;
+    pool.push_back( s );
+    return pool.back().c_str();
+}
+
+} // namespace detail
+
+// Map a declared system parameter type onto the registry's CLI/editor type.
+// The system grammar has no integer kind, so numeric declarations are reals.
+inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
+    switch ( d.type.kind ) {
+        case System::ScalarKind::Bool:   return ParamType::Bool;
+        case System::ScalarKind::String: return ParamType::String;
+        case System::ScalarKind::Numeric:
+        default:                         return ParamType::Real;
+    }
+}
+
+// One descriptor per declared (non-derived) system parameter. `get`/`set` route
+// through the generic store on SystemParameters, so the registry content is
+// runtime-derived while the hot loop still reads typed fields (the kernel
+// bridge copies store values into `kernel_parameters`).
+inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDocument& doc ) {
+    std::vector<ParameterDescriptor> out;
+    out.reserve( doc.params.size() );
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( d.derived_formula ) continue; // computed at startup, not user-set
+
+        const std::string name = d.name;
+        ParameterDescriptor p;
+        p.cli_key = detail::intern( name );
+        p.display_name = detail::intern( name );
+        p.tooltip = detail::intern( "System parameter '" + name + "'" +
+                                    ( d.unit.empty() ? std::string() : " [" + d.unit + "]" ) );
+        p.category = ParamCategory::System;
+        p.type = paramTypeForDecl( d );
+        p.runtime_updatable = d.live;
+        p.requires_restart = d.restart;
+        p.structural = d.structural;
+        p.system_scoped = true;
+        p.arg_signature = paramTypeName( p.type );
+        if ( d.range ) {
+            if ( std::isfinite( d.range->min ) ) p.min = Type::real( d.range->min );
+            if ( std::isfinite( d.range->max ) ) p.max = Type::real( d.range->max );
+        }
+        if ( !d.set.empty() ) {
+            std::string joined;
+            for ( std::size_t i = 0; i < d.set.size(); ++i )
+                joined += ( i ? " " : "" ) + d.set[i];
+            p.choices = detail::intern( joined );
+        }
+        if ( !d.unit.empty() ) p.unit = detail::intern( d.unit );
+        // Fallback default (the live getter wins in --help), and the metadata a
+        // host test asserts the declared defaults against.
+        p.default_text = detail::intern( d.default_text );
+        // Snapshot/restore and the JIT scalar resolver both key off this.
+        p.kernel_member = SystemParameters::kernelScalarMember( name );
+        p.get = [name]( SystemParameters& s ) { return s.systemValue( name ); };
+        p.set = [name]( SystemParameters& s, const ParamValue& v ) { s.setSystemValue( name, v ); };
+        out.push_back( std::move( p ) );
+    }
+    return out;
+}
+
+// The full registry: built-in general descriptors + the active system's
+// parameters. Rebuilt whenever the active document changes (startup selection;
+// a relaunch or GUI candidate construction with the same system is a no-op).
+inline const std::vector<ParameterDescriptor>& all() {
+    static std::vector<ParameterDescriptor> registry;
+    static int built_version = -1;
+    const int version = System::activeSystemVersion();
+    if ( version != built_version ) {
+        registry = generalParameters();
+        std::vector<ParameterDescriptor> sys = systemParameters( System::activeDocument() );
+        registry.insert( registry.end(), std::make_move_iterator( sys.begin() ),
+                         std::make_move_iterator( sys.end() ) );
+        built_version = version;
+    }
+    return registry;
+}
+
 // Look up a descriptor by its canonical CLI key (first match).
 inline const ParameterDescriptor* findParameter( const char* cli_key ) {
     if ( !cli_key ) return nullptr;
@@ -1331,10 +1310,14 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
 
     for ( const auto& d : all() ) {
         if ( !d.set || d.multi_value ) continue;
+        // System parameters are set through `--system <name> <param> <value>`
+        // (SystemParameters::applySystemParameterValues), never as top-level
+        // flags, so the generic pass must not look for them.
+        if ( d.system_scoped ) continue;
         if ( d.requires_restart && !include_restart_required ) continue;
 
         // Registry keys carry leading dashes; argv matching uses the bare name so
-        // the prefix is applied exactly once ("--gammaC", single-dash flags).
+        // the prefix is applied exactly once ("--tmax", single-dash flags).
         std::vector<std::string> keys;
         {
             std::string bare_k = d.cli_key ? d.cli_key : "";

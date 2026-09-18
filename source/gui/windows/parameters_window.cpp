@@ -188,8 +188,9 @@ void ParametersWindow::render( GuiContext& ctx ) {
                         ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
                     // Turning the stochastic amplitude off must also clear the
                     // RNG noise buffer, or the last generated noise field stays
-                    // in the matrix a later re-enable would read.
-                    if ( std::strcmp( d.cli_key, "--dw" ) == 0 && ctx.hasSolver() ) {
+                    // in the matrix a later re-enable would read. The amplitude
+                    // is a system parameter (C1 subplan 03), hence the name.
+                    if ( std::strcmp( d.cli_key, "stochastic_amplitude" ) == 0 && ctx.hasSolver() ) {
                         if ( auto* amp = std::get_if<Type::real>( &*newval ); amp && *amp == 0.0 )
                             ctx.solver().clearRandomNumberBuffer();
                     }

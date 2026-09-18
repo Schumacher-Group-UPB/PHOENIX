@@ -182,6 +182,11 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     PHOENIX::parseCliPolicy( argc, argv, cli );
     PHOENIX::print::configure( cli );
 
+    // Select the active system definition (C1 subplan 03) before anything reads
+    // the registry: --help renders the selected system's parameters, and init()
+    // parses its inline values. Defaults to the built-in `gpscalar`.
+    resolveActiveSystem( argc, argv );
+
     // Check if help is requested
     bool verbose_help = PHOENIX::CLIO::findInArgv( "--helpVerbose", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-hv", argc, argv ) != -1;
     if ( PHOENIX::CLIO::findInArgv( "--help", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-h", argc, argv ) != -1 || verbose_help ) {
@@ -196,8 +201,16 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // Read-In commandline arguments
     init( argc, argv );
 
+    // Copy the resolved system parameters into the typed kernel fields before
+    // the derived quantities are computed from them.
+    resolveSystemParameters();
+
     // Calculate or scale variables (also sets base_dt)
     calculateAuto();
+
+    // Derived system parameters may reference the solver-computed base
+    // quantities (dx/dy/dV, one_over_h_bar_s, ...), so they evaluate last.
+    evaluateDerivedFormulas();
 
     // Translate envelope ads settings into dt_schedule entries (needs base_dt from calculateAuto)
     buildDtScheduleFromEnvelopes();
@@ -262,8 +275,12 @@ void PHOENIX::SystemParameters::resetSimulationState( int flags ) {
     const Type::uint32 saved_subgrid_N2_halo   = kernel_parameters.subgrid_N2_with_halo;
     const Type::uint32 saved_subgrid_row_off   = kernel_parameters.subgrid_row_offset;
 
-    if ( flags & ResetParams )
+    if ( flags & ResetParams ) {
         kernel_parameters = initial_kernel_parameters;
+        // Keep the generic system-parameter store in step with the restored
+        // typed fields (C1 subplan 03), so the GUI shows the restored values.
+        syncSystemValuesFromKernelFields();
+    }
 
     if ( flags & ResetEnvelopes ) {
         for ( const auto& [key, run] : initial_envelopes_ )

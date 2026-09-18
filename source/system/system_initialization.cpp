@@ -178,11 +178,22 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 )
         use_twin_mode = true;
 
+    // The selected system declares whether it is a twin (TE/TM) system; a
+    // `psi_minus` state component is the marker until C1 subplan 10 makes the
+    // component list fully generic. `--system gptetm` therefore needs no -tetm.
+    if ( System::activeDocument().findMatrix( "psi_minus" ) >= 0 )
+        use_twin_mode = true;
+
     if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 )
         test_backend_migration = true;
 
     if ( PHOENIX::CLIO::findInArgv( "--test-runstring-roundtrip", argc, argv ) != -1 )
         test_runstring_roundtrip = true;
+
+    // Inline system parameters: `--system <name> <param> <value> ...` (C1
+    // subplan 03). Runs before the generic pass so the store is populated
+    // before resolveSystemParameters() copies it into the typed kernel fields.
+    applySystemParameterValues( argc, argv );
 
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
     // drives CLI startup, the GUI, config load, and timeline replay (DRY). Only
@@ -290,28 +301,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    // --dw AMP [TYPE] [CORRLEN]: stochastic amplitude plus an optional noise
-    // distribution keyword (random | gauss | perlin) and, for perlin, an
-    // optional correlation length in physical units. Multi-value, so parsed
-    // here (the registry skips it; the GUI edits the same members directly).
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "dw" }, argc, argv, 0, "--" ) ) != -1 && index + 1 < argc ) {
-        try {
-            p.stochastic_amplitude = (Type::real)std::stod( argv[++index] );
-        } catch ( const std::exception& ) {}
-        if ( index + 1 < argc ) {
-            const std::string type = argv[index + 1];
-            if ( type == "random" || type == "gauss" || type == "perlin" ) {
-                noise_type = type;
-                ++index;
-                if ( type == "perlin" && index + 1 < argc ) {
-                    try {
-                        noise_correlation_length = (Type::real)std::stod( argv[index + 1] );
-                        ++index;
-                    } catch ( const std::exception& ) {}
-                }
-            }
-        }
-    }
+    // The stochastic amplitude is now a system parameter
+    // (`--system <name> stochastic_amplitude <amp>`); the noise distribution and
+    // correlation length remain general solver parameters (--noiseType /
+    // --noiseCorrLength).
 
     // --imagTime AMP: enabling imaginary time + setting the normalization
     // constant. Multi-value, so parsed here (the registry skips it). Giving the
@@ -1152,14 +1145,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( bake_parameters )
         ss << "-bake\n";
 
-    // Physics
-    ss << "--gammaC " << p.gamma_c << "\n";
-    ss << "--gammaR " << p.gamma_r << "\n";
-    ss << "--gc " << p.g_c << "\n";
-    ss << "--gr " << p.g_r << "\n";
-    ss << "--R " << p.R << "\n";
-    ss << "--g_pm " << p.g_pm << "\n";
-    ss << "--deltaLT " << p.delta_LT << "\n";
+    // System selection + its declared parameters (C1 subplan 03). One line so
+    // the inline `<param> <value>` grammar parses back exactly.
+    ss << toSystemRunstring();
 
     // Twin mode
     if ( use_twin_mode )
@@ -1169,10 +1157,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // envelopes were given, so a run that relied on it must keep it.
     if ( use_dense )
         ss << "-dense\n";
-
-    // Physical constants
-    ss << "--meff " << p.m_eff << "\n";
-    ss << "--hbarscaled " << p.h_bar_s << "\n";
 
     // SI scalings, only when overridden. --hbarscaled and --meff above already
     // pin what they would otherwise be used to derive, but calculateAuto() also
@@ -1186,14 +1170,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( p.m_e != 9.10938356E-31 )
         ss << "--m_e " << p.m_e << "\n";
 
-    // Stochastic. --dw carries the amplitude only: the parser accepts an optional
-    // distribution (and, for perlin, a correlation length) directly after it, but
-    // both have their own registry keys, and those also cover the amplitude == 0
-    // case where no --dw line is written at all. Emitting the bare amplitude also
-    // means the token that follows can never be mistaken for a distribution
-    // keyword — the parser only consumes it when it is one of random/gauss/perlin.
-    if ( p.stochastic_amplitude > 0 )
-        ss << "--dw " << p.stochastic_amplitude << "\n";
+    // Stochastic distribution/engine. The amplitude itself is a system
+    // parameter (stochastic_amplitude), emitted by toSystemRunstring() above.
     if ( noise_type != "gauss" )
         ss << "--noiseType " << noise_type << "\n";
     if ( noise_correlation_length != Type::real( 1 ) )

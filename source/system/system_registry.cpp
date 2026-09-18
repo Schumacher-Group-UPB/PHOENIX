@@ -1,0 +1,300 @@
+// C1 subplan 03 — SystemParameters side of the system-derived parameter
+// registry: selecting the active system document, applying the inline
+// `--system <name> <param> <value>` values, resolving them into the typed
+// kernel fields, and evaluating derived formulas.
+//
+// Host-only and backend-neutral. The registry itself (descriptor synthesis)
+// lives in include/system/parameter_registry.hpp; this TU owns the value store
+// and the GP kernel bridge, which C1 subplan 10 replaces with generic storage.
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <variant>
+
+#include "system/system_parameters.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/definition/formula_eval.hpp"
+#include "misc/commandline_io.hpp"
+#include "misc/print.hpp"
+
+namespace {
+
+using PHOENIX::ParamValue;
+using PHOENIX::System::ExprAst;
+using PHOENIX::System::ParameterDecl;
+
+bool isSeparator( const char* token ) {
+    const std::string t( token ? token : "" );
+    return t.find_first_not_of( " \t" ) == std::string::npos;
+}
+
+// The declared default value, decoded by declaration type.
+ParamValue parseDeclDefault( const ParameterDecl& d ) {
+    switch ( d.type.kind ) {
+        case PHOENIX::System::ScalarKind::Bool: {
+            std::string t = d.default_text;
+            for ( auto& c : t ) c = (char)std::tolower( (unsigned char)c );
+            return ParamValue{ t == "true" || t == "1" || t == "yes" || t == "on" };
+        }
+        case PHOENIX::System::ScalarKind::String:
+            return ParamValue{ d.default_text };
+        case PHOENIX::System::ScalarKind::Numeric:
+        default:
+            return ParamValue{ (PHOENIX::Type::real)std::strtod( d.default_text.c_str(), nullptr ) };
+    }
+}
+
+// A CLI/inline value token, decoded by declaration type.
+ParamValue parseDeclValue( const ParameterDecl& d, const std::string& s ) {
+    switch ( d.type.kind ) {
+        case PHOENIX::System::ScalarKind::Bool: {
+            std::string t = s;
+            for ( auto& c : t ) c = (char)std::tolower( (unsigned char)c );
+            if ( t == "true" || t == "1" || t == "yes" || t == "on" )  return ParamValue{ true };
+            if ( t == "false" || t == "0" || t == "no" || t == "off" ) return ParamValue{ false };
+            return ParamValue{ std::strtol( s.c_str(), nullptr, 10 ) != 0 };
+        }
+        case PHOENIX::System::ScalarKind::String:
+            return ParamValue{ s };
+        case PHOENIX::System::ScalarKind::Numeric:
+        default:
+            return ParamValue{ (PHOENIX::Type::real)std::strtod( s.c_str(), nullptr ) };
+    }
+}
+
+std::string formatValue( const ParamValue& v ); // defined below
+
+// The declared range / valid-value set drives CLI validation, matching the GUI
+// editor (which uses the same descriptor min/max/choices).
+std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
+    if ( d.range ) {
+        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
+            const double x = (double)*r;
+            if ( std::isfinite( d.range->min ) &&
+                 ( d.range->min_inclusive ? x < d.range->min : x <= d.range->min ) )
+                return "value " + formatValue( v ) + " is below the declared minimum";
+            if ( std::isfinite( d.range->max ) &&
+                 ( d.range->max_inclusive ? x > d.range->max : x >= d.range->max ) )
+                return "value " + formatValue( v ) + " is above the declared maximum";
+        }
+    }
+    if ( !d.set.empty() ) {
+        bool ok = false;
+        if ( d.type.kind == PHOENIX::System::ScalarKind::Numeric ) {
+            const double x = (double)std::get<PHOENIX::Type::real>( v );
+            for ( const std::string& allowed : d.set )
+                if ( std::strtod( allowed.c_str(), nullptr ) == x ) { ok = true; break; }
+        } else {
+            const std::string s = formatValue( v );
+            for ( const std::string& allowed : d.set )
+                if ( allowed == s ) { ok = true; break; }
+        }
+        if ( !ok ) return "value '" + formatValue( v ) + "' is not one of the declared values";
+    }
+    return {};
+}
+
+// Legacy GP physics flags that used to be top-level registry keys. They are now
+// system parameters set through `--system <name> <param> <value>`; reject them
+// with a migration hint rather than silently ignoring them (D-C1-35 hard break).
+const std::unordered_map<std::string, std::string>& legacySystemFlags() {
+    static const std::unordered_map<std::string, std::string> m = {
+        { "--gammaC", "gamma_c" }, { "--gamma_C", "gamma_c" }, { "--gammac", "gamma_c" }, { "--gamma_c", "gamma_c" },
+        { "--gammaR", "gamma_r" }, { "--gamma_R", "gamma_r" }, { "--gammar", "gamma_r" }, { "--gamma_r", "gamma_r" },
+        { "--gc", "g_c" },         { "--g_c", "g_c" },
+        { "--gr", "g_r" },         { "--g_r", "g_r" },
+        { "--R", "R" },
+        { "--g_pm", "g_pm" },      { "--gpm", "g_pm" },        { "--g_PM", "g_pm" },
+        { "--deltaLT", "delta_LT" }, { "--delta_LT", "delta_LT" }, { "--deltalt", "delta_LT" }, { "--dlt", "delta_LT" },
+        { "--meff", "m_eff" },     { "--m_eff", "m_eff" },
+        { "--hbar_scaled", "h_bar_s" }, { "--hbarscaled", "h_bar_s" }, { "--hbars", "h_bar_s" },
+        { "--dw", "stochastic_amplitude" },
+    };
+    return m;
+}
+
+void rejectLegacySystemFlags( int argc, char** argv, const std::string& system ) {
+    for ( int i = 1; i < argc; ++i ) {
+        const std::string tok = argv[i] ? argv[i] : "";
+        const auto it = legacySystemFlags().find( tok );
+        if ( it == legacySystemFlags().end() ) continue;
+        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid; it is now a system parameter. "
+                                  "Use: --system " + system + " " + it->second + " <value>" );
+    }
+}
+
+std::string formatValue( const ParamValue& v ) {
+    std::ostringstream ss;
+    if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
+        ss << std::setprecision( std::numeric_limits<PHOENIX::Type::real>::max_digits10 ) << *r;
+    } else if ( const auto* i = std::get_if<int>( &v ) ) {
+        ss << *i;
+    } else if ( const auto* b = std::get_if<bool>( &v ) ) {
+        ss << ( *b ? "true" : "false" );
+    } else if ( const auto* s = std::get_if<std::string>( &v ) ) {
+        ss << *s;
+    }
+    return ss.str();
+}
+
+// --- derived-formula evaluation -------------------------------------------
+
+double lookupIdentifier( const std::string& name, const PHOENIX::SystemParameters& sys ) {
+    // Declared system parameters (including already-evaluated derived ones).
+    const auto it = sys.system_values.find( name );
+    if ( it != sys.system_values.end() )
+        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &it->second ) )
+            return (double)*r;
+
+    // Solver-computed / general quantities the base parameters resolve to.
+    if ( name == "pi" )  return 3.14159265358979323846;
+    if ( name == "e" )   return 2.71828182845904523536;
+    if ( name == "N_c" ) return (double)sys.p.N_c;
+    if ( name == "N_r" ) return (double)sys.p.N_r;
+    if ( name == "N2" )  return (double)sys.p.N2;
+    if ( name == "dx" )  return (double)sys.p.dx;
+    if ( name == "dy" )  return (double)sys.p.dy;
+    if ( name == "dV" )  return (double)sys.p.dV;
+    if ( name == "L_x" ) return (double)sys.p.L_x;
+    if ( name == "L_y" ) return (double)sys.p.L_y;
+    if ( name == "m_eff_scaled" )     return (double)sys.p.m_eff_scaled;
+    if ( name == "one_over_h_bar_s" ) return (double)sys.p.one_over_h_bar_s;
+    if ( name == "t" )   return (double)sys.p.t;
+    if ( name == "dt" )  return (double)sys.p.dt;
+    if ( name == "t_max" ) return (double)sys.t_max;
+
+    throw std::runtime_error( "derived formula: unknown identifier '" + name + "'" );
+}
+
+} // namespace
+
+namespace PHOENIX {
+
+void SystemParameters::resolveActiveSystem( int argc, char** argv ) {
+    std::string selected;
+    const int idx = CLIO::findInArgv( "--system", argc, argv );
+    if ( idx != -1 ) {
+        if ( idx + 1 >= argc || !argv[idx + 1] || argv[idx + 1][0] == '\0' )
+            throw std::runtime_error( "--system requires a system name or path." );
+        selected = argv[idx + 1];
+    }
+    if ( selected.empty() )
+        selected = "gpscalar";
+
+    System::selectActiveSystem( selected );
+    rejectLegacySystemFlags( argc, argv, selected );
+
+    system_name = selected;
+    system_source = selected;
+    initializeSystemValues();
+}
+
+void SystemParameters::initializeSystemValues() {
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( d.derived_formula ) continue;
+        if ( system_values.find( d.name ) != system_values.end() ) continue;
+        system_values[d.name] = parseDeclDefault( d );
+    }
+}
+
+void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
+    const int flag = CLIO::findInArgv( "--system", argc, argv );
+    if ( flag == -1 ) return;
+
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( int i = flag + 2; i < argc; ) {
+        const std::string key = argv[i] ? argv[i] : "";
+        if ( isSeparator( argv[i] ) ) { ++i; continue; }
+        if ( !key.empty() && key[0] == '-' ) break; // next flag
+
+        const int pi = doc.findParameter( key );
+        if ( pi < 0 ) {
+            print::error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
+            break;
+        }
+        const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
+        if ( decl.derived_formula ) {
+            print::error( "System parameter '" + key + "' is derived and cannot be set." );
+            ++i;
+            continue;
+        }
+        if ( i + 1 >= argc ) {
+            print::error( "Missing value for system parameter '" + key + "'." );
+            break;
+        }
+        const std::string value = argv[i + 1] ? argv[i + 1] : "";
+        const ParamValue parsed = parseDeclValue( decl, value );
+        if ( const std::string err = validateDeclValue( decl, parsed ); !err.empty() ) {
+            print::error( "System parameter '" + key + "': " + err + "." );
+            i += 2;
+            continue;
+        }
+        setSystemValue( key, parsed );
+        i += 2;
+    }
+}
+
+void SystemParameters::resolveSystemParameters() {
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( d.derived_formula ) continue;
+        Type::real KernelParameters::* member = kernelScalarMember( d.name );
+        if ( !member ) continue;
+        const auto it = system_values.find( d.name );
+        if ( it == system_values.end() ) continue;
+        if ( const auto* r = std::get_if<Type::real>( &it->second ) )
+            kernel_parameters.*member = *r;
+    }
+    use_stochastic = p.stochastic_amplitude > 0.0;
+}
+
+void SystemParameters::syncSystemValuesFromKernelFields() {
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( d.derived_formula ) continue;
+        if ( Type::real KernelParameters::* member = kernelScalarMember( d.name ) )
+            system_values[d.name] = ParamValue{ kernel_parameters.*member };
+    }
+}
+
+void SystemParameters::evaluateDerivedFormulas() {
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( !d.derived_formula ) continue;
+        try {
+            const double value = System::evaluateFormula(
+                *d.derived_formula,
+                [&]( const std::string& name ) { return lookupIdentifier( name, *this ); } );
+            system_values[d.name] = ParamValue{ (Type::real)value };
+            if ( Type::real KernelParameters::* member = kernelScalarMember( d.name ) )
+                kernel_parameters.*member = (Type::real)value;
+        } catch ( const std::exception& ex ) {
+            throw std::runtime_error( "Cannot evaluate derived parameter '" + d.name + "': " + ex.what() );
+        }
+    }
+}
+
+std::string SystemParameters::toSystemRunstring() const {
+    const System::SystemDocument& doc = System::activeDocument();
+    std::ostringstream ss;
+    ss << "--system " << ( system_name.empty() ? doc.name : system_name );
+    for ( const System::ParameterDecl& d : doc.params ) {
+        if ( d.derived_formula ) continue; // recomputed at startup, never emitted
+        const auto it = system_values.find( d.name );
+        if ( it == system_values.end() ) continue;
+        ss << " " << d.name << " " << formatValue( it->second );
+    }
+    ss << "\n";
+    return ss.str();
+}
+
+} // namespace PHOENIX

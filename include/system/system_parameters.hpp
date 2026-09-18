@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <memory>
 #include <bit>
+#include <string>
+#include <unordered_map>
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
+#include "system/param_value.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
 #include "system/change_timeline.hpp"
@@ -258,6 +261,20 @@ class SystemParameters {
     // Output of Variables
     std::vector<std::string> output_keys;
 
+    // ---- C1 subplan 03: generic per-system parameter store ----
+    //
+    // The active system document declares the system's parameters (name, type,
+    // default, range). Their values live here, keyed by declaration name; the
+    // ParameterRegistry's system descriptors get/set route through this store,
+    // and `resolveSystemParameters()` copies the kernel-visible ones into the
+    // typed `kernel_parameters` fields the JIT reads (no per-step lookup).
+    std::unordered_map<std::string, ParamValue> system_values;
+
+    // Selected system: the name (built-in) or path (external) passed to
+    // `--system`, and the token exactly as given (for diagnostics/round-trip).
+    std::string system_name;
+    std::string system_source;
+
     // Envelope ReadIns
     PHOENIX::Envelope pulse, pump, mask, initial_state, initial_reservoir, fft_mask, potential;
 
@@ -306,12 +323,86 @@ class SystemParameters {
     void buildDtScheduleFromEnvelopes();
     std::string toRunstring() const;
 
+    // ---- C1 subplan 03: system parameter plumbing ----
+    //
+    // resolveActiveSystem() selects the document named by `--system` (default
+    // gpscalar) and fills the store with the declared defaults.
+    // applySystemParameterValues() applies the inline `<param> <value>` pairs.
+    // resolveSystemParameters() copies the store into the typed kernel fields;
+    // evaluateDerivedFormulas() runs after calculateAuto() so formulas can use
+    // the solver-computed base quantities.
+    void resolveActiveSystem( int argc, char** argv );
+    void applySystemParameterValues( int argc, char** argv );
+    void initializeSystemValues();
+    void resolveSystemParameters();
+    void evaluateDerivedFormulas();
+    // Re-read the typed kernel fields into the store, for paths that restore
+    // kernel_parameters wholesale (Reset to Initial / snapshot restore).
+    void syncSystemValuesFromKernelFields();
+
+    // Generic store access, used by the registry's system descriptors (GUI,
+    // timeline replay) and by kernel-scalar resolution.
+    ParamValue systemValue( const std::string& name ) const;
+    void setSystemValue( const std::string& name, const ParamValue& v );
+    bool hasSystemValue( const std::string& name ) const;
+
+    // `--system <name> <param> <value> ...` line for toRunstring().
+    std::string toSystemRunstring() const;
+
+    // Typed kernel field a declared system scalar maps onto (nullptr when the
+    // scalar is not kernel-visible). The GP bridge until C1 subplan 10 makes
+    // the component/scalar storage generic.
+    static Type::real KernelParameters::* kernelScalarMember( const std::string& name );
+
     void printHelp( bool verbose, bool markdown );
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
     void printCapabilities();
     void printCMD( double complete_duration, double complete_iterations );
     void finishCMD();
 };
+
+// ---- C1 subplan 03: inline generic-store accessors ------------------------
+//
+// Inline so a host-only consumer (the registry test) can build the system
+// descriptors without linking the whole SystemParameters translation unit; the
+// store is plain data and the kernel bridge is a fixed member-pointer table.
+inline Type::real SystemParameters::KernelParameters::* SystemParameters::kernelScalarMember( const std::string& name ) {
+    using K = KernelParameters;
+    static const std::unordered_map<std::string, Type::real K::*> kBridge = {
+        { "gamma_c",              &K::gamma_c },
+        { "gamma_r",              &K::gamma_r },
+        { "g_c",                  &K::g_c },
+        { "g_r",                  &K::g_r },
+        { "R",                    &K::R },
+        { "g_pm",                 &K::g_pm },
+        { "delta_LT",             &K::delta_LT },
+        { "m_eff",                &K::m_eff },
+        { "h_bar_s",              &K::h_bar_s },
+        { "stochastic_amplitude", &K::stochastic_amplitude },
+    };
+    const auto it = kBridge.find( name );
+    return it == kBridge.end() ? nullptr : it->second;
+}
+
+inline ParamValue SystemParameters::systemValue( const std::string& name ) const {
+    const auto it = system_values.find( name );
+    if ( it != system_values.end() ) return it->second;
+    return ParamValue{ Type::real( 0 ) };
+}
+
+inline bool SystemParameters::hasSystemValue( const std::string& name ) const {
+    return system_values.find( name ) != system_values.end();
+}
+
+inline void SystemParameters::setSystemValue( const std::string& name, const ParamValue& v ) {
+    system_values[name] = v;
+    if ( Type::real KernelParameters::* member = kernelScalarMember( name ) ) {
+        if ( const auto* r = std::get_if<Type::real>( &v ) )
+            kernel_parameters.*member = *r;
+    }
+    if ( name == "stochastic_amplitude" )
+        use_stochastic = p.stochastic_amplitude > 0.0;
+}
 
 /**
  * @brief Developer hook behind --test-runstring-roundtrip.

@@ -228,10 +228,18 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             entries.push_back( &d );
         }
     }
-    const ParamCategory kOrder[] = { ParamCategory::Files,     ParamCategory::Time,     ParamCategory::Numerics,
-                                     ParamCategory::Physics,   ParamCategory::SIScaling, ParamCategory::Solver,
-                                     ParamCategory::Output,    ParamCategory::Envelope, ParamCategory::Modes,
-                                     ParamCategory::Misc };
+    const ParamCategory kOrder[] = { ParamCategory::System,    ParamCategory::Files,     ParamCategory::Time,
+                                     ParamCategory::Numerics,  ParamCategory::Physics,   ParamCategory::SIScaling,
+                                     ParamCategory::Solver,    ParamCategory::Output,    ParamCategory::Envelope,
+                                     ParamCategory::Modes,     ParamCategory::Misc };
+
+    // The system section header names the selected definition; the generic
+    // category title would only say "System parameters".
+    const auto sectionTitle = []( ParamCategory c ) -> std::string {
+        if ( c == ParamCategory::System )
+            return "System: " + System::activeDocument().name;
+        return categoryTitle( c );
+    };
 
     if ( markdown ) {
         std::ostringstream os;
@@ -242,7 +250,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             for ( const auto* d : entries ) {
                 if ( d->category != cat ) continue;
                 if ( !header ) {
-                    os << "\n## " << categoryTitle( cat ) << "\n\n";
+                    os << "\n## " << sectionTitle( cat ) << "\n\n";
                     os << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
                     header = true;
                 }
@@ -283,7 +291,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
         for ( const auto* d : entries ) {
             if ( d->category != cat ) continue;
             if ( !header ) {
-                os << EscapeSequence::BOLD << PHOENIX::print::unifyLength( categoryTitle( cat ), "", "", L1, L2, L3 )
+                os << EscapeSequence::BOLD << PHOENIX::print::unifyLength( sectionTitle( cat ), "", "", L1, L2, L3 )
                    << EscapeSequence::RESET << "\n";
                 header = true;
             }
