@@ -1,0 +1,327 @@
+// system_parser_test.cpp — host-only unit tests for the C1 system-file parser
+// (subplan 01). Exercises the grammar end to end: valid minimal/full fixtures,
+// accessor scanning, guard/formula ASTs, and a battery of malformed fixtures
+// whose collected diagnostics are asserted.
+//
+// No CUDA, no Vulkan, no device: the parser is host-only by construction.
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "system/definition/system_document.hpp"
+
+using namespace PHOENIX::System;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK( cond, msg )                                              \
+    do {                                                                \
+        ++g_checks;                                                     \
+        if ( !( cond ) ) {                                              \
+            ++g_failures;                                               \
+            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg ); \
+        }                                                               \
+    } while ( 0 )
+
+// Does any diagnostic message contain `needle`?
+static bool hasMessage( const SystemParseResult& r, const std::string& needle ) {
+    for ( const Diagnostic& d : r.diagnostics )
+        if ( d.message.find( needle ) != std::string::npos ) return true;
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal valid file
+// ---------------------------------------------------------------------------
+
+static void testMinimal() {
+    std::printf( "-- unit: minimal system file --\n" );
+    const std::string src =
+        "-- Parameters --\n"
+        "gamma_c : float64 = 0.15\n"
+        "-- Matrices --\n"
+        "psi : complex64 | complex32 & matrix & state\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i];\n";
+
+    const SystemParseResult r = parseSystemSource( src, "minimal" );
+    CHECK( r.ok(), "minimal file parses" );
+    CHECK( r.document.name == "minimal", "name falls back to the source name" );
+    CHECK( r.document.params.size() == 1 && r.document.params[0].name == "gamma_c", "one parameter" );
+    CHECK( r.document.matrices.size() == 1 && r.document.matrices[0].role == MatrixRole::State, "one state matrix" );
+    CHECK( r.document.kernels.size() == 1 && r.document.kernels[0].kind == KernelKind::Compute, "one compute kernel" );
+    CHECK( !r.document.hasSsfm(), "no SSFM blocks => SSFM unavailable" );
+
+    const KernelBlock& k = r.document.kernels[0];
+    CHECK( k.inputs.size() == 1 && k.inputs[0].name == "psi" && !k.inputs[0].is_output, "in(psi) recorded" );
+    CHECK( k.outputs.size() == 1 && k.outputs[0].name == "psi" && k.outputs[0].is_output, "out(psi) recorded" );
+    CHECK( k.body.find( "out(psi)[i] = in(psi)[i];" ) != std::string::npos, "body stored verbatim" );
+    CHECK( r.document.findMatrix( "psi" ) == 0 && r.document.findParameter( "gamma_c" ) == 0, "index lookups" );
+}
+
+// ---------------------------------------------------------------------------
+// Full fixture (covers every construct in the BRAINSTORM sketch)
+// ---------------------------------------------------------------------------
+
+static const char* kFullSrc = R"SRC(-- System --
+name : gpscalar
+version : 1
+
+-- Parameters --
+gamma_c : float64 = 0.15 [0, inf)
+gamma_r : float64 = 1.0
+g_c     : float64 = 0.01 unit ps^-1 live
+n_pulses : int32 = 1
+use_fft : bool = false
+mode : string = "default"
+magic_timestep : FORMULA(2.0 * pi / N)
+
+-- Matrices --
+psi_plus  : complex64 | complex32 & matrix & state & output & default 0.0
+psi_minus : complex64 | complex32 & matrix & state & only_when GUARD_TETM
+n_plus    : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR
+filtermat_plus : float16 & matrix & input & default 1.0
+pump_plus : complex64 | complex32 & matrix & input & init envelope pump
+dW        : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC & init random gaussian
+copy_src  : complex64 & matrix & input & init copy psi_plus
+fft_plus  : complex64 | complex32 & matrix & auxiliary & fft filter_by filtermat_plus
+out_only  : float32 & matrix & output
+
+-- Envelopes --
+pulse : target psi_plus, complex, temporal
+pump  : target pump_plus, complex, spatial, temporal
+
+-- Guards --
+GUARD_TETM       : psi_minus not empty
+GUARD_RESERVOIR  : n_plus not empty or pump not empty
+GUARD_STOCHASTIC : dW != 0 and gamma_c > 0.0
+
+-- Kernel --
+    var wf = in(psi_plus)[i];
+    var gc = gamma_c;
+    out(psi_plus)[i] = wf * gc;
+
+-- Kernel SSFM Linear --
+    out(psi_plus)[i] = in(psi_plus)[i];
+
+-- Kernel SSFM Nonlinear --
+    out(psi_plus)[i] = in(psi_plus)[i];
+
+-- Kernel SSFM Independent --
+    out(psi_plus)[i] = in(psi_plus)[i];
+
+-- Summation Hook --
+    out(psi_plus)[i] += dW[i];
+)SRC";
+
+static void testFull() {
+    std::printf( "-- unit: full system file --\n" );
+    const SystemParseResult r = parseSystemSource( kFullSrc, "gpscalar.system" );
+    if ( !r.ok() ) {
+        std::printf( "%s\n", formatDiagnostics( r.diagnostics, "gpscalar.system" ).c_str() );
+    }
+    CHECK( r.ok(), "full file parses" );
+
+    const SystemDocument& d = r.document;
+    CHECK( d.name == "gpscalar" && d.version == "1", "system metadata" );
+
+    // Parameters
+    CHECK( d.params.size() == 7, "seven parameters" );
+    const ParameterDecl* gc = d.parameter( "gamma_c" );
+    CHECK( gc && gc->type.kind == ScalarKind::Numeric && gc->type.primary() == PHOENIX::DSL::VectorType::Float64,
+           "gamma_c float64" );
+    CHECK( gc && gc->range.has_value() && gc->range->min == 0.0 && gc->range->min_inclusive
+               && std::isinf( gc->range->max ) && !gc->range->max_inclusive,
+           "gamma_c range [0, inf)" );
+    const ParameterDecl* gcc = d.parameter( "g_c" );
+    CHECK( gcc && gcc->unit == "ps^-1" && gcc->live, "g_c unit + live attribute" );
+    const ParameterDecl* np = d.parameter( "n_pulses" );
+    CHECK( np && np->type.primary() == PHOENIX::DSL::VectorType::Int32, "n_pulses int32" );
+    const ParameterDecl* uf = d.parameter( "use_fft" );
+    CHECK( uf && uf->type.kind == ScalarKind::Bool && uf->default_text == "false", "use_fft bool default" );
+    const ParameterDecl* md = d.parameter( "mode" );
+    CHECK( md && md->type.kind == ScalarKind::String && md->default_text == "default", "quoted string default" );
+    const ParameterDecl* mt = d.parameter( "magic_timestep" );
+    CHECK( mt && mt->derived_formula.has_value()
+               && mt->derived_formula->kind == ExprAst::Kind::Binary
+               && mt->derived_formula->op == "/",
+           "derived FORMULA parsed to an AST" );
+
+    // Matrices
+    CHECK( d.matrices.size() == 9, "nine matrices" );
+    const MatrixDecl* ps = d.matrix( "psi_plus" );
+    CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi_plus state + output" );
+    const MatrixDecl* pm = d.matrix( "psi_minus" );
+    CHECK( pm && pm->role == MatrixRole::State && pm->only_when && *pm->only_when == "GUARD_TETM" && pm->optional,
+           "psi_minus only_when guard" );
+    const MatrixDecl* dw = d.matrix( "dW" );
+    CHECK( dw && dw->regen && dw->only_when && *dw->only_when == "GUARD_STOCHASTIC", "dW regen + guard" );
+    CHECK( dw && dw->init.size() == 1 && dw->init[0].kind == InitKind::Random && dw->init[0].arg == "gaussian",
+           "dW random init layer" );
+    const MatrixDecl* fp = d.matrix( "fft_plus" );
+    CHECK( fp && fp->fft_filter_by && *fp->fft_filter_by == "filtermat_plus", "fft filter_by" );
+    const MatrixDecl* cs = d.matrix( "copy_src" );
+    CHECK( cs && cs->init.size() == 1 && cs->init[0].kind == InitKind::Copy && cs->init[0].arg == "psi_plus",
+           "copy init layer" );
+    const MatrixDecl* pp = d.matrix( "pump_plus" );
+    CHECK( pp && pp->init.size() == 1 && pp->init[0].kind == InitKind::Envelope && pp->init[0].arg == "pump",
+           "envelope init layer" );
+    const MatrixDecl* oo = d.matrix( "out_only" );
+    CHECK( oo && oo->role == MatrixRole::Output && oo->output, "& output only => output role + flag" );
+    const std::vector<int> states = d.stateMatrices();
+    CHECK( states.size() == 3 && states[0] == 0 && states[1] == 1 && states[2] == 2, "ordered state list" );
+
+    // Envelopes
+    CHECK( d.envelopes.size() == 2, "two envelope slots" );
+    const EnvelopeSlotDecl* pulse = d.envelope( "pulse" );
+    CHECK( pulse && pulse->target_matrix == "psi_plus" && pulse->temporal && pulse->amplitude && pulse->is_complex,
+           "pulse slot" );
+    const EnvelopeSlotDecl* pump = d.envelope( "pump" );
+    CHECK( pump && pump->target_matrix == "pump_plus" && pump->temporal, "pump slot" );
+
+    // Guards
+    CHECK( d.guards.size() == 3, "three guards" );
+    const GuardDecl* gt = d.guard( "GUARD_TETM" );
+    CHECK( gt && gt->expr.kind == ExprAst::Kind::NotEmpty && gt->expr.text == "psi_minus", "not-empty guard" );
+    const GuardDecl* gr = d.guard( "GUARD_RESERVOIR" );
+    CHECK( gr && gr->expr.kind == ExprAst::Kind::Binary && gr->expr.op == "or" && gr->expr.children.size() == 2,
+           "or guard" );
+    const GuardDecl* gs = d.guard( "GUARD_STOCHASTIC" );
+    CHECK( gs && gs->expr.kind == ExprAst::Kind::Binary && gs->expr.op == "and", "and guard" );
+
+    // Kernels
+    CHECK( d.kernels.size() == 4, "compute + three SSFM kernels" );
+    CHECK( d.hasSsfm(), "SSFM available when all three blocks exist" );
+    const KernelBlock* kc = d.kernel( KernelKind::Compute );
+    CHECK( kc && kc->body.find( "out(psi_plus)[i] = wf * gc;" ) != std::string::npos, "compute body verbatim" );
+    bool scalar_gc = false;
+    for ( const std::string& s : kc->scalars )
+        if ( s == "gamma_c" ) scalar_gc = true;
+    CHECK( scalar_gc, "compute body references gamma_c" );
+
+    // Summation hook
+    CHECK( d.summation.has_value(), "summation hook present" );
+    bool hook_dw = false, hook_out = false;
+    if ( d.summation ) {
+        for ( const BindingDecl& b : d.summation->bindings ) {
+            if ( b.name == "dW" && !b.is_output ) hook_dw = true;
+            if ( b.name == "psi_plus" && b.is_output ) hook_out = true;
+        }
+    }
+    CHECK( hook_dw && hook_out, "summation hook bindings" );
+}
+
+// ---------------------------------------------------------------------------
+// Malformed fixtures
+// ---------------------------------------------------------------------------
+
+static void expectError( const char* label, const std::string& src, const std::string& needle ) {
+    const SystemParseResult r = parseSystemSource( src, "bad.system" );
+    CHECK( !r.ok(), label );
+    if ( !r.ok() && !hasMessage( r, needle ) ) {
+        ++g_failures;
+        std::printf( "FAIL [%s] expected diagnostic containing '%s', got:\n%s\n", label, needle.c_str(),
+                     formatDiagnostics( r.diagnostics, "bad.system" ).c_str() );
+    }
+    ++g_checks;
+}
+
+static void testInvalid() {
+    std::printf( "-- unit: invalid system files --\n" );
+
+    expectError( "missing kernel block",
+                 "-- Parameters --\nfoo : float64 = 1.0\n",
+                 "missing required '-- Kernel --'" );
+
+    expectError( "unknown datatype",
+                 "-- Parameters --\nfoo : quantum = 1.0\n-- Kernel --\nx\n",
+                 "unknown datatype 'quantum'" );
+
+    expectError( "duplicate name",
+                 "-- Parameters --\nx : float64 = 1.0\nx : float64 = 2.0\n-- Kernel --\nx\n",
+                 "already declared" );
+
+    expectError( "unknown guard reference",
+                 "-- Matrices --\nm : complex64 & matrix & state & only_when NOPE\n-- Kernel --\nout(m)[i] = 0;\n",
+                 "unknown guard 'NOPE'" );
+
+    expectError( "in()/out() on a non-state matrix",
+                 "-- Matrices --\nm : complex64 & matrix & input\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "only valid for a state matrix" );
+
+    expectError( "unknown envelope target",
+                 "-- Envelopes --\np : target nope, complex\n-- Kernel --\nx\n",
+                 "targets unknown matrix 'nope'" );
+
+    expectError( "unknown matrix attribute",
+                 "-- Matrices --\nm : complex64 & matrix & bogus\n-- Kernel --\nx\n",
+                 "unknown matrix attribute 'bogus'" );
+
+    expectError( "partial SSFM set",
+                 "-- Kernel --\nx\n-- Kernel SSFM Linear --\ny\n",
+                 "all three" );
+
+    expectError( "malformed guard",
+                 "-- Guards --\nG : (a and)\n-- Kernel --\nx\n",
+                 "expected an identifier" );
+
+    expectError( "declaration outside a section",
+                 "foo : float64 = 1.0\n-- Kernel --\nx\n",
+                 "declaration outside of a section" );
+
+    expectError( "unknown section",
+                 "-- Bogus --\n-- Kernel --\nx\n",
+                 "unknown section" );
+
+    expectError( "missing & matrix",
+                 "-- Matrices --\nm : complex64 & state\n-- Kernel --\nx\n",
+                 "must be declared with '& matrix'" );
+
+    expectError( "unterminated range",
+                 "-- Parameters --\np : float64 = 1.0 [0\n-- Kernel --\nx\n",
+                 "unterminated range" );
+
+    expectError( "precision not highest-first",
+                 "-- Parameters --\np : float32 | float64 = 1.0\n-- Kernel --\nx\n",
+                 "highest first" );
+
+    expectError( "reserved name",
+                 "-- Parameters --\nmatrix : float64 = 1.0\n-- Kernel --\nx\n",
+                 "reserved name" );
+
+    // Multiple independent errors must all be collected in one pass.
+    const std::string multi =
+        "-- Parameters --\n"
+        "a : quantum = 1.0\n"
+        "-- Matrices --\n"
+        "m : complex64 & matrix & state & only_when NOPE\n"
+        "-- Kernel --\n"
+        "out(m)[i] = 0;\n";
+    const SystemParseResult r = parseSystemSource( multi, "multi.system" );
+    CHECK( !r.ok(), "multi-error file rejected" );
+    CHECK( r.diagnostics.size() >= 2, "multiple diagnostics collected in one pass" );
+
+    // Diagnostics carry the offending line number and source text.
+    bool line_ok = false;
+    for ( const Diagnostic& d : r.diagnostics ) {
+        if ( d.message.find( "unknown datatype" ) != std::string::npos ) {
+            line_ok = ( d.line == 2 ) && d.source_line.find( "a : quantum" ) != std::string::npos;
+        }
+    }
+    CHECK( line_ok, "diagnostic carries line number + source line" );
+
+    const std::string rendered = formatDiagnostics( r.diagnostics, "multi.system" );
+    CHECK( rendered.find( "multi.system:" ) != std::string::npos, "diagnostics rendered with the source name" );
+}
+
+int main() {
+    testMinimal();
+    testFull();
+    testInvalid();
+
+    std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
+    return g_failures == 0 ? 0 : 1;
+}
