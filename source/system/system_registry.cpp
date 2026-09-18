@@ -22,6 +22,7 @@
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/definition/formula_eval.hpp"
+#include "system/definition/guard_eval.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 
@@ -174,6 +175,20 @@ double lookupIdentifier( const std::string& name, const PHOENIX::SystemParameter
     throw std::runtime_error( "derived formula: unknown identifier '" + name + "'" );
 }
 
+// The SystemParameters Envelope member a declared envelope slot names. The
+// built-in slots use the legacy CLI keys; subplan 08 makes the slot->Envelope
+// mapping fully declarative. An unknown slot is treated as empty.
+const PHOENIX::Envelope* envelopeSlotFor( const PHOENIX::SystemParameters& sys, const std::string& slot ) {
+    if ( slot == "pulse" )            return &sys.pulse;
+    if ( slot == "pump" )             return &sys.pump;
+    if ( slot == "potential" )        return &sys.potential;
+    if ( slot == "mask" )             return &sys.mask;
+    if ( slot == "fftMask" || slot == "fft_mask" ) return &sys.fft_mask;
+    if ( slot == "initialState" || slot == "initState" ) return &sys.initial_state;
+    if ( slot == "initialReservoir" || slot == "initReservoir" ) return &sys.initial_reservoir;
+    return nullptr;
+}
+
 } // namespace
 
 namespace PHOENIX {
@@ -281,6 +296,57 @@ void SystemParameters::evaluateDerivedFormulas() {
             throw std::runtime_error( "Cannot evaluate derived parameter '" + d.name + "': " + ex.what() );
         }
     }
+}
+
+void SystemParameters::evaluateSystemGuards() {
+    const System::SystemDocument& doc = System::activeDocument();
+
+    System::GuardEvalContext ctx;
+    ctx.parameter = [this]( const std::string& name, double& out ) -> bool {
+        const auto it = system_values.find( name );
+        if ( it != system_values.end() ) {
+            if ( const auto* r = std::get_if<Type::real>( &it->second ) ) { out = (double)*r; return true; }
+            if ( const auto* i = std::get_if<int>( &it->second ) ) { out = (double)*i; return true; }
+            if ( const auto* b = std::get_if<bool>( &it->second ) ) { out = *b ? 1.0 : 0.0; return true; }
+            return false;
+        }
+        // Solver-computed base quantities (dx/dV/one_over_h_bar_s/...) so a
+        // guard may compare against them like a derived formula can.
+        try {
+            out = lookupIdentifier( name, *this );
+            return true;
+        } catch ( const std::exception& ) {
+            return false;
+        }
+    };
+    ctx.envelope_nonempty = [this]( const std::string& name ) -> bool {
+        const Envelope* e = envelopeSlotFor( *this, name );
+        return e && e->size() > 0;
+    };
+
+    guard_defines = System::evaluateGuards( doc, ctx, use_dense );
+
+    // Cache the legacy GP feature booleans from the guard map. The solver hot
+    // path and KernelRuntime::Key keep reading the bools, so no per-step guard
+    // lookup is introduced; an absent guard leaves the pre-C1 derivation (from
+    // init()) in place.
+    const auto apply = [&]( const char* guard, bool& flag ) {
+        const auto it = guard_defines.find( guard );
+        if ( it != guard_defines.end() ) flag = ( it->second != 0 );
+    };
+    apply( "PHOENIX_USE_TETM",       use_twin_mode );
+    apply( "PHOENIX_USE_RESERVOIR",  use_reservoir );
+    apply( "PHOENIX_USE_PUMP",       use_pumps );
+    apply( "PHOENIX_USE_PULSE",      use_pulses );
+    apply( "PHOENIX_USE_POTENTIAL",  use_potentials );
+    apply( "PHOENIX_USE_STOCHASTIC", use_stochastic );
+    apply( "PHOENIX_USE_FFT_MASK",   use_fft_mask );
+
+    // The legacy `-noReservoir` flag is an explicit user override, so it wins
+    // over the PHOENIX_USE_RESERVOIR guard.
+    if ( no_reservoir ) use_reservoir = false;
+
+    print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
 }
 
 std::string SystemParameters::toSystemRunstring() const {

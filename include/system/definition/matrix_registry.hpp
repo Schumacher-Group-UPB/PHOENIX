@@ -19,11 +19,12 @@
 // concrete typed storage; the solver hot loop then uses those handles directly
 // (no per-step string lookup or dispatch).
 //
-// The allocation-gate evaluation here is deliberately a *seam*: it maps the
-// six legacy GP guard names onto the pre-existing `use_*` booleans so subplan 04
-// reproduces today's allocation exactly. Subplan 05 replaces it with the real
-// boolean-expression guard evaluator and the general `#define` map.
+// The allocation gate consumes the evaluated guard map from
+// `System::evaluateGuards` (subplan 05) when available; the legacy `use_*`
+// boolean mapping remains as a fallback so a partially wired caller (or the
+// registry unit test) keeps its pre-C1 behaviour.
 
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -52,6 +53,12 @@ struct MatrixBuildOptions {
     bool use_fft = false;
     bool use_stochastic = false;
     bool dense = false; // force every declared matrix to allocate
+
+    // C1 subplan 05: the evaluated guard map (`name -> 0|1`) from
+    // `evaluateGuards`. When a slot's `only_when` names a guard present here,
+    // that value decides allocation. Absent, the legacy boolean mapping below
+    // is used (the subplan-04 seam), so a partially wired caller keeps working.
+    std::map<std::string, int> guards;
 };
 
 // One declared matrix, resolved.

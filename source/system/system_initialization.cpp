@@ -454,6 +454,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
     if ( ( index = PHOENIX::CLIO::findInArgv( "-noReservoir", argc, argv ) ) != -1 ) {
         use_reservoir = false;
+        no_reservoir  = true;
     }
 
     //////////////////////////////
@@ -999,14 +1000,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
 
     if ( PHOENIX::CLIO::findInArgv( "-dense", argc, argv ) != -1 ) {
-        use_dense      = true;
-        use_reservoir  = true;
-        use_pumps      = true;
-        use_pulses     = true;
-        use_potentials = true;
-        use_fft_mask   = true;
-        // use_stochastic intentionally NOT forced: requires nonzero amplitude to be physically valid
-        PHOENIX::print::info( "Dense mode: all matrices allocated at startup" );
+        // C1 subplan 05: -dense is allocation-only. It forces every declared
+        // matrix to allocate (MatrixBuildOptions::dense) without changing the
+        // kernel variant: the feature booleans stay guard-derived. The FFT mask
+        // has no guard, so it keeps its pre-C1 force-on.
+        use_dense    = true;
+        use_fft_mask = true;
+        PHOENIX::print::info( "Dense mode: all declared matrices allocated at startup" );
     }
 
     PHOENIX::print::info( "Using Reservoir: " + std::to_string( use_reservoir ) );

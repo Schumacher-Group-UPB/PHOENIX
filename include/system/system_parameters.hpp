@@ -174,6 +174,9 @@ class SystemParameters {
     // Flags for the different system branches. These will be set after the input is read.
     bool use_reservoir, use_pulses, use_pumps, use_potentials, use_stochastic, use_twin_mode, use_fft_mask;
     bool use_dense = false; // When true, all matrices are allocated regardless of envelope presence
+    // Legacy `-noReservoir` override, re-applied after guard evaluation so an
+    // explicit user request still wins over the PHOENIX_USE_RESERVOIR guard.
+    bool no_reservoir = false;
     bool started_without_args = false; // True when the program was launched with no CLI arguments
 
     // Test hook: exercise the backend-migration scaffold (drain -> re-record ->
@@ -275,6 +278,16 @@ class SystemParameters {
     std::string system_name;
     std::string system_source;
 
+    // ---- C1 subplan 05: evaluated guard map (`name -> 0|1`) ----
+    //
+    // Every `-- Guards --` expression is evaluated ONCE at startup (after the
+    // system values and derived formulas resolve) by evaluateSystemGuards().
+    // The map drives matrix allocation (`only_when`), the baked kernel
+    // `#define`s, and (subplan 07) the summation hook / `regen` gating. No
+    // per-step evaluation or string lookup: the legacy `use_*` booleans are
+    // cached from the map, and the hot path reads those.
+    std::map<std::string, int> guard_defines;
+
     // Envelope ReadIns
     PHOENIX::Envelope pulse, pump, mask, initial_state, initial_reservoir, fft_mask, potential;
 
@@ -336,6 +349,16 @@ class SystemParameters {
     void initializeSystemValues();
     void resolveSystemParameters();
     void evaluateDerivedFormulas();
+    // Evaluate the active document's `-- Guards --` into `guard_defines` and
+    // cache the legacy `use_*` booleans from the corresponding guard names
+    // (C1 subplan 05). Called once from the argv constructor, after
+    // evaluateDerivedFormulas() so a guard may reference a derived parameter.
+    void evaluateSystemGuards();
+    // Guard result (0/1); 0 when the guard is not declared.
+    int guardValue( const std::string& name ) const {
+        const auto it = guard_defines.find( name );
+        return it == guard_defines.end() ? 0 : it->second;
+    }
     // Re-read the typed kernel fields into the store, for paths that restore
     // kernel_parameters wholesale (Reset to Initial / snapshot restore).
     void syncSystemValuesFromKernelFields();

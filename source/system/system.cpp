@@ -212,6 +212,12 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // quantities (dx/dy/dV, one_over_h_bar_s, ...), so they evaluate last.
     evaluateDerivedFormulas();
 
+    // C1 subplan 05: evaluate the `-- Guards --` boolean expressions once, now
+    // that the system values, envelopes and derived formulas are all resolved.
+    // The resulting map gates matrix allocation and seeds the baked kernel
+    // `#define`s; the legacy `use_*` booleans are cached from it here.
+    evaluateSystemGuards();
+
     // Translate envelope ads settings into dt_schedule entries (needs base_dt from calculateAuto)
     buildDtScheduleFromEnvelopes();
 

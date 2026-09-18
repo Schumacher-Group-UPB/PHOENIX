@@ -1,4 +1,6 @@
 #pragma once
+#include <map>
+#include <string>
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/subgrid_geometry.hpp"
@@ -107,7 +109,7 @@ struct MatrixContainer {
     // matrices are pure compute scratch: device-only.
     // `precision` is the runtime device-precision ceiling: it selects the
     // device element type of every buffer (see deviceElemFor).
-    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active ) {
+    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
         // Cache triggers
         this->use_twin_mode = use_twin_mode;
         this->use_fft = use_fft;
@@ -135,6 +137,7 @@ struct MatrixContainer {
         build.use_reservoir = use_reservoir;
         build.use_fft = use_fft;
         build.use_stochastic = use_stochastic;
+        build.guards = guard_defines;
         registry_.build( PHOENIX::System::activeDocument(), build );
 
         auto constructSubgridComplex = [&]( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {

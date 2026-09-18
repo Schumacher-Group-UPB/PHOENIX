@@ -143,6 +143,19 @@ std::map<std::string, std::string> physicsFlags( const KernelRuntime::Key& key )
     };
 }
 
+// C1 subplan 05: bake the active system's evaluated guard map into every
+// physics/SSFM variant as `#define <guard> 0|1`. The legacy `PHOENIX_USE_*`
+// names are already supplied (live, from the Key) by physicsFlags(), so only
+// guards not already present are added — this keeps the pre-C1 emitted source
+// byte-identical for the built-ins while making arbitrary guard names available
+// to the DSL bodies.
+void mergeGuardDefines( std::map<std::string, std::string>& defines,
+                        const std::map<std::string, int>& guards ) {
+    for ( const auto& [name, value] : guards )
+        if ( defines.find( name ) == defines.end() )
+            defines[name] = std::to_string( value );
+}
+
 void packScalar( DSL::VectorType t, std::uint8_t* out, const KernelRuntime::ScalarValue& v ) {
     switch ( t ) {
         case DSL::VectorType::Int32: {
@@ -361,6 +374,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.halo_size ), key.ch,
                              int( system.p.subgrid_row_offset ) };
             cfg.flag_defines = physicsFlags( key );
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             cfg.bake_set["w"] = literal( key.w );
             bakeScalars( kDslSource_gp_scalar, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar, cfg.kernel_name, cfg );
@@ -393,6 +407,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
                              int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             bakeScalars( kDslSource_gp_scalar_linear_fourier, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar_linear_fourier, cfg.kernel_name, cfg );
             break;
@@ -402,6 +417,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             bakeScalars( kDslSource_gp_scalar_nonlinear, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar_nonlinear, cfg.kernel_name, cfg );
             break;
@@ -411,6 +427,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.N_c ) };
             cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
                                  { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             bakeScalars( kDslSource_gp_scalar_independent, cfg );
             meta = DSL::emitKernel( kDslSource_gp_scalar_independent, cfg.kernel_name, cfg );
             break;

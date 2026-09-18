@@ -106,7 +106,7 @@ void Solver::initializeMatricesFromSystem() {
     Type::uint32 pulse_size     = std::max( min_slots, (Type::uint32)system.pulse.groupSize() );
     Type::uint32 pump_size      = std::max( min_slots, (Type::uint32)system.pump.groupSize() );
     Type::uint32 potential_size = std::max( min_slots, (Type::uint32)system.potential.groupSize() );
-    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender );
+    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
 
     // Halo Map
     initializeHaloMap();

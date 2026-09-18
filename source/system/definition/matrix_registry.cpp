@@ -46,13 +46,22 @@ bool MatrixRegistry::evaluateGate( const MatrixSlot& slot, const MatrixBuildOpti
     if ( !slot.only_when ) return true;
 
     const std::string& g = *slot.only_when;
+
+    // C1 subplan 05: a real evaluated guard wins when present. `evaluateGuards`
+    // always emits every declared guard, so a guard-gated slot is decided by the
+    // boolean expression rather than by name matching.
+    if ( const auto it = opts.guards.find( g ); it != opts.guards.end() )
+        return it->second != 0;
+
+    // Legacy boolean mapping (subplan-04 seam): keeps the registry unit test and
+    // any caller that has not yet evaluated the guards working.
     if ( g == "PHOENIX_USE_TETM" )       return opts.use_twin_mode;
     if ( g == "PHOENIX_USE_RESERVOIR" )  return opts.use_reservoir;
     if ( g == "PHOENIX_USE_STOCHASTIC" ) return opts.use_stochastic;
     if ( g == "PHOENIX_USE_FFT" )        return opts.use_fft;
     if ( g == "PHOENIX_USE_FFT_MASK" )   return opts.use_fft;
-    // Unknown guard: subplan 05 evaluates the boolean expression. Until then a
-    // declared matrix is treated as present rather than silently dropped.
+    // Unknown guard with no evaluated value: a declared matrix is treated as
+    // present rather than silently dropped.
     return true;
 }
 
