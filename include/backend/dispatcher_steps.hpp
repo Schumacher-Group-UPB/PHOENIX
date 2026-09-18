@@ -20,6 +20,7 @@
 #include "core/types.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "solver/solver.hpp"
+#include "solver/subgrid_geometry.hpp"
 
 namespace PHOENIX {
 
@@ -254,7 +255,7 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 halo_map_size = Type::uint32( matrix.halo_map_host.size() ) / 6;
+    const Type::uint32 halo_map_size = Type::uint32( matrix.halo_map_host.size() ) / kHaloMapStride;
     // Nothing to exchange: an iterator with halo_size 0 (SSFM) builds an empty
     // halo map. Returning here is not just an optimization — the halo_sync
     // kernel bakes the map length and the padded subgrid width into its source,

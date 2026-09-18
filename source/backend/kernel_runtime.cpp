@@ -35,6 +35,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "solver/solver_access.hpp"
+#include "solver/subgrid_geometry.hpp"
 #include "kernels_gen.hpp"
 
 namespace PHOENIX {
@@ -210,6 +211,8 @@ std::string KernelRuntime::Key::cacheKey() const {
     s += "|m" + std::string( mapText( map ) );
     s += "|a" + std::to_string( axis );
     s += "|n" + std::to_string( n );
+    // Strided reduce pass-1 domain (0/0 = contiguous).
+    s += "|rc" + std::to_string( reduce_cols ) + "," + std::to_string( reduce_stride );
     // halo transfer layout (the matrix's own geometry; part of codegen)
     s += "|g" + std::to_string( grid.full_cols ) + "," + std::to_string( grid.full_rows ) + ","
          + std::to_string( grid.subgrids_columns ) + "," + std::to_string( grid.subgrids_rows ) + ","
@@ -327,6 +330,19 @@ DSL::PrecisionCeiling KernelRuntime::ceiling() const {
 // disk cache would collide. The identity MINUS that hash is the variant group
 // (`family_geo`) that keeps the old variant alive as the async-compile fallback:
 // two kernels may replace each other only if they differ in baked values alone.
+// Bakes the strided-reduce selectors into `cfg`. Always defines
+// PHOENIX_REDUCE_STRIDED (0 = contiguous) so the DSL body's `#if` always
+// resolves; cols/stride are only needed (and only emitted) when strided.
+static void bakeReduceStride( DSL::EmitConfig& cfg, const KernelRuntime::Key& key ) {
+    if ( key.reduce_cols > 0 && key.reduce_stride > 0 ) {
+        cfg.flag_defines["PHOENIX_REDUCE_STRIDED"] = "1";
+        cfg.flag_defines["PHOENIX_REDUCE_COLS"] = std::to_string( key.reduce_cols );
+        cfg.flag_defines["PHOENIX_REDUCE_STRIDE"] = std::to_string( key.reduce_stride );
+    } else {
+        cfg.flag_defines["PHOENIX_REDUCE_STRIDED"] = "0";
+    }
+}
+
 // The arglist identity is the kernel's identity + bindings + subgrid — see
 // arglist().
 KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::string& kstr ) {
@@ -412,7 +428,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         }
         case Family::HaloSync: {
             const int S = int( system.p.subgrids_columns ) * int( system.p.subgrids_rows );
-            const int halo_num = int( solverHaloMapSize( solver_ ) / 6 );
+            const int halo_num = int( solverHaloMapSize( solver_ ) / kHaloMapStride );
             cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S,
                              int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.subgrids_columns ), int( system.p.subgrids_rows ),
@@ -452,7 +468,8 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             switch ( key.family ) {
                 case Family::ReduceBlocks: {
                     if ( key.elem == Elem::Real )
-                        cfg.flag_defines = { { "PHOENIX_REDUCE_ABS2", flagText( key.map == ReduceMap::Abs2 ) } };
+                        cfg.flag_defines["PHOENIX_REDUCE_ABS2"] = flagText( key.map == ReduceMap::Abs2 );
+                    bakeReduceStride( cfg, key );
                     const char* src = key.elem == Elem::Complex
                                           ? ( key.map == ReduceMap::Abs2 ? kDslSource_reduce_blocks_abs2_complex : kDslSource_reduce_blocks_sum_complex )
                                           : kDslSource_reduce_blocks_real;
@@ -472,6 +489,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                         { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
                         { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
                     };
+                    bakeReduceStride( cfg, key );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
                 default: // ReduceExtremaFinish

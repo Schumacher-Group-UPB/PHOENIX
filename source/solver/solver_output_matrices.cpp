@@ -6,13 +6,13 @@
 #include "solver/solver.hpp"
 #include "misc/print.hpp"
 
-// TODO: to ensure the async call outputs the correct matrices, we need to make sure the lambda takes a *copy* of the host arrays.
-// This will be fine, because copying 100MB in memory is much faster than writing to disk.
-// For now, use mutex, making the async call not really async if the matrices are too large.
-//std::mutex mtx;
-
-// TODO: little code debt, because toFull().fullMatrixPointer() is not thread safe. This is because the toFull() method writes to a static buffer that is shared between the matrices
-// to circumvent this, we would add a toFullCopy() method that returns a new matrix with a new buffer. Then async write that vector to disk. For multithreaded output, just give each thread its own fullcopy buffer.
+// NOTE: `getFullMatrix(true)` gathers through the SHARED static full-grid
+// staging buffer (DeviceMatrix::fullGridBuffer), so it must not be called
+// concurrently for two matrices. Matrix output is deliberately single-threaded
+// here (the async variants below are disabled), which is what makes the shared
+// staging safe. If output is ever parallelized, each worker needs its own
+// staging buffer (a toFullCopy()-style method) before re-enabling the async
+// path. See the commented-out std::async calls in this file.
 
 // Also, we really need a better way to output the matrices. This is a bit of a mess. And we need an output queue that doesnt stall the main thread.
 

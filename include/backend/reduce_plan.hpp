@@ -94,7 +94,12 @@ struct Plan {
     KernelRuntime::Key finish; // pass 2: single-block fold, out aliases partials
 };
 
-inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind ) {
+// `cols`/`row_stride` describe a 2-D interior domain packed inside a wider
+// padded row (`row_stride > cols`): pass 1 remaps its linear index so the halo
+// padding between rows is skipped. 0/0 (or a degenerate single-row domain) keeps
+// the contiguous behavior, so existing callers are unaffected.
+inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
+                      Type::uint32 cols = 0, Type::uint32 row_stride = 0 ) {
     Plan plan;
     plan.num_blocks = blockCount( count );
     plan.partial_count = kind == Kind::Extrema ? plan.num_blocks * 2 : plan.num_blocks;
@@ -102,10 +107,18 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind ) {
     plan.pass1 = LaunchShape{ plan.num_blocks, 1, 1, kBlockSize, 1, 1 };
     plan.pass2 = LaunchShape{ 1, 1, 1, kBlockSize, 1, 1 };
 
+    // Strided only when the domain is genuinely wider than its interior row and
+    // has more than one row (a single row is already contiguous from the origin).
+    const bool strided = cols > 0 && row_stride > 0 && row_stride != cols && count != cols;
+
     if ( kind == Kind::Extrema ) {
         plan.blocks.family = KernelRuntime::Family::ReduceExtremaBlocks;
         plan.blocks.elem = elemFamily( elem );
         plan.blocks.n = int( count );
+        if ( strided ) {
+            plan.blocks.reduce_cols = int( cols );
+            plan.blocks.reduce_stride = int( row_stride );
+        }
         // The extrema finish kernel is element-type agnostic (it folds reals);
         // its key keeps the default elem, exactly as before the hoist.
         plan.finish.family = KernelRuntime::Family::ReduceExtremaFinish;
@@ -117,6 +130,10 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind ) {
     plan.blocks.elem = elemFamily( elem );
     plan.blocks.map = kind == Kind::Norm ? KernelRuntime::ReduceMap::Abs2 : KernelRuntime::ReduceMap::Sum;
     plan.blocks.n = int( count );
+    if ( strided ) {
+        plan.blocks.reduce_cols = int( cols );
+        plan.blocks.reduce_stride = int( row_stride );
+    }
 
     plan.finish.family = KernelRuntime::Family::ReduceFinish;
     // The accumulator family: |x|^2 partials are always real, a plain sum keeps

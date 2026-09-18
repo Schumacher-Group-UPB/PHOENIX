@@ -260,10 +260,11 @@ void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::ui
     kernels_->launch( plan.finish, fm, 0, plan.pass2, "reduce", 0, nullptr );
 }
 
-Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
+                                   Type::uint32 cols, Type::uint32 row_stride ) {
     if ( count == 0 ) return Type::real( 0 );
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm ), base, count );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Norm, cols, row_stride ), base, count );
 
     const DSL::VectorType acc = Reduce::realOf( elem ); // |x|^2 partials are always real
     std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
@@ -271,11 +272,12 @@ Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::Vect
     return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
 }
 
-std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
+                                                             Type::uint32 cols, Type::uint32 row_stride ) {
     if ( count == 0 )
         return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema ), base, count );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride ), base, count );
 
     // MinMax is a flat pair of consecutive reals (partials[0] = lo, [1] = hi).
     const DSL::VectorType acc = Reduce::realOf( elem );
@@ -285,10 +287,11 @@ std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Typ
     return { Type::real( Reduce::decodeReal( bytes.data(), acc ) ), Type::real( Reduce::decodeReal( bytes.data() + sz, acc ) ) };
 }
 
-Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset ) {
+Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
+                                     Type::uint32 cols, Type::uint32 row_stride ) {
     if ( count == 0 ) return Type::complex( 0, 0 );
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum ), base, count );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Sum, cols, row_stride ), base, count );
 
     const bool is_complex = Reduce::elemFamily( elem ) == KernelRuntime::Elem::Complex;
     const DSL::VectorType acc = Reduce::realOf( elem );

@@ -93,10 +93,16 @@ class DeviceMatrix : DeviceMatrixBase {
     // against T) in construct().
     DSL::VectorType device_elem_ = std::is_same_v<T, Type::complex> ? DSL::VectorType::Complex64 : DSL::VectorType::Float64;
 
-    // Device side: one Buffer per subgrid, each holding num_matrices chained
-    // matrices of subgrid_size_with_halo DEVICE elements. Created via the
-    // Dispatcher's getBuffer() verb. Allocation is lazy (transient device side).
-    std::vector<std::unique_ptr<Buffer>> device_buffers_;
+    // Device side: ONE Buffer holding every subgrid's `num_matrices` chained
+    // matrices, subgrid blocks laid out consecutively. A single allocation per
+    // matrix (rather than one per subgrid) keeps the whole wavefunction in one
+    // contiguous region — better TLB/L2 locality for the cross-subgrid halo
+    // kernels — and removes total_num_subgrids allocations per matrix. Each
+    // subgrid block is `subgrid_size_with_halo * num_matrices` device elements;
+    // device_base_[i] caches its base. Created via the Dispatcher's getBuffer()
+    // verb; allocation is lazy (transient device side).
+    std::unique_ptr<Buffer> device_buffer_;
+    size_t subgrid_bytes_ = 0; // bytes per subgrid block (all matrices)
     // Cached raw device base pointers per subgrid (set by rebuildSubgridPointers,
     // nulled by freeDevice). Used by getDevicePtr — no virtual dispatch in the
     // hot path. Invalidated when the device side is freed.
@@ -184,12 +190,9 @@ class DeviceMatrix : DeviceMatrixBase {
     // rebuilds the subgrid pointer table + the raw pointer cache.
     void ensureDevice() {
         if ( device_allocated_ ) return;
-        if ( not is_constructed or device_buffers_.empty() ) return;
-        for ( auto& b : device_buffers_ ) {
-            if ( not b ) continue;
-            b->devicePtr(); // allocate the device side, then zero it
-            b->zeroDevice();
-        }
+        if ( not is_constructed or !device_buffer_ ) return;
+        device_buffer_->devicePtr(); // allocate the device side, then zero it
+        device_buffer_->zeroDevice();
         global_total_device_mb += size_in_mb_device * num_matrices;
         global_total_device_mb_max = std::max( global_total_device_mb, global_total_device_mb_max );
         device_allocated_ = true;
@@ -198,8 +201,7 @@ class DeviceMatrix : DeviceMatrixBase {
 
     void freeDevice() {
         if ( not device_allocated_ ) return;
-        for ( auto& b : device_buffers_ )
-            if ( b ) b->freeDevice();
+        if ( device_buffer_ ) device_buffer_->freeDevice();
         for ( size_t i = 0; i < device_base_.size(); i++ ) device_base_[i] = nullptr;
         global_total_device_mb -= size_in_mb_device * num_matrices;
         device_allocated_ = false;
@@ -209,7 +211,7 @@ class DeviceMatrix : DeviceMatrixBase {
     // rebuilt to point into this instance's own device buffers. Pointers are
     // NOT copied across instances: each instance needs its own table.
     void rebuildSubgridPointers() {
-        if ( !is_constructed || num_matrices == 0 || device_buffers_.size() != total_num_subgrids )
+        if ( !is_constructed || num_matrices == 0 || !device_buffer_ )
             return;
         subgrid_pointers_device.resize( num_matrices );
         device_base_.resize( total_num_subgrids );
@@ -217,13 +219,15 @@ class DeviceMatrix : DeviceMatrixBase {
         // buffer cannot be written element-by-element on every backend.
         std::vector<std::vector<void*>> staged( num_matrices, std::vector<void*>( total_num_subgrids, nullptr ) );
         const size_t matrix_bytes = (size_t)subgrid_size_with_halo * deviceElemSize();
+        unsigned char* allocation = reinterpret_cast<unsigned char*>( device_buffer_->deviceAddress() );
         for ( int i = 0; i < (int)total_num_subgrids; i++ ) {
             // The ADDRESS, not devicePtr(): on CUDA the two are the same value,
             // but on a backend without a flat address space devicePtr() is null
             // while the address is what identifies the allocation to a kernel.
             // Binding sites hand these to kernels, so taking the address here is
-            // what lets one matrix layer serve both backends.
-            void* base = device_buffers_[i] ? reinterpret_cast<void*>( device_buffers_[i]->deviceAddress() ) : nullptr;
+            // what lets one matrix layer serve both backends. The subgrid blocks
+            // are consecutive inside the single allocation.
+            void* base = allocation ? static_cast<void*>( allocation + size_t( i ) * subgrid_bytes_ ) : nullptr;
             device_base_[i] = base;
             for ( int nm = 0; nm < (int)num_matrices; nm++ )
                 staged[nm][i] = static_cast<unsigned char*>( base ) + nm * matrix_bytes;
@@ -397,11 +401,11 @@ class DeviceMatrix : DeviceMatrixBase {
                 // it (cudaErrorInvalidValue). This path is only reachable when
                 // the host and device element sizes match, i.e. --precision
                 // fp64, which is why fp32 Vulkan runs never hit it.
-                device_buffers_[0]->copyOut( byte_off, total_size_host * sizeof( T ),
+                device_buffer_->copyOut( byte_off, total_size_host * sizeof( T ),
                                              host_data.data() + fullgrid_host_ptr_matrix_offset );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
-                device_buffers_[0]->copyOut( byte_off, staging.size(), staging.data() );
+                device_buffer_->copyOut( byte_off, staging.size(), staging.data() );
                 convertDeviceToHost( staging.data(), host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host );
             }
         } else {
@@ -430,12 +434,12 @@ class DeviceMatrix : DeviceMatrixBase {
             if ( byteCompatibleHostDevice() ) {
                 // Byte-identical element layout: upload directly, no staging.
                 // Via the Buffer, not thrust — see syncDeviceToHost.
-                device_buffers_[0]->copyIn( byte_off, total_size_host * sizeof( T ),
+                device_buffer_->copyIn( byte_off, total_size_host * sizeof( T ),
                                             host_data.data() + fullgrid_host_ptr_matrix_offset );
             } else {
                 Type::host_vector<unsigned char> staging( total_size_host * deviceElemSize() );
                 convertHostToDevice( host_data.data() + fullgrid_host_ptr_matrix_offset, staging.data(), total_size_host );
-                device_buffers_[0]->copyIn( byte_off, staging.size(), staging.data() );
+                device_buffer_->copyIn( byte_off, staging.size(), staging.data() );
             }
         } else {
             TaggedDeviceBuffer& fb = fullGridBuffer();
@@ -537,8 +541,8 @@ class DeviceMatrix : DeviceMatrixBase {
             PHOENIX::print::info( "Freeing " + std::to_string( num_matrices ) + "x" + std::to_string( rows ) + "x" + std::to_string( rows ) + " matrix '" + name + "'. Total allocated space: " + std::to_string( global_total_host_mb ) + "MB (host), " + std::to_string( global_total_device_mb ) + "MB (device)", PHOENIX::print::Style::Secondary );
         // Clear the Host data
         host_data.clear();
-        // Free the device buffers (unique_ptr handles the deallocation)
-        device_buffers_.clear();
+        // Free the device buffer (unique_ptr handles the deallocation)
+        device_buffer_.reset();
         device_data_full.clear();
         // Host is not ahead
         host_is_ahead = false;
@@ -604,12 +608,10 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( global_matrix_creation_log )
             PHOENIX::print::info( "Allocating " + std::to_string( size_in_mb_device ) + " MB for " + std::to_string( num_matrices ) + "x(" + std::to_string( rows ) + "+" + std::to_string( 2 * halo_size ) + ")x(" + std::to_string( cols ) + "+" + std::to_string( 2 * halo_size ) + ")" + " device matrix '" + name + "' with halo " + std::to_string( halo_size ) + " and " + std::to_string( total_num_subgrids ) +
                                                          " total subgrids, persistence " + std::to_string( (int)persistence_ ) + ".", PHOENIX::print::Style::Secondary );
-        // Create one Buffer per subgrid. The device allocation is lazy per the
-        // persistence flags (persistent_device is allocated now via ensureDevice).
-        device_buffers_.resize( total_num_subgrids );
-        const size_t subgrid_bytes = (size_t)subgrid_size_with_halo * num_matrices * deviceElemSize();
-        for ( int i = 0; i < (int)total_num_subgrids; i++ )
-            device_buffers_[i] = dispatcher.getBuffer( subgrid_bytes, persistence_, name + "_sg" + std::to_string( i ) );
+        // One Buffer for all subgrids (see device_buffer_): subgrid blocks are
+        // consecutive, each `subgrid_size_with_halo * num_matrices` elements.
+        subgrid_bytes_ = (size_t)subgrid_size_with_halo * num_matrices * deviceElemSize();
+        device_buffer_ = dispatcher.getBuffer( subgrid_bytes_ * total_num_subgrids, persistence_, name + "_buffer" );
 
         // The shared full-grid staging buffer is created lazily on first use
         // (fullGridBuffer), keyed by (total size, device element type).
@@ -645,11 +647,10 @@ class DeviceMatrix : DeviceMatrixBase {
      * a crashed run) survive in any matrix or buffer.
      */
     void zeroDevice() {
-        if ( not is_constructed or device_buffers_.empty() )
+        if ( not is_constructed or !device_buffer_ )
             return;
         ensureDevice();
-        for ( auto& b : device_buffers_ )
-            if ( b ) b->zeroDevice();
+        device_buffer_->zeroDevice();
     }
 
     /**
@@ -713,7 +714,7 @@ class DeviceMatrix : DeviceMatrixBase {
 
     // Debug purposes only
     void print() {
-        if ( not is_constructed or device_buffers_.empty() ) return;
+        if ( not is_constructed or !device_buffer_ ) return;
         ensureDevice();
         syncDeviceToHost( 0 );
         const size_t nrows = std::min<size_t>( subgrid_rows_with_halo, 10 );
@@ -728,7 +729,7 @@ class DeviceMatrix : DeviceMatrixBase {
     }
     // output device subgrids to files
     void dumpToFile( std::string path, std::string fp ) {
-        if ( not is_constructed or device_buffers_.empty() ) return;
+        if ( not is_constructed or !device_buffer_ ) return;
         ensureDevice();
         const size_t n = subgrid_size_with_halo;
         Type::host_vector<unsigned char> staging( n * deviceElemSize() );
@@ -736,7 +737,7 @@ class DeviceMatrix : DeviceMatrixBase {
         for ( int r = 0; r < (int)subgrids_rows; r++ ) {
             for ( int c = 0; c < (int)subgrids_columns; c++ ) {
                 const int sg = r * subgrids_columns + c;
-                device_buffers_[sg]->copyOut( 0, staging.size(), staging.data() );
+                device_buffer_->copyOut( size_t( sg ) * subgrid_bytes_, staging.size(), staging.data() );
                 convertDeviceToHost( staging.data(), tmp.data(), n );
                 std::ofstream file;
                 file.open( path + std::to_string( r ) + std::string( "_" ) + std::to_string( c ) + std::string( "_" ) + fp + std::string( ".txt" ) );
@@ -1049,7 +1050,8 @@ class DeviceMatrix : DeviceMatrixBase {
         swap( persistence_, other.persistence_ );
         swap( dispatcher_, other.dispatcher_ );
         swap( device_elem_, other.device_elem_ );
-        swap( device_buffers_, other.device_buffers_ );
+        swap( device_buffer_, other.device_buffer_ );
+        swap( subgrid_bytes_, other.subgrid_bytes_ );
         swap( device_base_, other.device_base_ );
         swap( subgrid_pointers_device, other.subgrid_pointers_device );
         swap( host_data, other.host_data );
@@ -1089,18 +1091,22 @@ class DeviceMatrix : DeviceMatrixBase {
     /**
      * Reduces the device data in the matrix to the sum of |element|^2 over all
      * subgrids (two-pass block reduction via the Dispatcher, replacing the
-     * former Thrust transform_reduce). The reduction domain is unchanged
-     * (halo-inclusive per subgrid). Does not change the device data.
+     * former Thrust transform_reduce). Only the INTERIOR of each subgrid is
+     * counted: the halo rings hold copies of neighbouring interiors, so a
+     * halo-inclusive reduction would double-count them whenever subgrids > 1.
+     * Does not change the device data.
      * @return: Type::real - The sum of |element|^2 of the matrix.
      */
     Type::real norm( size_t matrix = 0 ) {
-        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+        if ( not is_constructed or num_matrices == 0 or !device_buffer_ )
             return Type::real( 0 );
         ensureDevice();
-        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo + halo_size * subgrid_cols_with_halo + halo_size;
+        const Type::uint32 interior = subgrid_rows * subgrid_cols;
         Type::real result = Type::real( 0 );
-        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ )
-            result += dispatcher_->reduceNorm( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
+        for ( size_t sg = 0; sg < total_num_subgrids; sg++ )
+            result += dispatcher_->reduceNorm( *device_buffer_, interior, device_elem_,
+                                               offset + (Type::uint32)( sg * subgrid_size_with_halo ), subgrid_cols, subgrid_cols_with_halo );
         return result;
     }
 
@@ -1108,19 +1114,22 @@ class DeviceMatrix : DeviceMatrixBase {
      * Calculates the minimum and maximum magnitudes (sqrt of min/max |element|^2)
      * of the device data in the matrix (two-pass block reduction via the
      * Dispatcher, replacing the former Thrust minmax_element on the abs2
-     * ordering). The observable values for consumers are unchanged. Does not
-     * change the device data.
+     * ordering). Interior-only per subgrid (halos are duplicates of interiors,
+     * so this is identical to the halo-inclusive result). The observable values
+     * for consumers are unchanged. Does not change the device data.
      * @return: std::tuple<T, T> - The minimum and maximum magnitudes.
      */
     std::tuple<T, T> extrema( size_t matrix = 0 ) {
-        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+        if ( not is_constructed or num_matrices == 0 or !device_buffer_ )
             return std::make_tuple( T( 0 ), T( 0 ) );
         ensureDevice();
-        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo + halo_size * subgrid_cols_with_halo + halo_size;
+        const Type::uint32 interior = subgrid_rows * subgrid_cols;
         Type::real lo = std::numeric_limits<Type::real>::max();
         Type::real hi = std::numeric_limits<Type::real>::lowest();
-        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
-            const auto [sg_lo, sg_hi] = dispatcher_->reduceExtrema( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
+        for ( size_t sg = 0; sg < total_num_subgrids; sg++ ) {
+            const auto [sg_lo, sg_hi] = dispatcher_->reduceExtrema( *device_buffer_, interior, device_elem_,
+                                                                    offset + (Type::uint32)( sg * subgrid_size_with_halo ), subgrid_cols, subgrid_cols_with_halo );
             lo = Math::min( lo, sg_lo );
             hi = Math::max( hi, sg_hi );
         }
@@ -1129,19 +1138,21 @@ class DeviceMatrix : DeviceMatrixBase {
 
     /**
      * Calculates the sum of the device data in the matrix (two-pass block
-     * reduction via the Dispatcher, replacing the former Thrust reduce). The
-     * reduction domain is unchanged (halo-inclusive per subgrid). Does not
-     * change the device data.
+     * reduction via the Dispatcher, replacing the former Thrust reduce).
+     * Interior-only per subgrid (the halo rings are duplicates, so counting them
+     * would double-count for subgrids > 1). Does not change the device data.
      * @return: T - The sum of the matrix.
      */
     T sum( size_t matrix = 0 ) {
-        if ( not is_constructed or num_matrices == 0 or device_buffers_.empty() )
+        if ( not is_constructed or num_matrices == 0 or !device_buffer_ )
             return T( 0 );
         ensureDevice();
-        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo;
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo + halo_size * subgrid_cols_with_halo + halo_size;
+        const Type::uint32 interior = subgrid_rows * subgrid_cols;
         T result = T( 0 );
-        for ( size_t sg = 0; sg < device_buffers_.size(); sg++ ) {
-            const Type::complex part = dispatcher_->reduceSum( *device_buffers_[sg], subgrid_size_with_halo, device_elem_, offset );
+        for ( size_t sg = 0; sg < total_num_subgrids; sg++ ) {
+            const Type::complex part = dispatcher_->reduceSum( *device_buffer_, interior, device_elem_,
+                                                               offset + (Type::uint32)( sg * subgrid_size_with_halo ), subgrid_cols, subgrid_cols_with_halo );
             if constexpr ( std::is_same_v<T, Type::real> )
                 result += Math::real( part );
             else

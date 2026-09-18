@@ -1,11 +1,14 @@
 #include <memory>
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
+#include "solver/subgrid_geometry.hpp"
 #include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -80,24 +83,31 @@ PHOENIX::SystemParameters::SystemParameters() {
     random_system_amplitude = 1.0;
 }
 
-std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t total_cols ) {
-    size_t row_divisor = 1;
-    size_t col_divisor = 1;
+std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t total_cols,
+                                                  size_t target_cells, size_t max_per_axis ) {
+    // Prefer subgrids of roughly `target_cells` interior cells, i.e. a side of
+    // sqrt(target_cells). Both backends supply their own target/cap through
+    // BackendRegistry (BackendCapabilities::subgrid_target_cells / _max_per_axis)
+    // so CUDA and Vulkan can differ.
+    if ( target_cells == 0 ) target_cells = 750u * 750u;
+    if ( max_per_axis == 0 ) max_per_axis = 5;
+    const size_t side = std::max<size_t>( 1, size_t( std::sqrt( double( target_cells ) ) ) );
 
-    // Determine Size of Iteration
-    // Subdivide grid into subgrids of approximately 500x500 cells for optimal GPU performance.
-    // To make sure we have a good balance between the number of subgrids and the number of cells in each subgrid, we use 750 as a divisor.
+    // `total/side + 1` (not a rounded divide): reproduces the historical
+    // 750-based heuristic exactly when side == 750, so an auto layout does not
+    // change under this refactor.
+    size_t row_divisor = std::max<size_t>( 1, total_rows / side + 1 );
+    size_t col_divisor = std::max<size_t>( 1, total_cols / side + 1 );
 
-    row_divisor = total_rows / 750 + 1;
-    col_divisor = total_cols / 750 + 1;
-    // Subdivide further if the grid is not divisible by the current divisor
-    // We also know that more than 3-5 subgrids are not beneficial, as the overhead from calling the kernel is too high.
-    while ( total_rows % row_divisor != 0 && row_divisor < 5 ) {
-        row_divisor++;
-    }
-    while ( total_cols % col_divisor != 0 && col_divisor < 5 ) {
-        col_divisor++;
-    }
+    // Walk up to the next exact divisor within the cap. If none exists, fall
+    // back to 1 (no split on that axis) so the grid always divides — the old
+    // loop could return a non-dividing value, which deriveSubgridGeometry then
+    // silently truncated.
+    while ( total_rows % row_divisor != 0 && row_divisor < max_per_axis ) row_divisor++;
+    while ( total_cols % col_divisor != 0 && col_divisor < max_per_axis ) col_divisor++;
+    if ( total_rows % row_divisor != 0 ) row_divisor = 1;
+    if ( total_cols % col_divisor != 0 ) col_divisor = 1;
+
     return { col_divisor, row_divisor };
 }
 
@@ -125,13 +135,26 @@ void PHOENIX::SystemParameters::calculateAuto() {
     // Number of grid points
     p.N2 = p.N_c * p.N_r;
 
-    auto [suggested_subgrids_columns, suggested_subgrids_rows] = find_auto_subgridsize( p.N_r, p.N_c );
+    // Auto layout uses the ACTIVE backend's own sizing parameters. Resolved from
+    // the registry (backend/backend.hpp) so CUDA and Vulkan each state theirs.
+    const BackendCapabilities* backend_caps = BackendRegistry::find( backend );
+    const size_t subgrid_target_cells = backend_caps ? backend_caps->subgrid_target_cells : ( 750u * 750u );
+    const size_t subgrid_max_per_axis = backend_caps ? backend_caps->subgrid_max_per_axis : 5;
+    auto [suggested_subgrids_columns, suggested_subgrids_rows] =
+        find_auto_subgridsize( p.N_r, p.N_c, subgrid_target_cells, subgrid_max_per_axis );
     if ( p.subgrids_rows == 0 ) {
         p.subgrids_rows = suggested_subgrids_rows;
     }
     if ( p.subgrids_columns == 0 ) {
         p.subgrids_columns = suggested_subgrids_columns;
     }
+
+    // A non-dividing explicit --subgrids used to be accepted silently and drop
+    // the remainder rows/columns at deriveSubgridGeometry time. Refuse it here
+    // (the GUI validator uses the same helper, so the messages match).
+    const std::string subgrid_err = subgridLayoutError( p );
+    if ( !subgrid_err.empty() )
+        throw std::runtime_error( "Invalid subgrid layout: " + subgrid_err );
 
     PHOENIX::print::debug( "Auto layout: N2=" + std::to_string( p.N2 )
                          + "  subgrids=" + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows )

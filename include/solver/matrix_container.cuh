@@ -1,6 +1,7 @@
 #pragma once
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
+#include "solver/subgrid_geometry.hpp"
 #include "backend/dispatcher.hpp"
 #include "solver/tagged_device_buffer.hpp"
 
@@ -43,10 +44,13 @@ struct MatrixContainer {
     PHOENIX::DeviceMatrix<Type::complex> fft_display_plus, fft_display_minus;
     PHOENIX::DeviceMatrix<Type::real> fft_mask_display_plus, fft_mask_display_minus;
 
-    // Random Number generator and buffer. We only need a single random number matrix of size subgrid_x*subgrid_y
-    // These can also be simple device buffers, as subgridding is not required here
-    // (the RNG engine state lives on the backend RNG object, not here).
-    PHOENIX::TaggedDeviceBuffer random_number;
+    // Random Number generator and buffer. The per-step noise is generated on the
+    // FULL grid (so correlated noise stays continuous across subgrid boundaries)
+    // and scattered into `random_number` with toSubgrids(); its halos are then
+    // synchronized like any other matrix. `random_number_full` is the full-grid
+    // staging buffer the RNG fills.
+    PHOENIX::DeviceMatrix<Type::complex> random_number;
+    PHOENIX::TaggedDeviceBuffer random_number_full;
 
     // RK45 Style Error Matrix.
     PHOENIX::DeviceMatrix<Type::real> rk_error;
@@ -137,18 +141,22 @@ struct MatrixContainer {
 
         // Random Number generator and buffer
         if ( use_stochastic ) {
-            const Type::uint32 subgrid_N = ( N_c / subgrids_columns + 2 * halo_size ) * ( N_r / subgrids_rows + 2 * halo_size );
-            random_number.construct( dispatcher, complex_elem, subgrid_N, "random_number", compute );
+            random_number.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "random_number", 1, compute );
+            random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "random_number_full", compute );
         }
 
-        // RK Error Matrix. For now, use k_max > 4 as a construction condition.
-        // TODO: we removed RK45, so we dont need this any more.
-        //if ( k_max > 4 )
-            rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "rk_error", 1, display );
+        // RK Error Matrix: the embedded-pair error estimate for the adaptive
+        // step-size controller (Dispatcher::errorK / Solver::adaptTimeStep).
+        // Always constructed — every RK iterator may run adaptively.
+        rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "rk_error", 1, display );
 
-        // Construct the halo map. 6*total halo points because we have 6 coordinates for each point
-        const Type::uint32 total_halo_points = ( N_c + 2 * halo_size ) * ( N_r + 2 * halo_size ) - N_c * N_r;
-        halo_map_host.assign( size_t( total_halo_points ) * 6, 0 );
+        // Construct the halo map. The exact span count is 2*subgrid_N_r + 6*halo
+        // (buildHaloMap's row-span form), NOT the full-grid perimeter of the
+        // retired per-cell map — that formula over-allocated by ~an order of
+        // magnitude on large grids.
+        const Type::uint32 subgrid_N_r_ = Type::uint32( N_r ) / subgrids_rows;
+        const Type::uint32 halo_span_count = haloMapSpanCount( subgrid_N_r_, halo_size );
+        halo_map_host.assign( size_t( halo_span_count ) * kHaloMapStride, 0 );
         halo_map.construct( dispatcher, DSL::VectorType::Int32, halo_map_host.size(), "halo_map",
                             BufferPersistence::PersistentDevice );
 
@@ -274,7 +282,7 @@ struct MatrixContainer {
 
         // MARK: Independent Components
         if ( use_stochastic ) {
-            ptrs.random_number = random_number.devicePtr();
+            ptrs.random_number = random_number.getDevicePtr( subgrid );
         }
 
         ptrs.rk_error = rk_error.getDevicePtr( subgrid );

@@ -1197,7 +1197,7 @@ inline const std::vector<ParameterDescriptor>& all() {
           .structural = true,
           .aliases = "sg",
           .arg_signature = "<int> <int>",
-          .details = "Subgrid dimensions. Must integer-divide Nx and Ny. Determined automatically by default. Subgrids parallelize the wavefunction: for GPUs a low number is advised, for CPUs the count should ideally match the number of cores used.",
+          .details = "Subgrid dimensions (columns rows). Both must integer-divide Nx and Ny. Determined automatically by default. Subgrids split the wavefunction into tiles: fewer, larger tiles minimize halo overhead, more tiles reduce peak memory.",
           .examples = "--subgrids 2 2 (results in 2*2 = 4 subgrids)\n--subgrids 1 5 (results in 1*5 = 5 subgrids)",
           .default_fn = []( S& s ) { return std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows ); } },
 

@@ -1,5 +1,7 @@
 #include <memory>
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include "core/types.hpp"
 #include "solver/solver.hpp"
@@ -20,6 +22,13 @@ void Solver::initialize() {
     // Number of subgrid points
     // TODO: make this better, double definition
     system.p.halo_size = halo_size_;
+
+    // The iterator declares k_max stages and each stage reads one ring further
+    // out, so the halo must cover all of them (currentHaloFor() also enforces
+    // this at dispatch time, but a clear up-front error beats a mid-plan throw).
+    if ( halo_size_ < k_max_ )
+        throw std::runtime_error( "Solver: halo_size (" + std::to_string( halo_size_ ) +
+                                  ") must be >= k_max (" + std::to_string( k_max_ ) + ")." );
 
     // Launch-shape autotuning (subplan 19): sweep block size + subgrid layout
     // once per {device, driver, precision, grid, feature flags}, cache the
@@ -241,7 +250,7 @@ void Solver::initializeHaloMap() {
     // layout (see solver/subgrid_geometry.hpp).
     const std::vector<int> halo_map =
         buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
-    PHOENIX::print::success( "Designated number of halo cells: " + std::to_string( halo_map.size() / 6 ), PHOENIX::print::Style::Secondary );
+    PHOENIX::print::success( "Designated number of halo spans: " + std::to_string( halo_map.size() / kHaloMapStride ), PHOENIX::print::Style::Secondary );
     // Host copy first (its size drives the launch geometry), then upload.
     matrix.halo_map_host = halo_map;
     matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );

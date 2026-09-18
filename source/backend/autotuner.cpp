@@ -94,11 +94,13 @@ std::vector<Type::uint32> Autotuner::blockCandidates() const {
     return out;
 }
 
-// Square subgrid layouts: d×d for every divisor d of gcd(N_c, N_r) up to a
-// small cap (the auto heuristic's own range), so every candidate tiles the grid
-// exactly. Always includes the currently configured layout. SSFM (halo 0)
-// launches full-grid kernels on subgrid 0, so the layout is irrelevant there —
-// only the current layout is swept (block size still is).
+// Subgrid layouts to sweep: square d×d first, then rectangular c×r from the
+// divisor sets of N_c and N_r (capped). Every candidate tiles the grid exactly
+// (calculateAuto / --sg guarantee divisibility). The currently configured layout
+// is kept first: it is the "no change" option and the sweep compares against it,
+// so tuning can only improve the status quo. SSFM (halo 0) launches full-grid
+// kernels on subgrid 0, so the layout is irrelevant there — only the current
+// layout is swept (block size still is).
 std::vector<std::pair<Type::uint32, Type::uint32>> Autotuner::subgridCandidates() const {
     const auto& p = solver_.system.p;
     std::vector<std::pair<Type::uint32, Type::uint32>> out;
@@ -107,24 +109,39 @@ std::vector<std::pair<Type::uint32, Type::uint32>> Autotuner::subgridCandidates(
         return out;
     }
 
-    const Type::uint32 g = gcd( p.N_c, p.N_r );
-    const Type::uint32 cap = std::min<Type::uint32>( g, 8 );
-
-    // The current layout is a valid tiling by construction (calculateAuto /
-    // --sg guarantee divisibility). Keep it first: it is the "no change" option
-    // and the sweep compares against it, so tuning can only improve the status
-    // quo.
     out.emplace_back( p.subgrids_columns, p.subgrids_rows );
-    for ( Type::uint32 d = 1; d <= cap; ++d )
-        if ( g % d == 0 && !( d == p.subgrids_columns && d == p.subgrids_rows ) )
+
+    const Type::uint32 cap = 8;
+    const auto divisors = [cap]( Type::uint32 n ) {
+        std::vector<Type::uint32> d;
+        for ( Type::uint32 i = 1; i <= n && i <= cap; ++i )
+            if ( n % i == 0 ) d.push_back( i );
+        return d;
+    };
+    const auto cols_div = divisors( p.N_c );
+    const auto rows_div = divisors( p.N_r );
+
+    // Square layouts first (they are the common sweet spot), then the full
+    // rectangular cross product.
+    for ( Type::uint32 d : cols_div )
+        if ( std::find( rows_div.begin(), rows_div.end(), d ) != rows_div.end() )
             out.emplace_back( d, d );
+    for ( Type::uint32 c : cols_div )
+        for ( Type::uint32 r : rows_div )
+            out.emplace_back( c, r );
+
+    // Dedup, preserving order.
+    std::vector<std::pair<Type::uint32, Type::uint32>> unique;
+    for ( const auto& e : out )
+        if ( std::find( unique.begin(), unique.end(), e ) == unique.end() )
+            unique.push_back( e );
 
     // Bound the sweep: each layout is a separate kernel variant (geometry is
     // baked), so a large divisor set would make the first run compile a lot of
     // variants. Cap at 5 (current + 4 candidates).
-    if ( out.size() > 5 ) out.resize( 5 );
+    if ( unique.size() > 5 ) unique.resize( 5 );
 
-    return out;
+    return unique;
 }
 
 std::vector<Autotuner::Candidate> Autotuner::candidates() const {
@@ -357,7 +374,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         hm.emplace( "subgrids", DSL::SlangBuffer{ address_of( sbuf ), S } );
         hm.emplace( "halo_map", DSL::SlangBuffer{ solver_.matrix.halo_map.devicePtr(), halo_map.size() } );
 
-        const Type::uint32 halo_entries = Type::uint32( halo_map.size() / 6 );
+        const Type::uint32 halo_entries = Type::uint32( halo_map.size() / kHaloMapStride );
         const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries * S );
         halo_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( halo_key, hm, 0, hshape, "autotune", 0, s ); },
                                     tuningOptions( sys ) ).median_us;

@@ -17,10 +17,19 @@ partials : float64 | float32 | float16 & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --
-    #if PHOENIX_REDUCE_ABS2
-        var local = data[i] * data[i];
+    #if PHOENIX_REDUCE_STRIDED
+        var idx = (i / PHOENIX_REDUCE_COLS) * PHOENIX_REDUCE_STRIDE + (i % PHOENIX_REDUCE_COLS);
     #else
-        var local = data[i];
+        var idx = i;
+    #endif
+    // Out-of-range threads (a partially filled last block) contribute the sum
+    // identity (0) instead of reading past the buffer.
+    var in_range = i < phx_domain;
+    var idx_safe = in_range ? idx : 0;
+    #if PHOENIX_REDUCE_ABS2
+        var local = in_range ? data[idx_safe] * data[idx_safe] : data[idx_safe] - data[idx_safe];
+    #else
+        var local = in_range ? data[idx_safe] : data[idx_safe] - data[idx_safe];
     #endif
     sdata[local_tid] = local;
     GroupMemoryBarrierWithGroupSync();

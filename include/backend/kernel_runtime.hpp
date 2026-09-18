@@ -138,6 +138,12 @@ class KernelRuntime {
         int axis = 0;               // noise_convolve: 0=horizontal, 1=vertical
         int n = 0;                  // linear domain (reduce count / RNG count /
                                     // convolve area) — part of the cache identity
+        // Strided reduce pass 1: the reduction domain is `n` interior elements
+        // laid out as `rows x reduce_cols` with `reduce_stride` between rows
+        // (0/0 = contiguous, exactly the pre-existing behavior). Part of the
+        // codegen identity because the index remap is baked.
+        int reduce_cols = 0;
+        int reduce_stride = 0;
         HaloTransferGeometry grid;  // halo scatter/gather: the MATRIX's own layout
                                     // (may differ from the solver's, e.g. the 1x1
                                     // halo-0 fft display matrices)

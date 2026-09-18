@@ -40,7 +40,7 @@ class SystemParameters {
         // Subgrid and Halo
         Type::uint32 halo_size;
         Type::uint32 subgrid_N_c, subgrid_N_r, subgrid_N2, subgrid_N2_with_halo, subgrid_row_offset;
-        Type::uint32 subgrids_columns, subgrids_rows; // For now, subgrids_columns = subgrids_rows at all times, even if N_c != N_r
+        Type::uint32 subgrids_columns, subgrids_rows; // Independent per axis: any c x r layout that divides N_c x N_r is allowed.
         // Time variables
         Type::real t, dt;
 

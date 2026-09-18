@@ -202,18 +202,24 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
         Compute::Device::NoiseRequest req;
         req.type              = Compute::Device::noiseTypeFromString( system.noise_type );
-        req.width             = system.p.subgrid_N_c + 2 * system.p.halo_size;
-        req.height            = system.p.subgrid_N_r + 2 * system.p.halo_size;
+        req.width             = system.p.N_c;
+        req.height            = system.p.N_r;
         req.correlation_length = system.noise_correlation_length;
         req.dx                = system.p.dx;
         req.dy                = system.p.dy;
 
-        // The noise buffer is a single shared device allocation (one padded
-        // subgrid's worth of elements, regenerated each step); subgrid 0's
-        // pointer is the shared buffer. The buffer's device element type (the
-        // run's complex ceiling type) tells the engine the on-device stride.
-        rng_->generateNoise( matrix.random_number.devicePtr(), system.p.subgrid_N2_with_halo,
-                             matrix.random_number.elem(), amp, amp, req );
+        // Generate the WHOLE-grid noise field, then scatter it into the
+        // per-subgrid buffers. Generating on the full grid keeps correlated
+        // noise continuous across subgrid boundaries, and the per-subgrid
+        // scatter gives every subgrid an independent slice (the old single
+        // shared padded-subgrid buffer repeated the same pattern in all of
+        // them). Halos are synchronized from neighbours afterwards, exactly
+        // like the wavefunction.
+        rng_->generateNoise( matrix.random_number_full.devicePtr(), system.p.N2,
+                             matrix.random_number_full.elem(), amp, amp, req );
+        matrix.random_number.toSubgrids( matrix.random_number_full.devicePtr() );
+        if ( system.p.halo_size > 0 )
+            dispatcher().synchronizeHalos( 0, matrix.random_number.getSubgridDevicePtrs(), matrix.random_number.deviceElemType() );
     }
 
     updateKernelTime();
@@ -295,7 +301,7 @@ void Solver::setRngStep( std::uint64_t step ) {
 void Solver::clearRandomNumberBuffer() {
     // The buffer is only constructed when the run launched with stochastic
     // noise enabled; without one there is nothing to clear.
-    if ( matrix.random_number.sizeBytes() > 0 )
+    if ( system.use_stochastic )
         matrix.random_number.zeroDevice();
 }
 

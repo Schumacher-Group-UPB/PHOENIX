@@ -1106,7 +1106,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // Grid
     ss << "--N " << p.N_c << " " << p.N_r << "\n";
     ss << "--L " << p.L_x << " " << p.L_y << "\n";
-    if ( p.subgrids_columns > 0 )
+    // Only emit an EXPLICIT --subgrids: calculateAuto() always fills the layout,
+    // so emitting whenever it is non-zero would pin the auto-derived layout in
+    // every relaunched runstring and freeze the autotuner's layout axis.
+    if ( subgrids_explicit )
         ss << "--subgrids " << p.subgrids_columns << " " << p.subgrids_rows << "\n";
 
     // Time

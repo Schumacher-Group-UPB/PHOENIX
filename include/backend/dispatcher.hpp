@@ -306,9 +306,14 @@ class Dispatcher {
      *                ambiguous — 8 bytes is both Complex32 and Float64.
      * @param offset  start this many ELEMENTS into the buffer's device side;
      *                how a matrix reduces one subgrid out of its packed buffer.
+     * @param cols       interior width of the strided domain (0 = contiguous).
+     * @param row_stride padded row stride of the strided domain (0 = contiguous).
+     *                   Together they skip halo padding between interior rows,
+     *                   so a subgrid reduction counts each cell exactly once.
      * @return        the norm, as a real.
      */
-    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
+    Type::real reduceNorm( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
+                           Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
 
     /**
      * @brief Minimum and maximum of |element|^2.
@@ -317,9 +322,11 @@ class Dispatcher {
      * @param elem    device element type; see reduceNorm for why the type rather
      *                than a byte size.
      * @param offset  start this many ELEMENTS into the buffer's device side.
+     * @param cols / row_stride  interior strided domain (0/0 = contiguous).
      * @return        {min, max} of |element|^2, both real.
      */
-    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
+    std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
+                                                     Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
 
     /**
      * @brief Plain element sum (no abs2 map), kept complex.
@@ -327,9 +334,11 @@ class Dispatcher {
      * @param count   number of ELEMENTS to reduce.
      * @param elem    device element type; see reduceNorm.
      * @param offset  start this many ELEMENTS into the buffer's device side.
+     * @param cols / row_stride  interior strided domain (0/0 = contiguous).
      * @return        the sum of the elements.
      */
-    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0 );
+    Type::complex reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
+                             Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
     /** @} */
 
     /**

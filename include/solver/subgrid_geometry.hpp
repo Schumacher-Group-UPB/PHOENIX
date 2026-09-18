@@ -13,12 +13,34 @@
 //
 // Host-compiler-safe (no CUDA API); nvcc and host TUs may both include it.
 
+#include <string>
 #include <vector>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
+
+// Human-readable error for an invalid subgrid layout (empty string = valid).
+// Shared by the CLI (calculateAuto throws) and the GUI validator so the two can
+// never disagree. `N_c`/`N_r` must be positive and exactly divisible by the
+// layout — deriveSubgridGeometry integer-divides, so a remainder silently drops
+// whole rows/columns.
+inline std::string subgridLayoutError( const SystemParameters::KernelParameters& p ) {
+    if ( p.N_c == 0 || p.N_r == 0 )
+        return ""; // grid not known yet (the --help path calls calculateAuto early)
+    if ( p.subgrids_columns == 0 || p.subgrids_rows == 0 )
+        return "subgrid layout must have at least one subgrid per axis";
+    if ( p.N_c % p.subgrids_columns != 0 )
+        return "--subgrids columns (" + std::to_string( p.subgrids_columns ) +
+               ") must divide N_c (" + std::to_string( p.N_c ) + ").";
+    if ( p.N_r % p.subgrids_rows != 0 )
+        return "--subgrids rows (" + std::to_string( p.subgrids_rows ) +
+               ") must divide N_r (" + std::to_string( p.N_r ) + ").";
+    if ( p.N_c / p.subgrids_columns == 0 || p.N_r / p.subgrids_rows == 0 )
+        return "subgrid layout leaves an empty subgrid";
+    return "";
+}
 
 inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
     p.subgrid_N_c = p.N_c / p.subgrids_columns;
@@ -28,11 +50,18 @@ inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
     p.subgrid_row_offset = p.subgrid_N_c + 2 * p.halo_size;
 }
 
-// The halo map for a subgrid geometry. Row/col maths preserved verbatim from
-// the retired inline version in Solver::initializeHaloMap.
+// The halo map for a subgrid geometry, as row SPANS. Each entry copies one
+// contiguous run of `len` elements: 4 ints `{dir, src_off, dst_off, len}` where
+// `dir = (dr+1)*3 + (dc+1)` identifies the neighbour and the offsets are in the
+// padded subgrid's linear space. A span is one row of an edge/corner band, so
+// every copy is contiguous in both source and destination (unlike the retired
+// per-cell 6-int form, which also carried the row/col maths into the kernel).
+// The map is shared by all subgrids; the source subgrid is resolved at run time
+// from (R, C, dr, dc).
 inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size ) {
     auto delta = []( int a, int b ) { return a == b ? 1 : 0; };
 
+    const int width = int( subgrid_N_c ) + 2 * int( halo_size );
     std::vector<int> halo_map;
     for ( int dr = -1; dr <= 1; dr++ ) {
         for ( int dc = -1; dc <= 1; dc++ ) {
@@ -45,27 +74,32 @@ inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 sub
             const Type::uint32 fc1 = ( delta( 0, dc ) + delta( -1, dc ) ) * subgrid_N_c + halo_size + delta( dc, 1 ) * halo_size;
 
             const Type::uint32 tr0 = delta( 1, dr ) * subgrid_N_r + ( 1 - delta( -1, dr ) ) * halo_size;
-            const Type::uint32 tr1 = ( 1 - delta( -1, dr ) ) * subgrid_N_r + halo_size + delta( 1, dr ) * halo_size;
             const Type::uint32 tc0 = delta( 1, dc ) * subgrid_N_c + ( 1 - delta( -1, dc ) ) * halo_size;
-            const Type::uint32 tc1 = ( 1 - delta( -1, dc ) ) * subgrid_N_c + halo_size + delta( 1, dc ) * halo_size;
 
-            for ( int i = 0; i < int( fr1 - fr0 ); i++ ) {
-                for ( int j = 0; j < int( fc1 - fc0 ); j++ ) {
-                    const int from_row = fr0 + i;
-                    const int from_col = fc0 + j;
-                    const int to_row = tr0 + i;
-                    const int to_col = tc0 + j;
-                    halo_map.push_back( dr );
-                    halo_map.push_back( dc );
-                    halo_map.push_back( from_row );
-                    halo_map.push_back( from_col );
-                    halo_map.push_back( to_row );
-                    halo_map.push_back( to_col );
-                }
+            const int dir = ( dr + 1 ) * 3 + ( dc + 1 );
+            const int len = int( fc1 - fc0 );
+            const int rows = int( fr1 - fr0 );
+
+            for ( int i = 0; i < rows; i++ ) {
+                halo_map.push_back( dir );
+                halo_map.push_back( int( ( fr0 + i ) * width + fc0 ) ); // src_off
+                halo_map.push_back( int( ( tr0 + i ) * width + tc0 ) ); // dst_off
+                halo_map.push_back( len );
             }
         }
     }
     return halo_map;
+}
+
+// Ints per halo-map entry (span form). Single source for the kernel emission,
+// the launch geometry and the test reference.
+inline constexpr int kHaloMapStride = 4;
+
+// Exact number of span entries a shared halo map holds for this geometry.
+// Derived from buildHaloMap: 2*N_r row-spans for the left/right bands plus
+// 6*halo for the top/bottom bands and the four corners.
+inline Type::uint32 haloMapSpanCount( Type::uint32 subgrid_N_r, Type::uint32 halo_size ) {
+    return 2 * subgrid_N_r + 6 * halo_size;
 }
 
 } // namespace PHOENIX

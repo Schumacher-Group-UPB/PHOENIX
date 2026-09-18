@@ -1821,11 +1821,11 @@ static bool sameC2( const C2& a, const C2& b ) {
     return a.re == b.re && a.im == b.im;
 }
 
-// Port of Solver::initializeHaloMap (dr/dc/fr/fc/tr/tc per halo cell) — must
-// stay in sync with the AOT's map layout; the DSL kernel reads this map
-// unchanged.
+// Port of Solver::initializeHaloMap (row-span form: dir/src_off/dst_off/len) —
+// must stay in sync with buildHaloMap; the DSL kernel reads this map unchanged.
 static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, int halo ) {
     std::vector<int> map;
+    const int width = subgrid_cols + 2 * halo;
     for ( int dr = -1; dr <= 1; ++dr ) {
         for ( int dc = -1; dc <= 1; ++dc ) {
             if ( dc == 0 && dr == 0 ) continue;
@@ -1835,18 +1835,15 @@ static std::vector<int> buildHaloMapHost( int subgrid_cols, int subgrid_rows, in
             const int fc0 = d( -1, dc ) * subgrid_cols + ( 1 - d( -1, dc ) ) * halo;
             const int fc1 = ( d( 0, dc ) + d( -1, dc ) ) * subgrid_cols + halo + d( dc, 1 ) * halo;
             const int tr0 = d( 1, dr ) * subgrid_rows + ( 1 - d( -1, dr ) ) * halo;
-            const int tr1 = ( 1 - d( -1, dr ) ) * subgrid_rows + halo + d( 1, dr ) * halo;
             const int tc0 = d( 1, dc ) * subgrid_cols + ( 1 - d( -1, dc ) ) * halo;
-            const int tc1 = ( 1 - d( -1, dc ) ) * subgrid_cols + halo + d( 1, dc ) * halo;
-            for ( int i = 0; i < fr1 - fr0; ++i )
-                for ( int j = 0; j < fc1 - fc0; ++j ) {
-                    map.push_back( dr );
-                    map.push_back( dc );
-                    map.push_back( fr0 + i );
-                    map.push_back( fc0 + j );
-                    map.push_back( tr0 + i );
-                    map.push_back( tc0 + j );
-                }
+            const int dir = ( dr + 1 ) * 3 + ( dc + 1 );
+            const int len = fc1 - fc0;
+            for ( int i = 0; i < fr1 - fr0; ++i ) {
+                map.push_back( dir );
+                map.push_back( ( fr0 + i ) * width + fc0 ); // src_off
+                map.push_back( ( tr0 + i ) * width + tc0 ); // dst_off
+                map.push_back( len );
+            }
         }
     }
     return map;
@@ -1871,27 +1868,29 @@ static void refFullGridToHalos( const std::vector<C2>& full, std::vector<std::ve
     }
 }
 
-// synchronize_halos: cross-subgrid halo copy (uint32-wrapped neighbour index).
+// synchronize_halos: cross-subgrid halo copy (uint32-wrapped neighbour index),
+// span form (dir/src_off/dst_off/len).
 static void refSyncHalos( std::vector<std::vector<C2>>& subgrids, const std::vector<int>& map,
                           int subgrids_columns, int subgrids_rows, int subgrid_cols, int subgrid_rows,
                           int halo, bool periodic_x, bool periodic_y ) {
-    const int W = subgrid_cols + 2 * halo;
-    const int halo_num = (int)map.size() / 6;
+    const int halo_num = (int)map.size() / 4;
     for ( int sg = 0; sg < subgrids_rows * subgrids_columns; ++sg ) {
         const int R = sg / subgrids_columns;
         const int C = sg % subgrids_columns;
         for ( int e = 0; e < halo_num; ++e ) {
-            const int s = e * 6;
-            const int dr = map[s], dc = map[s + 1];
-            const int fr = map[s + 2], fc = map[s + 3];
-            const int tr = map[s + 4], tc = map[s + 5];
+            const int s = e * 4;
+            const int dir = map[s];
+            const int src_off = map[s + 1], dst_off = map[s + 2], len = map[s + 3];
+            const int dr = dir / 3 - 1;
+            const int dc = dir % 3 - 1;
             if ( ( !periodic_x && ( C + dc < 0 || C + dc >= subgrids_columns ) ) ||
                  ( !periodic_y && ( R + dr < 0 || R + dr >= subgrids_rows ) ) ) {
-                subgrids[sg][tr * W + tc] = C2{ 0.0f, 0.0f };
+                for ( int k = 0; k < len; ++k ) subgrids[sg][dst_off + k] = C2{ 0.0f, 0.0f };
             } else {
                 const unsigned int r_new = (unsigned int)( R + dr ) % (unsigned int)subgrids_rows;
                 const unsigned int c_new = (unsigned int)( C + dc ) % (unsigned int)subgrids_columns;
-                subgrids[sg][tr * W + tc] = subgrids[r_new * subgrids_columns + c_new][fr * W + fc];
+                for ( int k = 0; k < len; ++k )
+                    subgrids[sg][dst_off + k] = subgrids[r_new * subgrids_columns + c_new][src_off + k];
             }
         }
     }
@@ -1914,6 +1913,120 @@ static void refHaloGridToFull( const std::vector<std::vector<C2>>& subgrids, std
     }
 }
 
+// Device: the strided (interior-only) reduce must skip the halo padding, so its
+// result equals the host sum over the subgrid interior only. Halos are filled
+// with huge garbage, so a halo-inclusive kernel would fail loudly.
+static void roundTripStridedReduce( const Device& dev ) {
+    std::printf( "-- device: strided interior reduce (excludes halo) --\n" );
+    const int subgrid_cols = 4, subgrid_rows = 4, halo = 1;
+    const int W = subgrid_cols + 2 * halo;             // 6
+    const int padded = W * ( subgrid_rows + 2 * halo ); // 36
+    const int count = subgrid_rows * subgrid_cols;      // 16
+    const int block = 256;
+    const int num_blocks = ( count + block - 1 ) / block; // 1
+
+    std::vector<C2> host( padded );
+    for ( int i = 0; i < padded; ++i ) host[i] = C2{ 1e6f, -1e6f };
+    double expect = 0.0;
+    for ( int r = 0; r < subgrid_rows; ++r )
+        for ( int c = 0; c < subgrid_cols; ++c ) {
+            const float v = float( r * subgrid_cols + c + 1 );
+            host[( halo + r ) * W + ( halo + c )] = C2{ v, -0.5f * v };
+            expect += double( v ) * v + double( 0.5f * v ) * ( 0.5f * v );
+        }
+
+    PHOENIX::DSL::EmitConfig cfg;
+    cfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    cfg.kind = PHOENIX::DSL::SkeletonKind::Linear;
+    cfg.block_size = block;
+    cfg.geometry = { count, 1, 0, 0, count };
+    cfg.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "1" },
+                         { "PHOENIX_REDUCE_COLS", std::to_string( subgrid_cols ) },
+                         { "PHOENIX_REDUCE_STRIDE", std::to_string( W ) } };
+    cfg.kernel_name = "reduce_blocks_abs2_complex";
+    const PHOENIX::DSL::DslKernel kBlocks = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/reduce_blocks_abs2_complex.dsl" ), "reduce_blocks_abs2_complex", cfg );
+
+    PHOENIX::DSL::EmitConfig fcfg;
+    fcfg.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+    fcfg.kind = PHOENIX::DSL::SkeletonKind::Linear;
+    fcfg.block_size = block;
+    fcfg.geometry = { num_blocks, 1, 0, 0, num_blocks };
+    fcfg.kernel_name = "reduce_finish_real";
+    const PHOENIX::DSL::DslKernel kFinish = PHOENIX::DSL::emitKernel(
+        readFile( std::string( PHOENIX_KERNELS_DIR ) + "/reduce_finish_real.dsl" ), "reduce_finish_real", fcfg );
+
+    CompiledKernel ckBlocks = compileKernel( dev, kBlocks, "s19_reduce_blocks_strided" );
+    CompiledKernel ckFinish = compileKernel( dev, kFinish, "s19_reduce_finish_strided" );
+
+    void* data_dev = nullptr;
+    void* part_dev = nullptr;
+    cudaCheck( cudaMalloc( &data_dev, padded * sizeof( C2 ) ), "malloc reduce data" );
+    cudaCheck( cudaMalloc( &part_dev, num_blocks * sizeof( float ) ), "malloc reduce partials" );
+    cudaCheck( cudaMemcpy( data_dev, host.data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy reduce data" );
+
+    // The kernel indexes from the interior origin: pass a pointer offset by
+    // halo rows + halo columns (in elements).
+    void* interior = reinterpret_cast<void*>( reinterpret_cast<char*>( data_dev ) + ( halo * W + halo ) * sizeof( C2 ) );
+
+    OwnedArgVectors owned1, owned2;
+    auto p1 = makeLaunchPlan( kBlocks, { { "data", interior }, { "partials", part_dev } }, count, {}, owned1 );
+    launch( ckBlocks.module, ckBlocks.entry.c_str(), num_blocks, p1.pointers() );
+    auto p2 = makeLaunchPlan( kFinish, { { "partials", part_dev }, { "out", part_dev } }, num_blocks, {}, owned2 );
+    launch( ckFinish.module, ckFinish.entry.c_str(), 1, p2.pointers() );
+    cudaCheck( cudaDeviceSynchronize(), "sync strided reduce" );
+
+    float result = 0.0f;
+    cudaCheck( cudaMemcpy( &result, part_dev, sizeof( float ), cudaMemcpyDeviceToHost ), "pull reduce partial" );
+    const double rel = std::abs( double( result ) - expect ) / std::max( 1.0, std::abs( expect ) );
+    CHECK( rel < 1e-4, "strided reduce excludes halos and matches host interior sum" );
+
+    cudaFree( data_dev );
+    cudaFree( part_dev );
+}
+
+// Host-only: the span map must tile the halo ring exactly once for every
+// layout/halo, and its entry count must match haloMapSpanCount's closed form.
+static void unitHaloMapSpans() {
+    std::printf( "-- host: halo span map coverage (layouts x halo) --\n" );
+    const struct { int cols, rows, halo; } cases[] = {
+        { 5, 1, 1 }, { 1, 5, 1 }, { 2, 3, 1 }, { 3, 3, 2 }, { 4, 2, 3 }, { 8, 8, 1 },
+    };
+    for ( const auto& c : cases ) {
+        const int subgrid_cols = c.cols, subgrid_rows = c.rows, halo = c.halo;
+        const int W = subgrid_cols + 2 * halo;
+        const int padded = W * ( subgrid_rows + 2 * halo );
+        const std::string tag = std::to_string( c.cols ) + "x" + std::to_string( c.rows ) + " h" + std::to_string( halo );
+        const std::vector<int> map = buildHaloMapHost( subgrid_cols, subgrid_rows, halo );
+        const int spans = (int)map.size() / 4;
+        CHECK( spans == 2 * subgrid_rows + 6 * halo, ( "halo span count " + tag ).c_str() );
+
+        std::vector<int> cover( padded, 0 );
+        bool in_bounds = true;
+        for ( int e = 0; e < spans; ++e ) {
+            const int s = e * 4;
+            const int dir = map[s];
+            const int src_off = map[s + 1], dst_off = map[s + 2], len = map[s + 3];
+            if ( dir < 0 || dir > 8 || dir == 4 ) in_bounds = false;
+            for ( int k = 0; k < len; ++k ) {
+                if ( dst_off + k < 0 || dst_off + k >= padded ) in_bounds = false;
+                else cover[dst_off + k]++;
+                if ( src_off + k < 0 || src_off + k >= padded ) in_bounds = false;
+            }
+        }
+        CHECK( in_bounds, ( "halo span offsets in bounds " + tag ).c_str() );
+
+        int bad = 0;
+        for ( int i = 0; i < padded; ++i ) {
+            const int r = i / W, col = i % W;
+            const bool interior = r >= halo && r < halo + subgrid_rows && col >= halo && col < halo + subgrid_cols;
+            if ( !interior && cover[i] != 1 ) ++bad;
+            if ( interior && cover[i] != 0 ) ++bad;
+        }
+        CHECK( bad == 0, ( "halo ring tiled exactly once " + tag ).c_str() );
+    }
+}
+
 static void roundTripHalo( const Device& dev ) {
     std::printf( "-- device: halo A/B round-trip (2x3 subgrids, periodic + non-periodic) --\n" );
 
@@ -1927,7 +2040,7 @@ static void roundTripHalo( const Device& dev ) {
     const int full_n = full_cols * full_rows;         // 96
     const int S = subgrids_columns * subgrids_rows;   // 6
     const std::vector<int> map = buildHaloMapHost( subgrid_cols, subgrid_rows, halo );
-    const int halo_num = (int)map.size() / 6;
+    const int halo_num = (int)map.size() / 4;
 
     // Inputs: full grid filled with a linear pattern; subgrids filled with a
     // per-subgrid pattern so any misplaced copy is immediately visible.
@@ -2128,6 +2241,8 @@ int main( int argc, char** argv ) {
         roundTripDatatypeSmoke( dev );
         roundTripDeviceArguments( dev );
         emitCompileUtilityKernels( dev );
+        roundTripStridedReduce( dev );
+        unitHaloMapSpans();
         roundTripHalo( dev );
     } catch ( const std::exception& e ) {
         ++g_failures;

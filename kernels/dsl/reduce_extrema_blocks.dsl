@@ -22,7 +22,15 @@ partials : $P & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --
-    var v = abs2(data[i]);
+    #if PHOENIX_REDUCE_STRIDED
+        var idx = (i / PHOENIX_REDUCE_COLS) * PHOENIX_REDUCE_STRIDE + (i % PHOENIX_REDUCE_COLS);
+    #else
+        var idx = i;
+    #endif
+    // Out-of-range threads duplicate element 0: min/max are idempotent under
+    // duplication, so the trailing partial block stays neutral.
+    var idx_safe = (i < phx_domain) ? idx : 0;
+    var v = abs2(data[idx_safe]);
     sdata[local_tid] = v;
     GroupMemoryBarrierWithGroupSync();
     for (int s = PHOENIX_BLOCK_SIZE / 2; s > 0; s >>= 1)

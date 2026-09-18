@@ -64,7 +64,13 @@ const char* kCudaPrologue = R"SLANG(
 )SLANG";
 
 // Linear prologue: the Subgrid prologue plus the block-reduction thread ids.
-// `local_tid` / `group_id` map tid onto the baked block size.
+// `local_tid` / `group_id` map tid onto the baked block size. Unlike the other
+// prologues it does NOT early-return out-of-range threads: a block reduction
+// must have every thread of a partially-filled block reach the barriers, so the
+// BODY guards its loads with `i < phx_domain` (and contributes the reduction's
+// identity). Early-returning here left the trailing shared-memory slots
+// uninitialized and corrupted every reduction whose count was not a multiple of
+// the block size.
 const char* kLinearPrologue = R"SLANG(
     const int phx_N_c = PHOENIX_GEOM_N_C;
     const int phx_N_r = PHOENIX_GEOM_N_R;
@@ -74,7 +80,6 @@ const char* kLinearPrologue = R"SLANG(
 
     const int phx_tidx = int(tid.x);
     const int phx_domain = (phx_N_c + 2 * phx_ch) * (phx_N_r + 2 * phx_ch);
-    if (phx_tidx >= phx_domain) return;
     const int phx_r = phx_tidx / (phx_N_c + 2 * phx_ch);
     const int phx_c = phx_tidx % (phx_N_c + 2 * phx_ch);
     const int i = phx_row_offset * (phx_r + phx_halo - phx_ch) + (phx_halo - phx_ch) + phx_c;

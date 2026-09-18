@@ -72,6 +72,19 @@ struct BackendCapabilities {
      * Headless --benchmark kernels does NOT depend on this.
      */
     bool supports_live_instrumentation = true;
+
+    /**
+     * Auto-subgrid sizing hints, consulted by find_auto_subgridsize() when the
+     * user leaves the layout at 0 ("choose for me"). Per-backend because the
+     * sweet spot depends on the backend's launch/occupancy behaviour, and both
+     * backends must state their own rather than share one hardcoded 750^2.
+     *
+     * `subgrid_target_cells` is the preferred interior cell count per subgrid;
+     * `subgrid_max_per_axis` caps how many subgrids the heuristic may split each
+     * axis into (beyond that the halo overhead dominates).
+     */
+    unsigned subgrid_target_cells = 750u * 750u;
+    unsigned subgrid_max_per_axis = 5;
 };
 
 /**
@@ -107,15 +120,18 @@ inline const std::vector<BackendCapabilities>& all() {
 #ifdef PHOENIX_BACKEND_CUDA
         { "cuda", "CUDA", /*fp32*/ true, /*fp64*/ true,
           /*rng*/ { "philox", "curand" }, &EscapeSequence::GREEN,
-          /*live instrumentation*/ true },
+          /*live instrumentation*/ true,
+          /*subgrid target cells*/ 750u * 750u, /*max per axis*/ 5u },
 #endif
 #ifdef PHOENIX_BACKEND_VULKAN
         // Philox only: cuRAND is a CUDA library, and there is no Vulkan
         // equivalent to fall back on. Philox is a DSL kernel, so it costs the
         // Vulkan backend nothing and produces the same stream for a given seed.
+        // The larger per-axis cap reflects Vulkan's lower per-launch overhead.
         { "vulkan", "Vulkan", /*fp32*/ true, /*fp64*/ true,
           /*rng*/ { "philox" }, &EscapeSequence::RED,
-          /*live instrumentation*/ true },
+          /*live instrumentation*/ true,
+          /*subgrid target cells*/ 750u * 750u, /*max per axis*/ 8u },
 #endif
     };
     return registry;

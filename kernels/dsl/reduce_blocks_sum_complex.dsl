@@ -12,7 +12,15 @@ partials : complex64 | complex32 & matrix
 -- Shared --
 sdata : complex64 | complex32
 -- Kernel --
-    sdata[local_tid] = data[i];
+    #if PHOENIX_REDUCE_STRIDED
+        var idx = (i / PHOENIX_REDUCE_COLS) * PHOENIX_REDUCE_STRIDE + (i % PHOENIX_REDUCE_COLS);
+    #else
+        var idx = i;
+    #endif
+    var in_range = i < phx_domain;
+    var idx_safe = in_range ? idx : 0;
+    var v = data[idx_safe];
+    sdata[local_tid] = in_range ? v : v - v;
     GroupMemoryBarrierWithGroupSync();
     // NOTE: the shuffle finish used by the real reduce kernels is not available
     // here: WaveReadLaneAt has no overload for the prelude's complex<T> struct

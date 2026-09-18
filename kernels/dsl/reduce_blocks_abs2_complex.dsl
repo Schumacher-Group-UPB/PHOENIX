@@ -13,7 +13,15 @@ partials : float64 | float32 & matrix
 -- Shared --
 sdata : float64 | float32
 -- Kernel --
-    sdata[local_tid] = cabs2(data[i]);
+    #if PHOENIX_REDUCE_STRIDED
+        var idx = (i / PHOENIX_REDUCE_COLS) * PHOENIX_REDUCE_STRIDE + (i % PHOENIX_REDUCE_COLS);
+    #else
+        var idx = i;
+    #endif
+    var in_range = i < phx_domain;
+    var idx_safe = in_range ? idx : 0;
+    var v = cabs2(data[idx_safe]);
+    sdata[local_tid] = in_range ? v : v - v;
     GroupMemoryBarrierWithGroupSync();
 #if PHOENIX_TARGET_CUDA
     // Shared tree down to one warp's worth of partials, then a barrier-free
