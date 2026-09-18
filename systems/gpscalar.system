@@ -1,0 +1,190 @@
+# systems/gpscalar.system -- built-in GP system definition (C1, subplan 02).
+#
+# Authored in the C1 system-file grammar (see include/system/definition/
+# system_document.hpp). The kernel bodies are the GP physics copied
+# byte-for-byte from kernels/dsl/gp_scalar*.dsl with only the binding
+# accessors rewritten (in_wf_plus -> in(psi_plus), ...; D-C1-43); the
+# scalar/TETM branch selection is baked into the system:
+# scalar GP only (no `_minus` state, no `_plus` suffix).
+
+-- System --
+name : gpscalar
+version : 1
+generator : phoenix-c1
+
+-- Parameters --
+gamma_c : float64 | float32 = 0.15 [0, inf) unit ps^-1 live
+gamma_r : float64 | float32 = 0.225 [0, inf) unit ps^-1 live
+g_c     : float64 | float32 = 3.0e-6 unit eV_mum2 live
+g_r     : float64 | float32 = 6.0e-6 unit eV_mum2 live
+R       : float64 | float32 = 0.01 [0, inf) unit ps^-1_mum2 live
+g_pm    : float64 | float32 = -6.0e-7 unit eV_mum2 live
+delta_LT: float64 | float32 = 2.5e-5 unit eV live
+m_eff   : float64 | float32 = 5.6856e-4 live
+h_bar_s : float64 | float32 = 6.5821195e-4 live
+stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
+
+-- Matrices --
+psi : complex64 | complex32 & matrix & state & output & default 0.0
+n : complex64 | complex32 & matrix & state & only_when PHOENIX_USE_RESERVOIR & default 0.0
+pump : float64 | float32 | float16 & matrix & input & default 0.0
+pulse : complex64 | complex32 & matrix & input & default 0.0
+potential : float64 | float32 | float16 & matrix & input & default 0.0
+pump_amp : complex64 | complex32 & matrix & input & default 0.0
+pump_amp_next : complex64 | complex32 & matrix & input & default 0.0
+pulse_amp : complex64 | complex32 & matrix & input & default 0.0
+pulse_amp_next : complex64 | complex32 & matrix & input & default 0.0
+potential_amp : complex64 | complex32 & matrix & input & default 0.0
+potential_amp_next : complex64 | complex32 & matrix & input & default 0.0
+fft : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask
+fft_mask : float64 | float32 | float16 & matrix & input & default 1.0
+rk_error : float64 | float32 & matrix & auxiliary & default 0.0
+random_number : complex64 | complex32 & matrix & auxiliary & only_when PHOENIX_USE_STOCHASTIC
+dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
+
+-- Envelopes --
+pulse : target pulse, complex, spatial, temporal
+pump : target pump, real, spatial, temporal
+potential : target potential, real, spatial, temporal
+fftMask : target fft_mask, real, spatial
+initialState : target psi, complex, spatial
+initialReservoir : target n, complex, spatial
+
+-- Guards --
+PHOENIX_USE_RESERVOIR  : pump not empty or initialReservoir not empty
+PHOENIX_USE_PUMP       : pump not empty
+PHOENIX_USE_PULSE      : pulse not empty
+PHOENIX_USE_POTENTIAL  : potential not empty
+PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
+
+-- Kernel --
+    var wf = in(psi)[i];
+    var wf_mi = cmi_conjugate(wf);
+    var norm = cabs2(wf);
+
+    var hamilton = cmul_scalar(
+        cadd(
+            cadd(
+                cmul_scalar(wf, m2_over_dx2_p_dy2),
+                cmul_scalar(cadd(in(psi)[i + row_stride], in(psi)[i - row_stride]), one_over_dy2)),
+            cmul_scalar(cadd(in(psi)[i + 1], in(psi)[i - 1]), one_over_dx2)),
+        m_eff_scaled);
+
+    var wf_plus = cmul_scalar(cmi_conjugate(hamilton), one_over_h_bar_s);
+    wf_plus = cadd(wf_plus, cmul_scalar(wf_mi, one_over_h_bar_s * g_c * norm));
+    wf_plus = csub(wf_plus, cmul_scalar(wf, 0.5 * gamma_c));
+
+    #if PHOENIX_USE_RESERVOIR
+        var rv = in(n)[i];
+        wf_plus = cadd(wf_plus, cmul(cmul_scalar(rv, one_over_h_bar_s * g_r), wf_mi));
+        wf_plus = cadd(wf_plus, cmul(cmul_scalar(rv, 0.5 * R), wf));
+        var rv_plus = cmul_scalar(rv, -(gamma_r + R * norm));
+        #if PHOENIX_USE_PUMP
+            [unroll]
+            for (int k = 0; k < n_pumps; ++k) {
+                var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
+                rv_plus = cadd(rv_plus, cmul_scalar(gauss, pump[i + k * stage_stride]));
+            }
+        #endif
+        #if PHOENIX_USE_STOCHASTIC
+            rv_plus = cadd(rv_plus, cdiv_scalar(cmul_scalar(rv, R), dV));
+        #endif
+        out(n)[i] = rv_plus;
+    #endif
+
+    #if PHOENIX_USE_POTENTIAL
+        [unroll]
+        for (int k = 0; k < n_potentials; ++k) {
+            var potential = potential[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
+            wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential, one_over_h_bar_s), wf_mi));
+        }
+    #endif
+
+    #if PHOENIX_USE_PULSE
+        [unroll]
+        for (int k = 0; k < n_pulses; ++k) {
+            var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
+            wf_plus = cadd(wf_plus, cmul(cmul_scalar(pulse[i + k * stage_stride], one_over_h_bar_s), gauss));
+        }
+    #endif
+
+    #if PHOENIX_USE_STOCHASTIC
+        wf_plus = csub(wf_plus, cdiv_scalar(cmul_scalar(wf_mi, one_over_h_bar_s * g_c), dV));
+    #endif
+
+    out(psi)[i] = wf_plus;
+
+-- Kernel SSFM Linear --
+    var N_c = row_stride;
+    var N2 = stage_stride;
+    var N_r = stage_stride / row_stride;
+
+    var r = i / N_c;
+    var c = i % N_c;
+    var row = float(r);
+    var col = float(c);
+
+    var k_x = 2.0 * 3.1415926535 * (col <= float(N_c / 2) ? col : -float(N_c) + col) / L_x;
+    var k_y = 2.0 * 3.1415926535 * (row <= float(N_r / 2) ? row : -float(N_r) + row) / L_y;
+    var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
+
+    var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
+    out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(N2)), cexp(phase));
+
+-- Kernel SSFM Nonlinear --
+    var in_wf = in(psi)[i];
+    var in_psi_norm = cabs2(in_wf);
+    var in_rv = csub(in_wf, in_wf);
+    #if PHOENIX_USE_RESERVOIR
+        in_rv = in(n)[i];
+    #endif
+
+    // MARK: Wavefunction
+    var result = cmake(g_c * in_psi_norm, -h_bar_s * 0.5 * gamma_c);
+    for (int k = 0; k < n_potentials; ++k) {
+        var potential = potential[i + k * stage_stride] * potential_amp[k];
+        result = cadd(result, potential);
+    }
+    result = cadd(result, cmul_scalar(in_rv, g_r));
+    result = cadd(result, cmul(cmul_scalar(cmul_scalar(cmul_scalar(imag_unit, h_bar_s), 0.5), R), in_rv));
+    if (stochastic_amplitude > 0.0) {
+        result = csub_real(result, g_c / dV);
+    }
+    result = cmi_conjugate(result);
+    out(psi)[i] = cmul(in_wf, cexp(cmul_scalar(cmul_scalar(result, one_over_h_bar_s), dt)));
+
+    // MARK: Reservoir
+    #if PHOENIX_USE_RESERVOIR
+        result = cneg(cmul_scalar(in_rv, gamma_r));
+        result = csub(result, cmul_scalar(in_rv, R * in_psi_norm));
+        for (int k = 0; k < n_pumps; ++k) {
+            var gauss = pump_amp[k];
+            result = cadd(result, cmul_scalar(gauss, pump[i + k * stage_stride]));
+        }
+        if (stochastic_amplitude > 0.0)
+            result = cadd(result, cdiv_scalar(cmul_scalar(in_rv, R), dV));
+        out(n)[i] = cadd(in_rv, cmul_scalar(result, dt));
+    #endif
+
+-- Kernel SSFM Independent --
+    var result = csub(in(psi)[i], in(psi)[i]);
+    for (int k = 0; k < n_pulses; ++k) {
+        var pulse = pulse[i + k * stage_stride];
+        result = cadd(result, cmul(cmul_scalar(cmul_scalar(pulse, one_over_h_bar_s), dt), pulse_amp[k]));
+    }
+    if (stochastic_amplitude > 0.0) {
+        var in_rv = csub(in(psi)[i], in(psi)[i]);
+        #if PHOENIX_USE_RESERVOIR
+            in_rv = out(n)[i];
+        #endif
+        var dw = cmul(random_number[i], csqrt(cdiv_scalar(cadd_real(cmul_scalar(in_rv, R), gamma_c), 4.0 * dV)));
+        result = cadd(result, dw);
+    }
+    out(psi)[i] = cadd(in(psi)[i], result);
+    // Swap the reservoirs
+    #if PHOENIX_USE_RESERVOIR
+        out(n)[i] = in(n)[i];
+    #endif
+
+-- Summation Hook --
+    out(psi)[i] = out(psi)[i] + dW[i];

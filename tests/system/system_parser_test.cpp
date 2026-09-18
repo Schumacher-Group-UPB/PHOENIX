@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "system/definition/builtin_systems.hpp"
 #include "system/definition/system_document.hpp"
 
 using namespace PHOENIX::System;
@@ -215,6 +216,143 @@ static void testFull() {
 }
 
 // ---------------------------------------------------------------------------
+// Embedded built-in systems (subplan 02)
+// ---------------------------------------------------------------------------
+
+static void testBuiltins() {
+    std::printf( "-- unit: embedded built-in systems --\n" );
+
+    // Registry
+    CHECK( Builtin::names().size() == 2, "two built-in systems" );
+    CHECK( Builtin::names()[0] == "gpscalar" && Builtin::names()[1] == "gptetm", "built-in order" );
+    CHECK( Builtin::contains( "gpscalar" ) && Builtin::contains( "gptetm" ), "contains()" );
+    CHECK( !Builtin::contains( "nope" ), "contains() rejects unknown" );
+    CHECK( Builtin::text( "gpscalar" ) != nullptr && Builtin::text( "gptetm" ) != nullptr, "text() returns sources" );
+    CHECK( Builtin::text( "nope" ) == nullptr, "text() nullptr for unknown" );
+
+    // gpscalar parses with the same parser as external files.
+    const SystemParseResult gs = parseSystemSource( Builtin::text( "gpscalar" ), "gpscalar" );
+    if ( !gs.ok() ) {
+        std::printf( "%s\n", formatDiagnostics( gs.diagnostics, "gpscalar" ).c_str() );
+    }
+    CHECK( gs.ok(), "gpscalar parses" );
+
+    const SystemDocument& d = gs.document;
+    CHECK( d.name == "gpscalar" && d.version == "1", "gpscalar metadata" );
+
+    // Parameters: the GP physics set, with faithful defaults.
+    CHECK( d.params.size() == 10, "gpscalar has ten parameters" );
+    const ParameterDecl* gc = d.parameter( "gamma_c" );
+    CHECK( gc && gc->type.primary() == PHOENIX::DSL::VectorType::Float64 && gc->default_text == "0.15",
+           "gamma_c default/type" );
+    CHECK( gc && gc->range.has_value() && gc->range->min == 0.0 && gc->range->min_inclusive
+               && std::isinf( gc->range->max ) && !gc->range->max_inclusive,
+           "gamma_c range [0, inf)" );
+    CHECK( gc && gc->unit == "ps^-1" && gc->live, "gamma_c unit + live" );
+    const ParameterDecl* gpm = d.parameter( "g_pm" );
+    CHECK( gpm && gpm->default_text == "-6.0e-7", "negative default preserved" );
+    const ParameterDecl* dw = d.parameter( "stochastic_amplitude" );
+    CHECK( dw && dw->default_text == "0.0", "stochastic_amplitude default" );
+
+    // Matrices: scalar-only — no `_minus`, no `_plus` suffix.
+    CHECK( d.matrix( "psi_plus" ) == nullptr && d.matrix( "psi_minus" ) == nullptr, "no plus/minus matrices" );
+    const MatrixDecl* ps = d.matrix( "psi" );
+    CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi state + output" );
+    const MatrixDecl* np = d.matrix( "n" );
+    CHECK( np && np->role == MatrixRole::State && np->only_when && *np->only_when == "PHOENIX_USE_RESERVOIR",
+           "n gated by reservoir" );
+    const MatrixDecl* dWm = d.matrix( "dW" );
+    CHECK( dWm && dWm->regen && dWm->only_when && *dWm->only_when == "PHOENIX_USE_STOCHASTIC",
+           "dW regen + stochastic guard" );
+    CHECK( dWm && dWm->init.size() == 1 && dWm->init[0].kind == InitKind::Random, "dW random init" );
+    const MatrixDecl* fp = d.matrix( "fft" );
+    CHECK( fp && fp->fft_filter_by && *fp->fft_filter_by == "fft_mask", "fft filter_by" );
+    const std::vector<int> states = d.stateMatrices();
+    CHECK( states.size() == 2, "two state components (psi, n)" );
+
+    // Envelopes target the unsuffixed scalar matrices.
+    const EnvelopeSlotDecl* pulse = d.envelope( "pulse" );
+    CHECK( pulse && pulse->target_matrix == "pulse" && pulse->temporal && pulse->amplitude && pulse->is_complex,
+           "pulse envelope slot" );
+    const EnvelopeSlotDecl* init = d.envelope( "initialState" );
+    CHECK( init && init->target_matrix == "psi" && !init->temporal, "initialState envelope slot" );
+
+    // Guards: five, no TETM (the scalar system has no twin branch).
+    CHECK( d.guards.size() == 5, "five guards" );
+    CHECK( d.guard( "PHOENIX_USE_TETM" ) == nullptr, "no TETM guard in the scalar system" );
+    const GuardDecl* sto = d.guard( "PHOENIX_USE_STOCHASTIC" );
+    CHECK( sto && sto->expr.kind == ExprAst::Kind::Binary && sto->expr.op == ">", "stochastic guard comparison" );
+
+    // Kernels: compute + the SSFM trio (SSFM available), scalar bodies only.
+    CHECK( d.kernels.size() == 4 && d.hasSsfm(), "compute + SSFM trio" );
+    const KernelBlock* kc = d.kernel( KernelKind::Compute );
+    CHECK( kc && kc->body.find( "out(psi)[i] = wf_plus;" ) != std::string::npos, "compute body present" );
+    CHECK( kc && kc->body.find( "psi_minus" ) == std::string::npos
+               && kc->body.find( "psi_plus" ) == std::string::npos
+               && kc->body.find( "in_wf_plus" ) == std::string::npos,
+           "scalar body has no TETM/minus/legacy names" );
+    bool scalar_gc = false;
+    for ( const std::string& s : kc->scalars )
+        if ( s == "gamma_c" ) scalar_gc = true;
+    CHECK( scalar_gc, "compute body references gamma_c" );
+    bool accessor_ok = false;
+    for ( const BindingDecl& b : kc->inputs )
+        if ( b.name == "psi" ) accessor_ok = true;
+    CHECK( accessor_ok, "compute body binds in(psi)" );
+
+    // Summation hook carries the Langevin term.
+    CHECK( d.summation.has_value(), "summation hook present" );
+    bool hook_dw = false;
+    if ( d.summation )
+        for ( const BindingDecl& b : d.summation->bindings )
+            if ( b.name == "dW" ) hook_dw = true;
+    CHECK( hook_dw, "summation hook references dW" );
+
+    // gptetm: the TE/TM twin system — plus/minus state, TETM body, no scalar suffix.
+    const SystemParseResult gt = parseSystemSource( Builtin::text( "gptetm" ), "gptetm" );
+    if ( !gt.ok() ) {
+        std::printf( "%s\n", formatDiagnostics( gt.diagnostics, "gptetm" ).c_str() );
+    }
+    CHECK( gt.ok(), "gptetm parses" );
+    CHECK( gt.document.name == "gptetm", "gptetm metadata" );
+    CHECK( gt.document.params.size() == 10, "gptetm has ten parameters" );
+    CHECK( gt.document.matrices.size() == 23, "gptetm has the plus/minus matrix set" );
+    const MatrixDecl* gtm = gt.document.matrix( "psi_minus" );
+    CHECK( gtm && gtm->role == MatrixRole::State && !gtm->only_when, "gptetm psi_minus unconditional" );
+    CHECK( gt.document.stateMatrices().size() == 4, "gptetm four state components" );
+    CHECK( gt.document.guard( "PHOENIX_USE_TETM" ) != nullptr, "gptetm declares TETM guard" );
+    const KernelBlock* gtk = gt.document.kernel( KernelKind::Compute );
+    CHECK( gtk && gtk->body.find( "out(psi_plus)[i] = result;" ) != std::string::npos
+               && gtk->body.find( "out(psi_minus)[i] = result;" ) != std::string::npos,
+           "gptetm compute body has both twin branches" );
+    CHECK( gtk && gtk->body.find( "in_wf_plus" ) == std::string::npos, "gptetm accessor rewrite applied" );
+}
+
+// ---------------------------------------------------------------------------
+// Per-kind symbol namespaces
+// ---------------------------------------------------------------------------
+
+static void testKindNamespaces() {
+    std::printf( "-- unit: per-kind symbol namespaces --\n" );
+    // An envelope slot may share its name with the matrix it targets (natural
+    // once the GP `_plus` suffix is dropped). Duplicates within one kind are
+    // still rejected (covered by testInvalid).
+    const std::string src =
+        "-- Matrices --\n"
+        "psi : complex64 & matrix & state\n"
+        "pulse : complex64 & matrix & input\n"
+        "-- Envelopes --\n"
+        "pulse : target pulse, complex, spatial\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = 0;\n";
+    const SystemParseResult r = parseSystemSource( src, "names.system" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "names.system" ).c_str() );
+    CHECK( r.ok(), "matrix and envelope slot may share a name" );
+    CHECK( r.document.findMatrix( "pulse" ) >= 0 && r.document.findEnvelope( "pulse" ) >= 0,
+           "both names resolve in their own namespace" );
+}
+
+// ---------------------------------------------------------------------------
 // Malformed fixtures
 // ---------------------------------------------------------------------------
 
@@ -320,6 +458,8 @@ static void testInvalid() {
 int main() {
     testMinimal();
     testFull();
+    testBuiltins();
+    testKindNamespaces();
     testInvalid();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );

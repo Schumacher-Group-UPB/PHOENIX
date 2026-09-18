@@ -104,6 +104,8 @@ enable_sfml               (${EXE_NAME})
 # kernel sources (kernels/dsl/ -> dsl/kernels_gen.hpp).
 target_link_libraries(${EXE_NAME} PRIVATE phoenix_dsl_parser)
 target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/dsl")
+# Embedded built-in system definitions (systems/*.system -> system/systems_gen.hpp).
+target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/system")
 target_compile_definitions(${EXE_NAME} PRIVATE
     PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
     PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"

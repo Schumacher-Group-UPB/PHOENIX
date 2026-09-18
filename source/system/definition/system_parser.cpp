@@ -659,14 +659,18 @@ class Parser {
         result_.diagnostics.push_back( std::move( d ) );
     }
 
-    bool declare( const std::string& name, int line, const char* what ) {
-        const auto it = symbol_line_.find( name );
-        if ( it != symbol_line_.end() ) {
+    // Uniqueness is per declaration kind: a parameter, matrix, envelope slot and
+    // guard live in separate namespaces. This is what lets an envelope slot
+    // share its name with the matrix it targets (e.g. `pulse : target pulse, ...`),
+    // which is the natural naming once the GP `_plus` suffix is dropped.
+    bool declare( std::map<std::string, int>& names, const std::string& name, int line, const char* what ) {
+        const auto it = names.find( name );
+        if ( it != names.end() ) {
             error( line, 1, "'" + name + "' already declared as a " + std::string( what ) + " (first at line "
                                  + std::to_string( it->second ) + ")" );
             return false;
         }
-        symbol_line_[name] = line;
+        names[name] = line;
         return true;
     }
 
@@ -698,7 +702,11 @@ class Parser {
     std::string source_;
     SystemParseResult result_;
     std::vector<std::string> raw_lines_;
-    std::map<std::string, int> symbol_line_; // unified param/matrix/envelope/guard namespace
+    // Per-kind namespaces (see declare()).
+    std::map<std::string, int> param_line_;
+    std::map<std::string, int> matrix_line_;
+    std::map<std::string, int> envelope_line_;
+    std::map<std::string, int> guard_line_;
 };
 
 // --- type lists ------------------------------------------------------------
@@ -866,7 +874,7 @@ void Parser::parseParameter( const Line& line, int line_no ) {
         ExprAst ast;
         if ( !parseFormulaExpr( expr, line_no, ast ) ) return;
         d.derived_formula = std::move( ast );
-        if ( !declare( name, line_no, "parameter" ) ) return;
+        if ( !declare( param_line_, name, line_no, "parameter" ) ) return;
         result_.document.params.push_back( std::move( d ) );
         return;
     }
@@ -902,7 +910,7 @@ void Parser::parseParameter( const Line& line, int line_no ) {
         else { error( line_no, 1, "unknown parameter attribute '" + a + "'" ); return; }
     }
 
-    if ( !declare( name, line_no, "parameter" ) ) return;
+    if ( !declare( param_line_, name, line_no, "parameter" ) ) return;
     result_.document.params.push_back( std::move( d ) );
 }
 
@@ -1016,7 +1024,7 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
     if ( !role_set ) d.role = d.output ? MatrixRole::Output : MatrixRole::Auxiliary;
     if ( d.only_when ) d.optional = true;
 
-    if ( !declare( name, line_no, "matrix" ) ) return;
+    if ( !declare( matrix_line_, name, line_no, "matrix" ) ) return;
     result_.document.matrices.push_back( std::move( d ) );
 }
 
@@ -1076,7 +1084,7 @@ void Parser::parseEnvelope( const Line& line, int line_no ) {
     }
     if ( d.temporal ) d.amplitude = true;
 
-    if ( !declare( name, line_no, "envelope slot" ) ) return;
+    if ( !declare( envelope_line_, name, line_no, "envelope slot" ) ) return;
     result_.document.envelopes.push_back( std::move( d ) );
 }
 
@@ -1095,7 +1103,7 @@ void Parser::parseGuard( const Line& line, int line_no ) {
     g.line = line_no;
     if ( !parseGuardExpr( rhs, line_no, g.expr ) ) return;
 
-    if ( !declare( name, line_no, "guard" ) ) return;
+    if ( !declare( guard_line_, name, line_no, "guard" ) ) return;
     result_.document.guards.push_back( std::move( g ) );
 }
 

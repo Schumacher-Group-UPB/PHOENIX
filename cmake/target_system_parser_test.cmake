@@ -19,6 +19,7 @@ add_executable(PHOENIX_system_parser_test
 
 target_include_directories(PHOENIX_system_parser_test PRIVATE
     "${PROJECT_SOURCE_DIR}/include"
+    "${CMAKE_BINARY_DIR}/system"   # generated: systems_gen.hpp (embedded built-ins)
 )
 
 set_target_properties(PHOENIX_system_parser_test PROPERTIES

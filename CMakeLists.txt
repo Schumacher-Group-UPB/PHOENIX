@@ -28,6 +28,7 @@ include(cmake/options.cmake)
 include(cmake/dependencies.cmake)
 include(cmake/vulkan.cmake)
 include(cmake/sources.cmake)
+include(cmake/embed_system_sources.cmake)
 include(cmake/macros.cmake)
 
 set(EXE_NAME "PHOENIX")
