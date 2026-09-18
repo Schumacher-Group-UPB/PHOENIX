@@ -253,29 +253,49 @@ struct NumPyArray {
 // native endianness, complex (c8/c16), real (f4/f8) and integer (i1..u8)
 // dtypes, and converts Fortran-order input to row-major. Returns false and sets
 // `error` on any malformed input.
-inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error ) {
+//
+// `accept_phoenix` additionally accepts PHOENIX's own `.ash` binary container,
+// which is the same header layout under the 7-byte magic "\x93PHOENIX" (see
+// create_binary_header). This is what lets the file-init layer round-trip the
+// formats the solver writes (subplan 04). Default false keeps the strict .npy
+// behaviour for every existing caller.
+inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error,
+                         bool accept_phoenix = false ) {
     out = NumPyArray{};
     if ( bytes.size() < 10 ) {
         error = "npy payload too short";
         return false;
     }
-    // magic \x93NUMPY
-    if ( bytes[0] != char( 0x93 ) || bytes[1] != 'N' || bytes[2] != 'U' || bytes[3] != 'M' || bytes[4] != 'P' || bytes[5] != 'Y' ) {
+    // magic \x93NUMPY (or \x93PHOENIX when accept_phoenix).
+    const bool numpy_magic = bytes[0] == char( 0x93 ) && bytes[1] == 'N' && bytes[2] == 'U' && bytes[3] == 'M' && bytes[4] == 'P' && bytes[5] == 'Y';
+    const bool phoenix_magic = accept_phoenix && bytes.size() >= 12 && bytes[0] == char( 0x93 ) && bytes[1] == 'P' && bytes[2] == 'H' && bytes[3] == 'O' && bytes[4] == 'E' && bytes[5] == 'N' && bytes[6] == 'I' && bytes[7] == 'X';
+    if ( !numpy_magic && !phoenix_magic ) {
         error = "not a valid .npy file (bad magic)";
         return false;
     }
-    const unsigned char major = static_cast<unsigned char>( bytes[6] );
+    // The name is part of the fixed magic; every following offset depends on it.
+    const size_t name_len = phoenix_magic ? 7 : 5;
+    const size_t major_off = 1 + name_len;
+    if ( bytes.size() < major_off + 1 ) {
+        error = "npy payload too short for header";
+        return false;
+    }
+    const unsigned char major = static_cast<unsigned char>( bytes[major_off] );
     size_t header_len = 0, header_start = 0;
     if ( major == 1 ) {
-        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[8] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[9] ) ) << 8 );
-        header_start = 10;
+        if ( bytes.size() < major_off + 4 ) {
+            error = "npy payload too short for v1 header";
+            return false;
+        }
+        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 2] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 3] ) ) << 8 );
+        header_start = major_off + 4;
     } else if ( major == 2 || major == 3 ) {
-        if ( bytes.size() < 12 ) {
+        if ( bytes.size() < major_off + 6 ) {
             error = "npy payload too short for v2 header";
             return false;
         }
-        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[8] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[9] ) ) << 8 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[10] ) ) << 16 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[11] ) ) << 24 );
-        header_start = 12;
+        header_len = static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 2] ) ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 3] ) ) << 8 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 4] ) ) << 16 ) | ( static_cast<size_t>( static_cast<unsigned char>( bytes[major_off + 5] ) ) << 24 );
+        header_start = major_off + 6;
     } else {
         error = "unsupported .npy header version";
         return false;

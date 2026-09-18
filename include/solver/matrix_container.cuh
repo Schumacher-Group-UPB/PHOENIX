@@ -4,6 +4,8 @@
 #include "solver/subgrid_geometry.hpp"
 #include "backend/dispatcher.hpp"
 #include "solver/tagged_device_buffer.hpp"
+#include "system/definition/matrix_registry.hpp"
+#include "system/definition/active_system.hpp"
 
 namespace PHOENIX {
 
@@ -68,6 +70,17 @@ struct MatrixContainer {
     TaggedDeviceBuffer halo_map;
     std::vector<int> halo_map_host;
 
+    // C1 subplan 04: the declared-slot registry built in constructAll(). It is
+    // the description of what the active system owns (name, role, element
+    // family, group count, init layers, allocation gate) and drives allocation;
+    // the concrete DeviceMatrix members above are the typed handle cache the
+    // solver hot path uses during migration (subplan 10 makes them generic).
+    PHOENIX::System::MatrixRegistry registry_;
+
+    const PHOENIX::System::MatrixRegistry& registry() const { return registry_; }
+    // Ordered indices of the declared `state` matrices (consumed by 10/11).
+    std::vector<int> stateComponents() const { return registry_.stateComponents(); }
+
 // User Defined Matrices
 #ifdef MATRIX_LIST
     #define DEFINE_MATRIX( type, name ) PHOENIX::DeviceMatrix<type> name;
@@ -107,48 +120,135 @@ struct MatrixContainer {
         const DSL::VectorType complex_elem = deviceElemFor( true, precision );
         const DSL::VectorType real_elem = deviceElemFor( false, precision );
 
-        // MARK: Plus Components
+        // C1 subplan 04: build the declared-slot registry from the active system
+        // document and allocate what it declares. Slots whose storage is not
+        // bound yet (the temporal-amplitude matrices and `dW`, owned by subplans
+        // 07/08) are skipped; derived storage (buffers, k-stages, display
+        // mirrors, full-grid staging) is allocated alongside its slot.
+        PHOENIX::System::MatrixBuildOptions build;
+        build.N_c = (Type::uint32)N_c;
+        build.N_r = (Type::uint32)N_r;
+        build.ceiling = precision;
+        build.groups_plus = std::max( 1, n_pulses_plus );
+        build.groups_minus = std::max( 1, n_pulses_minus );
+        build.use_twin_mode = use_twin_mode;
+        build.use_reservoir = use_reservoir;
+        build.use_fft = use_fft;
+        build.use_stochastic = use_stochastic;
+        registry_.build( PHOENIX::System::activeDocument(), build );
 
-        // Wavefunction and Reservoir Matrices
-        wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_plus", 1, display );
-        buffer_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_wavefunction_plus", 1, display );
+        auto constructSubgridComplex = [&]( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
+            m.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, name, groups, p );
+        };
+        auto constructSubgridReal = [&]( PHOENIX::DeviceMatrix<Type::real>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
+            m.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, name, groups, p );
+        };
 
-        initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
-        if ( use_reservoir ) {
-            reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "reservoir_plus", 1, display );
-            buffer_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_reservoir_plus", 1, display );
-            initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
+        bool constructed_rk_error = false;
+
+        for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
+            if ( !slot.active ) continue;
+            const std::string& n = slot.name;
+
+            // MARK: State components (role == state)
+            if ( n == "psi" || n == "psi_plus" ) {
+                constructSubgridComplex( wavefunction_plus, "wavefunction_plus", 1, display );
+                constructSubgridComplex( buffer_wavefunction_plus, "buffer_wavefunction_plus", 1, display );
+                initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
+                constructSubgridComplex( k_wavefunction_plus, "k_wavefunction_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                continue;
+            }
+            if ( n == "psi_minus" ) {
+                constructSubgridComplex( wavefunction_minus, "wavefunction_minus", 1, display );
+                constructSubgridComplex( buffer_wavefunction_minus, "buffer_wavefunction_minus", 1, display );
+                initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
+                constructSubgridComplex( k_wavefunction_minus, "k_wavefunction_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                continue;
+            }
+            if ( n == "n" || n == "n_plus" ) {
+                constructSubgridComplex( reservoir_plus, "reservoir_plus", 1, display );
+                constructSubgridComplex( buffer_reservoir_plus, "buffer_reservoir_plus", 1, display );
+                initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
+                constructSubgridComplex( k_reservoir_plus, "k_reservoir_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                continue;
+            }
+            if ( n == "n_minus" ) {
+                constructSubgridComplex( reservoir_minus, "reservoir_minus", 1, display );
+                constructSubgridComplex( buffer_reservoir_minus, "buffer_reservoir_minus", 1, display );
+                initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
+                constructSubgridComplex( k_reservoir_minus, "k_reservoir_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
+                continue;
+            }
+
+            // MARK: Input envelope matrices
+            if ( n == "pump" || n == "pump_plus" ) {
+                constructSubgridReal( pump_plus, "pump_plus", (Type::uint32)n_pumps_plus, display );
+                continue;
+            }
+            if ( n == "pump_minus" ) {
+                constructSubgridReal( pump_minus, "pump_minus", (Type::uint32)n_pumps_minus, display );
+                continue;
+            }
+            if ( n == "pulse" || n == "pulse_plus" ) {
+                constructSubgridComplex( pulse_plus, "pulse_plus", (Type::uint32)n_pulses_plus, display );
+                continue;
+            }
+            if ( n == "pulse_minus" ) {
+                constructSubgridComplex( pulse_minus, "pulse_minus", (Type::uint32)n_pulses_minus, display );
+                continue;
+            }
+            if ( n == "potential" || n == "potential_plus" ) {
+                constructSubgridReal( potential_plus, "potential_plus", (Type::uint32)n_potentials_plus, display );
+                continue;
+            }
+            if ( n == "potential_minus" ) {
+                constructSubgridReal( potential_minus, "potential_minus", (Type::uint32)n_potentials_minus, display );
+                continue;
+            }
+
+            // MARK: Auxiliary matrices
+            if ( n == "fft" || n == "fft_plus" ) {
+                if ( !use_fft ) continue;
+                fft_plus.construct( dispatcher, complex_elem, N_c * N_r, "fft_plus", compute );
+                fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_plus", 1, display );
+                continue;
+            }
+            if ( n == "fft_minus" ) {
+                if ( !use_fft ) continue;
+                fft_minus.construct( dispatcher, complex_elem, N_c * N_r, "fft_minus", compute );
+                fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_minus", 1, display );
+                continue;
+            }
+            if ( n == "fft_mask" || n == "fft_mask_plus" ) {
+                if ( !use_fft ) continue;
+                fft_mask_plus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_plus", compute );
+                fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_plus", 1, display );
+                continue;
+            }
+            if ( n == "fft_mask_minus" ) {
+                if ( !use_fft ) continue;
+                fft_mask_minus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_minus", compute );
+                fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_minus", 1, display );
+                continue;
+            }
+            if ( n == "random_number" ) {
+                constructSubgridComplex( random_number, "random_number", 1, compute );
+                random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "random_number_full", compute );
+                continue;
+            }
+            if ( n == "rk_error" ) {
+                constructSubgridReal( rk_error, "rk_error", 1, display );
+                constructed_rk_error = true;
+                continue;
+            }
+            // `dW` and the temporal-amplitude matrices are declared but not yet
+            // bound (subplans 07/08 own their storage).
         }
 
-        // Pump, Pulse and Potential Matrices
-        pump_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "pump_plus", n_pumps_plus, display );
-        pulse_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "pulse_plus", n_pulses_plus, display );
-        potential_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "potential_plus", n_potentials_plus, display );
-
-        k_wavefunction_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_wavefunction_plus_" + std::to_string( k_max ), k_max, compute );
-        if ( use_reservoir )
-            k_reservoir_plus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_reservoir_plus_" + std::to_string( k_max ), k_max, compute );
-
-        // FFT Matrices
-        if ( use_fft ) {
-            fft_plus.construct( dispatcher, complex_elem, N_c * N_r, "fft_plus", compute );
-            fft_mask_plus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_plus", compute );
-            fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_plus", 1, display );
-            fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_plus", 1, display );
-        }
-
-        // MARK: Independent Components
-
-        // Random Number generator and buffer
-        if ( use_stochastic ) {
-            random_number.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "random_number", 1, compute );
-            random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "random_number_full", compute );
-        }
-
-        // RK Error Matrix: the embedded-pair error estimate for the adaptive
-        // step-size controller (Dispatcher::errorK / Solver::adaptTimeStep).
-        // Always constructed — every RK iterator may run adaptively.
-        rk_error.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "rk_error", 1, display );
+        // The adaptive-step error matrix is required by every RK iterator even
+        // when the active system does not declare it (historical behaviour).
+        if ( !constructed_rk_error )
+            constructSubgridReal( rk_error, "rk_error", 1, display );
 
         // Construct the halo map. The exact span count is 2*subgrid_N_r + 6*halo
         // (buildHaloMap's row-span form), NOT the full-grid perimeter of the
@@ -159,46 +259,6 @@ struct MatrixContainer {
         halo_map_host.assign( size_t( halo_span_count ) * kHaloMapStride, 0 );
         halo_map.construct( dispatcher, DSL::VectorType::Int32, halo_map_host.size(), "halo_map",
                             BufferPersistence::PersistentDevice );
-
-        // User defined matrices
-#ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, name ) name.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, deviceElemFor( std::is_same_v<type, Type::complex>, precision ), #name, 1, compute );
-        MATRIX_LIST
-    #undef X
-#endif
-
-        if ( not use_twin_mode )
-            return;
-
-        // MARK: Minus Components
-
-        // Wavefunction and Reservoir Matrices
-        wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "wavefunction_minus", 1, display );
-        buffer_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_wavefunction_minus", 1, display );
-        initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
-        if ( use_reservoir ) {
-            reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "reservoir_minus", 1, display );
-            buffer_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "buffer_reservoir_minus", 1, display );
-            initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( N_c * N_r );
-        }
-
-        // Pump, Pulse and Potential Matrices
-        pump_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "pump_minus", n_pumps_minus, display );
-        pulse_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "pulse_minus", n_pulses_minus, display );
-        potential_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, "potential_minus", n_potentials_minus, display );
-
-        // K Matrices
-        k_wavefunction_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_wavefunction_minus_" + std::to_string( k_max ), k_max, compute );
-        if ( use_reservoir )
-            k_reservoir_minus.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, "k_reservoir_minus_" + std::to_string( k_max ), k_max, compute );
-
-        // FFT Matrices
-        if ( use_fft ) {
-            fft_minus.construct( dispatcher, complex_elem, N_c * N_r, "fft_minus", compute );
-            fft_mask_minus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_minus", compute );
-            fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_minus", 1, display );
-            fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_minus", 1, display );
-        }
     }
 
     struct Pointers {
