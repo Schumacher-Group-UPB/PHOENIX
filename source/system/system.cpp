@@ -278,9 +278,18 @@ void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const s
     while ( stream >> tok ) tokens.push_back( tok );
     if ( tokens.empty() ) { *target = Envelope{}; return; }
 
+    // Accept both the namespaced `--envelope <key> ...` spelling (C1 subplan 13)
+    // and the internal `--<key> ...` spelling (timeline/snapshot runstrings).
     std::vector<const char*> argv;
     argv.push_back( "phoenix" ); // dummy argv[0]
-    for ( auto& t : tokens ) argv.push_back( t.c_str() );
+    std::string translated;      // must outlive the fromCommandlineArguments call
+    if ( tokens.size() >= 2 && tokens[0] == "--envelope" ) {
+        translated = "--" + tokens[1];
+        argv.push_back( translated.c_str() );
+        for ( std::size_t i = 2; i < tokens.size(); ++i ) argv.push_back( tokens[i].c_str() );
+    } else {
+        for ( auto& t : tokens ) argv.push_back( t.c_str() );
+    }
     *target = PHOENIX::Envelope::fromCommandlineArguments(
         (int)argv.size(), const_cast<char**>( argv.data() ), key, true );
 }

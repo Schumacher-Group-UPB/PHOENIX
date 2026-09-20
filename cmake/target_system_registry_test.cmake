@@ -16,6 +16,9 @@ add_executable(PHOENIX_system_registry_test
     "${PROJECT_SOURCE_DIR}/tests/system/system_registry_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
+    # ParameterRegistry::all() (generalParameters) references the print logging
+    # module through the --backend/--rngEngine/--precision setters.
+    "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
 
 target_include_directories(PHOENIX_system_registry_test PRIVATE

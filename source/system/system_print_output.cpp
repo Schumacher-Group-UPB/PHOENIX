@@ -335,6 +335,19 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
                 }
             }
 
+            // `--envelope` is generic; the slot names it accepts come from the
+            // active system document, so list them (C1 subplan 13).
+            if ( d->cli_key && std::string( d->cli_key ) == "--envelope" ) {
+                const auto& doc = PHOENIX::System::activeDocument();
+                if ( !doc.envelopes.empty() ) {
+                    os << PHOENIX::print::unifyLength( "", "", "Declared slots:", L1, L2, L3 ) << "\n";
+                    for ( const auto& e : doc.envelopes ) {
+                        const std::string shape = e.temporal ? "spatial + temporal" : "spatial";
+                        os << PHOENIX::print::unifyLength( "", e.name, shape, L1, L2, L3 ) << "\n";
+                    }
+                }
+            }
+
             // Keyword sub-rows for the flags that take a trailing keyword block.
             if ( d->sub_rows ) {
                 for ( const std::string& row : splitLines( d->sub_rows ) ) {

@@ -538,7 +538,7 @@ void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
     }
 }
 
-std::string PHOENIX::Envelope::toRunstring( const std::string& key ) const {
+std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelope_grammar ) const {
     if ( size() == 0 )
         return "";
 
@@ -546,16 +546,19 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key ) const {
     constexpr int prec = std::numeric_limits<PHOENIX::Type::real>::max_digits10;
     ss << std::setprecision( prec );
 
+    // `--envelope <slot>` vs the internal `--<slot>` spelling (D-C1-11).
+    const std::string flag = envelope_grammar ? "--envelope " + key : "--" + key;
+
     for ( int i = 0; i < size(); i++ ) {
         int g = group_identifier[i];
 
         if ( load_path[i] != "" ) {
             // File-loaded spatial component
-            ss << "--" << key << " load " << load_path[i]
+            ss << flag << " load " << load_path[i]
                << " " << amp[i] << " " << s_behavior[i] << " " << s_pol[i];
         } else {
             // Parametric spatial component — named-parameter syntax
-            ss << "--" << key << " " << amp[i] << " " << s_behavior[i];
+            ss << flag << " " << amp[i] << " " << s_behavior[i];
             ss << " width " << width_x[i] << " " << width_y[i];
             ss << " pos " << x[i] << " " << y[i];
             ss << " pol " << s_pol[i];

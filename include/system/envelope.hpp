@@ -186,7 +186,11 @@ class Envelope {
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::vector<std::string>& all_keys, const bool time );
 
     std::string toString() const;
-    std::string toRunstring( const std::string& key ) const;
+    // Serialize back to the CLI grammar. `envelope_grammar` selects the
+    // namespaced spelling `--envelope <slot> ...` (D-C1-11) instead of the
+    // internal `--<slot> ...` form; the latter is only used where a runstring is
+    // fed straight back into Envelope::fromCommandlineArguments (reset/snapshot).
+    std::string toRunstring( const std::string& key, bool envelope_grammar = false ) const;
 };
 
 // Overload the bitwise OR (|) operator

@@ -426,21 +426,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Custom Read-Ins go here! //
     //////////////////////////////
 
-    // Pumps
-    pump = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "pump", true /* Can have oscillation component */ );
-    // Potential
-    potential = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "potential", true /* Can have oscillation component */ );
-    // Pulses
-    pulse = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "pulse", true /* Can have oscillation component */ );
-    // FFT Mask
-    fft_mask = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "fftMask", false );
-    // Initial State and Reservoir
-    initial_state = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, { "initState", "initialState", "iS" }, false );
-    initial_reservoir = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, { "initReservoir", "initialReservoir", "iR" }, false );
-    // Spatial mask. toRunstring() emits --mask whenever it is non-empty, so it
-    // MUST parse back (a missing parse left --mask a dead field that broke the
-    // config round-trip).
-    mask = PHOENIX::Envelope::fromCommandlineArguments( argc, argv, "mask", false );
+    // Declared envelope slots (C1 subplan 08/13): the registry resolves each
+    // `-- Envelopes --` slot (built-in names borrow the fixed members, arbitrary
+    // slots own an empty Envelope), then parseEnvelopeSlots() fills them from the
+    // namespaced `--envelope <slot> ...` grammar (D-C1-11). Runs before the
+    // `use_*` flags below, which are derived from the fixed members.
+    buildEnvelopeRegistry( argc, argv );
+    parseEnvelopeSlots( argc, argv );
 
     // Set evaluation flags
     use_reservoir = true;
@@ -1019,11 +1011,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // compute devices, and available RNG engines.
     printCapabilities();
 
-    // C1 subplan 08: resolve the declared envelope slots to their Envelopes now
-    // that the fixed members are parsed. Arbitrary slots are parsed from
-    // `--<slot> ...` and owned by the registry. Guard evaluation and the solver
-    // consume this registry instead of the fixed name table.
-    buildEnvelopeRegistry( argc, argv );
+    // The declared envelope registry was already built and filled from the
+    // `--envelope <slot>` grammar earlier in init(), before the `use_*` flags
+    // were derived from the fixed members.
 
     ///////////////////////////////////////
     // Custom Envelope Read-Ins go here! //
@@ -1263,9 +1253,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // still emitted explicitly (a missing emission broke the round-trip).
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
-        ss << s.envelope->toRunstring( s.name );
+        ss << s.envelope->toRunstring( s.name, /*envelope_grammar=*/true );
     }
-    if ( mask.size() > 0 ) ss << mask.toRunstring( "mask" );
+    if ( mask.size() > 0 ) ss << mask.toRunstring( "mask", /*envelope_grammar=*/true );
 
     // Headless analysis tooling. Emitted so a config file / .phoenix project /
     // GUI relaunch (which rebuild a run from toRunstring) preserves the tracking.

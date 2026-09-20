@@ -142,11 +142,27 @@ static void testDerivedFormula() {
            "derived parameters are excluded from the registry" );
 }
 
+// C1 subplan 13: the registry exposes the namespaced `--envelope` descriptor and
+// none of the legacy per-envelope flags (D-C1-4 / D-C1-11 clean break).
+static void testEnvelopeCliSurface() {
+    std::printf( "-- unit: namespaced envelope CLI surface --\n" );
+    selectActiveSystem( "gpscalar" );
+    const std::vector<ParameterDescriptor>& all = ParameterRegistry::all();
+    CHECK( find( all, "--envelope" ) != nullptr, "--envelope descriptor exists" );
+    CHECK( find( all, "--system" ) != nullptr, "--system descriptor exists" );
+
+    const char* legacy[] = { "--pump",      "--pulse",       "--potential",  "--fftMask",
+                             "--initialState", "--initialReservoir", "--mask" };
+    for ( const char* k : legacy )
+        CHECK( find( all, k ) == nullptr, "legacy per-envelope flag removed from the registry" );
+}
+
 int main() {
     testGpscalarDescriptors();
     testGptetmDescriptors();
     testKindMapping();
     testDerivedFormula();
+    testEnvelopeCliSurface();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL SYSTEM REGISTRY CHECKS PASSED\n" );

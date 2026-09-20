@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
@@ -103,10 +104,12 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
     return {};
 }
 
-// Legacy GP physics flags that used to be top-level registry keys. They are now
-// system parameters set through `--system <name> <param> <value>`; reject them
-// with a migration hint rather than silently ignoring them (D-C1-35 hard break).
-const std::unordered_map<std::string, std::string>& legacySystemFlags() {
+// Legacy GP physics flags that used to be top-level registry keys, and the old
+// per-envelope flags. They are rejected with a migration hint rather than
+// silently ignored (D-C1-35 hard break). A hint value prefixed with "envelope "
+// names a `--envelope <slot>` replacement; anything else is a declared system
+// parameter set inline after `--system <name>`.
+const std::unordered_map<std::string, std::string>& legacyFlagHints() {
     static const std::unordered_map<std::string, std::string> m = {
         { "--gammaC", "gamma_c" }, { "--gamma_C", "gamma_c" }, { "--gammac", "gamma_c" }, { "--gamma_c", "gamma_c" },
         { "--gammaR", "gamma_r" }, { "--gamma_R", "gamma_r" }, { "--gammar", "gamma_r" }, { "--gamma_r", "gamma_r" },
@@ -118,6 +121,14 @@ const std::unordered_map<std::string, std::string>& legacySystemFlags() {
         { "--meff", "m_eff" },     { "--m_eff", "m_eff" },
         { "--hbar_scaled", "h_bar_s" }, { "--hbarscaled", "h_bar_s" }, { "--hbars", "h_bar_s" },
         { "--dw", "stochastic_amplitude" },
+        // Legacy per-envelope flags -> the namespaced `--envelope <slot>` grammar.
+        { "--pump", "envelope pump" },              { "--pulse", "envelope pulse" },
+        { "--potential", "envelope potential" },    { "--fftMask", "envelope fftMask" },
+        { "--initState", "envelope initialState" }, { "--initialState", "envelope initialState" },
+        { "--iS", "envelope initialState" },
+        { "--initReservoir", "envelope initialReservoir" },
+        { "--initialReservoir", "envelope initialReservoir" },
+        { "--mask", "envelope mask" },
     };
     return m;
 }
@@ -125,10 +136,16 @@ const std::unordered_map<std::string, std::string>& legacySystemFlags() {
 void rejectLegacySystemFlags( int argc, char** argv, const std::string& system ) {
     for ( int i = 1; i < argc; ++i ) {
         const std::string tok = argv[i] ? argv[i] : "";
-        const auto it = legacySystemFlags().find( tok );
-        if ( it == legacySystemFlags().end() ) continue;
-        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid; it is now a system parameter. "
-                                  "Use: --system " + system + " " + it->second + " <value>" );
+        const auto it = legacyFlagHints().find( tok );
+        if ( it == legacyFlagHints().end() ) continue;
+
+        std::string hint;
+        const std::string& target = it->second;
+        if ( target.rfind( "envelope ", 0 ) == 0 )
+            hint = "--envelope " + target.substr( 9 ) + " <envelope arguments>";
+        else
+            hint = "--system " + system + " " + target + " <value>";
+        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid (C1 clean-break CLI). Use: " + hint );
     }
 }
 
@@ -219,25 +236,21 @@ void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
 
         const int pi = doc.findParameter( key );
         if ( pi < 0 ) {
-            print::error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
-            break;
+            // Hard error (D-C1-35): an unknown inline parameter must not fall
+            // back to the default silently.
+            throw std::runtime_error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
         }
         const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
         if ( decl.derived_formula ) {
-            print::error( "System parameter '" + key + "' is derived and cannot be set." );
-            ++i;
-            continue;
+            throw std::runtime_error( "System parameter '" + key + "' is derived and cannot be set." );
         }
         if ( i + 1 >= argc ) {
-            print::error( "Missing value for system parameter '" + key + "'." );
-            break;
+            throw std::runtime_error( "Missing value for system parameter '" + key + "'." );
         }
         const std::string value = argv[i + 1] ? argv[i + 1] : "";
         const ParamValue parsed = parseDeclValue( decl, value );
         if ( const std::string err = validateDeclValue( decl, parsed ); !err.empty() ) {
-            print::error( "System parameter '" + key + "': " + err + "." );
-            i += 2;
-            continue;
+            throw std::runtime_error( "System parameter '" + key + "': " + err + "." );
         }
         setSystemValue( key, parsed );
         i += 2;
@@ -346,14 +359,76 @@ Envelope* SystemParameters::builtinEnvelopeSlot( const std::string& name ) {
     return nullptr;
 }
 
-void SystemParameters::buildEnvelopeRegistry( int argc, char** argv ) {
+void SystemParameters::buildEnvelopeRegistry( int, char** ) {
     const System::SystemDocument& doc = System::activeDocument();
+    // Arbitrary declared slots get an empty owned Envelope here; the values are
+    // filled by parseEnvelopeSlots() from the `--envelope <slot>` grammar.
     envelope_registry.build(
         doc,
         [this]( const std::string& name ) -> Envelope* { return builtinEnvelopeSlot( name ); },
-        [argc, argv]( const System::EnvelopeSlot& s ) -> Envelope {
-            return Envelope::fromCommandlineArguments( argc, argv, s.name, s.temporal );
-        } );
+        []( const System::EnvelopeSlot& ) -> Envelope { return Envelope{}; } );
+}
+
+void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
+    const System::SystemDocument& doc = System::activeDocument();
+
+    // Group the `--envelope <slot>` blocks by slot. Repeated `--<slot>` markers
+    // in the synthesized argv let Envelope::fromCommandlineArguments accumulate
+    // several blocks for one slot into a single envelope (stacking, D-C1-36).
+    std::vector<std::string> order; // first-seen slot order (deterministic)
+    std::unordered_map<std::string, std::vector<std::string>> blocks;
+    std::unordered_map<std::string, bool> temporal_of;
+
+    for ( int i = 1; i < argc; ++i ) {
+        const std::string tok = argv[i] ? argv[i] : "";
+        if ( tok != "--envelope" ) continue;
+
+        if ( i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '-' || argv[i + 1][0] == '\0' )
+            throw std::runtime_error( "--envelope requires a declared slot name." );
+        const std::string slot = argv[i + 1];
+
+        const int si = doc.findEnvelope( slot );
+        if ( si < 0 && !builtinEnvelopeSlot( slot ) ) {
+            std::string names;
+            for ( const System::EnvelopeSlotDecl& e : doc.envelopes )
+                names += ( names.empty() ? "" : ", " ) + e.name;
+            throw std::runtime_error( "Unknown envelope slot '" + slot + "' for system '" + doc.name +
+                                      "'. Declared slots: " + ( names.empty() ? std::string( "(none)" ) : names ) + "." );
+        }
+        const bool temporal = si >= 0 ? doc.envelopes[(std::size_t)si].temporal : false;
+
+        if ( blocks.find( slot ) == blocks.end() ) order.push_back( slot );
+        temporal_of[slot] = temporal;
+
+        // The block runs to the next `--envelope`; the envelope parser stops at
+        // the first non-keyword (a following flag) anyway, so trailing flags are
+        // harmless.
+        auto& toks = blocks[slot];
+        toks.push_back( "--" + slot );
+        for ( int j = i + 2; j < argc; ++j ) {
+            const std::string t = argv[j] ? argv[j] : "";
+            if ( t == "--envelope" ) break;
+            toks.push_back( t );
+        }
+        ++i; // skip the slot token
+    }
+
+    for ( const std::string& slot : order ) {
+        std::vector<std::string> storage;
+        storage.push_back( "phoenix" ); // dummy argv[0]
+        for ( const std::string& t : blocks[slot] ) storage.push_back( t );
+
+        std::vector<char*> ptrs;
+        ptrs.reserve( storage.size() );
+        for ( std::string& s : storage ) ptrs.push_back( s.data() );
+
+        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, temporal_of[slot] );
+
+        Envelope* target = envelopeSlot( slot );
+        if ( !target )
+            throw std::runtime_error( "Envelope slot '" + slot + "' has no storage." );
+        *target = std::move( parsed );
+    }
 }
 
 Envelope* SystemParameters::envelopeSlot( const std::string& name ) {

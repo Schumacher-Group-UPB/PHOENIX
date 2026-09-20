@@ -367,9 +367,16 @@ class SystemParameters {
     //
     // buildEnvelopeRegistry() resolves every `-- Envelopes --` slot to its
     // Envelope: the built-in slot names borrow the fixed members, anything else
-    // is parsed from `--<slot> ...` and owned by the registry. Called at the end
-    // of init(), before evaluateSystemGuards().
+    // gets an empty Envelope owned by the registry. Called early in init(),
+    // before parseEnvelopeSlots() and the `use_*` flags; evaluateSystemGuards()
+    // runs after.
     void buildEnvelopeRegistry( int argc, char** argv );
+    // Parse every `--envelope <slot> <envelope arguments...>` block (C1 subplan
+    // 13 / D-C1-11) and store it in the matching declared slot. Must run after
+    // buildEnvelopeRegistry() (arbitrary slots are owned there) and before the
+    // `use_*` feature flags are derived from the fixed members. Throws on an
+    // unknown slot name.
+    void parseEnvelopeSlots( int argc, char** argv );
     Envelope* envelopeSlot( const std::string& name );
     const Envelope* envelopeSlot( const std::string& name ) const;
     // The fixed member a built-in slot name maps onto (nullptr when not one).
