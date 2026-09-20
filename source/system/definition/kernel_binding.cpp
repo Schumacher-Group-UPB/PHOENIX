@@ -154,9 +154,23 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
 
     // Scalars: every catalog entry the body references, in catalog order.
     std::unordered_set<std::string> ids( block.identifiers.begin(), block.identifiers.end() );
+    std::unordered_set<std::string> scalar_added;
     for ( const ScalarTypeEntry& e : catalog.entries )
-        if ( ids.count( e.name ) )
+        if ( ids.count( e.name ) && scalar_added.insert( e.name ).second )
             src.scalars.push_back( { e.name, e.types } );
+
+    // C1 subplan 17: system-declared parameters are kernel-visible too. A
+    // declared scalar the body references that the host catalog does not carry
+    // (a new system's own parameter, e.g. nlse2d's `g`/`m`) is declared from the
+    // document with its declared precision union; KernelRuntime::scalarValue()
+    // resolves its value from the generic system-value store. Catalog names win
+    // (they carry solver-computed values, not declared ones).
+    for ( const ParameterDecl& p : doc.params ) {
+        if ( p.type.kind != ScalarKind::Numeric ) continue;
+        if ( !ids.count( p.name ) ) continue;
+        if ( !scalar_added.insert( p.name ).second ) continue;
+        src.scalars.push_back( { p.name, p.type.numeric } );
+    }
 
     src.body = rewriteKernelAccessors( block.body );
     return src;

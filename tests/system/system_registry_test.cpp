@@ -171,6 +171,7 @@ static void testCatalog() {
     CHECK( entries.size() >= 2, "catalogue seeds the built-ins" );
     CHECK( cat.indexOf( "gpscalar" ) >= 0, "gpscalar is listed" );
     CHECK( cat.indexOf( "gptetm" ) >= 0, "gptetm is listed" );
+    CHECK( cat.indexOf( "nlse2d" ) >= 0, "nlse2d (C1 subplan 17) is listed" );
     CHECK( entries[0].builtin && entries[0].valid, "built-ins are valid + marked builtin" );
 
     // A valid external file is added under its path, labelled by its declared name.

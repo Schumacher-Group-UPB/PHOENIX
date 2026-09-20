@@ -48,10 +48,12 @@ function(phoenix_embed_system_sources gen_header)
     file(GENERATE OUTPUT "${gen_header}" CONTENT "${_content}")
 endfunction()
 
-# The built-in GP systems (C1 subplan 02). gptetm is gpscalar with the twin-mode
-# minus components enabled by default.
+# The built-in GP systems (C1 subplan 02) plus the plain 2D NLSE acceptance
+# system (C1 subplan 17). gptetm is gpscalar with the twin-mode minus components
+# enabled by default.
 phoenix_embed_system_sources(
     "${CMAKE_BINARY_DIR}/system/systems_gen.hpp"
     "${PROJECT_SOURCE_DIR}/systems/gpscalar.system"
     "${PROJECT_SOURCE_DIR}/systems/gptetm.system"
+    "${PROJECT_SOURCE_DIR}/systems/nlse2d.system"
 )

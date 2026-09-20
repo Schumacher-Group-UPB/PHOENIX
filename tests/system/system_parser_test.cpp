@@ -223,11 +223,14 @@ static void testBuiltins() {
     std::printf( "-- unit: embedded built-in systems --\n" );
 
     // Registry
-    CHECK( Builtin::names().size() == 2, "two built-in systems" );
-    CHECK( Builtin::names()[0] == "gpscalar" && Builtin::names()[1] == "gptetm", "built-in order" );
-    CHECK( Builtin::contains( "gpscalar" ) && Builtin::contains( "gptetm" ), "contains()" );
+    CHECK( Builtin::names().size() == 3, "three built-in systems" );
+    CHECK( Builtin::names()[0] == "gpscalar" && Builtin::names()[1] == "gptetm"
+               && Builtin::names()[2] == "nlse2d", "built-in order" );
+    CHECK( Builtin::contains( "gpscalar" ) && Builtin::contains( "gptetm" )
+               && Builtin::contains( "nlse2d" ), "contains()" );
     CHECK( !Builtin::contains( "nope" ), "contains() rejects unknown" );
-    CHECK( Builtin::text( "gpscalar" ) != nullptr && Builtin::text( "gptetm" ) != nullptr, "text() returns sources" );
+    CHECK( Builtin::text( "gpscalar" ) != nullptr && Builtin::text( "gptetm" ) != nullptr
+               && Builtin::text( "nlse2d" ) != nullptr, "text() returns sources" );
     CHECK( Builtin::text( "nope" ) == nullptr, "text() nullptr for unknown" );
 
     // gpscalar parses with the same parser as external files.

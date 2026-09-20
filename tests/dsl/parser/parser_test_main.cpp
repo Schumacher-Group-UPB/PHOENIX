@@ -2458,6 +2458,7 @@ static void compileDocumentKernels( const Device& dev ) {
     const SystemFixture systems[] = {
         { "gpscalar", kSystemSource_gpscalar },
         { "gptetm", kSystemSource_gptetm },
+        { "nlse2d", kSystemSource_nlse2d },
     };
     const KernelKind kinds[] = { KernelKind::Compute, KernelKind::SsfmLinear,
                                  KernelKind::SsfmNonlinear, KernelKind::SsfmIndependent };

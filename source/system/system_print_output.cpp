@@ -436,15 +436,19 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << PHOENIX::print::unifyLength( "System Configuration", "---", "---", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "tmax", PHOENIX::CLIO::to_str( t_max ), "ps", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "dt", PHOENIX::CLIO::to_str( p.dt ), "ps", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "gamma_c", PHOENIX::CLIO::to_str( p.gamma_c ), "ps^-1", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "gamma_r", PHOENIX::CLIO::to_str( p.gamma_r ), "ps^-1", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "g_c", PHOENIX::CLIO::to_str( p.g_c ), "eV mum^2", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "g_r", PHOENIX::CLIO::to_str( p.g_r ), "eV mum^2", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "g_pm", PHOENIX::CLIO::to_str( p.g_pm ), "eV mum^2", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "R", PHOENIX::CLIO::to_str( p.R ), "ps^-1 mum^-2", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "delta_LT", PHOENIX::CLIO::to_str( p.delta_LT ), "eV", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "m_eff", PHOENIX::CLIO::to_str( p.m_eff ), "", l, l, l, " " ) << "\n";
-    os << PHOENIX::print::unifyLength( "h_bar_s", PHOENIX::CLIO::to_str( p.h_bar_s ), "", l, l, l, " " ) << "\n";
+    // The declared system parameters, in declaration order (C1 subplan 17: the
+    // summary must describe the ACTIVE system, not the GP fields). Derived
+    // parameters are solver-recomputed, so they are reported like base ones.
+    for ( const PHOENIX::System::ParameterDecl& d : PHOENIX::System::activeDocument().params ) {
+        if ( !hasSystemValue( d.name ) ) continue;
+        const ParamValue v = systemValue( d.name );
+        std::string text;
+        if ( const auto* r = std::get_if<Type::real>( &v ) ) text = PHOENIX::CLIO::to_str( *r );
+        else if ( const auto* i = std::get_if<int>( &v ) ) text = std::to_string( *i );
+        else if ( const auto* b = std::get_if<bool>( &v ) ) text = *b ? "true" : "false";
+        else if ( const auto* s = std::get_if<std::string>( &v ) ) text = *s;
+        os << PHOENIX::print::unifyLength( d.name, text, d.unit, l, l, l, " " ) << "\n";
+    }
 
     // Boundary Conditions
     os << "Boundary Condition: " << ( p.periodic_boundary_x ? "Periodic" : "Zero" ) << "(x):" << ( p.periodic_boundary_y ? "Periodic" : "Zero" ) << "(y)\n";

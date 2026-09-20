@@ -1068,6 +1068,17 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     if ( name == "lo_init" ) return re( std::numeric_limits<Type::real>::max() );
     if ( name == "hi_init" ) return re( std::numeric_limits<Type::real>::lowest() );
 
+    // C1 subplan 17: a system-declared parameter that the fixed solver set does
+    // not carry resolves from the generic system-value store. This is what makes
+    // a genuinely new system's own scalars (e.g. nlse2d's `g`/`m`) reach the
+    // emitted kernel without a core-code change.
+    if ( sys.hasSystemValue( name ) ) {
+        const ParamValue value = sys.systemValue( name );
+        if ( const auto* r = std::get_if<Type::real>( &value ) ) return re( (double)*r );
+        if ( const auto* i = std::get_if<int>( &value ) ) return re( (double)*i );
+        if ( const auto* b = std::get_if<bool>( &value ) ) return re( *b ? 1.0 : 0.0 );
+    }
+
     throw std::runtime_error( "KernelRuntime: unknown scalar parameter '" + name + "'" );
 }
 
