@@ -25,7 +25,7 @@ class pyphoenix:
     gpu_id=None
     doprint=None
     
-    def __init__(self,precision="fp32",use_gpu=True,gpu_id=0,sfml=False,tetm=False,hint_path=None,result_path=None,doprint=True,debug=False):
+    def __init__(self,precision="fp32",use_gpu=True,gpu_id=0,sfml=False,tetm=False,system=None,hint_path=None,result_path=None,doprint=True,debug=False):
         self.precision=precision
         self.use_gpu=use_gpu
         if platform.system()=="Darwin":
@@ -34,6 +34,10 @@ class pyphoenix:
         self.debug=debug
         self.sfml=sfml
         self.tetm=tetm
+        # C1 clean break: the equation is selected with `--system <name|path>`
+        # and configured with `--system <name> <param> <value> ...`. The old
+        # `-tetm` twin switch is now the `gptetm` system definition.
+        self.system=system if system is not None else ("gptetm" if tetm else "gpscalar")
         self.has_gpu=self.check_gpu()
         self.gpu_id=gpu_id
         self.have_bin=False
@@ -192,21 +196,50 @@ class pyphoenix:
                 tokens.append(value)
         return runstring+" "+" ".join(tokens)
 
-    def run(self,config,save_phoenix=None):
-        if not self.have_bin:
-            print("PHOENIX binary is missing. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
-            return
-        # Create Target Directories
-        os.makedirs(self.result_path, exist_ok=True)
-        #convert config deict to string
-        runstring=self.bin_path
-        for k in config:
+    def build_runstring(self,config,save_phoenix=None):
+        """Serialise a config dict to the C1 ``--system``/``--envelope`` CLI.
+
+        System parameters are supplied inline after the system name
+        (``config["system"]`` = ``["gpscalar", "gamma_c", 0.005, ...]``);
+        envelope slots are one ``--envelope <slot> <args...>`` block each,
+        either a single flat list or a list of blocks. All other keys emit the
+        generic ``--<key> <values...>`` form (grid/time/output/backend/...).
+        """
+        runstring=self.bin_path or "PHOENIX"
+        cfg=dict(config)
+        # System selection. `config["system"]` carries the name/path plus inline
+        # `<param> <value>` pairs and wins over the instance default:
+        #   config["system"] = ["gpscalar", "gamma_c", 0.005, "g_c", 2e-6]
+        # With no `system` key the instance's system is selected with defaults.
+        system=cfg.pop("system",None)
+        envelopes=cfg.pop("envelope",None)
+        if system is None:
+            runstring=runstring+" --system "+str(self.system)
+        elif isinstance(system,(list,tuple)):
+            runstring=runstring+" --system"
+            for e in system:
+                runstring=runstring+" "+str(e)
+        else:
+            runstring=runstring+" --system "+str(system)
+        for k in cfg:
             runstring=runstring+" --"+str(k)
-            if isinstance(config[k],list):
-                for e in config[k]:
+            if isinstance(cfg[k],list):
+                for e in cfg[k]:
                     runstring=runstring+" "+str(e)
             else:
-                runstring=runstring+" "+str(config[k])
+                runstring=runstring+" "+str(cfg[k])
+        # Envelope slots. `envelopes` is either one flat block
+        #   ["pulse", 1, "add", "width", 10, 10]
+        # or a list of blocks (one `--envelope <slot> ...` per block):
+        #   [["pulse", ...], ["pump", ...]]
+        if envelopes is not None:
+            blocks=envelopes
+            if blocks and not isinstance(blocks[0],(list,tuple)):
+                blocks=[blocks]
+            for block in blocks:
+                runstring=runstring+" --envelope"
+                for e in block:
+                    runstring=runstring+" "+str(e)
         #path
         runstring=runstring+" --path "+self.result_path
         #loadFrom
@@ -214,17 +247,23 @@ class pyphoenix:
         #sfml
         if not self.sfml:
             runstring=runstring+" -nosfml"
-        if self.tetm:
-            runstring=runstring+" -tetm"
         # Device precision. This is a RUNTIME choice; it used to only pick a
         # differently-named binary and never reached the solver, so a
         # precision="fp64" instance silently ran at whatever the binary defaulted
         # to. One binary now serves every precision.
         if self.precision:
             runstring=runstring+" --precision "+str(self.precision)
-
         if save_phoenix is not None:
             runstring=self._append_project_export(runstring,save_phoenix)
+        return runstring
+
+    def run(self,config,save_phoenix=None):
+        if not self.have_bin:
+            print("PHOENIX binary is missing. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
+            return
+        # Create Target Directories
+        os.makedirs(self.result_path, exist_ok=True)
+        runstring=self.build_runstring(config,save_phoenix=save_phoenix)
 
         if self.debug:
             print(runstring)

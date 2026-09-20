@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 import numpy as np
 from numpy.lib import format as _npyfmt
 
-__all__ = ["PhoenixProject", "load_phoenix"]
+__all__ = ["PhoenixProject", "load_phoenix", "hash_system"]
 
 # Keep in sync with pyproject.toml [project].version.
 _PHOENIX_VERSION = "0.4.1"
@@ -42,6 +42,22 @@ _LAYOUT = "layout.ini"
 _PANELS = "panels.json"
 _MATRICES_DIR = "matrices/"
 _SNAPSHOTS_DIR = "snapshots/"
+# C1 subplan 14: the raw system-definition text is embedded in every profile.
+_SYSTEM_DEF = "system.definition"
+
+
+def _fnv1a64(text: str) -> int:
+    """FNV-1a 64-bit over the UTF-8 bytes of ``text`` (matches dsl/hash.hpp)."""
+    h = 14695981039346656037
+    for c in text.encode("utf-8"):
+        h ^= c
+        h = (h * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def hash_system(text: str) -> str:
+    """FNV-1a hex digest of a system-definition text (C++ ``hashSystem``)."""
+    return "%016x" % _fnv1a64(text)
 
 
 # --- small helpers ----------------------------------------------------------
@@ -182,6 +198,7 @@ class PhoenixProject:
         self._layout_ini = None
         self._panels_json = None
         self._timeline_json = None
+        self._system_definition = None
         self._snapshot_meta = []
         self._matrix_cache = {}
         self._snapshot_cache = {}
@@ -207,6 +224,7 @@ class PhoenixProject:
             self._layout_ini = _read_text_member(zf, _LAYOUT)
             self._panels_json = _read_text_member(zf, _PANELS)
             self._timeline_json = _read_text_member(zf, _TIMELINE)
+            self._system_definition = _read_text_member(zf, _SYSTEM_DEF)
             self._snapshot_meta = self._load_snapshot_meta(zf)
         self._path = path
 
@@ -299,6 +317,26 @@ class PhoenixProject:
     def provenance(self):
         return dict(self._provenance) if self._provenance is not None else None
 
+    @property
+    def system_name(self) -> str:
+        """The ``--system`` token the project was written with (C1 subplan 14)."""
+        return self._manifest.get("system", {}).get("name", "")
+
+    @property
+    def system_hash(self) -> str:
+        """FNV-1a hash of the embedded system-definition text."""
+        return self._manifest.get("system", {}).get("hash", "")
+
+    @property
+    def system_definition(self):
+        """The raw embedded system-file text, or ``None`` if absent."""
+        return self._system_definition
+
+    @staticmethod
+    def hash_system(text: str) -> str:
+        """Hash a system-definition text exactly as the C++ writer does."""
+        return hash_system(text)
+
     def matrices(self, name: str = None):
         """Return ``{name: ndarray}``, or the single matrix ``name``.
 
@@ -329,7 +367,8 @@ class PhoenixProject:
              profile="config+state", version=None, git_commit=None,
              hostname=None, backend=None, device=None, precision=None, grid=None,
              iterator=None, rng=None, provenance_json=None, timeline_json=None,
-             layout_ini=None, panels_json=None, snapshots=None):
+             layout_ini=None, panels_json=None, snapshots=None,
+             system_name=None, system_definition=None, system_hash=None):
         """Assemble and write a ``.phoenix`` project archive.
 
         ``matrices`` is ``{name: ndarray}``; ``state`` is a dict with any of
@@ -352,6 +391,13 @@ class PhoenixProject:
         backend = backend or ""
         device = device or ""
         precision = precision or ""
+
+        # C1 subplan 14: the embedded system definition (every profile). The
+        # hash is derived when only the raw text is supplied.
+        system_name = system_name or ""
+        system_definition = system_definition or ""
+        system_hash = system_hash or (hash_system(system_definition) if system_definition else "")
+        has_system_definition = bool(system_definition)
 
         rng = rng or {}
         rng_engine = rng.get("engine", "")
@@ -394,6 +440,12 @@ class PhoenixProject:
                 "timeline": "present" if timeline_json else "absent",
                 "layout": "present" if layout_ini else "absent",
                 "snapshots": [s.get("id", "") for s in snapshots] if "snapshots" in members_allowed else [],
+                "system_definition": "present" if has_system_definition else "absent",
+            },
+            "system": {
+                "name": system_name,
+                "hash": system_hash,
+                "definition": "present" if has_system_definition else "absent",
             },
         }
 
@@ -406,6 +458,11 @@ class PhoenixProject:
             zf.writestr(_MANIFEST, json.dumps(manifest, indent=2))
             zf.writestr(_CONFIG, runstring or "")
             zf.writestr(_PROVENANCE, provenance)
+
+            # C1 subplan 14: the raw system text is embedded for exact
+            # provenance/reproduction, in every profile.
+            if has_system_definition:
+                zf.writestr(_SYSTEM_DEF, system_definition)
 
             if "state" in members_allowed and state is not None:
                 zf.writestr(_STATE, json.dumps({

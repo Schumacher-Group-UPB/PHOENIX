@@ -3,7 +3,12 @@
 ## Output Path ##
 output_path="data/results/"
 # Path to the program to launch
-launch_program="./main.exe"
+launch_program="./bin/PHOENIX"
+
+# C1 clean break: the equation is selected with `--system <name|path>` and its
+# parameters are set inline (`--system gpscalar gamma_c 0.15 ...`); envelope
+# slots use `--envelope <slot> <args...>`. The commented legacy flags below are
+# kept for reference only — see `./bin/PHOENIX --help` and custom_kernel.md.
 
 system_parameters=(
 

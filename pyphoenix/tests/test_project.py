@@ -97,6 +97,38 @@ class PhoenixProjectRoundTripTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_phoenix(path)
 
+    def test_system_definition_round_trip(self):
+        from pyphoenix.project import hash_system
+        text = "-- System --\nname : gpscalar\nversion : 1\n"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sys.phoenix")
+            PhoenixProject.save(
+                path,
+                runstring="--system gpscalar gamma_c 0.2",
+                system_name="gpscalar",
+                system_definition=text,
+                profile="config-only",
+            )
+            proj = load_phoenix(path)
+            self.assertEqual(proj.system_name, "gpscalar")
+            self.assertEqual(proj.system_definition, text)
+            self.assertEqual(proj.system_hash, hash_system(text))
+            # The manifest records the member as present.
+            self.assertEqual(proj.manifest["members"]["system_definition"], "present")
+            self.assertEqual(proj.manifest["system"]["definition"], "present")
+            # The hash matches the C++ FNV-1a implementation.
+            self.assertEqual(hash_system(""), "cbf29ce484222325")
+            self.assertEqual(hash_system("a"), "af63dc4c8601ec8c")
+
+    def test_no_system_definition(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "nosys.phoenix")
+            PhoenixProject.save(path, runstring="--system gpscalar", profile="config-only")
+            proj = load_phoenix(path)
+            self.assertEqual(proj.system_name, "")
+            self.assertIsNone(proj.system_definition)
+            self.assertEqual(proj.manifest["members"]["system_definition"], "absent")
+
 
 if __name__ == "__main__":
     unittest.main()

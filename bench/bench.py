@@ -54,11 +54,10 @@ if not args.dryrun:
         for i in rebuild:
             bindir+="_"+gv(data,comb[ic],i)["label"]
         buildscript="#!/bin/bash\n"
-        buildscript+="mkdir bins\n"
+        buildscript+="mkdir -p bins\n"
         buildscript+="cd bins\n"
-        buildscript+="git clone "+gv(data,comb[ic],"commits")["repo"]+"\n"
         buildscript+="rm -rf \""+bindir+"\"\n"
-        buildscript+="mv PHOENIX \""+bindir+"\"\n"
+        buildscript+="git clone "+gv(data,comb[ic],"commits")["repo"]+" \""+bindir+"\"\n"
         buildscript+="cd \""+bindir+"\"\n"
         if gv(data,comb[ic],"commits")["type"]=="branch":
             buildscript+="git branch "+gv(data,comb[ic],"commits")["label"]+" origin/"+gv(data,comb[ic],"commits")["label"]+"\n"
@@ -71,7 +70,6 @@ if not args.dryrun:
             buildscript+="module reset\n"
             for m in env["modules"]:
                 buildscript+="module load "+m+"\n"
-        buildscript+="make clean\n"
         make=gv(data,comb[ic],"makes")
         makecmd=make["cmd"]
         #replace setting from env in make command
@@ -122,7 +120,7 @@ if not args.dryrun:
             rcmd=env["perf"]+" stat -e power/energy-pkg/ --per-socket -x \";\" -o perf.out "+rcmd
         if "likwid" in env:
             rcmd=env["likwid"]+" -m -g "+gv(data,comb[ic],"likwid_metrics")+" -C 0-"+str(gv(data,comb[ic],"threads")-1)+" -o likwid.json "+rcmd
-        rcmd+="../../../bins/"+bindir+"/main.o -L 200 200 --tmax 1000 --gammaC 0.01 --gc 6E-6 --gr 12E-6 --initRandom 0.01 4242 100 --outEvery 1000 --threads "+str(gv(data,comb[ic],"threads"))+" --path output --N "+str(gv(data,comb[ic],"grids"))+" "+str(gv(data,comb[ic],"grids"))+" --output psi_plus --fftEvery 100000000 --boundary zero zero --subgrids "+str(gv(data,comb[ic],"subgrids")[0])+" "+str(gv(data,comb[ic],"subgrids")[1])+" > out 2> err"
+        rcmd+="../../../bins/"+bindir+"/bin/PHOENIX --system gpscalar gamma_c 0.01 g_c 6E-6 g_r 12E-6 --L 200 200 --tmax 1000 --initRandom 0.01 4242 100 --outEvery 1000 --threads "+str(gv(data,comb[ic],"threads"))+" --path output --N "+str(gv(data,comb[ic],"grids"))+" "+str(gv(data,comb[ic],"grids"))+" --output psi --fftEvery 100000000 --boundary zero zero --subgrids "+str(gv(data,comb[ic],"subgrids")[0])+" "+str(gv(data,comb[ic],"subgrids")[1])+" --precision "+(str(gv(data,comb[ic],"precisions")) if "precisions" in data else "fp32")+" > out 2> err"
         runscript+=rcmd+"\n"
         if "nvidia-smi" in env:
             runscript+="kill $nvpid\n"

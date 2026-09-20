@@ -150,10 +150,10 @@ for lambda=lambda_min:lambda_max
     %% Execute PHOENIX
     str1 = [filename, ' '];                                                                                                
     str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic '];
-    str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --fftMask 1.0 add 0.2 0.2 0 0 both 6 none gauss+noDivide+local --fftEvery ',num2str(dt),' '];  
-    str4 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output wavefunction --outEvery ',num2str(FFT_sample_rate),' ']; 
-    str5 = ['--potential load ',directoryPath_load,'potential_plus.txt 1 add both --initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add both --pump load ',directoryPath_load,'pump_plus.txt 1 add both '];                                                                            
-    str6 = ['--gammaC ',num2str(gammaC),' --gammaR ',num2str(gammaR),' --gc ',num2str(gc),' --gr ',num2str(gr),' --meff ',num2str(mc),' --hbarscaled ',num2str(hbar),' --R ',num2str(R),' '];                            
+    str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --envelope fftMask 1.0 add 0.2 0.2 0 0 both 6 none gauss+noDivide+local --fftEvery ',num2str(dt),' '];  
+    str4 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output psi --outEvery ',num2str(FFT_sample_rate),' ']; 
+    str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add both --envelope initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add both --envelope pump load ',directoryPath_load,'pump_plus.txt 1 add both '];                                                                            
+    str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' '];                            
     str7 = ['--path ',directoryPath_result]; 
 
     inputstr = [str1,str2,str3,str4,str5,str6,str7];
@@ -338,10 +338,10 @@ delete([directoryPath_result,'timeoutput\*.txt']);
 %% Execute PHOENIX
 str1 = [filename, ' '];
 str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic '];
-str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --fftMask 1.0 add 0.2 0.2 0 0 both 6 none gauss+noDivide+local --fftEvery ',num2str(dt),' '];
-str4 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output wavefunction --outEvery ',num2str(FFT_sample_rate),' '];
-str5 = ['--potential load ',directoryPath_load,'potential_plus.txt 1 add both --initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add both --pump load ',directoryPath_load,'pump_plus.txt 1 add both '];
-str6 = ['--gammaC ',num2str(gammaC),' --gammaR ',num2str(gammaR),' --gc ',num2str(gc),' --gr ',num2str(gr),' --meff ',num2str(mc),' --hbarscaled ',num2str(hbar),' --R ',num2str(R),' '];
+str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --envelope fftMask 1.0 add 0.2 0.2 0 0 both 6 none gauss+noDivide+local --fftEvery ',num2str(dt),' '];
+str4 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output psi --outEvery ',num2str(FFT_sample_rate),' '];
+str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add both --envelope initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add both --envelope pump load ',directoryPath_load,'pump_plus.txt 1 add both '];
+str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' '];
 str7 = ['--path ',directoryPath_result];
 
 % execute PHOENIX

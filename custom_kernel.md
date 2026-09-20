@@ -149,29 +149,31 @@ The envelope will now initialize the custom matrix during runtime.
 
 ### Adding New Matrices
 
-To add new matrices for use in the solver, you’ll need to define the matrix, ensure it is properly constructed, and link it to the envelopes.
+Matrices are declared in the **system definition file**, not in C++. The solver builds its
+resource registry from the parsed system document, so a new matrix is a declaration — no core
+code edit.
 
-#### Step 1: Define the Matrix
-Navigate to the **Matrix Container Header File**:  
-[`include/solver/matrix_container.cuh`](include/solver/matrix_container.cuh)
+#### Step 1: Declare the Matrix
+Add a line to the `-- Matrices --` section of your system file (a built-in under `systems/`, or
+your own `--system ./my.system`):
 
-Use the macro `DEFINE_MATRIX` to define your matrix. Add your definition at the designated location.
-
-**Example**:
-```cpp
-DEFINE_MATRIX(complex_number, custom_matrix_plus, 1, true) \
-DEFINE_MATRIX(complex_number, custom_matrix_minus, 1, use_twin_mode) \
+```
+custom_matrix_plus  : complex64 | complex32 & matrix & auxiliary & default 0.0
+custom_matrix_minus : complex64 | complex32 & matrix & auxiliary & default 0.0 & only_when GUARD_TETM
 ```
 
-- **Type**: Use `complex_number` or `real_number`.  
-- **Name**: The matrix name (`custom_matrix_plus`).  
-- **Condition for Construction**: Define conditions (`use_twin_mode`).
+- **Type**: one or more DSL types (`complex64 | complex32`, `float64 | float32`, `float16`, …),
+  highest precision first.
+- **Role**: `state` (integrated by the solver), `input`, `output` or `auxiliary`.
+- **Attributes**: `& default <v>`, `& output [<file>]`, `& fft filter_by <mask>`, `& regen`,
+  `& only_when <guard>`, `& normalize`, `& init <layer> …`.
 
-#### Step 2: Link to Envelopes
-Once defined, matrices can be linked to envelopes in the solver initialization file:  
-[`source/solver/solver_initialization.cpp`](source/solver/solver_initialization.cpp)
+#### Step 2: Initialize and Bind
+Layered initialization (`& init envelope …`, `& init file …`, `& init copy …`) and `in()`/`out()`
+accessors in the kernel blocks replace the old C++ wiring. An envelope is an `& envelope`-tagged
+`input` matrix; declare one and populate it with `--envelope <slot> …`.
 
-Use the initialization code as shown in the envelope example.
+(The retired `MATRIX_LIST`/`DEFINE_MATRIX` hook has been removed.)
 
 ---
 

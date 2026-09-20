@@ -128,12 +128,12 @@ for j=1:length(MultP)
         writematrix(pump,[directoryPath_load,'pump_plus.txt'],'Delimiter',' ','WriteMode','append');
 
         %% Execute PHOENIX
-        str1 = [filename, ' --dw 1 --threads 2 '];  
+        str1 = [filename, ' --threads 2 '];  
         str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary periodic periodic ']; 
         str3 = ['--tmax ',num2str(tend),' --tstep ',num2str(dt),' '];                                                 
-        str4 = ['--pump load ',directoryPath_load,'pump_plus.txt 1 add plus --reservoir load ',directoryPath_load,'reservoir_plus.txt 1 add plus --initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add plus ']; 
-        str5 = ['--gammaC ',num2str(gammaC),' --gammaR ',num2str(gammaR),' --gc ',num2str(gc),' --gr ',num2str(gr),' --meff ',num2str(mc),' --hbarscaled ',num2str(hbar),' --R ',num2str(R),' '];
-        str6 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output wavefunction --outEvery ',num2str(tsave),' --path ',directoryPath_result];
+        str4 = ['--envelope pump load ',directoryPath_load,'pump_plus.txt 1 add plus --envelope initialReservoir load ',directoryPath_load,'reservoir_plus.txt 1 add plus --envelope initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add plus ']; 
+        str5 = ['--system gpscalar gamma_c ',num2str(gammaC),' gamma_r ',num2str(gammaR),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' R ',num2str(R),' stochastic_amplitude 1 '];
+        str6 = ['--historyMatrix 0 ',num2str(N),' 0 ',num2str(N),' 1 --output psi --outEvery ',num2str(tsave),' --path ',directoryPath_result];
 
         % execute PHOENIX
         inputstr = [str1,str2,str3,str4,str5,str6];

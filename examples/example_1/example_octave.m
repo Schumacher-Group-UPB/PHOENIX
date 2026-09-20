@@ -96,9 +96,9 @@ E0 = 5.6856E-3;
 str1 = [fullfile(customDir, filename), ' '];                                                                                                    %call main.exe
 str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary zero zero '];                      %define the real-space grid
 str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --fftEvery 1000 '];                                 %time discretization
-str4 = ['--pulse ',num2str(E0),' add 1E12 1E12 0 0 plus 10 0 gauss+noDivide time iexp 0 1E12 ',num2str(omega),' '];        %define resonant pump
-str5 = ['--potential load ',directoryPath_load,'potential_plus.txt 1 add plus --wavefunction load ',directoryPath_load,'wavefunction_plus.txt 1 add plus '];      %load initial condition and potential
-str6 = ['--gammaC ',num2str(gammaC),' --gc ',num2str(gc),' --meff ',num2str(mc),' --hbarscaled ',num2str(hbar),' '];                            %set GP-Parameters
+str4 = ['--envelope pulse ',num2str(E0),' add 1E12 1E12 0 0 plus 10 0 gauss+noDivide time iexp 0 1E12 ',num2str(omega),' '];        %define resonant pump
+str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add plus --envelope initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add plus '];      %load initial condition and potential
+str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' g_c ',num2str(gc),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' '];                            %set GP-Parameters
 str7 = ['--path ',directoryPath_result];                                                                                                        %set output directory
 
 % execute PHOENIX
@@ -206,9 +206,9 @@ E0 = 5.6856E-3;
 str1 = [fullfile(customDir, filename), ' '];                                                                                                    %call main.exe
 str2 = ['--N ',num2str(N),' ',num2str(N),' --L ',num2str(L),' ',num2str(L),' --boundary zero zero '];                      %define the real-space grid
 str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --outEvery 1 --fftEvery 1000 '];                                 %time discretization
-str4 = ['--pulse ',num2str(E0),' add 1E12 1E12 0 0 plus 10 0 gauss+noDivide time iexp 0 1E12 ',num2str(omega),' '];        %define resonant pump
-str5 = ['--potential load ',directoryPath_load,'potential_plus.txt 1 add plus --wavefunction load ',directoryPath_load,'wavefunction_plus.txt 1 add plus '];      %load initial condition and potential
-str6 = ['--gammaC ',num2str(gammaC),' --gc ',num2str(gc),' --meff ',num2str(mc),' --hbarscaled ',num2str(hbar),' '];                            %set GP-Parameters
+str4 = ['--envelope pulse ',num2str(E0),' add 1E12 1E12 0 0 plus 10 0 gauss+noDivide time iexp 0 1E12 ',num2str(omega),' '];        %define resonant pump
+str5 = ['--envelope potential load ',directoryPath_load,'potential_plus.txt 1 add plus --envelope initialState load ',directoryPath_load,'wavefunction_plus.txt 1 add plus '];      %load initial condition and potential
+str6 = ['--system gpscalar gamma_c ',num2str(gammaC),' g_c ',num2str(gc),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' '];                            %set GP-Parameters
 str7 = ['--path ',directoryPath_result];                                                                                                        %set output directory
 
 % execute PHOENIX
