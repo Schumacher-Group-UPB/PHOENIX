@@ -113,6 +113,10 @@ std::string pickLayoutOpenPath( const std::string& default_dir );
 std::string pickProjectSavePath( const std::string& default_dir, const std::string& default_name );
 std::string pickProjectOpenPath( const std::string& default_dir );
 
+// Native file-dialog helper for `.system` definition files (the Setup window's
+// system picker). Returns "" when cancelled.
+std::string pickSystemOpenPath( const std::string& default_dir );
+
 // Native folder picker (the Setup window's workspace browse button). Lives here
 // with the other NFD-backed dialogs rather than in a window's anonymous
 // namespace, so a second caller does not have to copy it. Returns "" when

@@ -46,6 +46,7 @@ class SetupWindow {
     void setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings );
 
    private:
+    void renderSystemSection( GuiContext& ctx );
     void renderWorkspaceSection( GuiContext& ctx );
     void renderStructuralSection( GuiContext& ctx );
     void renderLaunchSection( GuiContext& ctx );

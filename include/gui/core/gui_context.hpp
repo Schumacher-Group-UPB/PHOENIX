@@ -6,6 +6,10 @@ namespace PHOENIX {
 class Solver;
 class SystemParameters;
 class SimulationSession;
+} // namespace PHOENIX
+
+namespace PHOENIX::System {
+class SystemCatalog;
 }
 
 #include <optional>
@@ -149,6 +153,11 @@ struct GuiContext {
     NotificationCenter&    notifications;
     WindowRegistry&        windows;
     PopoutManager&         popouts;
+
+    // The available system definitions (built-ins + loaded external files),
+    // owned by GuiApp and shared with the Setup window's system picker. It
+    // outlives a session relaunch, so a system loaded from disk stays listed.
+    System::SystemCatalog& catalog;
 
     // Staged structural edits + launch options for the NEXT run. Shared by the
     // Setup window and the Developer window's structural tab so the two can

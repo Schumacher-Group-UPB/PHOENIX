@@ -459,6 +459,10 @@ std::string pickProjectOpenPath( const std::string& default_dir ) {
     return nfdOpen( "PHOENIX project", "phoenix", default_dir );
 }
 
+std::string pickSystemOpenPath( const std::string& default_dir ) {
+    return nfdOpen( "PHOENIX system", "system", default_dir );
+}
+
 std::string pickDirectoryPath( const std::string& default_dir ) {
     NFD::Guard guard;
 #ifdef _WIN32

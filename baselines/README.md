@@ -56,8 +56,10 @@ an absolute override.
 
 ## Notes
 
-- Spec lines must be self-contained valid runstrings (N/L/tmax/iterator/…).
-  A line must **not** contain `--benchmark` (the harness injects its own window).
+- Spec lines must be self-contained valid runstrings (system, N/L/tmax/iterator/…).
+  Each line must select a system (`--system gpscalar …` or `--system gptetm …`) and
+  configure envelopes with `--envelope <slot> …`. A line must **not** contain
+  `--benchmark` (the harness injects its own window).
 - Each config runs `min(warmup + reps, t_max)` steps — set `--tmax` large enough
   for the desired sample count.
 - Timing stability: expect variance between runs; rerun the same spec for an

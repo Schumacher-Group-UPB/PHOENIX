@@ -28,6 +28,26 @@ J. Wingenbach, D. Bauch, X. Ma, R. Schade, C. Plessl, and S. Schumacher. [Comput
 
 ---
 
+## Running PHOENIX
+
+The equation is selected with `--system` and its parameters are set inline; spatial/temporal
+profiles are configured per declared envelope slot with `--envelope`:
+
+```bash
+./bin/PHOENIX --system gpscalar gamma_c 0.15 \
+  --envelope initialState 0.1 add width 70 70 type gauss+noDivide \
+  --envelope pump 100 add width 4.5 4.5 pol both type gauss+noDivide+ring \
+  --N 400 400 --L 40 40 --boundary zero zero --tmax 1000 --outEvery 5 --path output
+```
+
+`--system gpscalar` / `--system gptetm` select the two built-in exciton-polariton systems;
+`--system ./my.system` loads a custom system-definition file. Run `./bin/PHOENIX --help` for the
+selected system's parameters and the full general syntax. See
+[custom_kernel.md](https://github.com/Schumacher-Group-UPB/PHOENIX/blob/master/custom_kernel.md)
+for authoring your own system.
+
+---
+
 ## Benchmarks
 
 PHOENIX has been benchmarked on different GPUs and CPUs. Below are the runtime results (1024x1024 grid per iteration):

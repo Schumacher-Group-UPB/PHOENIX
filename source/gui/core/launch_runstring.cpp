@@ -57,6 +57,15 @@ std::map<std::string, std::string> seedStagedStructural( SystemParameters& sys )
     return out;
 }
 
+void SetupModel::seedFrom( SystemParameters& sys ) {
+    staged = seedStagedStructural( sys );
+    // The system staged for the next launch starts at the active one; the picker
+    // only stages a switch when the user chooses a different entry.
+    selected_system = sys.system_name;
+    system_error.clear();
+    seeded = true;
+}
+
 std::string composeLaunchRunstring( const SystemParameters& sys,
                                     const std::map<std::string, std::string>& staged ) {
     return composeLaunchRunstringFromBase( sys.toRunstring(), staged );
@@ -82,6 +91,35 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
         if ( !lineIsStructural( line ) ) out += line + "\n";
 
     return out;
+}
+
+std::string composeSystemSwitchRunstring( const SystemParameters& sys,
+                                          const std::string& system_override,
+                                          const std::map<std::string, std::string>& staged ) {
+    // Lines whose first token names a system-specific resource cannot survive a
+    // switch to a different system: the new document may not declare them. The
+    // general settings (grid, time, iterator, backend, path, ...) are kept.
+    static const char* kSystemSpecific[] = { "--system", "--envelope", "-tetm",
+                                             "--output", "--trackPoint", "--trackCut", "--matrixStats" };
+
+    std::string base = "--system " + system_override + "\n";
+    std::istringstream iss( sys.toRunstring() );
+    std::string        line;
+    while ( std::getline( iss, line ) ) {
+        const auto        end = line.find_first_of( " \t\r" );
+        const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
+        bool              drop = false;
+        for ( const char* k : kSystemSpecific )
+            if ( tok == k ) { drop = true; break; }
+        if ( !drop ) base += line + "\n";
+    }
+
+    // Re-apply the Setup's staged structural edits so a switch honours what the
+    // window shows. `-tetm` is deliberately excluded: the selected system's
+    // declared components decide twin mode, not the previous system's staging.
+    std::map<std::string, std::string> staged_no_tetm = staged;
+    staged_no_tetm.erase( "-tetm" );
+    return composeLaunchRunstringFromBase( base, staged_no_tetm );
 }
 
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {

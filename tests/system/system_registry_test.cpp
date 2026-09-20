@@ -7,11 +7,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "system/definition/active_system.hpp"
 #include "system/definition/formula_eval.hpp"
+#include "system/definition/system_catalog.hpp"
 #include "system/parameter_registry.hpp"
 
 using namespace PHOENIX;
@@ -157,12 +160,68 @@ static void testEnvelopeCliSurface() {
         CHECK( find( all, k ) == nullptr, "legacy per-envelope flag removed from the registry" );
 }
 
+// C1 subplan 16: the system catalogue lists the embedded built-ins and every
+// external `.system` file loaded, rejects malformed files with the parser's
+// rendered diagnostics, and never lists an unusable system.
+static void testCatalog() {
+    std::printf( "-- unit: system catalogue --\n" );
+
+    SystemCatalog cat;
+    const auto&   entries = cat.entries();
+    CHECK( entries.size() >= 2, "catalogue seeds the built-ins" );
+    CHECK( cat.indexOf( "gpscalar" ) >= 0, "gpscalar is listed" );
+    CHECK( cat.indexOf( "gptetm" ) >= 0, "gptetm is listed" );
+    CHECK( entries[0].builtin && entries[0].valid, "built-ins are valid + marked builtin" );
+
+    // A valid external file is added under its path, labelled by its declared name.
+    const std::string dir  = std::filesystem::temp_directory_path().string();
+    const std::string path = ( std::filesystem::path( dir ) / "phoenix_catalog_test.system" ).string();
+    {
+        std::ofstream f( path );
+        f << "-- System --\nname : catalog_test\n"
+             "-- Matrices --\npsi : complex64 | complex32 & matrix & state\n"
+             "-- Kernel --\n    out(psi)[i] = in(psi)[i];\n";
+    }
+    std::string err;
+    CHECK( cat.addFile( path, err ), "valid external file is added" );
+    const int idx = cat.indexOf( path );
+    CHECK( idx >= 0, "external entry is listed by its path" );
+    CHECK( idx >= 0 && cat.entries()[(std::size_t)idx].label == "catalog_test",
+           "label uses the file's declared system name" );
+    CHECK( idx >= 0 && !cat.entries()[(std::size_t)idx].builtin, "external entry is not builtin" );
+
+    // A malformed file is rejected with the parser's diagnostics and NOT listed.
+    const std::string bad = ( std::filesystem::path( dir ) / "phoenix_catalog_bad.system" ).string();
+    {
+        std::ofstream f( bad );
+        f << "-- Bogus --\n";
+    }
+    std::string bad_err;
+    CHECK( !cat.addFile( bad, bad_err ), "malformed file is rejected" );
+    CHECK( bad_err.find( "Invalid system definition" ) != std::string::npos,
+           "rejection carries the rendered diagnostics" );
+    CHECK( cat.indexOf( bad ) < 0, "malformed file is not listed" );
+
+    // noteActive registers a selection that is not yet listed (a `.phoenix`
+    // embedded definition or a CLI `--system <path>`).
+    cat.noteActive( "embedded_sys",
+                    std::string( "-- Matrices --\npsi : complex64 | complex32 & matrix & state\n"
+                                 "-- Kernel --\n    out(psi)[i] = in(psi)[i];\n" ) );
+    CHECK( cat.indexOf( "embedded_sys" ) >= 0, "noteActive adds an unlisted system" );
+    CHECK( cat.entries().back().valid, "noteActive entry is parsed + valid" );
+
+    std::error_code ec;
+    std::filesystem::remove( path, ec );
+    std::filesystem::remove( bad, ec );
+}
+
 int main() {
     testGpscalarDescriptors();
     testGptetmDescriptors();
     testKindMapping();
     testDerivedFormula();
     testEnvelopeCliSurface();
+    testCatalog();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL SYSTEM REGISTRY CHECKS PASSED\n" );

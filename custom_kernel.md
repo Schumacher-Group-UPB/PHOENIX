@@ -1,196 +1,131 @@
 ## Custom Kernel Development
 
-PHOENIX is designed to allow users to customize its computational behavior by editing the kernels. While this requires some familiarity with the codebase, we’ve provided detailed instructions to make the process as straightforward as possible, even for those with limited C++ experience.
+PHOENIX is designed so you can change the physics **without editing or rebuilding the C++ core**.
+The whole system — parameters, matrices, envelopes, guards and the equation kernels — is declared in
+a single self-contained **system-definition file**. The solver parses that file at startup and
+JIT-compiles its kernels; there is no per-equation C++ to touch.
 
 ---
 
-### Editing the Kernels
+### Where the kernels live
 
-Since the JIT/DSL phase (B234 subplans 15+16) the physics kernels are authored as
-hand-written Slang in the DSL kernel directory:
+Physics kernels are no longer compiled ahead of time from `kernels/dsl/*.dsl`. Each system file
+carries its own kernel blocks:
 
-- **Kernel Source Directory**: [`kernels/dsl/`](kernels/dsl/)
+- `-- Kernel --` — the right-hand side integrated by the time-stepping iterator.
+- `-- Kernel SSFM Linear --`, `-- Kernel SSFM Nonlinear --`, `-- Kernel SSFM Independent --` —
+  optional operator-split steps. If they are absent, SSFM is unavailable for that system.
+- `-- Summation Hook --` — an optional fragment injected into the single generated summation kernel
+  (stochastic / non-RK terms).
 
-The main physics file is [`kernels/dsl/gp_scalar.dsl`](kernels/dsl/gp_scalar.dsl)
-(RK right-hand side, scalar + TE/TM × all feature flags); the Split-Step Fourier
-kernels live in the SSFM trio (`gp_scalar_linear_fourier.dsl`,
-`gp_scalar_nonlinear.dsl`, `gp_scalar_independent.dsl`). The halo / FFT-mask-shift /
-reduction / Philox-RNG kernels live in the `fft_*.dsl` / `halo_*.dsl` /
-`reduce_*.dsl` / `rng_*.dsl` / `noise_*.dsl` files.
+The two built-ins are plain text:
 
-#### Structure of a DSL Kernel
+- [`systems/gpscalar.system`](systems/gpscalar.system)
+- [`systems/gptetm.system`](systems/gptetm.system)
 
-Each file is a small metadata block followed by a verbatim Slang body:
+[`kernels/dsl/`](kernels/dsl/) still holds the **equation-agnostic helper kernels** (FFT
+mask/shift, halo exchange, reductions, RNG/noise, bandwidth probe) and the authored reference copies
+of the GP physics (`gp_scalar*.dsl`). The helpers are embedded at configure time; the GP `.dsl`
+files are reference only — the system file is what the JIT reads.
 
-```
--- Input --
-in_wf : complex64 | complex32 & matrix   # device buffer (complex, fp64 preferred)
-g_c : float64 | float32                  # scalar param (vector-loaded)
--- Output --
-out_wf : complex64 | complex32 & matrix
--- Kernel --
-<verbatim Slang body>
-```
+#### Structure of a kernel block
 
-- `& matrix` binds a device buffer; `& matrix*` binds a per-subgrid pointer array
-  (halo kernels); `-- Shared --` declares per-block `groupshared` storage.
-- Feature flags are baked as `#if PHOENIX_USE_*` blocks at compile time — editing
-  the RK body automatically covers both RK and SSF only where they share a source.
-- Complex math helpers come from the prelude
-  [`include/dsl/prelude/complex.slang`](include/dsl/prelude/complex.slang)
-  (`cadd`, `cmul`, `cmi_conjugate`, `cabs2`, ...).
+A block body is verbatim Slang over the declared resources. The reserved names are `i`,
+`row_stride`, `stage_stride` (and `local_tid` / `group_id` in the SSFM Linear skeleton). State
+matrices are read/written through `in(<matrix>)[i]` / `out(<matrix>)[i]`; other declared matrices are
+read by name. Scalars are declared in `-- Parameters --` and read by name (vector-loaded, or baked
+into the source with `-bake`).
+
+Feature selection is baked at codegen: guards declared in `-- Guards --` become `#define`s and the
+body uses ordinary `#if`.
 
 ---
 
-### Adding Custom Variables
+### Adding a parameter
 
-Adding new user-defined variables to the kernels is a two-step process. You’ll first define the variable in the program's parameter structure, then ensure it is parsed and accessible in the kernel.
-
-#### Step 1: Define the Variable
-Navigate to the **System Header File**:  
-[`include/system/system_parameters.hpp`](include/system/system_parameters.hpp)
-
-Find the `Parameters` struct and add your custom variable. There is a marked section for custom variable definitions, making it easy to locate.
-
-**Examples**:
-```cpp
-real_number custom_var; // Define without a default value
-real_number custom_var = 0.5; // Define with a default value
-complex_number complex_var = {0.5, -0.5}; // Complex variable with default value 0.5 - 0.5i
-```
-
-#### Step 2: Parse the Variable
-Navigate to the **System Initialization File**:  
-[`source/system/system_initialization.cpp`](source/system/system_initialization.cpp)
-
-Look for the designated location to add parsing logic. You can add a new command-line argument to set the variable's value dynamically when the program is executed.
-
-**Examples**:
-```cpp
-if ((index = findInArgv("--custom_var", argc, argv)) != -1)
-    p.custom_var = getNextInput(argv, argc, "custom_var", ++index);
-
-if ((index = findInArgv("--custom_vars", argc, argv)) != -1) {
-    p.custom_var_1 = getNextInput(argv, argc, "custom_var_1", ++index);
-    p.custom_var_2 = getNextInput(argv, argc, "custom_var_2", index);
-    p.custom_var_3 = getNextInput(argv, argc, "custom_var_3", index);
-}
-```
-
-Once added, the variable must be exposed to the DSL kernels: declare its name in
-the `.dsl` source's `-- Input --` section (with its accepted precisions) and return
-its value from `JitRuntime::scalarValue()` (`include/backend/cuda/jit_runtime.hpp`).
-The kernel body then reads it by name.
-
-You can now pass this variable as the command-line argument 
+Declare it in `-- Parameters --`:
 
 ```
---custom_var a
---custom_vars a b c
+my_gain : float64 | float32 = 1.0 [0, inf) unit ps^-1 live
 ```
 
----
+- type alternatives, highest precision first (`complex64 | complex32`, `float64 | float32 | float16`, …);
+- `= <default>`, an optional `[<min>, <max>]` range or `{a, b, c}` value set, an optional `unit`;
+- `live` (editable in a running GUI session, re-baked) or `restart`.
 
-### Adding New Envelopes
-
-Custom envelopes are useful for spatially varying initial conditions or parameter fields. This process involves defining the envelope, parsing it, and linking it to a matrix.
-
-#### Step 1: Define the Envelope
-Navigate to the **System Header File**:  
-[`include/system/system_parameters.hpp`](include/system/system_parameters.hpp)
-
-Locate the envelope definitions, marked with comments for easy identification. Add your envelope to the list.
-
-**Example**:
-```cpp
-PC3::Envelope pulse, pump, mask, initial_state, fft_mask, potential, custom_envelope;
-// Add your envelope to the end of this line
-```
-
-#### Step 2: Parse the Envelope
-Navigate to the **System Initialization File**:  
-[`source/system/system_initialization.cpp`](source/system/system_initialization.cpp)
-
-Find the section where other envelopes are parsed, and add your envelope.
-
-**Example**:
-```cpp
-custom_envelope = PC3::Envelope::fromCommandlineArguments(argc, argv, "customEnvelope", false);
-// The name used for parsing the command line is "customEnvelope"
-```
-
-You can now pass this envelope as a command-line argument using:
-```
---customEnvelope [evelope arguments]
-```
-
-#### Step 3: Initialize the Envelope
-Navigate to the **Solver Initialization File**:  
-[`source/solver/solver_initialization.cpp`](source/solver/solver_initialization.cpp)
-
-Find the designated location for envelope evaluation and add your code. This step ensures the envelope’s values are transferred to the appropriate matrix.
-
-**Example**:
-```cpp
-std::cout << "Initializing Custom Envelopes..." << std::endl;
-if (system.custom_envelope.size() == 0) {
-    std::cout << "No custom envelope provided." << std::endl;
-} else {
-    system.custom_envelope(matrix.custom_matrix_plus.getHostPtr(), PC3::Envelope::AllGroups, PC3::Envelope::Polarization::Plus, 0.0);
-    if (system.p.use_twin_mode) {
-        system.custom_envelope(matrix.custom_matrix_minus.getHostPtr(), PC3::Envelope::AllGroups, PC3::Envelope::Polarization::Minus, 0.0);
-    }
-}
-```
-
-The envelope will now initialize the custom matrix during runtime.
-
----
-
-### Adding New Matrices
-
-Matrices are declared in the **system definition file**, not in C++. The solver builds its
-resource registry from the parsed system document, so a new matrix is a declaration — no core
-code edit.
-
-#### Step 1: Declare the Matrix
-Add a line to the `-- Matrices --` section of your system file (a built-in under `systems/`, or
-your own `--system ./my.system`):
+Read it by name in a kernel body, or set it on the command line:
 
 ```
-custom_matrix_plus  : complex64 | complex32 & matrix & auxiliary & default 0.0
-custom_matrix_minus : complex64 | complex32 & matrix & auxiliary & default 0.0 & only_when GUARD_TETM
+--system gpscalar my_gain 2.5
 ```
 
-- **Type**: one or more DSL types (`complex64 | complex32`, `float64 | float32`, `float16`, …),
-  highest precision first.
-- **Role**: `state` (integrated by the solver), `input`, `output` or `auxiliary`.
-- **Attributes**: `& default <v>`, `& output [<file>]`, `& fft filter_by <mask>`, `& regen`,
+### Adding a matrix
+
+Declare it in `-- Matrices --`:
+
+```
+my_field : complex64 | complex32 & matrix & auxiliary & default 0.0
+my_state : complex64 | complex32 & matrix & state & only_when MY_GUARD & default 0.0
+```
+
+- **role**: `state` (integrated by the solver), `input`, `output` or `auxiliary`;
+- **attributes**: `& default <v>`, `& output [<name>]`, `& fft filter_by <mask>`, `& regen`,
   `& only_when <guard>`, `& normalize`, `& init <layer> …`.
 
-#### Step 2: Initialize and Bind
-Layered initialization (`& init envelope …`, `& init file …`, `& init copy …`) and `in()`/`out()`
-accessors in the kernel blocks replace the old C++ wiring. An envelope is an `& envelope`-tagged
-`input` matrix; declare one and populate it with `--envelope <slot> …`.
+`state` matrices are the ones the iterator integrates, and their number is arbitrary. Initialize them
+with the declared `& init` layers (`envelope` / `file` / `empty` / `random` / `copy <matrix>`) rather
+than hand-written C++.
 
-(The retired `MATRIX_LIST`/`DEFINE_MATRIX` hook has been removed.)
+### Adding an envelope
 
----
+Declare a slot in `-- Envelopes --`:
 
-### Testing and Debugging
-
-After making these changes:
-1. **Compile the Code**: Rebuild the program using `make`.  
-2. **Test Your Changes**: Run the executable with the new command-line arguments or input files.  
-3. **Output the Results**: Use the matrix output functionality in `solver_output_matrices.cu` to inspect the results.
-
-**Example**:
-```cpp
-system.filehandler.outputMatrixToFile(matrix.custom_matrix.getHostPtr(), system.p.N_x, system.p.N_y, header_information, "custom_matrix");
+```
+mySlot : target my_field, complex, spatial, temporal
 ```
 
-This outputs your matrix as a `.txt` file for easy analysis.
+`spatial` and/or `temporal`, `complex` or `real`, optional `polarization both`. A temporal slot
+automatically gets `mySlot_amp` / `mySlot_amp_next` amplitude vectors. Populate it from the CLI:
+
+```
+--envelope mySlot 1.0 add width 10 10 time iexp 0 50 0.1
+```
+
+Multiple slots may target one matrix; they stack in declaration order.
+
+### Adding a guard
+
+```
+-- Guards --
+MY_GUARD : my_gain > 0.0 and my_field not empty
+```
+
+Guards are boolean expressions over parameters, envelope emptiness and matrix presence; they become
+`#define`s used by `& only_when`, `& regen` and `#if` in the bodies.
 
 ---
 
-These instructions are designed to guide users through customizing the PHOENIX solver with minimal prior C++ experience. For further assistance, refer to existing code and comments within the files to better understand the structure. The compiler will flag errors, which can help identify and correct mistakes during the editing process.
+### Loading and testing a custom system
+
+1. Copy a built-in (`cp systems/gpscalar.system my.system`) or start from scratch, then edit it.
+2. Run it directly — no rebuild:
+
+   ```
+   ./bin/PHOENIX --system ./my.system my_gain 2.5 --N 256 256 --L 20 20 --tmax 100 --path out
+   ```
+
+3. Inspect the generated kernels exactly as handed to the compiler:
+
+   ```
+   ./bin/PHOENIX --system ./my.system --debug kernels --N 64 64 --tmax 1 --path out
+   ```
+
+4. Regression gates: `PHOENIX_system_parser_test` and `PHOENIX_dsl_parser_test`.
+
+A `.phoenix` project saved from a custom system embeds the whole system text, so it can be reopened
+even if `my.system` moves or is deleted.
+
+---
+
+These instructions are meant to let you customise PHOENIX with minimal prior C++ experience. For
+further assistance, refer to the built-in system files and the comments inside them.

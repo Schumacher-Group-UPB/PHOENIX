@@ -6,19 +6,19 @@ A series of benchmarks is defined by a json file like
 ```
 {
   "commits":[
-    {"label":"bench","repo":"https://github.com/davidbauch/PHOENIX/","type":"branch"},
+    {"label":"master","repo":"https://github.com/davidbauch/PHOENIX/","type":"branch"},
     {"label":"4fa2c3b","repo":"https://github.com/davidbauch/PHOENIX/","type":"commit"},
   ],
   "envs":
   [
-    {"label":"gcc-13.2.0","modules":["system/CUDA/12.6.0","tools/likwid/5.3.0-GCC-13.2.0","toolchain/foss/2023b","lang/Python/3.12.3-GCCcore-13.2.0"],"compiler":"g++","likwid":"likwid-perfctr","machinestate":"~/.local/bin/machinestate","nvidia-smi":"nvidia-smi","perf":"perf"}
+    {"label":"cuda-12.6.0","modules":["system/CUDA/12.6.0","tools/likwid/5.3.0-GCC-13.2.0","toolchain/foss/2023b","lang/Python/3.12.3-GCCcore-13.2.0"],"compiler":"nvcc","likwid":"likwid-perfctr","machinestate":"~/.local/bin/machinestate","nvidia-smi":"nvidia-smi","perf":"perf"}
   ],
   "makes":
   [
-    {"label":"full","cmd":"make SFML=FALSE FP32=TRUE TETM=FALSE CPU=TRUE COMPILER=_compiler_ NO_CALCULATE_K=FALSE NO_INTERMEDIATE_SUM_K=FALSE NO_FINAL_SUM_K=FALSE NO_HALO_SYNC=FALSE AVX2=TRUE BENCH=TRUE LIKWID=TRUE"},                                   
-    {"label":"halo_sync","cmd":"make SFML=FALSE FP32=TRUE TETM=FALSE CPU=TRUE COMPILER=_compiler_ NO_CALCULATE_K=TRUE NO_INTERMEDIATE_SUM_K=TRUE NO_FINAL_SUM_K=TRUE NO_HALO_SYNC=FALSE AVX2=TRUE BENCH=TRUE LIKWID=TRUE"}                                  
+    {"label":"full","cmd":"cmake -B build -S . -DBUILD_ARCH=gpu -DSFML=OFF -DARCH=90 -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build --config Release -j"}
   ],
-  "threads": [64],
+  "threads": [16],
+  "precisions": ["fp32","fp64"],
   "grids": [1024,2048],
   "subgrids": [[8,8],[16,16]],
   "likwid_metrics": ["ENERGY","FLOPS_SP"]
@@ -29,18 +29,25 @@ The set of benchmarks cases to be run is the product of all lists of fields.
 
 That means that in the above config in total 32 variants are run:
 
-* 2 versions of the code (branch bench and the commit 4fa2c3b)
+* 2 versions of the code (branch `master` and the commit `4fa2c3b`)
 * 1 choice of the environemnt in terms of compilers
-* 2 variants of the code, one `full` and one that only contains the halo synchronization
+* 1 build (`full`)
 * 1 nums of threads
+* 2 runtime precisions (`fp32` and `fp64`)
 * 2 choices of grid sizes (1024 and 2048)
 * 2 choices of subgrids (8x8 and 16x16)
 * 2 choices of performance metrics to be recorded (`ENERGY` and `FLOPS_SP`)
 
-To run these versions in total 4 variants of the solver have to be compiled:
-* 2 versions of the code (branch bench and the commit 4fa2c3b)
-* 1 choice of the environemnt in terms of compilers
-* 2 variants of the code, one `full` and one that only contains the halo synchronization
+Each distinct `commits` × `envs` × `makes` combination is built once with the command
+in `makes[].cmd`. The build is a plain CMake configure + build inside the cloned
+repository; the headless executable lands at `bin/PHOENIX` in that clone. `_<key>_`
+tokens in `cmd` are substituted from the matching string field in `envs`.
+
+> **Runtime precision.** Device precision is no longer a build variant: one binary
+> serves every precision and the runstring carries `--precision fp32|fp64` (from the
+> `precisions` axis). The old per-kernel isolation build flags
+> (`NO_CALCULATE_K`, `NO_INTERMEDIATE_SUM_K`, …) and the CPU backend were removed in
+> B234; per-kernel timings now come from `--benchmark kernels`.
 
 ### Collecting Additional Information
 During a benchmark run additional information can be collected with tools. This is configured via the `envs` field. To deactive a tool, remove the mention from the `envs` field. The entry in the `envs`-fields are the commands to run the tools.
@@ -60,14 +67,14 @@ nvidia-smi can be used to measure, for exmaple, the power usage of NVIDIA GPUs. 
 ## Running a Benchmark
 The benchmark script `bench.py` will perform the steps (compiling, running and summarizing) automatically. It will create the directories:
 * `runs/[name of the json config file]/0`, `runs/[name of the json config file]/1`,... for the benchmark runs defined by the json config
-* `bins/build_[commit label]_[env label]_[make label]`,... for the binaries used for the benchmark runs
+* `bins/build_[commit label]_[env label]_[make label]`,... for the clones built for the benchmark runs (the solver binary is at `bin/PHOENIX` inside each)
 
 It should be run as `python bench.py -c [json config file]`.
 
 For each benchmark run, the main result file `run.json` holds all relevant results
 ```
 {
-    "bindir": "/scratch/pc2-mitarbeiter/rschade/tickets/pulse/PHOENIX/bench/build_bench_gcc-13.2.0_full", 
+    "bindir": "/scratch/pc2-mitarbeiter/rschade/tickets/pulse/PHOENIX/bench/bins/build_master_cuda-12.6.0_full", 
     "wall": 10.0, 
     "ms/ps": 0.261, 
     "ps/s": 3830.0, 
@@ -76,11 +83,11 @@ For each benchmark run, the main result file `run.json` holds all relevant resul
     "cpu_energy_J_perf": 2611.95, 
     "cpu_energy_J_likwid": 0, 
     "likwid_measurement": 296446.8005, 
-    "commits": {"label": "bench", "repo": "https://github.com/davidbauch/PHOENIX/", "type": "branch"}, 
+    "commits": {"label": "master", "repo": "https://github.com/davidbauch/PHOENIX/", "type": "branch"}, 
     "envs": {
-        "label": "gcc-13.2.0", 
+        "label": "cuda-12.6.0", 
         "modules": ["system/CUDA/12.6.0", "tools/likwid/5.3.0-GCC-13.2.0", "toolchain/foss/2023b", "lang/Python/3.12.3-GCCcore-13.2.0"], 
-        "compiler": "g++", 
+        "compiler": "nvcc", 
         "likwid": "likwid-perfctr", 
         "machinestate": "~/.local/bin/machinestate", 
         "nvidia-smi": "nvidia-smi", 
@@ -88,9 +95,10 @@ For each benchmark run, the main result file `run.json` holds all relevant resul
     }, 
     "makes": {
         "label": "full", 
-        "cmd": "make SFML=FALSE FP32=TRUE TETM=FALSE CPU=TRUE COMPILER=_compiler_ NO_CALCULATE_K=FALSE NO_INTERMEDIATE_SUM_K=FALSE NO_FINAL_SUM_K=FALSE NO_HALO_SYNC=FALSE AVX2=TRUE BENCH=TRUE LIKWID=TRUE"
+        "cmd": "cmake -B build -S . -DBUILD_ARCH=gpu -DSFML=OFF -DARCH=90 -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build --config Release -j"
     }, 
-    "threads": 64, 
+    "threads": 16, 
+    "precisions": "fp64", 
     "grids": 192, 
     "subgrids": [8, 8], 
     "likwid_metrics": "FLOPS_SP"

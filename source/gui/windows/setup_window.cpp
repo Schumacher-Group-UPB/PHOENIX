@@ -14,6 +14,7 @@
 #include "compute/device.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver_factory.hpp"
+#include "system/definition/system_catalog.hpp"
 #include "system/system_parameters.hpp"
 
 #include "gui/core/gui_context.hpp"
@@ -242,6 +243,7 @@ void SetupWindow::render( GuiContext& ctx ) {
     ImGui::Separator();
 
     if ( active_tab_ == 0 ) {
+        renderSystemSection( ctx );
         renderWorkspaceSection( ctx );
         renderStructuralSection( ctx );
         renderLaunchSection( ctx );
@@ -250,6 +252,89 @@ void SetupWindow::render( GuiContext& ctx ) {
     }
 
     endWindow();
+}
+
+void SetupWindow::renderSystemSection( GuiContext& ctx ) {
+    System::SystemCatalog& cat     = ctx.catalog;
+    const auto&            entries = cat.entries();
+
+    ImGui::SeparatorText( "System" );
+
+    // Resolve the staged selection to a combo index; fall back to the active
+    // system (which the catalogue always lists), then to the first entry.
+    int sel = cat.indexOf( ctx.setup.selected_system );
+    if ( sel < 0 ) sel = cat.indexOf( ctx.system().system_name );
+    if ( sel < 0 ) sel = 0;
+
+    std::vector<std::string> labels;
+    labels.reserve( entries.size() );
+    for ( const auto& e : entries ) {
+        std::string l = e.label;
+        if ( e.builtin ) l += "  (built-in)";
+        else             l += "  (" + e.path + ")";
+        labels.push_back( std::move( l ) );
+    }
+    std::vector<const char*> items;
+    for ( auto& l : labels ) items.push_back( l.c_str() );
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "System" );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( -110.f );
+    if ( ImGui::Combo( "##setup_system", &sel, items.data(), (int)items.size() ) ) {
+        if ( sel >= 0 && sel < (int)entries.size() ) {
+            ctx.setup.selected_system = entries[(std::size_t)sel].selection;
+            ctx.setup.system_error.clear();
+        }
+    }
+    attachTooltip( "The equation system this run solves. Choosing a different system\n"
+                   "stages a relaunch; the new system starts from its declared defaults." );
+
+    ImGui::SameLine();
+    if ( ImGui::Button( "Load file...##setup_system_load", ImVec2( 100.f, 0.f ) ) ) {
+        const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
+        if ( !picked.empty() ) {
+            std::string err;
+            if ( cat.addFile( picked, err ) ) {
+                ctx.setup.selected_system = picked;
+                ctx.setup.system_error.clear();
+            } else {
+                ctx.setup.system_error = err;
+                ctx.notifications.push( NotificationLevel::Error, "System load failed", err );
+            }
+        }
+    }
+
+    const std::string active     = ctx.system().system_name;
+    const std::string staged     = ctx.setup.selected_system;
+    const int         staged_idx = cat.indexOf( staged );
+
+    // NOTE: `cat.addFile()` above may have reallocated the catalogue's vector,
+    // so `entries` (bound before the button) must not be used past it. Re-fetch
+    // through `cat.entries()` here.
+    if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid ) {
+        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.4f, 0.35f, 1.f ) );
+        ImGui::TextWrapped( "%s", cat.entries()[(std::size_t)staged_idx].error.c_str() );
+        ImGui::PopStyleColor();
+    }
+    if ( !ctx.setup.system_error.empty() ) {
+        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.4f, 0.35f, 1.f ) );
+        ImGui::TextWrapped( "%s", ctx.setup.system_error.c_str() );
+        ImGui::PopStyleColor();
+    }
+
+    if ( staged_idx >= 0 && !staged.empty() && staged != active ) {
+        ImGui::TextDisabled( "Active: %s", active.c_str() );
+        ImGui::SameLine();
+        if ( ImGui::Button( "Switch system##setup_system_switch", ImVec2( 130.f, 0.f ) ) ) {
+            ctx.pending_launch = composeSystemSwitchRunstring( ctx.system(), staged, ctx.setup.staged );
+            have_report_       = false;
+        }
+        attachTooltip( "Launch the next run with the selected system. System-specific\n"
+                       "parameters and envelopes reset to the new system's defaults." );
+    } else {
+        ImGui::TextDisabled( "Active system: %s", active.c_str() );
+    }
 }
 
 void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {

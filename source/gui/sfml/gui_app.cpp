@@ -46,6 +46,7 @@
 #include "gui/windows/tracked_points.hpp"
 #include "gui/windows/window_registry.hpp"
 #include "system/change_timeline.hpp"
+#include "system/definition/system_catalog.hpp"
 #include "system/phoenix_cli.hpp"
 #include "system/phoenix_project.hpp"
 #include "system/phoenix_resume.hpp"
@@ -109,7 +110,7 @@ class GuiApp {
           ctx_{ session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
                 dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
                 env_histories_, matrix_stats_, snapshots_, timeline_recorder_, notifications_, windows_,
-                popouts_, setup_ } {}
+                popouts_, catalog_, setup_ } {}
 
     // The session currently being displayed. GuiMode::run needs it for the
     // end-of-application teardown, which must act on whatever is current rather
@@ -165,6 +166,11 @@ class GuiApp {
     // state above.
     void onSessionLaunched() {
         auto& sys = session_->system();
+
+        // Keep the picker's catalogue in step with the system this session
+        // actually runs: a `--system <path>` (or a `.phoenix` embedded
+        // definition) must be selectable and re-embeddable from the picker.
+        catalog_.noteActive( sys.system_name, PHOENIX::System::activeSystemText() );
 
         // The two registries are the only device-backed part of this. Both take
         // the build( Solver& ) path whenever a solver exists; the parameter-only
@@ -692,6 +698,9 @@ class GuiApp {
                 notifications_.push( NotificationLevel::Error, "Project import rejected", reg_err );
                 return;
             }
+            // List the project's system in the picker too, so it can be selected
+            // and re-embedded without the external file present.
+            catalog_.noteActive( project.system_name, project.system_definition );
         }
 
         // Precedence-composed config: imported project base + boot CLI override.
@@ -910,6 +919,11 @@ class GuiApp {
     // rather than by either window, because both the Setup window and the
     // Developer window's structural tab edit it.
     SetupModel            setup_;
+
+    // The selectable system definitions (built-ins + loaded external files),
+    // rendered by the Setup window's picker. Process-lifetime: it survives the
+    // session relaunch a system switch performs.
+    System::SystemCatalog catalog_;
 
     // Singleton windows
     WindowRegistry windows_;

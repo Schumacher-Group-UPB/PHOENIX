@@ -56,6 +56,18 @@ std::string composeLaunchRunstring( const SystemParameters& sys,
 std::string composeLaunchRunstringFromBase( const std::string& base,
                                             const std::map<std::string, std::string>& staged );
 
+// A next-launch config for switching to a different system definition (C1
+// subplan 16): the current configuration's GENERAL settings are kept, but every
+// system-specific line is dropped — the inline `--system <params>` block, the
+// declared `--envelope` slots, `-tetm` (derived from the new document) and the
+// output/analysis selectors, which name matrices the new system may not declare.
+// The Setup's staged structural edits (grid/size/subgrids/boundary/dense) are
+// merged in, EXCEPT `-tetm` — the selected system decides its own twin mode.
+// `system_override` is a catalog selection token: a built-in name or a path.
+std::string composeSystemSwitchRunstring( const SystemParameters& sys,
+                                          const std::string& system_override,
+                                          const std::map<std::string, std::string>& staged );
+
 // Split a runstring into argv-style tokens the same way readConfigFromFile()
 // does (whitespace split, '#' starts a comment, one blank separator token per
 // line so keyword blocks terminate).
@@ -67,6 +79,16 @@ std::vector<std::string> tokenizeRunstring( const std::string& runstring );
 struct SetupModel {
     std::map<std::string, std::string> staged;
     bool seeded = false;
+
+    // The system staged for the next launch (C1 subplan 16): a SystemCatalog
+    // selection token — a built-in name or a `.system` path. Seeded from the
+    // active system; a value different from it is what the picker's "Switch
+    // system" relaunch acts on.
+    std::string selected_system;
+
+    // Diagnostics from the last failed "Load file..." (shown inline by the
+    // picker; a malformed file never crashes the application).
+    std::string system_error;
 
     // "Start paused" replaces the old started_without_args auto-pause heuristic:
     // an explicit choice instead of a guess about how the process was invoked.
@@ -90,10 +112,7 @@ struct SetupModel {
     std::vector<std::string>    import_diff;
     std::vector<std::string>    import_log;
 
-    void seedFrom( SystemParameters& sys ) {
-        staged = seedStagedStructural( sys );
-        seeded = true;
-    }
+    void seedFrom( SystemParameters& sys );
     void ensureSeeded( SystemParameters& sys ) {
         if ( !seeded ) seedFrom( sys );
     }
