@@ -481,6 +481,14 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
+     * @return: The number of chained matrices (envelope groups) in this buffer.
+     */
+    Type::uint32 matrixCount() const {
+        return num_matrices;
+    }
+
+
+    /**
      * Sets the host data of this matrix to the input.
      * @param data: Type::host_vector<T> Source vector. Only source vectors with matching types can be copied to the host data of the matrix.
      * @return: ptr to this object to enable chaining of these operations.

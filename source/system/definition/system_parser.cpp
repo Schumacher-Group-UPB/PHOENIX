@@ -949,6 +949,15 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
             role_set = true;
         } else if ( key == "output" ) {
             d.output = true;
+            if ( toks.size() == 2 ) {
+                d.output_name = toks[1];
+            } else if ( toks.size() > 2 ) {
+                error( line_no, 1, "'output' takes at most one file name on matrix '" + name + "'" );
+                return;
+            }
+        } else if ( key == "output_name" ) {
+            if ( toks.size() != 2 ) { error( line_no, 1, "'output_name' needs exactly one file name" ); return; }
+            d.output_name = toks[1];
         } else if ( key == "optional" ) {
             d.optional = true;
         } else if ( key == "regen" ) {
@@ -1203,6 +1212,22 @@ void Parser::validate() {
                 error( l.line, 1, "matrix '" + m.name + "' copies from unknown matrix '" + l.arg + "'" );
             if ( l.kind == InitKind::Envelope && !l.arg.empty() && doc.findEnvelope( l.arg ) < 0 )
                 error( l.line, 1, "matrix '" + m.name + "' initializes from unknown envelope slot '" + l.arg + "'" );
+        }
+    }
+
+    // Output names must be unique: they are on-disk file names, so two matrices
+    // resolving to the same name would overwrite each other (subplan 12).
+    {
+        std::vector<std::pair<std::string, int>> seen; // name -> first line
+        for ( const MatrixDecl& m : doc.matrices ) {
+            const std::string name = m.output_name.empty() ? m.name : m.output_name;
+            bool dup = false;
+            for ( const auto& [n, line] : seen )
+                if ( n == name ) { dup = true; break; }
+            if ( dup )
+                error( m.line, 1, "output name '" + name + "' is declared by more than one matrix" );
+            else
+                seen.emplace_back( name, m.line );
         }
     }
 

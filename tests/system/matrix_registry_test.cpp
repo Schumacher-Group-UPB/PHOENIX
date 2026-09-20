@@ -160,11 +160,72 @@ static void testSyntheticDoc() {
     CHECK( env, "a has the synthesized envA layer" );
 }
 
+static void testOutputSelection() {
+    std::printf( "-- unit: declarative output selection --\n" );
+
+    const auto selected = []( const MatrixRegistry& reg, const std::vector<std::string>& keys, bool initial ) {
+        std::vector<std::string> out;
+        for ( const MatrixSlot& s : reg.slots() ) {
+            if ( !s.active ) continue;
+            if ( initial ? selectedForInitialOutput( s, keys ) : selectedForRuntimeOutput( s, keys ) ) out.push_back( s.output_name );
+        }
+        return out;
+    };
+    const auto has = []( const std::vector<std::string>& v, const std::string& n ) {
+        for ( const std::string& s : v ) if ( s == n ) return true;
+        return false;
+    };
+
+    // gpscalar: default `mat,scalar` reproduces the old fileoutputkeys.
+    selectActiveSystem( "gpscalar" );
+    MatrixRegistry gp;
+    gp.build( activeDocument(), gpscalarOptions( /*reservoir=*/true ) );
+    const std::vector<std::string> gp_out = selected( gp, { "mat", "scalar" }, /*initial=*/false );
+    CHECK( gp_out.size() == 3, "gpscalar runtime output has three matrices" );
+    CHECK( has( gp_out, "wavefunction_plus" ) && has( gp_out, "reservoir_plus" ) && has( gp_out, "fft_plus" ),
+           "gpscalar runtime output names match the old list" );
+    CHECK( gp.slot( "psi" ) && gp.slot( "psi" )->output_name == "wavefunction_plus", "psi on-disk name" );
+    CHECK( gp.slot( "pump" ) && !gp.slot( "pump" )->output && gp.slot( "pump" )->output_name == "pump_plus",
+           "pump is named but not runtime-output" );
+
+    // gptetm: the full six-name list.
+    selectActiveSystem( "gptetm" );
+    MatrixBuildOptions o;
+    o.use_twin_mode = true;
+    o.use_reservoir = true;
+    o.use_fft = true;
+    MatrixRegistry tetm;
+    tetm.build( activeDocument(), o );
+    const std::vector<std::string> tetm_out = selected( tetm, { "mat", "scalar" }, /*initial=*/false );
+    CHECK( tetm_out.size() == 6, "gptetm runtime output has six matrices" );
+    for ( const char* n : { "wavefunction_plus", "wavefunction_minus", "reservoir_plus", "reservoir_minus", "fft_plus", "fft_minus" } )
+        CHECK( has( tetm_out, n ), "gptetm runtime output name present" );
+
+    // Explicit name override: a declared name selects one matrix; `scalar`
+    // selects none.
+    CHECK( selected( gp, { "psi" }, false ).size() == 1, "explicit declared name selects one" );
+    CHECK( has( selected( gp, { "psi" }, false ), "wavefunction_plus" ), "explicit name resolves to on-disk name" );
+    CHECK( selected( gp, { "wavefunction_plus" }, false ).size() == 1, "explicit on-disk name selects one" );
+    CHECK( selected( gp, { "scalar" }, false ).empty(), "scalar selects no matrices" );
+
+    // Initial selection defaults to every matrix with a source (state + input).
+    const std::vector<std::string> init = selected( gp, { "mat", "scalar" }, /*initial=*/true );
+    CHECK( has( init, "wavefunction_plus" ) && has( init, "reservoir_plus" ) && has( init, "pump_plus" )
+               && has( init, "pulse_plus" ) && has( init, "potential_plus" ) && has( init, "fft_mask_plus" ),
+           "initial selection includes the envelope inputs" );
+
+    // Keywords are recognized; arbitrary names are not.
+    CHECK( isOutputKeyword( "mat" ) && isOutputKeyword( "scalar" ) && isOutputKeyword( "initial" ),
+           "output keywords recognized" );
+    CHECK( !isOutputKeyword( "psi" ), "a matrix name is not a keyword" );
+}
+
 int main() {
     testGpscalarSlots();
     testGptetmStateOrder();
     testGating();
     testSyntheticDoc();
+    testOutputSelection();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL MATRIX REGISTRY CHECKS PASSED\n" );

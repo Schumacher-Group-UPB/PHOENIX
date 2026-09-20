@@ -353,6 +353,50 @@ static void testKindNamespaces() {
 }
 
 // ---------------------------------------------------------------------------
+// Declarative output naming (subplan 12)
+// ---------------------------------------------------------------------------
+
+static void testOutputNaming() {
+    std::printf( "-- unit: output naming --\n" );
+    const std::string src =
+        "-- Matrices --\n"
+        "psi : complex64 & matrix & state & output wavefunction_plus\n"
+        "n   : complex64 & matrix & state & output_name reservoir_plus\n"
+        "pump : complex64 & matrix & input & output_name pump_plus\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i];\n";
+    const SystemParseResult r = parseSystemSource( src, "out.system" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "out.system" ).c_str() );
+    CHECK( r.ok(), "output naming parses" );
+
+    const MatrixDecl* psi = r.document.matrix( "psi" );
+    CHECK( psi && psi->output && psi->output_name == "wavefunction_plus", "& output <name> sets flag + name" );
+    const MatrixDecl* n = r.document.matrix( "n" );
+    CHECK( n && !n->output && n->output_name == "reservoir_plus", "& output_name is name-only" );
+    const MatrixDecl* pump = r.document.matrix( "pump" );
+    CHECK( pump && !pump->output && pump->output_name == "pump_plus", "input output_name" );
+
+    // Duplicate on-disk names are rejected.
+    const std::string dup =
+        "-- Matrices --\n"
+        "a : complex64 & matrix & state & output same\n"
+        "b : complex64 & matrix & state & output same\n"
+        "-- Kernel --\n"
+        "    out(a)[i] = in(a)[i];\n";
+    const SystemParseResult rd = parseSystemSource( dup, "dup.system" );
+    CHECK( !rd.ok() && hasMessage( rd, "more than one matrix" ), "duplicate output name rejected" );
+
+    // `& output` takes at most one name.
+    const std::string too_many =
+        "-- Matrices --\n"
+        "a : complex64 & matrix & state & output one two\n"
+        "-- Kernel --\n"
+        "    out(a)[i] = in(a)[i];\n";
+    const SystemParseResult rt = parseSystemSource( too_many, "many.system" );
+    CHECK( !rt.ok() && hasMessage( rt, "at most one file name" ), "& output rejects extra tokens" );
+}
+
+// ---------------------------------------------------------------------------
 // Malformed fixtures
 // ---------------------------------------------------------------------------
 
@@ -460,6 +504,7 @@ int main() {
     testFull();
     testBuiltins();
     testKindNamespaces();
+    testOutputNaming();
     testInvalid();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );

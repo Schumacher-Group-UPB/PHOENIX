@@ -738,8 +738,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .aliases = "output fileoutput FO",
           .arg_signature = "<string...>",
-          .details = "Comma-separated list of things to output. Available: mat, scalar, fft, pump, mask, psi, n. Options with _plus or _minus are also supported.",
-          .examples = "--output all (outputs all matrices and scalar data)\n--output wavefunction,fft (outputs wavefunctions and scalar data for both plus and minus modes)\n--output scalar (only output scalar data, no matrices)\n--output wavefunction_plus,fft_minus (output wavefunction of plus mode and fft matrix of minus mode)" },
+          .details = "Comma-separated list of outputs. Tokens are declared matrix names (e.g. psi, n, fft for gpscalar) or their declared on-disk names (wavefunction_plus, reservoir_plus, fft_plus), plus the keywords: mat/all (every matrix flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. An unknown name is an error.",
+          .examples = "--output all (outputs all matrices and scalar data)\n--output psi,fft (outputs the psi and fft matrices)\n--output scalar (only output scalar data, no matrices)\n--output wavefunction_plus,fft_plus (output by declared on-disk name)" },
 
         { .cli_key = "--historyMatrix",
           .display_name = "Output history matrix",

@@ -150,6 +150,11 @@ struct MatrixContainer {
         DeviceMatrix<Type::complex>*      complex_mat  = nullptr;
         DeviceMatrix<Type::real>*         real_mat     = nullptr;
         Type::host_vector<Type::complex>* initial_host = nullptr;
+        // Raw FFT scratch/mask buffer (complex for `fft*`, real for `fft_mask*`).
+        // The display DeviceMatrix mirrors above are only synced while rendering;
+        // output/history must read the actual buffer, so it is carried here too.
+        TaggedDeviceBuffer*               tagged       = nullptr;
+        bool                              tagged_complex = false;
         bool                              state        = false;
         bool                              bound        = false;
     };
@@ -172,10 +177,10 @@ struct MatrixContainer {
         if ( name == "pulse_minus" )                      { h.complex_mat = &pulse_minus; h.bound = true; return h; }
         if ( name == "potential" || name == "potential_plus" ) { h.real_mat = &potential_plus;  h.bound = true; return h; }
         if ( name == "potential_minus" )                  { h.real_mat = &potential_minus; h.bound = true; return h; }
-        if ( name == "fft" || name == "fft_plus" )        { h.complex_mat = &fft_display_plus;  h.bound = true; return h; }
-        if ( name == "fft_minus" )                        { h.complex_mat = &fft_display_minus; h.bound = true; return h; }
-        if ( name == "fft_mask" || name == "fft_mask_plus" ) { h.real_mat = &fft_mask_display_plus;  h.bound = true; return h; }
-        if ( name == "fft_mask_minus" )                   { h.real_mat = &fft_mask_display_minus; h.bound = true; return h; }
+        if ( name == "fft" || name == "fft_plus" )        { h.complex_mat = &fft_display_plus;  h.tagged = &fft_plus; h.tagged_complex = true; h.bound = true; return h; }
+        if ( name == "fft_minus" )                        { h.complex_mat = &fft_display_minus; h.tagged = &fft_minus; h.tagged_complex = true; h.bound = true; return h; }
+        if ( name == "fft_mask" || name == "fft_mask_plus" ) { h.real_mat = &fft_mask_display_plus;  h.tagged = &fft_mask_plus; h.bound = true; return h; }
+        if ( name == "fft_mask_minus" )                   { h.real_mat = &fft_mask_display_minus; h.tagged = &fft_mask_minus; h.bound = true; return h; }
         if ( name == "rk_error" )                         { h.real_mat = &rk_error;       h.bound = true; return h; }
         if ( name == "dW" || name == "random_number" )    { h.complex_mat = &random_number; h.bound = true; return h; }
         return h;

@@ -51,7 +51,9 @@
 //     [live] [restart] [structural]`, or the derived form `name : FORMULA(<expr>)`.
 //   * Matrix roles are `state` / `input` / `output` / `auxiliary`; `& output`
 //     additionally marks the matrix for disk output (default role becomes
-//     `output` when no state/input role is given).
+//     `output` when no state/input role is given). `& output <file>` also sets
+//     the on-disk name; the name-only `& output_name <file>` sets it without
+//     enabling per-step output (the initial-matrix dump uses it).
 //   * `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
 //     matrix, and they are legal for `state` matrices only (D-C1-43).
 //   * Guards are boolean expressions over declared parameters, matrices and
@@ -202,6 +204,11 @@ struct MatrixDecl {
     MatrixRole role = MatrixRole::Auxiliary;
     int group_count = 1;
     bool output = false;
+    // On-disk name for output/history (C1 subplan 12). Empty => the matrix
+    // name is used. Set by `& output <file>` (runtime output + name) or the
+    // name-only `& output_name <file>` (naming without enabling per-step
+    // output, e.g. an input envelope dumped only at initialization).
+    std::string output_name;
     bool optional = false;
     bool regen = false;                // re-evaluate init layers per iteration (D-C1-45)
     bool normalize = false;            // imaginary-time normalization target (D-C1-28)

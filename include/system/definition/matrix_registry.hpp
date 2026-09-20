@@ -68,6 +68,9 @@ struct MatrixSlot {
     std::vector<DSL::VectorType> types; // highest-first
     int group_count = 1;
     bool output = false;
+    // On-disk output name (C1 subplan 12); never empty — resolves to the matrix
+    // name when the declaration gives none.
+    std::string output_name;
     bool optional = false;
     bool regen = false;
     bool normalize = false;
@@ -125,5 +128,24 @@ class MatrixRegistry {
     std::vector<MatrixSlot> slots_;
     std::unordered_map<std::string, int> index_;
 };
+
+// ---------------------------------------------------------------------------
+// Declarative output selection (C1 subplan 12).
+//
+// `--output` carries a comma-separated token list (`SystemParameters::
+// output_keys`). A token is either a declared matrix name, a matrix's declared
+// on-disk `output_name`, or one of the keywords below. The two selection
+// predicates differ only in which keywords apply:
+//
+//   * runtime (per output step): `mat`/`all` select the `& output`-flagged
+//     matrices;
+//   * initial (startup dump): `mat`/`all`/`initial` select every matrix with an
+//     initial source (the caller filters to state/input matrices).
+//
+// An explicit name/output-name token always selects that matrix, regardless of
+// the `& output` flag (the plan's `--output <names…>` override).
+bool isOutputKeyword( const std::string& key );
+bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
+bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
 
 } // namespace PHOENIX::System

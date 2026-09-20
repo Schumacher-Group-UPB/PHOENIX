@@ -1,5 +1,7 @@
 #include <stdexcept>
 #include "system/system_parameters.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/definition/matrix_registry.hpp"
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -48,6 +50,25 @@ void PHOENIX::SystemParameters::validateInputs() {
         fail( "dt_min = " + PHOENIX::CLIO::to_str( dt_min ) + " cannot be negative!" );
     if ( abs( p.dt > 1.1 * magic_timestep ) ) {
         PHOENIX::print::warn( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?" );
+    }
+
+    // C1 subplan 12: `--output` selects declared matrices by name (or their
+    // declared on-disk name) plus the general keywords. An unknown token is a
+    // clear error rather than a silently ignored output.
+    {
+        const System::SystemDocument& doc = System::activeDocument();
+        for ( const std::string& key : output_keys ) {
+            if ( System::isOutputKeyword( key ) ) continue;
+            bool known = doc.findMatrix( key ) >= 0;
+            if ( !known ) {
+                for ( const System::MatrixDecl& m : doc.matrices ) {
+                    const std::string oname = m.output_name.empty() ? m.name : m.output_name;
+                    if ( oname == key ) { known = true; break; }
+                }
+            }
+            if ( !known )
+                fail( "--output: unknown matrix or keyword '" + key + "'" );
+        }
     }
 
     if ( !reasons.empty() )

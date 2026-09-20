@@ -25,19 +25,19 @@ h_bar_s : float64 | float32 = 6.5821195e-4 live
 stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
 
 -- Matrices --
-psi : complex64 | complex32 & matrix & state & output & normalize & default 0.0
-n : complex64 | complex32 & matrix & state & normalize & only_when PHOENIX_USE_RESERVOIR & default 0.0
-pump : float64 | float32 | float16 & matrix & input & default 0.0
-pulse : complex64 | complex32 & matrix & input & default 0.0
-potential : float64 | float32 | float16 & matrix & input & default 0.0
+psi : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & default 0.0
+n : complex64 | complex32 & matrix & state & output reservoir_plus & normalize & only_when PHOENIX_USE_RESERVOIR & default 0.0
+pump : float64 | float32 | float16 & matrix & input & output_name pump_plus & default 0.0
+pulse : complex64 | complex32 & matrix & input & output_name pulse_plus & default 0.0
+potential : float64 | float32 | float16 & matrix & input & output_name potential_plus & default 0.0
 pump_amp : complex64 | complex32 & matrix & input & default 0.0
 pump_amp_next : complex64 | complex32 & matrix & input & default 0.0
 pulse_amp : complex64 | complex32 & matrix & input & default 0.0
 pulse_amp_next : complex64 | complex32 & matrix & input & default 0.0
 potential_amp : complex64 | complex32 & matrix & input & default 0.0
 potential_amp_next : complex64 | complex32 & matrix & input & default 0.0
-fft : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask
-fft_mask : float64 | float32 | float16 & matrix & input & default 1.0
+fft : complex64 | complex32 & matrix & auxiliary & output fft_plus & fft filter_by fft_mask
+fft_mask : float64 | float32 | float16 & matrix & input & output_name fft_mask_plus & default 1.0
 rk_error : float64 | float32 & matrix & auxiliary & default 0.0
 dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
 

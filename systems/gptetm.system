@@ -25,10 +25,10 @@ h_bar_s : float64 | float32 = 6.5821195e-4 live
 stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
 
 -- Matrices --
-psi_plus : complex64 | complex32 & matrix & state & output & normalize & group psi & default 0.0
-psi_minus : complex64 | complex32 & matrix & state & normalize & group psi & default 0.0
-n_plus : complex64 | complex32 & matrix & state & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
-n_minus : complex64 | complex32 & matrix & state & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
+psi_plus : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & group psi & default 0.0
+psi_minus : complex64 | complex32 & matrix & state & output wavefunction_minus & normalize & group psi & default 0.0
+n_plus : complex64 | complex32 & matrix & state & output reservoir_plus & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
+n_minus : complex64 | complex32 & matrix & state & output reservoir_minus & normalize & only_when PHOENIX_USE_RESERVOIR & group n & default 0.0
 pump_plus : float64 | float32 | float16 & matrix & input & group pump & default 0.0
 pump_minus : float64 | float32 | float16 & matrix & input & group pump & default 0.0
 pulse_plus : complex64 | complex32 & matrix & input & group pulse & default 0.0
@@ -41,8 +41,8 @@ pulse_amp : complex64 | complex32 & matrix & input & default 0.0
 pulse_amp_next : complex64 | complex32 & matrix & input & default 0.0
 potential_amp : complex64 | complex32 & matrix & input & default 0.0
 potential_amp_next : complex64 | complex32 & matrix & input & default 0.0
-fft_plus : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask_plus
-fft_minus : complex64 | complex32 & matrix & auxiliary & fft filter_by fft_mask_minus
+fft_plus : complex64 | complex32 & matrix & auxiliary & output fft_plus & fft filter_by fft_mask_plus
+fft_minus : complex64 | complex32 & matrix & auxiliary & output fft_minus & fft filter_by fft_mask_minus
 fft_mask_plus : float64 | float32 | float16 & matrix & input & group fft_mask & default 1.0
 fft_mask_minus : float64 | float32 | float16 & matrix & input & group fft_mask & default 1.0
 rk_error : float64 | float32 & matrix & auxiliary & default 0.0

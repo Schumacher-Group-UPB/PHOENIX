@@ -77,6 +77,7 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slot.types = d.types;
         slot.group_count = resolveGroupCount( d, opts );
         slot.output = d.output;
+        slot.output_name = d.output_name.empty() ? d.name : d.output_name;
         slot.optional = d.optional;
         slot.regen = d.regen;
         slot.normalize = d.normalize;
@@ -132,6 +133,38 @@ std::vector<int> MatrixRegistry::stateComponentsInGroup( const std::string& grou
         if ( slots_[i].role == MatrixRole::State && slots_[i].group && *slots_[i].group == group )
             out.push_back( (int)i );
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// Declarative output selection (C1 subplan 12).
+// ---------------------------------------------------------------------------
+
+bool isOutputKeyword( const std::string& key ) {
+    return key == "mat" || key == "scalar" || key == "all" || key == "max" || key == "initial";
+}
+
+namespace {
+
+bool namesMatrix( const MatrixSlot& slot, const std::string& key ) {
+    return key == slot.name || key == slot.output_name;
+}
+
+} // namespace
+
+bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
+    for ( const std::string& k : keys ) {
+        if ( namesMatrix( slot, k ) ) return true;
+        if ( ( k == "mat" || k == "all" ) && slot.output ) return true;
+    }
+    return false;
+}
+
+bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
+    for ( const std::string& k : keys ) {
+        if ( namesMatrix( slot, k ) ) return true;
+        if ( k == "mat" || k == "all" || k == "initial" ) return true;
+    }
+    return false;
 }
 
 } // namespace PHOENIX::System
