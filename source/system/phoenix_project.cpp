@@ -1,5 +1,6 @@
 #include "system/phoenix_project.hpp"
 
+#include "dsl/hash.hpp"
 #include "misc/simple_binary.hpp"
 #include "system/system_parameters.hpp"
 
@@ -33,6 +34,7 @@ constexpr const char*    kProvenance      = "provenance.json";
 constexpr const char*    kTimeline        = "timeline.json";
 constexpr const char*    kLayout          = "layout.ini";
 constexpr const char*    kPanels          = "panels.json";
+constexpr const char*    kSystemDef       = "system.definition";
 constexpr const char*    kMatricesDir     = "matrices/";
 constexpr const char*    kSnapshotsDir    = "snapshots/";
 
@@ -213,7 +215,13 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
         { "timeline", m.has_timeline ? "present" : "absent" },
         { "layout", m.has_layout ? "present" : "absent" },
         { "snapshots", m.snapshots },
+        { "system_definition", m.has_system_definition ? "present" : "absent" },
     };
+    // C1 subplan 14: the declared system (name + hash); the raw text is the
+    // `system.definition` member.
+    j["system"]          = { { "name", m.system_name },
+                             { "hash", m.system_hash },
+                             { "definition", m.has_system_definition ? "present" : "absent" } };
     return j;
 }
 
@@ -251,6 +259,14 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
         m.has_timeline = mb.value( "timeline", std::string( "absent" ) ) == "present";
         m.has_layout   = mb.value( "layout", std::string( "absent" ) ) == "present";
         m.has_provenance = mb.value( "provenance", std::string( "absent" ) ) == "present";
+        m.has_system_definition = mb.value( "system_definition", std::string( "absent" ) ) == "present";
+    }
+    if ( j.contains( "system" ) ) {
+        const auto& sy = j["system"];
+        m.system_name = sy.value( "name", std::string() );
+        m.system_hash = sy.value( "hash", std::string() );
+        if ( sy.value( "definition", std::string( "absent" ) ) == "present" )
+            m.has_system_definition = true;
     }
     m.saved_precision = m.precision;
     m.saved_N         = m.N;
@@ -408,6 +424,12 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.has_timeline  = !in.timeline_json.empty();
     m.has_provenance = true; // written for every profile below
     m.created       = nowStringIso();
+    // C1 subplan 14: the embedded system definition (every profile).
+    m.system_name = in.system_name;
+    m.system_hash = in.system_hash.empty() && !in.system_definition.empty()
+                        ? hashSystem( in.system_definition )
+                        : in.system_hash;
+    m.has_system_definition = !in.system_definition.empty();
 
     if ( !archive.writeMemberString( kManifest, manifestToJson( m ).dump( 2 ) ) ) {
         err = archive.error();
@@ -418,6 +440,15 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     if ( !archive.writeMemberString( kConfig, in.runstring ) ) {
         err = archive.error();
         return false;
+    }
+
+    // system.definition — every profile. Small text, and the exact provenance
+    // (D-C1-40) a reproduction needs, so it is not gated on the profile.
+    if ( !in.system_definition.empty() ) {
+        if ( !archive.writeMemberString( kSystemDef, in.system_definition ) ) {
+            err = archive.error();
+            return false;
+        }
     }
 
     // provenance.json — every profile (single source of truth for a run).
@@ -537,6 +568,12 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
         return false;
     }
 
+    // C1 subplan 14: the embedded system definition (optional; absent in a
+    // pre-C1 project). Name/hash come from the manifest.
+    out.system_name = out.manifest.system_name;
+    out.system_hash = out.manifest.system_hash;
+    archive.readMemberString( kSystemDef, out.system_definition );
+
     std::string sstr;
     if ( archive.readMemberString( kState, sstr ) ) {
         try {
@@ -616,6 +653,34 @@ bool PhoenixProject::readManifest( const std::string& path, PhoenixManifest& man
         return false;
     }
     return true;
+}
+
+bool PhoenixProject::readSystemDefinition( const std::string& path, std::string& name, std::string& text,
+                                           std::string& err ) {
+    name.clear();
+    text.clear();
+    PhoenixArchive archive;
+    if ( !archive.openRead( path ) ) {
+        err = archive.error();
+        return false;
+    }
+    // The name lives in the manifest; the raw text in `system.definition`.
+    std::string manifest_str;
+    if ( archive.readMemberString( kManifest, manifest_str ) ) {
+        try {
+            const auto j = nlohmann::json::parse( manifest_str );
+            if ( j.contains( "system" ) ) name = j["system"].value( "name", std::string() );
+        } catch ( const nlohmann::json::exception& ) {
+            // A malformed manifest is reported by load(); here it just means no
+            // usable system name.
+        }
+    }
+    archive.readMemberString( kSystemDef, text ); // absent on a pre-C1 project
+    return true;
+}
+
+std::string PhoenixProject::hashSystem( const std::string& text ) {
+    return DSL::hex64( DSL::fnv1a64( text ) );
 }
 
 bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,

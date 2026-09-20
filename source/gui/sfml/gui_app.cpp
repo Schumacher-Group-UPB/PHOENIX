@@ -6,6 +6,7 @@
 #include "misc/solver_thread.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
+#include "system/definition/active_system.hpp"
 
 #ifdef SFML_RENDER
 
@@ -679,6 +680,18 @@ class GuiApp {
         if ( !PHOENIX::PhoenixProject::load( req.directive.file, project, err ) ) {
             notifications_.push( NotificationLevel::Error, "Project import failed", err );
             return;
+        }
+
+        // C1 subplan 14: register the project's embedded system definition under
+        // the `--system` token so prepareLaunch() below resolves the exact system
+        // even when its external file is absent on this machine. A pre-C1 project
+        // has no embed; resolution falls back to name/file.
+        if ( !project.system_definition.empty() && !project.system_name.empty() ) {
+            std::string reg_err;
+            if ( !PHOENIX::System::registerSystemText( project.system_name, project.system_definition, reg_err ) ) {
+                notifications_.push( NotificationLevel::Error, "Project import rejected", reg_err );
+                return;
+            }
         }
 
         // Precedence-composed config: imported project base + boot CLI override.

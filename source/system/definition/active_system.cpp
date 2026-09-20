@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -13,8 +14,12 @@ namespace {
 struct ActiveSystemStorage {
     PHOENIX::System::SystemDocument document;
     std::string source_name;
+    std::string text; // raw source the document was parsed from (subplan 14)
     bool loaded = false;
     int version = 0;
+    // Subplan 14: in-memory system texts registered by a .phoenix import, keyed
+    // by the name/path the runstring uses for `--system`.
+    std::map<std::string, std::string> registered;
 };
 
 ActiveSystemStorage& storage() {
@@ -39,11 +44,17 @@ void selectActiveSystem( const std::string& name_or_path ) {
     if ( name_or_path.empty() )
         throw std::runtime_error( "Empty system name/path." );
 
+    ActiveSystemStorage& s = storage();
+
     std::string text;
     std::string source = name_or_path;
-    if ( const char* embedded = Builtin::text( name_or_path ) ) {
+    // Subplan 14: a text registered by a .phoenix import wins over a built-in or
+    // a same-named file, so the project reproduces its exact system.
+    const auto reg = s.registered.find( name_or_path );
+    if ( reg != s.registered.end() ) {
+        text = reg->second;
+    } else if ( const char* embedded = Builtin::text( name_or_path ) ) {
         text = embedded;
-        source = name_or_path;
     } else if ( std::filesystem::exists( name_or_path ) ) {
         text = readFile( name_or_path );
     } else {
@@ -55,11 +66,11 @@ void selectActiveSystem( const std::string& name_or_path ) {
                                   "; or pass a path to a .system file)." );
     }
 
-    ActiveSystemStorage& s = storage();
-    // Re-selecting the same embedded built-in is a no-op: it is immutable, and
-    // avoiding the version bump keeps ParameterRegistry::all() from rebuilding
-    // when the GUI validates a candidate runstring for the running system.
-    if ( s.loaded && s.source_name == source && Builtin::contains( name_or_path ) )
+    // Re-selecting the same source with the same text is a no-op: it is
+    // immutable, and avoiding the version bump keeps ParameterRegistry::all()
+    // from rebuilding when the GUI validates a candidate runstring for the
+    // running system.
+    if ( s.loaded && s.source_name == source && s.text == text )
         return;
 
     SystemParseResult result = parseSystemSource( text, source );
@@ -69,8 +80,24 @@ void selectActiveSystem( const std::string& name_or_path ) {
 
     s.document = std::move( result.document );
     s.source_name = std::move( source );
+    s.text = std::move( text );
     s.loaded = true;
     ++s.version;
+}
+
+bool registerSystemText( const std::string& source_name, const std::string& text, std::string& err ) {
+    if ( source_name.empty() ) {
+        err = "Cannot register a system definition without a source name.";
+        return false;
+    }
+    SystemParseResult result = parseSystemSource( text, source_name );
+    if ( !result.ok() ) {
+        err = "Embedded system definition '" + source_name + "' is invalid:\n" +
+              formatDiagnostics( result.diagnostics, source_name );
+        return false;
+    }
+    storage().registered[source_name] = text;
+    return true;
 }
 
 const SystemDocument& activeDocument() {
@@ -85,6 +112,13 @@ const std::string& activeSystemSourceName() {
     if ( !s.loaded )
         selectActiveSystem( "gpscalar" );
     return s.source_name;
+}
+
+const std::string& activeSystemText() {
+    ActiveSystemStorage& s = storage();
+    if ( !s.loaded )
+        selectActiveSystem( "gpscalar" );
+    return s.text;
 }
 
 int activeSystemVersion() {

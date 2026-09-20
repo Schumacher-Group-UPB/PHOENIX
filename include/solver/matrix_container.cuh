@@ -186,13 +186,6 @@ struct MatrixContainer {
         return h;
     }
 
-// User Defined Matrices
-#ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, name ) PHOENIX::DeviceMatrix<type> name;
-    MATRIX_LIST
-    #undef X
-#endif
-
     // Empty Constructor
     MatrixContainer() = default;
 
@@ -455,13 +448,6 @@ struct MatrixContainer {
         // Halo Map
         int* halo_map = nullptr;
 
-        // Custom Components
-#ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, ptrstruct, name, size_scaling, condition_for_construction ) void* name = nullptr;
-        MATRIX_LIST
-    #undef X
-#endif
-
         // Nullptr
         std::nullptr_t discard = nullptr;
     };
@@ -502,13 +488,6 @@ struct MatrixContainer {
 
         // Halo Map
         ptrs.halo_map = static_cast<int*>( halo_map.devicePtr() );
-
-        // User Defined Matrices
-#ifdef MATRIX_LIST
-    #define DEFINE_MATRIX( type, ptrstruct, name, size_scaling, condition_for_construction ) ptrs.name = name.getDevicePtr( subgrid );
-        MATRIX_LIST
-    #undef X
-#endif
 
         // MARK: Minus Component
         if ( not use_twin_mode )

@@ -1,5 +1,6 @@
 #include "system/phoenix_cli.hpp"
 
+#include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
 
 #include <sstream>
@@ -167,6 +168,21 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
     if ( directive.verb == ProjectDirective::Verb::Import && !projectExcludes( directive, "params" ) ) {
         std::string runstring;
         if ( !PhoenixProject::readConfigRunstring( directive.file, runstring, err ) ) return false;
+
+        // C1 subplan 14: register the project's embedded system definition under
+        // the `--system` token so the SystemParameters built below reproduces the
+        // exact system, even when its external file is absent on this machine.
+        // A pre-C1 project has no embed; resolution falls back to name/file.
+        std::string sys_name, sys_text;
+        if ( !PhoenixProject::readSystemDefinition( directive.file, sys_name, sys_text, err ) ) return false;
+        if ( !sys_text.empty() ) {
+            const std::string key = sys_name.empty() ? std::string() : sys_name;
+            std::string reg_err;
+            if ( key.empty() || !System::registerSystemText( key, sys_text, reg_err ) ) {
+                err = reg_err.empty() ? "project has an embedded system definition but no system name" : reg_err;
+                return false;
+            }
+        }
 
         // Strip --path (and its value) and --config so an absolute output path
         // never survives into a ported run (D-A2-10). The CLI supplies the

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 #include "nlohmann/json.hpp"
 #include "imgui.h"
 #include "nfd.hpp"
@@ -272,11 +273,30 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
         ImGui::LoadIniSettingsFromMemory( layout.imgui_ini_snapshot.c_str(),
                                           (size_t)layout.imgui_ini_snapshot.size() );
 
-    // 2) Rebuild the matrix panels from stored content state.
+    // 2) Rebuild the matrix panels from stored content state. A layout saved
+    //    against a different system (e.g. pre-C1 GP labels for a non-GP system)
+    //    references matrices that are not declared here; those panels are
+    //    dropped. Window IDs are untouched (they key on ##view_N), so docking
+    //    survives even when a panel's matrix disappears.
     ctx.panels.clear();
-    for ( const auto& s : layout.panels )
-        if ( !ctx.panels.addFromState( ctx, s ) )
-            warn += " [matrix '" + s.matrix_label + "' not available in this simulation]";
+    int               added = 0;
+    std::vector<std::string> removed;
+    for ( const auto& s : layout.panels ) {
+        if ( ctx.panels.addFromState( ctx, s ) )
+            ++added;
+        else if ( !s.matrix_label.empty() )
+            removed.push_back( s.matrix_label );
+    }
+    // Fall back to the generic first panel when every stored panel was removed,
+    // so a pre-C1 layout does not leave the workspace empty. A solver must exist
+    // (a live panel against the pre-launch grid would carry wrong dimensions).
+    if ( added == 0 && !layout.panels.empty() && ctx.hasSolver() && ctx.matrices.count() > 0 )
+        ctx.panels.add( ctx, 0 );
+    if ( !removed.empty() ) {
+        warn += " [matrix panel(s) not available in this simulation:";
+        for ( const auto& m : removed ) warn += " '" + m + "'";
+        warn += "]";
+    }
 
     // 3) Restore singleton-window open/closed state.
     for ( const auto& [name, get] : kOpenWindows ) {

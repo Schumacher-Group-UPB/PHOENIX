@@ -64,6 +64,12 @@ struct PhoenixManifest {
     bool                      has_layout = false, has_timeline = false, has_provenance = false;
     std::string               saved_precision;
     std::vector<int>          saved_N;
+
+    // C1 subplan 14: the declared system this project was saved with. The raw
+    // definition text lives in the `system.definition` member; name/hash are in
+    // the manifest so a load can resolve/validate without extracting the text.
+    std::string               system_name, system_hash;
+    bool                      has_system_definition = false;
 };
 
 // Everything a save needs, gathered by the caller (subplans 02/03).
@@ -93,6 +99,12 @@ struct PhoenixSaveData {
     // lets save() synthesise provenance (PHOENIX_VERSION/GIT_COMMIT) when absent.
     std::string layout_ini, panels_json, timeline_json, provenance_json;
     std::vector<PhoenixSnapshot> snapshots;
+
+    // C1 subplan 14: the whole system-definition text (the active system's raw
+    // source) embedded for exact provenance/reproduction. Written for every
+    // profile; `system_name` is the `--system` token, `system_hash` its FNV-1a
+    // digest. Populated by buildProjectSaveData().
+    std::string system_name, system_definition, system_hash;
 };
 
 // Result of a load, useful to the CLI/GUI consumers (subplans 02/03).
@@ -107,6 +119,9 @@ struct PhoenixLoadData {
 
     std::string                 layout_ini, panels_json, timeline_json, provenance_json;
     std::vector<PhoenixSnapshot> snapshots;
+
+    // C1 subplan 14: the embedded system definition (raw text) + its name/hash.
+    std::string                 system_name, system_definition, system_hash;
 };
 
     // The .phoenix reader/writer (A2). Host-only and GUI-free: it must compile and
@@ -129,6 +144,16 @@ class PhoenixProject {
     // Lightweight: read and parse only manifest.json (no config/state/matrices).
     // Used by the GUI to show "what is in this project" before actually loading.
     static bool readManifest( const std::string& path, PhoenixManifest& manifest, std::string& err );
+
+    // Lightweight: read only the embedded system definition (name + raw text)
+    // without pulling in matrices/state (C1 subplan 14). Returns true with empty
+    // `text` when the file has none (a pre-C1 project); the caller then falls
+    // back to resolving `--system` normally.
+    static bool readSystemDefinition( const std::string& path, std::string& name, std::string& text,
+                                      std::string& err );
+
+    // FNV-1a hex digest of a system-definition text, as recorded in the manifest.
+    static std::string hashSystem( const std::string& text );
 
     // Convert-on-mismatch (D-A2-5): if the loaded grid differs from `want_N`
     // ({N_c, N_r}, as the manifest stores it), interpolate each matrix to the

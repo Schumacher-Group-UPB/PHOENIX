@@ -6,6 +6,7 @@
 #include "misc/print.hpp"
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
+#include "system/definition/active_system.hpp"
 #include "system/system_parameters.hpp"
 
 #include <iostream>
@@ -38,6 +39,23 @@ bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& 
     return false;
 }
 
+// C1 subplan 14: re-parse a project's embedded system definition and reject it
+// when it is not a valid document. The active system was already selected from
+// this text (via System::registerSystemText) before the session was built, so
+// this is a load-time guard that turns a corrupt embed into a clear error rather
+// than a downstream allocation surprise.
+bool validateEmbeddedSystem( const PhoenixLoadData& project, std::string& err ) {
+    if ( project.system_definition.empty() ) return true;
+    const std::string name = project.system_name.empty() ? "embedded system" : project.system_name;
+    const System::SystemParseResult r = System::parseSystemSource( project.system_definition, name );
+    if ( !r.ok() ) {
+        err = "embedded system definition '" + name + "' is invalid:\n" +
+              System::formatDiagnostics( r.diagnostics, name );
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool applyLoadedProject( SimulationSession& session, const ProjectDirective& directive, std::string& err,
@@ -56,6 +74,10 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         err = "--project import: solver not initialized";
         return false;
     }
+
+    // C1 subplan 14: validate the embedded system definition before applying
+    // anything. The system itself was selected from this text at launch.
+    if ( !validateEmbeddedSystem( project, err ) ) return false;
 
     const auto note = [&]( const std::string& m ) {
         if ( log ) log->push_back( m );
@@ -129,6 +151,12 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.iterator    = system.iterator;
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
+
+    // C1 subplan 14: embed the whole active system-definition text for exact
+    // provenance/reproduction (D-C1-40). Every profile carries it.
+    data.system_name = system.system_name.empty() ? System::activeSystemSourceName() : system.system_name;
+    data.system_definition = System::activeSystemText();
+    data.system_hash = PhoenixProject::hashSystem( data.system_definition );
 
     // Config-only: no live state or matrices to capture.
     if ( profile == PhoenixProfile::ConfigOnly ) return true;

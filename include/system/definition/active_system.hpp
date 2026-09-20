@@ -31,6 +31,19 @@ const SystemDocument& activeDocument();
 // Human-readable source of the active document (built-in name or file path).
 const std::string& activeSystemSourceName();
 
+// C1 subplan 14: the raw source text the active document was parsed from (the
+// embedded built-in text or the external file contents). `.phoenix` embeds it
+// verbatim so a project reproduces its exact system (D-C1-40).
+const std::string& activeSystemText();
+
+// C1 subplan 14: register an in-memory system-definition text under
+// `source_name`, so a subsequent selectActiveSystem(name_or_path) resolves to it
+// in preference to a built-in or a file of the same name. `.phoenix` import uses
+// this to reproduce a run's exact system even when its external file is absent.
+// Parses eagerly: returns false and fills `err` with the rendered diagnostics
+// when the text is not a valid system document.
+bool registerSystemText( const std::string& source_name, const std::string& text, std::string& err );
+
 // Monotonic counter, incremented by every selectActiveSystem call.
 int activeSystemVersion();
 
