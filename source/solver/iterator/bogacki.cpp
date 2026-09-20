@@ -37,15 +37,15 @@ void BogackiShampine::step( bool variable_time_step ) {
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
             dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
             if ( !variable_time_step ) {
 
@@ -56,7 +56,7 @@ void BogackiShampine::step( bool variable_time_step ) {
                 dispatcher().intermediateSumK<3>( RKTableau::firstN( tableau_.b, 3 ) );
 
                 // We need the 4th K for the error estimate
-                dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+                dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
 
                 dispatcher().errorK( tableau_.errorRow() );
 

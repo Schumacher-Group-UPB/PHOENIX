@@ -227,21 +227,29 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         jit.kernelSync( key );
 
         KernelRuntime::MatrixBindings m;
-        m.emplace( "in_wf_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "in_wf_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "in_rv_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "in_rv_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "out_wf_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "out_wf_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "out_rv_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "out_rv_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        // C1 subplan 11: the SSFM kernels bind `in_<component>`/`out_<component>`
+        // over the declared state list (not the retired literal GP names).
+        for ( int ci : System::activeDocument().stateMatrices() ) {
+            const std::string& cn = System::activeDocument().matrices[(std::size_t)ci].name;
+            m.emplace( "in_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
+            m.emplace( "out_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
+        }
+        m.emplace( "potential", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
         m.emplace( "potential_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
         m.emplace( "potential_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
         m.emplace( "potential_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pot } );
+        m.emplace( "potential_amp_next", DSL::SlangBuffer{ address_of( cbuf ), n_pot } );
+        m.emplace( "pump", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
         m.emplace( "pump_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
         m.emplace( "pump_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
         m.emplace( "pump_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pump } );
-        m.emplace( "random_number", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "pump_amp_next", DSL::SlangBuffer{ address_of( cbuf ), n_pump } );
+        m.emplace( "pulse", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "pulse_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "pulse_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        m.emplace( "pulse_amp", DSL::SlangBuffer{ address_of( cbuf ), 1 } );
+        m.emplace( "pulse_amp_next", DSL::SlangBuffer{ address_of( cbuf ), 1 } );
+        m.emplace( "dW", DSL::SlangBuffer{ address_of( cbuf ), full } );
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
         return disp.timeBatched( [&]( StreamHandle s ) { jit.launch( key, m, 0, shape, "autotune", 0, s, &overrides ); },
@@ -287,18 +295,20 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const size_t npotentials = size_t( sys.potential.groupSize() );
 
     KernelRuntime::MatrixBindings pm;
-    pm.emplace( "in_wf_plus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "in_wf_minus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "in_rv_plus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "in_rv_minus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "out_wf_plus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "out_wf_minus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "out_rv_plus", DSL::SlangBuffer{ cbase, stage_stride } );
-    pm.emplace( "out_rv_minus", DSL::SlangBuffer{ cbase, stage_stride } );
+    // C1 subplan 11: the physics kernel binds `in_<component>`/`out_<component>`
+    // over the declared state list (not the retired literal GP names).
+    for ( int ci : System::activeDocument().stateMatrices() ) {
+        const std::string& cn = System::activeDocument().matrices[(std::size_t)ci].name;
+        pm.emplace( "in_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
+        pm.emplace( "out_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
+    }
+    pm.emplace( "pump", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
     pm.emplace( "pump_plus", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
     pm.emplace( "pump_minus", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
+    pm.emplace( "pulse", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
     pm.emplace( "pulse_plus", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
     pm.emplace( "pulse_minus", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
+    pm.emplace( "potential", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
     pm.emplace( "potential_plus", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
     pm.emplace( "potential_minus", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
     pm.emplace( "pump_amp", DSL::SlangBuffer{ cbase, npumps } );
@@ -307,7 +317,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     pm.emplace( "pulse_amp_next", DSL::SlangBuffer{ cbase, npulses } );
     pm.emplace( "potential_amp", DSL::SlangBuffer{ cbase, npotentials } );
     pm.emplace( "potential_amp_next", DSL::SlangBuffer{ cbase, npotentials } );
-    pm.emplace( "random_number", DSL::SlangBuffer{ cbase, stage_stride } );
+    pm.emplace( "dW", DSL::SlangBuffer{ cbase, stage_stride } );
 
     const LaunchShape pshape = defaultLaunchShape( sys.block_size, sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
     const double physics_us =

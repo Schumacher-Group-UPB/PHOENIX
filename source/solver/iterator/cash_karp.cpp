@@ -43,27 +43,27 @@ void CashKarp::step( bool variable_time_step ) {
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
             dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<3>( tableau_.a[4] );
 
-            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<4>( tableau_.a[5] );
 
-            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<5>( tableau_.a[6] );
 
-            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), BufferRole::Buffer );
 
             if ( !variable_time_step ) {
 

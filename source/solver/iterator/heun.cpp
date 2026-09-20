@@ -25,11 +25,11 @@ Heun2::Heun2( SystemParameters& system ) : Solver( system ) {
 
 void Heun2::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
         dispatcher().finalSumK<2>( tableau_.b );
     } );
@@ -54,15 +54,15 @@ Heun3::Heun3( SystemParameters& system ) : Solver( system ) {
 
 void Heun3::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
         dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
         dispatcher().finalSumK<3>( tableau_.b );
     } );

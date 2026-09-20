@@ -2366,6 +2366,63 @@ static void unitDocumentKernel() {
     // The built-ins declare the full SSFM set (capability gate, D-C1-22).
     CHECK( gp.document.hasSsfm() && te.document.hasSsfm(), "built-ins declare all three SSFM blocks" );
 
+    // C1 subplan 11: the step verbs iterate the declared state component list.
+    // A 1-component and an N-component system must emit distinct binding sets
+    // (and hence distinct compiled variants). The component count is part of
+    // the KernelRuntime cache key; the emitted source differing is the host-side
+    // proxy for that identity.
+    CHECK( gp.document.stateMatrices().size() == 2, "gpscalar has two state components" );
+    CHECK( te.document.stateMatrices().size() == 4, "gptetm has four state components" );
+    {
+        const std::string one =
+            "-- Matrices --\n"
+            "a : complex32 & matrix & state\n"
+            "-- Kernel --\n"
+            "    out(a)[i] = in(a)[i];\n";
+        const std::string three =
+            "-- Matrices --\n"
+            "a : complex32 & matrix & state\n"
+            "b : complex32 & matrix & state\n"
+            "c : complex32 & matrix & state\n"
+            "-- Kernel --\n"
+            "    out(a)[i] = in(a)[i] + in(b)[i] + in(c)[i];\n"
+            "    out(b)[i] = in(b)[i];\n"
+            "    out(c)[i] = in(c)[i];\n";
+        const SystemParseResult r1 = parseSystemSource( one, "one" );
+        const SystemParseResult r3 = parseSystemSource( three, "three" );
+        CHECK( r1.ok() && r3.ok(), "1- and 3-component systems parse" );
+        if ( r1.ok() && r3.ok() ) {
+            CHECK( !r1.document.hasSsfm(), "a system without SSFM blocks reports no SSFM capability" );
+            const KernelBlock* k1 = r1.document.kernel( KernelKind::Compute );
+            const KernelBlock* k3 = r3.document.kernel( KernelKind::Compute );
+            CHECK( k1 && k3, "both synthetic systems have a compute kernel" );
+            if ( k1 && k3 ) {
+                const DSL::DslSource s1 = dslSourceFromKernelBlock( r1.document, *k1, cat );
+                const DSL::DslSource s3 = dslSourceFromKernelBlock( r3.document, *k3, cat );
+                const auto has = []( const std::vector<DSL::DeclaredMatrix>& v, const std::string& n ) {
+                    for ( const DSL::DeclaredMatrix& m : v )
+                        if ( m.name == n ) return true;
+                    return false;
+                };
+                CHECK( r1.document.stateMatrices().size() == 1, "1-component state list" );
+                CHECK( r3.document.stateMatrices().size() == 3, "3-component state list" );
+                CHECK( has( s1.inputs, "in_a" ) && has( s1.outputs, "out_a" ), "1-component bindings" );
+                CHECK( has( s3.inputs, "in_a" ) && has( s3.inputs, "in_b" ) && has( s3.inputs, "in_c" ),
+                       "3-component inputs" );
+                CHECK( has( s3.outputs, "out_a" ) && has( s3.outputs, "out_b" ) && has( s3.outputs, "out_c" ),
+                       "3-component outputs" );
+                DSL::EmitConfig c1;
+                c1.kernel_name = "one";
+                c1.ceiling = DSL::PrecisionCeiling::FP32;
+                c1.geometry = { 32, 32, 1, 1, 34 };
+                DSL::EmitConfig c3 = c1;
+                c3.kernel_name = "three";
+                CHECK( DSL::emitKernel( s1, c1 ).source != DSL::emitKernel( s3, c3 ).source,
+                       "1- and 3-component emitted sources differ" );
+            }
+        }
+    }
+
     // D-C1-43: a non-state accessor is a clear parse error.
     {
         const std::string bad =

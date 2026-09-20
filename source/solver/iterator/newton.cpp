@@ -22,7 +22,7 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
 }
 void Newton::step(bool variable_time_step) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().finalSumK<1>( tableau_.b );
     } );

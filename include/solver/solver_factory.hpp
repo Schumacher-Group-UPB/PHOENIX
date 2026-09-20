@@ -1,6 +1,7 @@
 #pragma once
 
 #include "system/system_parameters.hpp"
+#include "system/definition/active_system.hpp"
 #include "solver/solver.hpp"
 #include "solver/iterator_info.hpp"
 
@@ -50,9 +51,24 @@ class SolverFactory {
         registry_[key] = SolverInfo{ {description, is_adaptive}, std::move( creator ) };
     }
 
-    // Create a solver based on the iterator name in system parameters
+    // Create a solver based on the iterator name in system parameters.
+    //
+    // SSFM is capability-gated by the active system document (D-C1-22): it is
+    // only available when the document declares all three SSFM kernel blocks.
+    // A system without them rejects `--iterator SSFM` with a clear error rather
+    // than silently falling back to another iterator.
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
         const auto& key = system.iterator;
+        if ( key == "SSFM" && !System::activeDocument().hasSsfm() ) {
+            std::string available;
+            for ( const auto& [k, info] : available_solvers() ) {
+                if ( !available.empty() ) available += ", ";
+                available += k;
+            }
+            throw std::invalid_argument(
+                "Iterator 'SSFM' is unavailable for system '" + System::activeDocument().name
+                + "': it declares no SSFM kernel blocks. Available iterators: " + available );
+        }
         auto it = registry_.find( key );
         if ( it != registry_.end() ) {
             return it->second.creator( system );
@@ -60,10 +76,13 @@ class SolverFactory {
         throw std::invalid_argument( "Unknown solver: " + key );
     }
 
-    // List of available solver keys and their descriptions
+    // List of available solver keys and their descriptions. SSFM is omitted
+    // when the active system declares no SSFM kernel blocks (D-C1-22).
     static std::map<std::string, Info> available_solvers() {
         std::map<std::string, Info> result;
+        const bool ssfm_ok = System::activeDocument().hasSsfm();
         for ( const auto& [key, el] : registry_ ) {
+            if ( key == "SSFM" && !ssfm_ok ) continue;
             result[key] = el.info;
         }
         return result;

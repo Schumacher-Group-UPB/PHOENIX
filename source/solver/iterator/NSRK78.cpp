@@ -60,55 +60,55 @@ void NSRK78::step( bool variable_time_step ) {
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
             dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<3>( tableau_.a[4] );
 
-            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<4>( tableau_.a[5] );
 
-            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<5>( tableau_.a[6] );
 
-            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<6>( tableau_.a[7] );
 
-            dispatcher().calculateK<7>( Type::real( tableau_.c[6] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<7>( Type::real( tableau_.c[6] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<7>( tableau_.a[8] );
 
-            dispatcher().calculateK<8>( Type::real( tableau_.c[7] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<8>( Type::real( tableau_.c[7] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<8>( tableau_.a[9] );
 
-            dispatcher().calculateK<9>( Type::real( tableau_.c[8] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<9>( Type::real( tableau_.c[8] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<9>( tableau_.a[10] );
 
-            dispatcher().calculateK<10>( Type::real( tableau_.c[9] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<10>( Type::real( tableau_.c[9] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<10>( tableau_.a[11] );
 
-            dispatcher().calculateK<11>( Type::real( tableau_.c[10] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<11>( Type::real( tableau_.c[10] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<11>( tableau_.a[12] );
 
-            dispatcher().calculateK<12>( Type::real( tableau_.c[11] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<12>( Type::real( tableau_.c[11] ), BufferRole::Buffer );
 
             dispatcher().intermediateSumK<12>( tableau_.a[13] );
 
-            dispatcher().calculateK<13>( Type::real( tableau_.c[12] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+            dispatcher().calculateK<13>( Type::real( tableau_.c[12] ), BufferRole::Buffer );
             if ( !variable_time_step ) {
 
                 dispatcher().finalSumK<13>( tableau_.b );

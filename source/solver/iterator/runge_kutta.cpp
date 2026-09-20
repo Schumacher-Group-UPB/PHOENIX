@@ -25,15 +25,15 @@ RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
 
 void RungeKutta3::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
         dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
         dispatcher().finalSumK<3>( tableau_.b );
     } );
@@ -58,19 +58,19 @@ RungeKutta4::RungeKutta4( SystemParameters& system ) : Solver( system ) {
 
 void RungeKutta4::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
         dispatcher().intermediateSumK<2>( tableau_.a[3] );
 
-        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
 
         dispatcher().intermediateSumK<3>( tableau_.a[4] );
 
-        dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
 
         dispatcher().finalSumK<4>( tableau_.b );
     } );

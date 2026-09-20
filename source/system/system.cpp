@@ -149,6 +149,19 @@ void PHOENIX::SystemParameters::calculateAuto() {
         p.subgrids_columns = suggested_subgrids_columns;
     }
 
+    // SSFM is a global spectral method: its kernels index the WHOLE grid and the
+    // device FFT is a single 2-D transform over `N_c x N_r`, so a subgrid layout
+    // cannot work — the kernels would read the first subgrid's buffer as if it
+    // were the full grid and the FFT would transform the wrong data (a visible
+    // 2x2 seam). Force 1x1 for SSFM whether the layout came from `--subgrids` or
+    // from the auto-suggested layout for a large grid. The FFT scratch buffers
+    // are full-grid anyway, so this costs no extra memory.
+    if ( iterator == "SSFM" && ( p.subgrids_columns != 1 || p.subgrids_rows != 1 ) ) {
+        PHOENIX::print::info( "SSFM is a global spectral method and does not support subgridding; forcing a 1x1 subgrid layout." );
+        p.subgrids_columns = 1;
+        p.subgrids_rows = 1;
+    }
+
     // A non-dividing explicit --subgrids used to be accepted silently and drop
     // the remainder rows/columns at deriveSubgridGeometry time. Refuse it here
     // (the GUI validator uses the same helper, so the messages match).

@@ -35,6 +35,7 @@ void SSFM::step( bool variable_time_step ) {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::LinearFourier;
         key.tetm = system.use_twin_mode;
+        key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
     auto nonlinearKey = [&]() {
@@ -42,6 +43,7 @@ void SSFM::step( bool variable_time_step ) {
         key.family = KernelRuntime::Family::Nonlinear;
         key.tetm = system.use_twin_mode;
         key.reservoir = system.use_reservoir;
+        key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
     auto independentKey = [&]() {
@@ -49,73 +51,69 @@ void SSFM::step( bool variable_time_step ) {
         key.family = KernelRuntime::Family::Independent;
         key.tetm = system.use_twin_mode;
         key.reservoir = system.use_reservoir;
+        key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
-    // Accessor resolution (subplan 06): the SSFM kernels come from the system
+    // Accessor resolution (subplan 11): the SSFM kernels come from the system
     // document, so their bindings are `in_<component>` / `out_<component>` over
-    // the declared state list. The reservoir input/output pair differs per
-    // stage: nonlinear reads the current reservoir and writes the advanced
-    // buffer; independent reads the advanced buffer and writes the current
-    // reservoir (the swap). Wavefunctions always read the FFT spectrum and
-    // write the spatial result.
-    auto ssfmBindings = [&]( bool input_from_buffer_reservoir, bool output_to_buffer_reservoir ) {
+    // the declared state list. A component carrying an FFT scratch reads the
+    // spectrum and writes its spatial result; every other component (a
+    // reservoir) reads/writes its current<->buffer pair per stage. The input and
+    // output roles differ per stage: nonlinear reads the current reservoir and
+    // writes the advanced buffer; independent reads the advanced buffer and
+    // writes the current reservoir (the swap).
+    auto ssfmBindings = [&]( BufferRole in_role, BufferRole out_role ) {
         KernelRuntime::MatrixBindings m;
-        for ( int ci : matrix.registry().stateComponents() ) {
-            const std::string& n = matrix.registry().slot( (std::size_t)ci ).name;
-            const bool minus = StateBindings::isMinus( n );
-            if ( StateBindings::isReservoir( n ) ) {
-                DeviceMatrix<Type::complex>& in_rv = input_from_buffer_reservoir
-                    ? ( minus ? matrix.buffer_reservoir_minus : matrix.buffer_reservoir_plus )
-                    : ( minus ? matrix.reservoir_minus : matrix.reservoir_plus );
-                void* in_p = input_from_buffer_reservoir
-                    ? ( minus ? dp.buffer_reservoir_minus : dp.buffer_reservoir_plus )
-                    : ( minus ? dp.reservoir_minus : dp.reservoir_plus );
-                m.emplace( StateBindings::in( n ), in_rv.binding( in_p, full ) );
-                DeviceMatrix<Type::complex>& out_rv = output_to_buffer_reservoir
-                    ? ( minus ? matrix.buffer_reservoir_minus : matrix.buffer_reservoir_plus )
-                    : ( minus ? matrix.reservoir_minus : matrix.reservoir_plus );
-                void* out_p = output_to_buffer_reservoir
-                    ? ( minus ? dp.buffer_reservoir_minus : dp.buffer_reservoir_plus )
-                    : ( minus ? dp.reservoir_minus : dp.reservoir_plus );
-                m.emplace( StateBindings::out( n ), out_rv.binding( out_p, full ) );
-            } else {
+        for ( const std::string& n : matrix.declaredStateComponents() ) {
+            const MatrixContainer::StateComponent* c = matrix.component( n );
+            if ( c && c->has_fft ) {
                 m.emplace( StateBindings::in( n ),
-                           DSL::SlangBuffer{ minus ? dp.fft_minus : dp.fft_plus, full,
-                                             ( minus ? matrix.fft_minus : matrix.fft_plus ).elemSize() } );
-                DeviceMatrix<Type::complex>& wf = minus ? matrix.wavefunction_minus : matrix.wavefunction_plus;
-                m.emplace( StateBindings::out( n ), wf.binding( minus ? dp.wavefunction_minus : dp.wavefunction_plus, full ) );
+                           DSL::SlangBuffer{ c->fft->devicePtr(), full, c->fft->elemSize() } );
+                DeviceMatrix<Type::complex>& wf = *c->current;
+                m.emplace( StateBindings::out( n ), wf.binding( wf.getDevicePtr( 0 ), full ) );
+            } else if ( c ) {
+                DeviceMatrix<Type::complex>& in_rv = c->matrixFor( in_role );
+                DeviceMatrix<Type::complex>& out_rv = c->matrixFor( out_role );
+                m.emplace( StateBindings::in( n ), in_rv.binding( in_rv.getDevicePtr( 0 ), full ) );
+                m.emplace( StateBindings::out( n ), out_rv.binding( out_rv.getDevicePtr( 0 ), full ) );
+            } else {
+                // Gated-off component: the kernel declares the accessor but the
+                // guard's #if removes every use, so a null placeholder is safe.
+                m.emplace( StateBindings::in( n ), DSL::SlangBuffer{ nullptr, full } );
+                m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, full } );
             }
         }
         bindEnvelopeInputs( m, *this, matrix, dp, full, dp.random_number, full );
         return m;
     };
-    auto linearBindings = [&]() { return ssfmBindings( false, false ); };
-    auto nonlinearBindings = [&]() { return ssfmBindings( false, true ); };
-    auto independentBindings = [&]() { return ssfmBindings( true, false ); };
+    auto linearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Current ); };
+    auto nonlinearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Buffer ); };
+    auto independentBindings = [&]() { return ssfmBindings( BufferRole::Buffer, BufferRole::Current ); };
+
+    // Transform every declared FFT-capable component between its spatial state
+    // and its spectrum buffer.
+    auto transformSpectra = [&]( FFTDirection dir ) {
+        for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+            if ( !c.has_fft ) continue;
+            fft_->transform_2d( c.current->getDevicePtr( 0 ), c.fft->devicePtr(), system.p.N_c, system.p.N_r, dir );
+        }
+    };
 
     // Linear Half Step
-    fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    if ( system.use_twin_mode )
-        fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
+    transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
-    fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
-    if ( system.use_twin_mode )
-        fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
+    transformSpectra( FFTDirection::inverse );
 
     // Nonlinear Full Step
     jit.launch( nonlinearKey(), nonlinearBindings(), 0, shape, "nonlinear_full_step", 0, 0 );
     // WF now holds the nonlinearly evolved wavefunction.
 
     // Linear Half Step
-    fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::forward );
-    if ( system.use_twin_mode )
-        fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::forward );
+    transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
-    fft_->transform_2d( dp.wavefunction_plus, dp.fft_plus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
-    if ( system.use_twin_mode )
-        fft_->transform_2d( dp.wavefunction_minus, dp.fft_minus, system.p.N_c, system.p.N_r, FFTDirection::inverse );
+    transformSpectra( FFTDirection::inverse );
 
     // Independent pulse / stochastic step (and reservoir swap)
     jit.launch( independentKey(), independentBindings(), 0, shape, "independent", 0, 0 );

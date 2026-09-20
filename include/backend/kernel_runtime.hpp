@@ -132,6 +132,11 @@ class KernelRuntime {
         bool complex_dt = false;    // summation: -i*dt update
         bool reset = true;          // error only: overwrite (true) vs accumulate
         std::vector<double> weights;// summation: Butcher coefficients
+        // C1 subplan 11: number of declared state components the kernel was
+        // emitted over. The emitted source already carries every component's
+        // accessor, so this is part of the codegen identity — two systems with
+        // different component counts can never share a compiled variant.
+        int components = 0;
         // C1 subplan 07: the state component a summation kernel writes. Selects
         // the system summation-hook statements for `out(<hook_target>)` and is
         // part of the kernel identity (plus and minus variants differ).

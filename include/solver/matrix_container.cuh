@@ -90,6 +90,10 @@ struct MatrixContainer {
         std::string name;    // declared matrix name
         int slot_index = -1; // index into registry_.slots()
         bool normalize = false; // `& normalize`: imaginary-time normalization target
+        // C1 subplan 11: reservoir components do not participate in the adaptive
+        // error norm (the GP error estimate integrates the wavefunctions only).
+        // Recorded here so the step verbs stay free of GP name heuristics.
+        bool reservoir = false;
 
         // Optional FFT filter scratch (from an `fft filter_by <mask>` slot bound
         // to this component). `has_fft` is false when the component has none.
@@ -112,6 +116,24 @@ struct MatrixContainer {
     // constructAll() runs.
     std::vector<StateComponent> state_components_;
     const std::vector<StateComponent>& components() const { return state_components_; }
+
+    // Declared state slot names (active or gated off), in declaration order.
+    std::vector<std::string> declared_state_names_;
+
+    // C1 subplan 11: every DECLARED state slot name, active or gated off. The
+    // step verbs bind one accessor pair per declared slot so a kernel's declared
+    // parameters are always satisfied; a gated-off slot has no storage and gets
+    // a null placeholder (its guard's `#if` removes every use). Precomputed at
+    // startup so the hot path allocates nothing.
+    const std::vector<std::string>& declaredStateComponents() const { return declared_state_names_; }
+
+    // The active handle for a declared state component, or nullptr when the slot
+    // is gated off (not allocated).
+    const StateComponent* component( const std::string& name ) const {
+        for ( const StateComponent& c : state_components_ )
+            if ( c.name == name ) return &c;
+        return nullptr;
+    }
 
     const PHOENIX::System::MatrixRegistry& registry() const { return registry_; }
     // Ordered indices of the declared `state` matrices (consumed by 10/11).
@@ -216,18 +238,22 @@ struct MatrixContainer {
         build.guards = guard_defines;
         registry_.build( PHOENIX::System::activeDocument(), build );
         state_components_.clear();
+        declared_state_names_.clear();
+        for ( int ci : registry_.stateComponents() )
+            declared_state_names_.push_back( registry_.slot( (std::size_t)ci ).name );
 
         // C1 subplan 10: append a declared state component to the ordered handle
         // list as its storage is constructed. `normalize` is read from the
         // declared slot (D-C1-28).
         auto addComponent = [&]( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
                                  PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
-                                 PHOENIX::Type::host_vector<Type::complex>& init ) {
+                                 PHOENIX::Type::host_vector<Type::complex>& init, bool reservoir ) {
             StateComponent c;
             c.name = name;
             c.slot_index = registry_.find( name );
             if ( c.slot_index >= 0 )
                 c.normalize = registry_.slot( (std::size_t)c.slot_index ).normalize;
+            c.reservoir = reservoir;
             c.current = &cur;
             c.buffer = &buf;
             c.kstage = &k;
@@ -267,7 +293,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_wavefunction_plus, "buffer_wavefunction_plus", 1, display );
                 initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_wavefunction_plus, "k_wavefunction_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, wavefunction_plus, buffer_wavefunction_plus, k_wavefunction_plus, initial_state_plus );
+                addComponent( n, wavefunction_plus, buffer_wavefunction_plus, k_wavefunction_plus, initial_state_plus, /*reservoir=*/false );
                 continue;
             }
             if ( n == "psi_minus" ) {
@@ -275,7 +301,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_wavefunction_minus, "buffer_wavefunction_minus", 1, display );
                 initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_wavefunction_minus, "k_wavefunction_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, wavefunction_minus, buffer_wavefunction_minus, k_wavefunction_minus, initial_state_minus );
+                addComponent( n, wavefunction_minus, buffer_wavefunction_minus, k_wavefunction_minus, initial_state_minus, /*reservoir=*/false );
                 continue;
             }
             if ( n == "n" || n == "n_plus" ) {
@@ -283,7 +309,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_reservoir_plus, "buffer_reservoir_plus", 1, display );
                 initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_reservoir_plus, "k_reservoir_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, reservoir_plus, buffer_reservoir_plus, k_reservoir_plus, initial_reservoir_plus );
+                addComponent( n, reservoir_plus, buffer_reservoir_plus, k_reservoir_plus, initial_reservoir_plus, /*reservoir=*/true );
                 continue;
             }
             if ( n == "n_minus" ) {
@@ -291,7 +317,7 @@ struct MatrixContainer {
                 constructSubgridComplex( buffer_reservoir_minus, "buffer_reservoir_minus", 1, display );
                 initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
                 constructSubgridComplex( k_reservoir_minus, "k_reservoir_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, reservoir_minus, buffer_reservoir_minus, k_reservoir_minus, initial_reservoir_minus );
+                addComponent( n, reservoir_minus, buffer_reservoir_minus, k_reservoir_minus, initial_reservoir_minus, /*reservoir=*/true );
                 continue;
             }
 

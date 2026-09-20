@@ -221,6 +221,9 @@ std::string KernelRuntime::Key::cacheKey() const {
     s += "|st" + std::string( flagText( stochastic ) );
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
+    // C1 subplan 11: the declared state component count is part of the codegen
+    // identity (the emitted source binds one accessor pair per component).
+    s += "|nc" + std::to_string( components );
     // Utility selectors (element type, reduce map, convolve axis, linear n)
     s += "|e" + std::string( elemText( elem ) );
     s += "|m" + std::string( mapText( map ) );

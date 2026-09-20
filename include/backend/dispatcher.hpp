@@ -40,6 +40,7 @@
 #include "core/types.hpp"
 #include "compute/device/fft.hpp"
 #include "compute/device/rng.hpp"
+#include "solver/state_components.hpp"
 
 namespace PHOENIX {
 
@@ -48,15 +49,6 @@ class Autotuner;
 class Solver;
 template <typename T>
 class DeviceMatrix;
-
-/**
- * @brief Selects the input matrix set for the calculateK step.
- *
- * An iterator says which state a stage derivative reads: the current state or
- * the RK buffer state, wavefunction or reservoir. Replaces the old
- * token-pasting macro that built the matrix name textually.
- */
-enum class KInput : int { Wavefunction, BufferWavefunction, Reservoir, BufferReservoir };
 
 /**
  * @brief Number of halo rings still valid at stage @p index, with the bound checked.
@@ -397,8 +389,13 @@ class Dispatcher {
      */
 
     /**
-     * @brief Evaluate the GPE right-hand side into the K stage matrix for stage
-     *        @p Index.
+     * @brief Evaluate the right-hand side into the K stage matrix for stage
+     *        @p Index, over every declared state component.
+     *
+     * The verb iterates the ordered declared state list
+     * (`MatrixContainer::components()`) and binds each component's `in(<name>)`
+     * to its current or buffer storage and `out(<name>)` to its k-stage. There
+     * are no fixed wavefunction/reservoir pairs any more (D-C1-26).
      *
      * @tparam Index  the stage number. Must satisfy `Index <= halo_size_` —
      *                enforced by currentHaloFor(), which derives this stage's
@@ -407,13 +404,12 @@ class Dispatcher {
      *                offset `t + w*dt` at which the derivative is evaluated. It
      *                is baked into the kernel per stage, so distinct `w` values
      *                mean distinct compiled kernels.
-     * @param wf_input  which wavefunction matrix set the stage reads (current
-     *                  state vs RK buffer state).
-     * @param rv_input  the same choice for the reservoir; ignored by variants
-     *                  compiled without the reservoir feature flag.
+     * @param input_role  which side of every component's current<->buffer pair
+     *                the stage reads: `Current` for the first stage, `Buffer`
+     *                for the stages that read the accumulated RK buffer state.
      */
     template <Type::uint32 Index>
-    void calculateK( Type::real w, KInput wf_input, KInput rv_input );
+    void calculateK( Type::real w, BufferRole input_role );
 
     /**
      * @brief The `sum_to_input` stage update: write the weighted stage sum into
@@ -744,18 +740,6 @@ class Dispatcher {
      */
     std::unique_ptr<Buffer> reduce_scratch_;
     size_t reduce_scratch_bytes_ = 0;
-
-   private:
-    /**
-     * @brief Resolve a KInput to the actual matrix it names.
-     *
-     * Defined in dispatcher_steps.hpp (needs MatrixContainer).
-     *
-     * @param in     which of the four wavefunction/reservoir sets is meant.
-     * @param minus  selects the minus component in twin (TE/TM) mode; false for
-     *               the plus component and for scalar runs.
-     */
-    DeviceMatrix<Type::complex>& select( KInput in, bool minus );
 };
 
 } // namespace PHOENIX

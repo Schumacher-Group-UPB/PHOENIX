@@ -72,39 +72,25 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
     m.emplace( "dW", DSL::SlangBuffer{ random_number, random_count } );
 }
 
-// The declared state component name matching (reservoir, minus) — `psi`/`n` for
-// gpscalar, `psi_plus`/`psi_minus`/`n_plus`/`n_minus` for gptetm. Used to select
-// the summation hook statements for the component a kernel writes (subplan 07).
-inline std::string stateComponentName( MatrixContainer& matrix, bool reservoir, bool minus ) {
-    for ( int ci : matrix.registry().stateComponents() ) {
-        const std::string& n = matrix.registry().slot( (std::size_t)ci ).name;
-        if ( StateBindings::isReservoir( n ) != reservoir ) continue;
-        if ( StateBindings::isMinus( n ) != minus ) continue;
-        return n;
-    }
-    return {};
-}
-
 // Bind the extra matrices a summation hook reads: the regenerated noise (`dW`)
-// and the reservoir state accessed through `in(<name>)`. Supplied as a superset
-// (a kernel declares only what its selected hook statements reference), so the
-// unused extras are inert. GP-shaped during the migration; subplan 10 makes the
-// matrix→storage mapping generic.
+// and every declared state component accessed through `in(<name>)`. Supplied as
+// a superset (a kernel declares only what its selected hook statements
+// reference), so the unused extras are inert. Driven by the declared state list
+// (subplan 11), so a hook may read any component generically.
 inline void bindSummationHookInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
                                      MatrixContainer& matrix, const MatrixContainer::Pointers& dp,
                                      Type::uint32 subgrid, size_t stage_stride, size_t dW_count ) {
     const auto& system = solver.system;
     if ( system.use_stochastic )
         m.emplace( "dW", DSL::SlangBuffer{ dp.random_number, dW_count } );
-    if ( system.use_reservoir ) {
-        m.emplace( "in_n", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
-        m.emplace( "in_n_plus", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
-        m.emplace( "in_n_minus", matrix.reservoir_minus.binding( matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        DeviceMatrix<Type::complex>& cur = *c.current;
+        m.emplace( StateBindings::in( c.name ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
     }
 }
 
 template <Type::uint32 Index>
-void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
+void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
@@ -128,24 +114,26 @@ void Dispatcher::calculateK( Type::real w, KInput wf_input, KInput rv_input ) {
     key.pump = system.use_pumps;
     key.potential = system.use_potentials;
     key.stochastic = system.use_stochastic;
+    key.components = int( matrix.declaredStateComponents().size() );
 
     KernelRuntime::MatrixBindings m;
-    // State accessors: `in(<component>)` -> current/buffer per the KInput
-    // selection, `out(<component>)` -> the k-stage. Driven by the declared state
-    // component list (subplan 06), not by literal GP names.
-    for ( int ci : matrix.registry().stateComponents() ) {
-        const std::string& n = matrix.registry().slot( (std::size_t)ci ).name;
-        const bool minus = StateBindings::isMinus( n );
-        if ( StateBindings::isReservoir( n ) ) {
-            DeviceMatrix<Type::complex>& cur = select( rv_input, minus );
+    // State accessors: `in(<component>)` -> current/buffer per the requested
+    // role, `out(<component>)` -> the k-stage. Driven by the declared state
+    // component list, not by literal GP names (subplan 11 / D-C1-26). Every
+    // DECLARED slot is bound — a gated-off component (e.g. the reservoir with
+    // its guard inactive) has no storage, but the kernel still declares its
+    // accessor, so a null placeholder satisfies the argument list; the guard's
+    // `#if` removes every use.
+    for ( const std::string& n : matrix.declaredStateComponents() ) {
+        const MatrixContainer::StateComponent* c = matrix.component( n );
+        if ( c ) {
+            DeviceMatrix<Type::complex>& cur = c->matrixFor( input_role );
             m.emplace( StateBindings::in( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
-            DeviceMatrix<Type::complex>& k = minus ? matrix.k_reservoir_minus : matrix.k_reservoir_plus;
+            DeviceMatrix<Type::complex>& k = *c->kstage;
             m.emplace( StateBindings::out( n ), k.binding( k.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
         } else {
-            DeviceMatrix<Type::complex>& cur = select( wf_input, minus );
-            m.emplace( StateBindings::in( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
-            DeviceMatrix<Type::complex>& k = minus ? matrix.k_wavefunction_minus : matrix.k_wavefunction_plus;
-            m.emplace( StateBindings::out( n ), k.binding( k.getDevicePtr( subgrid, Index - 1 ), stage_stride ) );
+            m.emplace( StateBindings::in( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
+            m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
         }
     }
     // Bare input/auxiliary matrices referenced by name in the body.
@@ -179,12 +167,10 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
-    const std::string wf_plus = stateComponentName( matrix, /*reservoir=*/false, /*minus=*/false );
-    const std::string wf_minus = stateComponentName( matrix, /*reservoir=*/false, /*minus=*/true );
-
-    // The system summation hook is injected only into the wavefunction sums
-    // (the reservoir sums pass an empty target and get no hook); `hook_target`
-    // selects the hook statements for this component (subplan 07).
+    // One summation kernel per declared state component (subplan 11): `in` is
+    // the component's current state, `out` its RK buffer, `k` its k-stage. The
+    // system summation hook is selected by the component name; a component the
+    // hook does not write gets no hook statements.
     auto sum = [&]( KernelRuntime::MatrixBindings m, const std::string& hook_target ) {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::SumToInput;
@@ -195,37 +181,20 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
         key.reservoir = system.use_reservoir;
         key.weights = weights;
         key.hook_target = hook_target;
+        key.components = int( matrix.declaredStateComponents().size() );
         kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream() );
     };
 
-    KernelRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "in", matrix.wavefunction_plus.binding( matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
-    m_plus.emplace( "out", matrix.buffer_wavefunction_plus.binding( matrix.buffer_wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
-    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
-    bindSummationHookInputs( m_plus, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
-    sum( std::move( m_plus ), wf_plus );
-
-    if ( system.use_reservoir ) {
-        KernelRuntime::MatrixBindings m_rv;
-        m_rv.emplace( "in", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
-        m_rv.emplace( "out", matrix.buffer_reservoir_plus.binding( matrix.buffer_reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
-        m_rv.emplace( "k", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count ) );
-        sum( std::move( m_rv ), {} );
-    }
-    if ( system.use_twin_mode ) {
-        KernelRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "in", matrix.wavefunction_minus.binding( matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
-        m_minus.emplace( "out", matrix.buffer_wavefunction_minus.binding( matrix.buffer_wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
-        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
-        bindSummationHookInputs( m_minus, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
-        sum( std::move( m_minus ), wf_minus );
-        if ( system.use_reservoir ) {
-            KernelRuntime::MatrixBindings m_rv_minus;
-            m_rv_minus.emplace( "in", matrix.reservoir_minus.binding( matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
-            m_rv_minus.emplace( "out", matrix.buffer_reservoir_minus.binding( matrix.buffer_reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
-            m_rv_minus.emplace( "k", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count ) );
-            sum( std::move( m_rv_minus ), {} );
-        }
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        DeviceMatrix<Type::complex>& in = *c.current;
+        DeviceMatrix<Type::complex>& out = *c.buffer;
+        DeviceMatrix<Type::complex>& k = *c.kstage;
+        KernelRuntime::MatrixBindings m;
+        m.emplace( "in", in.binding( in.getDevicePtr( subgrid ), stage_stride ) );
+        m.emplace( "out", out.binding( out.getDevicePtr( subgrid ), stage_stride ) );
+        m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
+        bindSummationHookInputs( m, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
+        sum( std::move( m ), c.name );
     }
 }
 
@@ -245,9 +214,9 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
-    const std::string wf_plus = stateComponentName( matrix, /*reservoir=*/false, /*minus=*/false );
-    const std::string wf_minus = stateComponentName( matrix, /*reservoir=*/false, /*minus=*/true );
-
+    // One summation kernel per declared state component (subplan 11): `io` is
+    // the component's current state, `k` its k-stage. The hook is selected by
+    // the component name.
     auto add = [&]( KernelRuntime::MatrixBindings m, const std::string& hook_target ) {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::AddToInput;
@@ -258,33 +227,18 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
         key.reservoir = system.use_reservoir;
         key.weights = weights;
         key.hook_target = hook_target;
+        key.components = int( matrix.declaredStateComponents().size() );
         kernels_->launch( key, m, subgrid, shape, "Sum for K", Index, planStream() );
     };
 
-    KernelRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "io", matrix.wavefunction_plus.binding( matrix.wavefunction_plus.getDevicePtr( subgrid ), stage_stride ) );
-    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
-    bindSummationHookInputs( m_plus, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
-    add( std::move( m_plus ), wf_plus );
-
-    if ( system.use_reservoir ) {
-        KernelRuntime::MatrixBindings m_rv;
-        m_rv.emplace( "io", matrix.reservoir_plus.binding( matrix.reservoir_plus.getDevicePtr( subgrid ), stage_stride ) );
-        m_rv.emplace( "k", matrix.k_reservoir_plus.binding( matrix.k_reservoir_plus.getDevicePtr( subgrid ), k_count ) );
-        add( std::move( m_rv ), {} );
-    }
-    if ( system.use_twin_mode ) {
-        KernelRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "io", matrix.wavefunction_minus.binding( matrix.wavefunction_minus.getDevicePtr( subgrid ), stage_stride ) );
-        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
-        bindSummationHookInputs( m_minus, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
-        add( std::move( m_minus ), wf_minus );
-        if ( system.use_reservoir ) {
-            KernelRuntime::MatrixBindings m_rv_minus;
-            m_rv_minus.emplace( "io", matrix.reservoir_minus.binding( matrix.reservoir_minus.getDevicePtr( subgrid ), stage_stride ) );
-            m_rv_minus.emplace( "k", matrix.k_reservoir_minus.binding( matrix.k_reservoir_minus.getDevicePtr( subgrid ), k_count ) );
-            add( std::move( m_rv_minus ), {} );
-        }
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        DeviceMatrix<Type::complex>& io = *c.current;
+        DeviceMatrix<Type::complex>& k = *c.kstage;
+        KernelRuntime::MatrixBindings m;
+        m.emplace( "io", io.binding( io.getDevicePtr( subgrid ), stage_stride ) );
+        m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
+        bindSummationHookInputs( m, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
+        add( std::move( m ), c.name );
     }
 }
 
@@ -301,26 +255,27 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
-    auto error = [&]( KernelRuntime::MatrixBindings m, bool reset ) {
+    // One error kernel per wavefunction component (reservoir components are not
+    // part of the adaptive error norm). `reset` is true for the first component
+    // only, so later components accumulate. Driven by the declared state list
+    // (subplan 11).
+    bool reset = true;
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( c.reservoir ) continue;
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Error;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
         key.reset = reset;
         key.weights = weights;
+        key.components = int( matrix.declaredStateComponents().size() );
+
+        KernelRuntime::MatrixBindings m;
+        DeviceMatrix<Type::complex>& k = *c.kstage;
+        m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
+        m.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
         kernels_->launch( key, m, subgrid, shape, "Sum for Error", 0, planStream() );
-    };
-
-    KernelRuntime::MatrixBindings m_plus;
-    m_plus.emplace( "k", matrix.k_wavefunction_plus.binding( matrix.k_wavefunction_plus.getDevicePtr( subgrid ), k_count ) );
-    m_plus.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
-    error( std::move( m_plus ), true );
-
-    if ( system.use_twin_mode ) {
-        KernelRuntime::MatrixBindings m_minus;
-        m_minus.emplace( "k", matrix.k_wavefunction_minus.binding( matrix.k_wavefunction_minus.getDevicePtr( subgrid ), k_count ) );
-        m_minus.emplace( "rk_error", matrix.rk_error.binding( matrix.rk_error.getDevicePtr( subgrid ), stage_stride ) );
-        error( std::move( m_minus ), false );
+        reset = false;
     }
 }
 
@@ -348,17 +303,6 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
     m.emplace( "subgrids", DSL::SlangBuffer{ subgrids, S } );
     m.emplace( "halo_map", DSL::SlangBuffer{ matrix.halo_map.devicePtr(), matrix.halo_map_host.size() } );
     kernels_->launch( key, m, 0, shape, "Synchronization", 0, stream );
-}
-
-inline DeviceMatrix<Type::complex>& Dispatcher::select( KInput in, bool minus ) {
-    auto& matrix = solver_.matrix;
-    switch ( in ) {
-        case KInput::Wavefunction:       return minus ? matrix.wavefunction_minus       : matrix.wavefunction_plus;
-        case KInput::BufferWavefunction: return minus ? matrix.buffer_wavefunction_minus : matrix.buffer_wavefunction_plus;
-        case KInput::Reservoir:          return minus ? matrix.reservoir_minus          : matrix.reservoir_plus;
-        case KInput::BufferReservoir:    return minus ? matrix.buffer_reservoir_minus    : matrix.buffer_reservoir_plus;
-    }
-    return matrix.wavefunction_plus;
 }
 
 } // namespace PHOENIX

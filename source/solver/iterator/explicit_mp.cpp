@@ -23,11 +23,11 @@ MidPoint::MidPoint( SystemParameters& system ) : Solver( system ) {
 
 void MidPoint::step( bool variable_time_step ) {
     dispatcher().solverSequence( true, [this] {
-        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), KInput::Wavefunction, KInput::Reservoir );
+        dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
 
         dispatcher().intermediateSumK<1>( tableau_.a[2] );
 
-        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), KInput::BufferWavefunction, KInput::BufferReservoir );
+        dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
 
         dispatcher().finalSumK<2>( tableau_.b );
     } );

@@ -14,6 +14,7 @@
 #include "misc/escape_sequences.hpp"
 #include "misc/timeit.hpp"
 #include "solver/iterator_info.hpp"
+#include "system/definition/active_system.hpp"
 #include "backend/backend.hpp"
 // No backend headers and no <cuda_runtime.h>: every device fact printed here now
 // comes from the active backend through the Compute::Device seam, so this file
@@ -319,15 +320,19 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             }
 
             // The iterator list is generated, not stored — it depends on which
-            // solvers registered themselves.
+            // solvers registered themselves. SSFM is hidden when the active
+            // system declares no SSFM kernel blocks (C1 subplan 11 / D-C1-22).
             if ( d->cli_key && std::string( d->cli_key ) == "--iterator" ) {
                 os << PHOENIX::print::unifyLength( "", "", "Available:", L1, L2, L3 ) << "\n";
-                for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() )
+                const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
+                for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() ) {
+                    if ( key == "SSFM" && !ssfm_ok ) continue;
                     os << PHOENIX::print::unifyLength( "", "", key + ": " + std::string( info.description ) +
                                                                         ( info.is_adaptive ? ( " (" + EscapeSequence::ORANGE + "adaptive" + EscapeSequence::RESET + ")" )
                                                                                            : ( " (" + EscapeSequence::YELLOW + "fixed" + EscapeSequence::RESET + ")" ) ),
                                                        L1, L2, L3 )
                        << "\n";
+                }
             }
 
             // Keyword sub-rows for the flags that take a trailing keyword block.
