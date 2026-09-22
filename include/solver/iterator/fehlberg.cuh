@@ -16,9 +16,6 @@ class Fehlberg2 : public Solver {
      * @param system  the run's parameters.
      */
     Fehlberg2( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 /** @brief Adaptive Fehlberg 5(4) stepper. */
@@ -29,9 +26,6 @@ class Fehlberg5 : public Solver {
      * @param system  the run's parameters.
      */
     Fehlberg5( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 } // namespace PHOENIX

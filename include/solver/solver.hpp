@@ -28,6 +28,7 @@
 #include "misc/bench_sink.hpp"
 #include "misc/escape_sequences.hpp"
 #include "solver/iterator/butcher_tableau.hpp"
+#include "solver/iterator/step_plan.hpp"
 
 namespace PHOENIX {
 
@@ -49,7 +50,9 @@ namespace PHOENIX {
  *
  * @par Subclassing
  * A concrete iterator derives from Solver, sets name_/description_/
- * butcher_tableau_/k_max_/halo_size_ in its constructor and implements step().
+ * k_max_/halo_size_ in its constructor and installs its tableau + SchemeSpec
+ * via configureScheme(); the base step() then executes the generated plan. Only
+ * a non-tableau scheme (SSFM) overrides step().
  */
 class Solver : public PHOENIX::Bench::Sink {
    public:
@@ -517,18 +520,22 @@ class Solver : public PHOENIX::Bench::Sink {
 
    public:
     /**
-     * @brief Advance the state by one step of the concrete scheme.
+     * @brief Advance the state by one step of the scheme.
      *
-     * Implemented by each iterator; the body issues the Dispatcher's step verbs
-     * inside a solverSequence content lambda and contains no physics of its own.
-     * Every stage index it dispatches must be covered by the k_max_/halo_size_
-     * the iterator declares — currentHaloFor() throws if not.
+     * The generic implementation (source/solver/iterator/integrator.cpp)
+     * dispatches the generated `StepPlan` through the Dispatcher's step verbs
+     * inside a solverSequence content lambda, and contains no physics of its
+     * own. Every stage index a plan dispatches must be covered by the
+     * k_max_/halo_size_ the iterator declares — currentHaloFor() throws if not.
+     *
+     * A scheme that is not a Butcher tableau (SSFM) overrides this and keeps its
+     * own body.
      *
      * @param variable_time_step  true when the caller wants the adaptive path
      *                            (error estimate + adaptTimeStep retry loop).
      *                            Fixed-step schemes ignore it.
      */
-    virtual void step( bool variable_time_step ) = 0;
+    virtual void step( bool variable_time_step );
 
     /**
      * @brief Releases the device-owning members in dependency order.
@@ -593,11 +600,37 @@ class Solver : public PHOENIX::Bench::Sink {
     /**
      * @brief The single numeric source of truth for the scheme's coefficients.
      *
-     * Each concrete iterator's constructor builds it and formats
-     * butcher_tableau_ from it; step() reads the stage weights and node times
-     * from here.
+     * Each concrete iterator's constructor installs it via configureScheme(),
+     * which generates the step plans and the startup banner from it. The
+     * generated plans carry the weights/node times, so step() does not read the
+     * tableau directly.
      */
     RKTableau tableau_;
+
+    /**
+     * @brief The generated stage sequences, built once from the scheme's
+     *        `SchemeSpec` (see configureScheme()).
+     *
+     * `fixed_plan_` is the fixed-step sequence; `adaptive_plan_` the embedded
+     * error-estimate sequence. The base step() selects between them. Both are
+     * built in the constructor and never touched again, so replaying a step has
+     * no plan-construction cost.
+     */
+    StepPlan fixed_plan_;
+    StepPlan adaptive_plan_;
+
+    /** The adaptive dt-scaling exponent (1/(order+1) per scheme); unused when fixed. */
+    Type::real adaptive_power_{ 1.0 };
+
+    /**
+     * @brief Install a Runge-Kutta scheme from its declarative description.
+     *
+     * Stores the tableau, records adaptivity and the dt-scaling exponent,
+     * generates both step plans and pre-renders the startup banner. Called by
+     * every Runge-Kutta iterator constructor; the concrete class supplies only
+     * its name/description/k_max_/halo_size_ and the `SchemeSpec`.
+     */
+    void configureScheme( const SchemeSpec& spec );
 
     /**
      * The maximum order of the solver, i.e. the highest K stage it dispatches.

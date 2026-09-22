@@ -16,9 +16,6 @@ class Heun2 : public Solver {
      * @param system  the run's parameters.
      */
     Heun2( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 /** @brief Fixed-step 3rd-order Heun stepper. */
@@ -29,8 +26,5 @@ class Heun3 : public Solver {
      * @param system  the run's parameters.
      */
     Heun3( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 } // namespace PHOENIX

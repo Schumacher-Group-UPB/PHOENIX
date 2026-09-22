@@ -1,8 +1,3 @@
-#include <omp.h>
-#include "core/types.hpp"
-#include "system/system_parameters.hpp"
-#include "solver/device_matrix.hpp"
-#include "backend/dispatcher_steps.hpp"
 #include "solver/iterator/bogacki.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -11,69 +6,27 @@ namespace PHOENIX {
 BogackiShampine::BogackiShampine( SystemParameters& system ) : Solver( system ) {
     k_max_ = 4;
     halo_size_ = 4;
-    is_adaptive_ = true;
     name_ = "Bogacki-Shampine 3(2)";
     description_ = "Bogacki-Shampine 3(2) method for time integration.";
-    tableau_.order = 3;
-    tableau_.embedded_order = 2;
-    tableau_.c = { 0.0, 1.0 / 2.0, 3.0 / 4.0, 1.0 };
+
+    SchemeSpec spec;
+    spec.tableau.order = 3;
+    spec.tableau.embedded_order = 2;
+    spec.tableau.c = { 0.0, 1.0 / 2.0, 3.0 / 4.0, 1.0 };
     // Deliberately 3/9, not the textbook 3/4 — do not "fix".
-    tableau_.a = {
+    spec.tableau.a = {
         {},
         {},
         { 1.0 / 2.0 },
         { 0.0, 3.0 / 9.0 },
         { 2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0 },
     };
-    tableau_.b = { 2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0, 0.0 };
-    tableau_.b_hat = { 7.0 / 24.0, 1.0 / 4.0, 1.0 / 3.0, 1.0 / 8.0 };
-    butcher_tableau_ = tableau_.format();
-}
-
-void BogackiShampine::step( bool variable_time_step ) {
-    bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step;
-
-    do {
-        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
-
-            dispatcher().intermediateSumK<1>( tableau_.a[2] );
-
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<2>( tableau_.a[3] );
-
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
-
-            if ( !variable_time_step ) {
-
-                dispatcher().finalSumK<3>( RKTableau::firstN( tableau_.b, 3 ) );
-
-            } else {
-
-                dispatcher().intermediateSumK<3>( RKTableau::firstN( tableau_.b, 3 ) );
-
-                // We need the 4th K for the error estimate
-                dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
-
-                dispatcher().errorK( tableau_.errorRow() );
-
-                // Redo this sum so we get the correct solution in buffer_...
-                dispatcher().intermediateSumK<3>( RKTableau::firstN( tableau_.b, 3 ) );
-            }
-        } );
-
-        if ( !variable_time_step )
-            return;
-
-        accept = adaptTimeStep( 1.0 / 3.0, false );
-
-        if ( accept ) {
-            swapBuffers();
-        }
-
-    } while ( !accept );
+    spec.tableau.b = { 2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0, 0.0 };
+    spec.tableau.b_hat = { 7.0 / 24.0, 1.0 / 4.0, 1.0 / 3.0, 1.0 / 8.0 };
+    spec.shape = EmbeddedShape::ExtraStage;
+    spec.adaptive = true;
+    spec.adaptive_power = 1.0 / 3.0;
+    configureScheme( spec );
 }
 
 REGISTER_SOLVER( "BoSha", BogackiShampine, true, "Bogacki-Shampine 3(2)" );

@@ -16,9 +16,6 @@ class Newton : public Solver {
      * @param system  the run's parameters.
      */
     Newton( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 } // namespace PHOENIX

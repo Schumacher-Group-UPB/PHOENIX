@@ -16,9 +16,6 @@ class RungeKutta3 : public Solver {
      * @param system  the run's parameters.
      */
     RungeKutta3( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 /** @brief Fixed-step 4th-order Runge-Kutta stepper. */
@@ -29,9 +26,6 @@ class RungeKutta4 : public Solver {
      * @param system  the run's parameters.
      */
     RungeKutta4( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 } // namespace PHOENIX

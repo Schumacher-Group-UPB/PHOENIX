@@ -16,9 +16,6 @@ class Rule38 : public Solver {
      * @param system  the run's parameters.
      */
     Rule38( SystemParameters& system );
-
-    /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
 };
 
 } // namespace PHOENIX

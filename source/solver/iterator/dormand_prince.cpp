@@ -1,8 +1,3 @@
-#include <omp.h>
-#include "core/types.hpp"
-#include "system/system_parameters.hpp"
-#include "solver/device_matrix.hpp"
-#include "backend/dispatcher_steps.hpp"
 #include "solver/iterator/dormand_prince.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -11,13 +6,14 @@ namespace PHOENIX {
 DormandPrince45::DormandPrince45( SystemParameters& system ) : Solver( system ) {
     k_max_ = 7;
     halo_size_ = 7;
-    is_adaptive_ = true;
     name_ = "Dormand–Prince 5(4)";
     description_ = "Dormand–Prince 5(4) method for time integration.";
-    tableau_.order = 5;
-    tableau_.embedded_order = 4;
-    tableau_.c = { 0.0, 1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0 };
-    tableau_.a = {
+
+    SchemeSpec spec;
+    spec.tableau.order = 5;
+    spec.tableau.embedded_order = 4;
+    spec.tableau.c = { 0.0, 1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0 };
+    spec.tableau.a = {
         {},
         {},
         { 1.0 / 5.0 },
@@ -27,68 +23,13 @@ DormandPrince45::DormandPrince45( SystemParameters& system ) : Solver( system ) 
         { 9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0, -5103.0 / 18656.0 },
         { 35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0 },
     };
-    tableau_.b = { 35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0, 0.0 };
-    tableau_.b_hat = { 5179.0 / 57600.0, 0.0, 7571.0 / 16695.0, 393.0 / 640.0,
-                       92097.0 / 339200.0, 187.0 / 2100.0, 1.0 / 40.0 };
-    butcher_tableau_ = tableau_.format();
-}
-
-void DormandPrince45::step( bool variable_time_step ) {
-    bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step;
-
-    do {
-        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
-
-            dispatcher().intermediateSumK<1>( tableau_.a[2] );
-
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<2>( tableau_.a[3] );
-
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<3>( tableau_.a[4] );
-
-            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<4>( tableau_.a[5] );
-
-            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<5>( tableau_.a[6] );
-
-            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), BufferRole::Buffer );
-
-            if ( !variable_time_step ) {
-
-                dispatcher().finalSumK<6>( RKTableau::firstN( tableau_.b, 6 ) );
-
-            } else {
-
-                dispatcher().intermediateSumK<6>( RKTableau::firstN( tableau_.b, 6 ) );
-
-                // For DP, we need the 7th k
-                dispatcher().calculateK<7>( Type::real( tableau_.c[6] ), BufferRole::Buffer );
-
-                dispatcher().errorK( tableau_.errorRow() );
-
-                // Redo this sum so we get the correct solution in buffer_...
-                dispatcher().intermediateSumK<6>( RKTableau::firstN( tableau_.b, 6 ) );
-            }
-        } );
-
-        if ( !variable_time_step )
-            return;
-
-        accept = adaptTimeStep( 1.0 / 4.0, false );
-
-        if ( accept ) {
-            swapBuffers();
-        }
-
-    } while ( !accept );
+    spec.tableau.b = { 35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0, 0.0 };
+    spec.tableau.b_hat = { 5179.0 / 57600.0, 0.0, 7571.0 / 16695.0, 393.0 / 640.0,
+                           92097.0 / 339200.0, 187.0 / 2100.0, 1.0 / 40.0 };
+    spec.shape = EmbeddedShape::ExtraStage;
+    spec.adaptive = true;
+    spec.adaptive_power = 1.0 / 4.0;
+    configureScheme( spec );
 }
 
 REGISTER_SOLVER( "DP45", DormandPrince45, true, "Dormand–Prince 5(4) method for time integration." );
@@ -96,15 +37,16 @@ REGISTER_SOLVER( "DP45", DormandPrince45, true, "Dormand–Prince 5(4) method fo
 DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) {
     k_max_ = 12;
     halo_size_ = 12;
-    is_adaptive_ = true;
     name_ = "Dormand–Prince 8(5)";
     description_ = "Dormand–Prince 8(5) method for time integration.";
-    tableau_.order = 8;
-    tableau_.embedded_order = 5;
-    tableau_.c = { 0.0, 0.05260015196, 0.07890022794, 0.1183503419, 0.2816496581,
-                   0.3333333333, 0.25, 0.3076923077, 0.6512820513, 0.6,
-                   0.8571428571, 1.0 };
-    tableau_.a = {
+
+    SchemeSpec spec;
+    spec.tableau.order = 8;
+    spec.tableau.embedded_order = 5;
+    spec.tableau.c = { 0.0, 0.05260015196, 0.07890022794, 0.1183503419, 0.2816496581,
+                       0.3333333333, 0.25, 0.3076923077, 0.6512820513, 0.6,
+                       0.8571428571, 1.0 };
+    spec.tableau.a = {
         {},
         {},
         { 5.260015195876773e-2 },
@@ -119,11 +61,11 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
         { -9.3714243008598733e-1, 0.0, 0.0, 5.1863724288440637e+0, 1.0914373489967296e+0, -8.1497870107469261e+0, -1.8520065659996960e+1, 2.2739487099350504e+1, 2.4936055526796524e+0, -3.0467644718982195e+0 },
         { 2.2733101475165382e+0, 0.0, 0.0, -1.0534495466737250e+1, -2.0008720582248625e+0, -1.7958931863118799e+1, 2.7948884529419960e+1, -2.8589982771350237e+0, -8.8728569335306295e+0, 1.2360567175794303e+1, 6.4339274601576353e-1 },
     };
-    tableau_.b = { 5.4293734116568762e-2, 0.0, 0.0, 0.0, 0.0, 4.4503128927524089e+0,
-                   1.8915178993145004e+0, -5.8012039600105848e+0, 3.1116436695781989e-1,
-                   -1.5216094966251608e-1, 2.0136540080403035e-1, 4.4710615727772591e-2 };
+    spec.tableau.b = { 5.4293734116568762e-2, 0.0, 0.0, 0.0, 0.0, 4.4503128927524089e+0,
+                       1.8915178993145004e+0, -5.8012039600105848e+0, 3.1116436695781989e-1,
+                       -1.5216094966251608e-1, 2.0136540080403035e-1, 4.4710615727772591e-2 };
     // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
-    tableau_.b_hat = {
+    spec.tableau.b_hat = {
         5.4293734116568762e-2 - 4.1173689122373888e-2,
         0.0, 0.0, 0.0, 0.0,
         4.4503128927524089e+0 - 5.6754693391286133e+0,
@@ -134,83 +76,10 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
         2.0136540080403035e-1 - 1.1944219431891464e-1,
         4.4710615727772591e-2 - 6.7065923591658886e-2,
     };
-    butcher_tableau_ = tableau_.format();
-}
-
-void DormandPrince85::step( bool variable_time_step ) {
-    bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step;
-
-    do {
-        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
-
-            dispatcher().intermediateSumK<1>( tableau_.a[2] );
-
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<2>( tableau_.a[3] );
-
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<3>( tableau_.a[4] );
-
-            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<4>( tableau_.a[5] );
-
-            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<5>( tableau_.a[6] );
-
-            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<6>( tableau_.a[7] );
-
-            dispatcher().calculateK<7>( Type::real( tableau_.c[6] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<7>( tableau_.a[8] );
-
-            dispatcher().calculateK<8>( Type::real( tableau_.c[7] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<8>( tableau_.a[9] );
-
-            dispatcher().calculateK<9>( Type::real( tableau_.c[8] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<9>( tableau_.a[10] );
-
-            dispatcher().calculateK<10>( Type::real( tableau_.c[9] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<10>( tableau_.a[11] );
-
-            dispatcher().calculateK<11>( Type::real( tableau_.c[10] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<11>( tableau_.a[12] );
-
-            dispatcher().calculateK<12>( Type::real( tableau_.c[11] ), BufferRole::Buffer );
-
-            if ( !variable_time_step ) {
-
-                dispatcher().finalSumK<12>( tableau_.b );
-
-            } else {
-
-                dispatcher().intermediateSumK<12>( tableau_.b );
-
-                dispatcher().errorK( tableau_.errorRow() );
-            }
-        } );
-
-        if ( !variable_time_step )
-            return;
-
-        accept = adaptTimeStep( 1.0 / 4.0, false );
-
-        if ( accept ) {
-            swapBuffers();
-        }
-
-    } while ( !accept );
+    spec.shape = EmbeddedShape::NoExtraStage;
+    spec.adaptive = true;
+    spec.adaptive_power = 1.0 / 4.0;
+    configureScheme( spec );
 }
 
 REGISTER_SOLVER( "DP85", DormandPrince85, true, "Dormand–Prince 8(5) method for time integration." );

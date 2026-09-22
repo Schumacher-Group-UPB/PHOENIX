@@ -1,8 +1,3 @@
-#include <omp.h>
-#include "core/types.hpp"
-#include "system/system_parameters.hpp"
-#include "solver/device_matrix.hpp"
-#include "backend/dispatcher_steps.hpp"
 #include "solver/iterator/nsrk78.cuh"
 #include "solver/solver_factory.hpp"
 
@@ -11,14 +6,15 @@ namespace PHOENIX {
 NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
     k_max_ = 13;
     halo_size_ = 13;
-    is_adaptive_ = true;
     name_ = "NSRK78";
     description_ = "Nullspace RK 13-stage 8th order";
-    tableau_.order = 8;
-    tableau_.embedded_order = 7;
-    tableau_.c = { 0.0, 0.001, 0.1111111111, 0.1666666667, 0.4166666667, 0.5,
-                   0.8333333333, 0.1666666667, 0.6666666667, 0.76, 0.84, 1.0, 1.0 };
-    tableau_.a = {
+
+    SchemeSpec spec;
+    spec.tableau.order = 8;
+    spec.tableau.embedded_order = 7;
+    spec.tableau.c = { 0.0, 0.001, 0.1111111111, 0.1666666667, 0.4166666667, 0.5,
+                       0.8333333333, 0.1666666667, 0.6666666667, 0.76, 0.84, 1.0, 1.0 };
+    spec.tableau.a = {
         {},
         {},
         { 1.0 / 1000.0 },
@@ -34,11 +30,11 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
         { 844300798.0 / 137013275.0, 0.0, 0.0, -9997568.0 / 206035.0, 49636624.0 / 1030175.0, -3358834871.0 / 91067470.0, -40456983.0 / 1813108.0, 495817135.0 / 16647628.0, -149375.0 / 84266.0, 7470703125.0 / 1567431866.0, 1562500000.0 / 72342361.0 },
         { -26225423.0 / 37371100.0, 0.0, 0.0, 807744.0 / 98345.0, -205584.0 / 37825.0, 5882202.0 / 1278485.0, -84543.0 / 432718.0, -223415.0 / 39338.0, -3625.0 / 6188.0, 292968750.0 / 374084711.0, 0.0, 0.0 },
     };
-    tableau_.b = { 4241.0 / 88200.0, 0.0, 0.0, 0.0, 0.0, 9946.0 / 23205.0, -10449.0 / 1925.0,
-                   415449.0 / 1573075.0, -2025.0 / 5096.0, 48828125.0 / 44900856.0,
-                   48828125.0 / 9843561.0, 463.0 / 12600.0, 0.0 };
+    spec.tableau.b = { 4241.0 / 88200.0, 0.0, 0.0, 0.0, 0.0, 9946.0 / 23205.0, -10449.0 / 1925.0,
+                       415449.0 / 1573075.0, -2025.0 / 5096.0, 48828125.0 / 44900856.0,
+                       48828125.0 / 9843561.0, 463.0 / 12600.0, 0.0 };
     // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
-    tableau_.b_hat = {
+    spec.tableau.b_hat = {
         3799.0 / 79800.0,
         0.0, 0.0, 0.0, 0.0,
         538.0 / 1365.0,
@@ -50,86 +46,10 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
         0.0,
         221.0 / 4200.0,
     };
-    butcher_tableau_ = tableau_.format();
-}
-
-void NSRK78::step( bool variable_time_step ) {
-    bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step;
-
-    do {
-        dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
-            dispatcher().calculateK<1>( Type::real( tableau_.c[0] ), BufferRole::Current );
-
-            dispatcher().intermediateSumK<1>( tableau_.a[2] );
-
-            dispatcher().calculateK<2>( Type::real( tableau_.c[1] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<2>( tableau_.a[3] );
-
-            dispatcher().calculateK<3>( Type::real( tableau_.c[2] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<3>( tableau_.a[4] );
-
-            dispatcher().calculateK<4>( Type::real( tableau_.c[3] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<4>( tableau_.a[5] );
-
-            dispatcher().calculateK<5>( Type::real( tableau_.c[4] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<5>( tableau_.a[6] );
-
-            dispatcher().calculateK<6>( Type::real( tableau_.c[5] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<6>( tableau_.a[7] );
-
-            dispatcher().calculateK<7>( Type::real( tableau_.c[6] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<7>( tableau_.a[8] );
-
-            dispatcher().calculateK<8>( Type::real( tableau_.c[7] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<8>( tableau_.a[9] );
-
-            dispatcher().calculateK<9>( Type::real( tableau_.c[8] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<9>( tableau_.a[10] );
-
-            dispatcher().calculateK<10>( Type::real( tableau_.c[9] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<10>( tableau_.a[11] );
-
-            dispatcher().calculateK<11>( Type::real( tableau_.c[10] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<11>( tableau_.a[12] );
-
-            dispatcher().calculateK<12>( Type::real( tableau_.c[11] ), BufferRole::Buffer );
-
-            dispatcher().intermediateSumK<12>( tableau_.a[13] );
-
-            dispatcher().calculateK<13>( Type::real( tableau_.c[12] ), BufferRole::Buffer );
-            if ( !variable_time_step ) {
-
-                dispatcher().finalSumK<13>( tableau_.b );
-
-            } else {
-
-                dispatcher().intermediateSumK<13>( tableau_.b );
-
-                dispatcher().errorK( tableau_.errorRow() );
-            }
-        } );
-
-        if ( !variable_time_step )
-            return;
-
-        accept = adaptTimeStep( 1.0 / 8.0, false );
-
-        if ( accept ) {
-            swapBuffers();
-        }
-
-    } while ( !accept );
+    spec.shape = EmbeddedShape::NoExtraStage;
+    spec.adaptive = true;
+    spec.adaptive_power = 1.0 / 8.0;
+    configureScheme( spec );
 }
 
 REGISTER_SOLVER( "NSRK78", NSRK78, true, "Nullspace RK 13-stage 8th order" );
