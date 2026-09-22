@@ -23,7 +23,9 @@ double evalNum( const SystemDocument& doc, const ExprAst& e, const GuardEvalCont
                 const std::function<bool( const std::string&, int& )>& guard_lookup );
 
 bool isEnvelopeSlot( const SystemDocument& doc, const std::string& name ) {
-    return doc.findEnvelope( name ) >= 0;
+    // C1 subplan 19: an envelope is an `& envelope` matrix, so the slot and the
+    // matrix share the name. `empty` / `not empty` resolve to the envelope view.
+    return doc.isEnvelopeMatrix( name );
 }
 bool isMatrix( const SystemDocument& doc, const std::string& name ) {
     return doc.findMatrix( name ) >= 0;

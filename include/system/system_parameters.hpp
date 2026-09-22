@@ -290,13 +290,9 @@ class SystemParameters {
     std::map<std::string, int> guard_defines;
 
     // Envelope ReadIns
-    PHOENIX::Envelope pulse, pump, mask, initial_state, initial_reservoir, fft_mask, potential;
-
-    // C1 subplan 08: the declared envelope slots (from the active system
-    // document), each resolved to its Envelope. The built-in slot names borrow
-    // the fixed members above; an arbitrary declared slot owns its Envelope
-    // here. Built at the end of init(); drives the temporal amplitudes, the
-    // per-slot upload and the guard `empty`/`not empty` leaves.
+    // C1 subplan 19: there are no fixed envelope members any more. Every
+    // `& envelope` matrix owns its Envelope in `envelope_registry` below; the
+    // values are populated from the `--envelope <slot>` grammar.
     System::EnvelopeRegistry envelope_registry;
 
     FileHandler filehandler;
@@ -379,8 +375,6 @@ class SystemParameters {
     void parseEnvelopeSlots( int argc, char** argv );
     Envelope* envelopeSlot( const std::string& name );
     const Envelope* envelopeSlot( const std::string& name ) const;
-    // The fixed member a built-in slot name maps onto (nullptr when not one).
-    Envelope* builtinEnvelopeSlot( const std::string& name );
 
     // Guard result (0/1); 0 when the guard is not declared.
     int guardValue( const std::string& name ) const {

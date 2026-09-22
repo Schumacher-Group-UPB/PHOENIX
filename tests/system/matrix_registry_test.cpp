@@ -73,18 +73,11 @@ static void testGpscalarSlots() {
     CHECK( states.size() == 2 && reg.slot( states[0] ).name == "psi", "state[0] == psi" );
     CHECK( states.size() == 2 && reg.slot( states[1] ).name == "n", "state[1] == n" );
 
-    // Synthesized envelope init layers.
-    const MatrixSlot* initialState = reg.slot( "psi" );
-    bool has_envelope = false;
-    for ( const InitLayer& l : initialState->init )
-        if ( l.kind == InitKind::Envelope && l.arg == "initialState" ) has_envelope = true;
-    CHECK( has_envelope, "psi gets an envelope initialState layer" );
-
-    const MatrixSlot* pulse = reg.slot( "pulse" );
-    bool pulse_env = false;
-    for ( const InitLayer& l : pulse->init )
-        if ( l.kind == InitKind::Envelope && l.arg == "pulse" ) pulse_env = true;
-    CHECK( pulse_env, "pulse gets an envelope pulse layer" );
+    // C1 subplan 19: envelopes are `& envelope` matrices; the parser synthesizes
+    // their amp pair, and no envelope init layer is synthesized.
+    CHECK( doc.matrix( "psi" ) && !doc.matrix( "psi" )->envelope, "psi is not an envelope" );
+    CHECK( doc.matrix( "pump" ) && doc.matrix( "pump" )->envelope, "pump is an envelope matrix" );
+    CHECK( reg.slot( "pump_amp" ) && !reg.slot( "pump_amp" )->grid, "pump_amp is a non-grid amplitude slot" );
 
     // dW declares `init random gaussian`.
     const MatrixSlot* dw = reg.slot( "dW" );
@@ -139,9 +132,7 @@ static void testSyntheticDoc() {
         "-- Matrices --\n"
         "a : complex64 | complex32 & matrix & state & group left\n"
         "b : float64 & matrix & state & group right\n"
-        "c : complex64 & matrix & input\n"
-        "-- Envelopes --\n"
-        "envA : target a, complex, spatial\n"
+        "c : complex64 & matrix & input & envelope\n"
         "-- Kernel --\n"
         "    out(a)[i] = in(a)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "synthetic" );
@@ -154,10 +145,8 @@ static void testSyntheticDoc() {
     CHECK( reg.stateComponentsInGroup( "right" ).size() == 1, "right group has one state" );
     CHECK( !reg.slot( "b" )->complex_family, "b is real" );
     CHECK( reg.slot( "c" )->role == MatrixRole::Input, "c is input" );
-    bool env = false;
-    for ( const InitLayer& l : reg.slot( "a" )->init )
-        if ( l.kind == InitKind::Envelope && l.arg == "envA" ) env = true;
-    CHECK( env, "a has the synthesized envA layer" );
+    CHECK( r.document.matrix( "c" )->envelope, "c is an envelope matrix" );
+    CHECK( reg.slot( "c_amp" ) && reg.slot( "c_amp_next" ), "c amp pair synthesized" );
 }
 
 static void testOutputSelection() {
@@ -222,11 +211,13 @@ static void testOutputSelection() {
     // --- C1 subplan 18: `all`, globs, `not`, multi-group selection ---
 
     // `all` selects every active grid matrix; 1-D amplitude buffers are excluded.
+    // C1 subplan 19 adds the initial_state / initial_reservoir envelope inputs.
     const std::vector<std::string> all_out = selected( gp, { "all" }, /*initial=*/false );
-    CHECK( all_out.size() == 8, "`all` selects eight grid matrices" );
+    CHECK( all_out.size() == 10, "`all` selects ten grid matrices" );
     CHECK( has( all_out, "wavefunction_plus" ) && has( all_out, "reservoir_plus" ) && has( all_out, "pump_plus" )
                && has( all_out, "pulse_plus" ) && has( all_out, "potential_plus" ) && has( all_out, "fft_plus" )
-               && has( all_out, "fft_mask_plus" ) && has( all_out, "rk_error" ),
+               && has( all_out, "fft_mask_plus" ) && has( all_out, "rk_error" )
+               && has( all_out, "initial_state" ) && has( all_out, "initial_reservoir" ),
            "`all` selects every grid matrix" );
     CHECK( !has( all_out, "pump_amp" ) && !has( all_out, "pump_amp_next" ) && !has( all_out, "dW" ),
            "`all` excludes the 1-D amplitude/noise buffers" );
@@ -234,7 +225,7 @@ static void testOutputSelection() {
 
     // `not <pattern>` subtracts from the current set (globs included).
     const std::vector<std::string> all_but_fft = selected( gp, { "all", "not", "fft*" }, /*initial=*/false );
-    CHECK( all_but_fft.size() == 6, "`all not fft*` drops the two FFT buffers" );
+    CHECK( all_but_fft.size() == 8, "`all not fft*` drops the two FFT buffers" );
     CHECK( !has( all_but_fft, "fft_plus" ) && !has( all_but_fft, "fft_mask_plus" ), "`not fft*` excludes both fft buffers" );
     CHECK( has( all_but_fft, "wavefunction_plus" ), "`not fft*` keeps the other matrices" );
 
@@ -257,7 +248,9 @@ static void testOutputSelection() {
 
     // Globs match the declared name and the on-disk alias.
     const std::vector<std::string> amp_only = selected( gp, { "*_amp" }, false );
-    CHECK( amp_only.size() == 3 && has( amp_only, "pump_amp" ) && has( amp_only, "pulse_amp" ) && has( amp_only, "potential_amp" ),
+    CHECK( amp_only.size() == 6 && has( amp_only, "pump_amp" ) && has( amp_only, "pulse_amp" )
+               && has( amp_only, "potential_amp" ) && has( amp_only, "fft_mask_amp" )
+               && has( amp_only, "initial_state_amp" ) && has( amp_only, "initial_reservoir_amp" ),
            "glob `*_amp` matches the amplitude matrices" );
     CHECK( has( selected( gp, { "wave*" }, false ), "wavefunction_plus" ), "glob matches the on-disk alias" );
     CHECK( isGlobPattern( "fft*" ) && isGlobPattern( "p?mp" ) && !isGlobPattern( "psi" ), "glob detection" );
@@ -265,7 +258,7 @@ static void testOutputSelection() {
     // Multi-group: `all` still selects the matrix once; the writer iterates groups.
     selectActiveSystem( "gpscalar" );
     MatrixBuildOptions multi = gpscalarOptions( /*reservoir=*/true );
-    multi.groups_plus = 3;
+    multi.envelope_groups["pump"] = 3;
     MatrixRegistry gp_multi;
     gp_multi.build( activeDocument(), multi );
     CHECK( gp_multi.slot( "pump" ) && gp_multi.slot( "pump" )->group_count == 3, "pump carries three groups" );

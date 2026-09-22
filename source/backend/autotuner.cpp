@@ -187,15 +187,18 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const bool is_ssfm = halo == 0;
 
     // Per-launch overrides: the temporal-envelope group counts come from the
-    // envelopes, not the (not-yet-constructed) oscillation device buffers, so
-    // the timed kernel sees the real loop bounds. Only relevant for unbaked
-    // (default) runs; -bake emits them as immediates at scalarValue().
-    KernelRuntime::ScalarValue v_pump( double( sys.pump.groupSize() ), 0.0 );
-    KernelRuntime::ScalarValue v_pulse( double( sys.pulse.groupSize() ), 0.0 );
-    KernelRuntime::ScalarValue v_potential( double( sys.potential.groupSize() ), 0.0 );
-    std::map<std::string, KernelRuntime::ScalarValue> overrides = {
-        { "n_pumps", v_pump }, { "n_pulses", v_pulse }, { "n_potentials", v_potential },
-    };
+    // envelopes, not the (not-yet-filled) oscillation device buffers, so the
+    // timed kernel sees the real loop bounds. C1 subplan 19: one `n_<slot>` per
+    // declared `& envelope` matrix. Only relevant for unbaked (default) runs;
+    // -bake emits them as immediates at scalarValue().
+    std::map<std::string, KernelRuntime::ScalarValue> overrides;
+    size_t max_env_groups = 1;
+    for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
+        if ( !s.envelope ) continue;
+        const double g = double( s.envelope->groupSize() );
+        overrides["n_" + s.name] = KernelRuntime::ScalarValue( g, 0.0 );
+        max_env_groups = std::max<size_t>( max_env_groups, size_t( s.envelope->groupSize() ) );
+    }
 
     auto& disp = solver_.dispatcher();
 
@@ -212,13 +215,11 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         // SSFM: the dominant kernel is the full-grid nonlinear step; subgrid
         // layout does not affect it, so only its launch shape is measured.
         const size_t full = size_t( sys.p.N_c ) * sys.p.N_r;
-        const size_t max_groups = std::max<size_t>( 1, std::max( sys.pump.groupSize(), sys.potential.groupSize() ) );
+        const size_t max_groups = max_env_groups;
         auto cbuf = disp.getBuffer( max_groups * full * DSL::vectorTypeSize( DSL::VectorType::Complex64 ),
                                     BufferPersistence::PersistentDevice, "autotune_c" );
         auto rbuf = disp.getBuffer( max_groups * full * DSL::vectorTypeSize( DSL::VectorType::Float64 ),
                                     BufferPersistence::PersistentDevice, "autotune_r" );
-        const size_t n_pot = std::max<size_t>( 1, sys.potential.groupSize() );
-        const size_t n_pump = std::max<size_t>( 1, sys.pump.groupSize() );
 
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Nonlinear;
@@ -234,21 +235,14 @@ double Autotuner::timeCandidate( const Candidate& c ) {
             m.emplace( "in_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
             m.emplace( "out_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
         }
-        m.emplace( "potential", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
-        m.emplace( "potential_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
-        m.emplace( "potential_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pot * full } );
-        m.emplace( "potential_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pot } );
-        m.emplace( "potential_amp_next", DSL::SlangBuffer{ address_of( cbuf ), n_pot } );
-        m.emplace( "pump", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
-        m.emplace( "pump_plus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
-        m.emplace( "pump_minus", DSL::SlangBuffer{ address_of( rbuf ), n_pump * full } );
-        m.emplace( "pump_amp", DSL::SlangBuffer{ address_of( cbuf ), n_pump } );
-        m.emplace( "pump_amp_next", DSL::SlangBuffer{ address_of( cbuf ), n_pump } );
-        m.emplace( "pulse", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "pulse_plus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "pulse_minus", DSL::SlangBuffer{ address_of( cbuf ), full } );
-        m.emplace( "pulse_amp", DSL::SlangBuffer{ address_of( cbuf ), 1 } );
-        m.emplace( "pulse_amp_next", DSL::SlangBuffer{ address_of( cbuf ), 1 } );
+        // C1 subplan 19: one binding per declared `& envelope` matrix plus its
+        // auto `<slot>_amp` pair. All complex names share the complex scratch,
+        // all real names the real scratch (timing proxy; data never read).
+        for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
+            m.emplace( s.name, DSL::SlangBuffer{ address_of( s.is_complex ? cbuf : rbuf ), max_groups * full } );
+            m.emplace( s.name + "_amp", DSL::SlangBuffer{ address_of( cbuf ), max_groups } );
+            m.emplace( s.name + "_amp_next", DSL::SlangBuffer{ address_of( cbuf ), max_groups } );
+        }
         m.emplace( "dW", DSL::SlangBuffer{ address_of( cbuf ), full } );
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
@@ -258,7 +252,7 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
     // ---- RK: physics (stage 1) + summation + halo sync ---- //
     const Type::uint32 ch = halo > 0 ? halo - 1 : 0; // currentHaloFor(halo, 1)
-    const size_t max_groups = std::max<size_t>( 1, std::max( { sys.pump.groupSize(), sys.pulse.groupSize(), sys.potential.groupSize() } ) );
+    const size_t max_groups = max_env_groups;
 
     // One complex + one real scratch buffer, sized for the largest stacking a
     // kernel may access (groups * padded area). All complex matrix names bind
@@ -290,10 +284,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     phys.stochastic = sys.use_stochastic;
     jit.kernelSync( phys );
 
-    const size_t npumps = size_t( sys.pump.groupSize() );
-    const size_t npulses = size_t( sys.pulse.groupSize() );
-    const size_t npotentials = size_t( sys.potential.groupSize() );
-
     KernelRuntime::MatrixBindings pm;
     // C1 subplan 11: the physics kernel binds `in_<component>`/`out_<component>`
     // over the declared state list (not the retired literal GP names).
@@ -302,21 +292,14 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         pm.emplace( "in_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
         pm.emplace( "out_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    pm.emplace( "pump", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
-    pm.emplace( "pump_plus", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
-    pm.emplace( "pump_minus", DSL::SlangBuffer{ rbase, npumps * stage_stride } );
-    pm.emplace( "pulse", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
-    pm.emplace( "pulse_plus", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
-    pm.emplace( "pulse_minus", DSL::SlangBuffer{ cbase, npulses * stage_stride } );
-    pm.emplace( "potential", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
-    pm.emplace( "potential_plus", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
-    pm.emplace( "potential_minus", DSL::SlangBuffer{ rbase, npotentials * stage_stride } );
-    pm.emplace( "pump_amp", DSL::SlangBuffer{ cbase, npumps } );
-    pm.emplace( "pump_amp_next", DSL::SlangBuffer{ cbase, npumps } );
-    pm.emplace( "pulse_amp", DSL::SlangBuffer{ cbase, npulses } );
-    pm.emplace( "pulse_amp_next", DSL::SlangBuffer{ cbase, npulses } );
-    pm.emplace( "potential_amp", DSL::SlangBuffer{ cbase, npotentials } );
-    pm.emplace( "potential_amp_next", DSL::SlangBuffer{ cbase, npotentials } );
+    // C1 subplan 19: one binding per declared `& envelope` matrix plus its auto
+    // `<slot>_amp` pair (timing proxy; data never read).
+    for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
+        const size_t g = s.envelope ? size_t( s.envelope->groupSize() ) : 1;
+        pm.emplace( s.name, DSL::SlangBuffer{ s.is_complex ? cbase : rbase, g * stage_stride } );
+        pm.emplace( s.name + "_amp", DSL::SlangBuffer{ cbase, g } );
+        pm.emplace( s.name + "_amp_next", DSL::SlangBuffer{ cbase, g } );
+    }
     pm.emplace( "dW", DSL::SlangBuffer{ cbase, stage_stride } );
 
     const LaunchShape pshape = defaultLaunchShape( sys.block_size, sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );

@@ -335,16 +335,15 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
                 }
             }
 
-            // `--envelope` is generic; the slot names it accepts come from the
-            // active system document, so list them (C1 subplan 13).
+            // `--envelope` is generic; the slot names it accepts are the declared
+            // `& envelope` matrices of the active system document (C1 subplan 19).
             if ( d->cli_key && std::string( d->cli_key ) == "--envelope" ) {
                 const auto& doc = PHOENIX::System::activeDocument();
-                if ( !doc.envelopes.empty() ) {
+                const std::vector<int> envs = doc.envelopeMatrices();
+                if ( !envs.empty() ) {
                     os << PHOENIX::print::unifyLength( "", "", "Declared slots:", L1, L2, L3 ) << "\n";
-                    for ( const auto& e : doc.envelopes ) {
-                        const std::string shape = e.temporal ? "spatial + temporal" : "spatial";
-                        os << PHOENIX::print::unifyLength( "", e.name, shape, L1, L2, L3 ) << "\n";
-                    }
+                    for ( const int mi : envs )
+                        os << PHOENIX::print::unifyLength( "", doc.matrices[(std::size_t)mi].name, "spatial + temporal", L1, L2, L3 ) << "\n";
                 }
             }
 
@@ -453,18 +452,12 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     // Boundary Conditions
     os << "Boundary Condition: " << ( p.periodic_boundary_x ? "Periodic" : "Zero" ) << "(x):" << ( p.periodic_boundary_y ? "Periodic" : "Zero" ) << "(y)\n";
 
-    // Envelopes
+    // Envelopes (C1 subplan 19: one per declared `& envelope` matrix).
     os << PHOENIX::print::centerString( " Envelope Functions ", content_width(), '-' ) << "\n";
-    if ( pulse.size() > 0 )
-        os << "Pulse Envelopes:\n" << pulse.toString();
-    if ( pump.size() > 0 )
-        os << "Pump Envelopes:\n" << pump.toString();
-    if ( potential.size() > 0 )
-        os << "Potential Envelopes:\n" << potential.toString();
-    if ( fft_mask.size() > 0 )
-        os << "FFT Mask Envelopes:\n" << fft_mask.toString();
-    if ( initial_state.size() > 0 )
-        os << "Initial State Envelopes:\n" << initial_state.toString();
+    for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
+        if ( !s.envelope || s.envelope->size() == 0 ) continue;
+        os << s.name << " Envelopes:\n" << s.envelope->toString();
+    }
 
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Runtime Statistics ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
     double total = PHOENIX::TimeIt::totalRuntime();
@@ -483,7 +476,7 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     }
 
     os << "Calculated until t = " << p.t << "ps\n";
-    if ( fft_mask.size() > 0 )
+    if ( use_fft_mask )
         os << "Applying FFT every " << fft_every << " ps\n";
     os << "Output variables and plots every " << output_every << " ps\n";
     os << "Total allocated space for Device Matrices: " << DeviceMatrixBase::global_total_device_mb_max << " MB.\n";

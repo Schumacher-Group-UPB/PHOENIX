@@ -172,6 +172,16 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.scalars.push_back( { p.name, p.type.numeric } );
     }
 
+    // C1 subplan 19 (D-C1-49): every `& envelope` matrix gets a synthesized
+    // Int32 `n_<slot>` count scalar, resolved at codegen by
+    // KernelRuntime::scalarValue(). Declared only when the body references it.
+    for ( const int mi : doc.envelopeMatrices() ) {
+        const std::string n = "n_" + doc.matrices[(std::size_t)mi].name;
+        if ( !ids.count( n ) ) continue;
+        if ( !scalar_added.insert( n ).second ) continue;
+        src.scalars.push_back( { n, { DSL::VectorType::Int32 } } );
+    }
+
     src.body = rewriteKernelAccessors( block.body );
     return src;
 }

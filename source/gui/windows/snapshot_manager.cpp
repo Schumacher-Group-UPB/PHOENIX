@@ -190,17 +190,11 @@ void SnapshotManager::take( Solver& solver ) {
     }
 
     // Full-state capture: envelope runstrings + kernel params so a restore
-    // can reconstruct the pulse/pump/potential layout and physics.
-    const auto captureEnv = [&]( const char* key, const PHOENIX::Envelope& env ) {
-        if ( env.size() > 0 ) s.envelopes[key] = env.toRunstring( key );
-    };
-    captureEnv( "pulse",            sys.pulse );
-    captureEnv( "pump",             sys.pump );
-    captureEnv( "potential",        sys.potential );
-    captureEnv( "mask",             sys.mask );
-    captureEnv( "fftMask",          sys.fft_mask );
-    captureEnv( "initialState",     sys.initial_state );
-    captureEnv( "initialReservoir", sys.initial_reservoir );
+    // can reconstruct the declared `& envelope` layout and physics.
+    for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
+        if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
+        s.envelopes[slot.name] = slot.envelope->toRunstring( slot.name );
+    }
     s.params = sys.kernel_parameters;
 
     // Disk (or Both): async-write to <outputPath>/snapshots/.

@@ -205,7 +205,7 @@ struct MatrixContainer {
     // matrices are pure compute scratch: device-only.
     // `precision` is the runtime device-precision ceiling: it selects the
     // device element type of every buffer (see deviceElemFor).
-    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const int n_pulses_plus, const int n_pumps_plus, const int n_potentials_plus, const int n_pulses_minus, const int n_pumps_minus, const int n_potentials_minus, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
+    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const std::map<std::string, int>& envelope_groups, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
         // Cache triggers
         this->use_twin_mode = use_twin_mode;
         this->use_fft = use_fft;
@@ -227,8 +227,9 @@ struct MatrixContainer {
         build.N_c = (Type::uint32)N_c;
         build.N_r = (Type::uint32)N_r;
         build.ceiling = precision;
-        build.groups_plus = std::max( 1, n_pulses_plus );
-        build.groups_minus = std::max( 1, n_pulses_minus );
+        build.groups_plus = 1;
+        build.groups_minus = 1;
+        build.envelope_groups = envelope_groups;
         build.use_twin_mode = use_twin_mode;
         build.use_reservoir = use_reservoir;
         build.use_fft = use_fft;
@@ -321,27 +322,27 @@ struct MatrixContainer {
 
             // MARK: Input envelope matrices
             if ( n == "pump" || n == "pump_plus" ) {
-                constructSubgridReal( pump_plus, "pump_plus", (Type::uint32)n_pumps_plus, display );
+                constructSubgridReal( pump_plus, "pump_plus", (Type::uint32)slot.group_count, display );
                 continue;
             }
             if ( n == "pump_minus" ) {
-                constructSubgridReal( pump_minus, "pump_minus", (Type::uint32)n_pumps_minus, display );
+                constructSubgridReal( pump_minus, "pump_minus", (Type::uint32)slot.group_count, display );
                 continue;
             }
             if ( n == "pulse" || n == "pulse_plus" ) {
-                constructSubgridComplex( pulse_plus, "pulse_plus", (Type::uint32)n_pulses_plus, display );
+                constructSubgridComplex( pulse_plus, "pulse_plus", (Type::uint32)slot.group_count, display );
                 continue;
             }
             if ( n == "pulse_minus" ) {
-                constructSubgridComplex( pulse_minus, "pulse_minus", (Type::uint32)n_pulses_minus, display );
+                constructSubgridComplex( pulse_minus, "pulse_minus", (Type::uint32)slot.group_count, display );
                 continue;
             }
             if ( n == "potential" || n == "potential_plus" ) {
-                constructSubgridReal( potential_plus, "potential_plus", (Type::uint32)n_potentials_plus, display );
+                constructSubgridReal( potential_plus, "potential_plus", (Type::uint32)slot.group_count, display );
                 continue;
             }
             if ( n == "potential_minus" ) {
-                constructSubgridReal( potential_minus, "potential_minus", (Type::uint32)n_potentials_minus, display );
+                constructSubgridReal( potential_minus, "potential_minus", (Type::uint32)slot.group_count, display );
                 continue;
             }
 

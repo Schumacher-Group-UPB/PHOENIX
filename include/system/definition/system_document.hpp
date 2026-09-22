@@ -26,9 +26,13 @@
 //   n_plus   : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR
 //   dW       : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC
 //   filtermat_plus : float16 & matrix & input & default 1.0 & fft filter_by filtermat_plus
+//   pulse_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
 //
-//   -- Envelopes --
-//   pulse : target psi_plus, complex, temporal
+//   (There is no separate `-- Envelopes --` section: an `& envelope` on an
+//    input/auxiliary matrix is the single envelope declaration. The parser
+//    synthesizes `<name>_amp` / `<name>_amp_next` auxiliary matrices and the
+//    Int32 `n_<name>` scalar from it, and `--envelope <name> ...` populates it.
+//    `& envelope` is illegal on a `state` matrix — states are never envelopes.)
 //
 //   -- Guards --
 //   GUARD_TETM       : psi_minus not empty
@@ -54,6 +58,9 @@
 //     `output` when no state/input role is given). `& output <file>` also sets
 //     the on-disk name; the name-only `& output_name <file>` sets it without
 //     enabling per-step output (the initial-matrix dump uses it).
+//   * `& envelope` marks an input/auxiliary matrix as an envelope slot
+//     (D-C1-48/49). It is mutually exclusive with `& state`. The slot name is
+//     the matrix name; `--envelope <name> ...` populates it.
 //   * `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
 //     matrix, and they are legal for `state` matrices only (D-C1-43).
 //   * Guards are boolean expressions over declared parameters, matrices and
@@ -212,23 +219,16 @@ struct MatrixDecl {
     bool optional = false;
     bool regen = false;                // re-evaluate init layers per iteration (D-C1-45)
     bool normalize = false;            // imaginary-time normalization target (D-C1-28)
+    // C1 subplan 19 (D-C1-48/49): this input/auxiliary matrix is an envelope
+    // slot. The slot name is the matrix name; the parser synthesizes
+    // `<name>_amp` / `<name>_amp_next` and the Int32 `n_<name>` scalar. Illegal
+    // on a `state` matrix.
+    bool envelope = false;
     std::string default_text;
     std::optional<std::string> fft_filter_by;
     std::optional<std::string> only_when;
-    std::optional<std::string> group;  // grouping/polarization tag (D-C1-13)
+    std::optional<std::string> group;  // grouping tag (D-C1-13; display/normalization metadata only)
     std::vector<InitLayer> init;
-    int line = 0;
-};
-
-struct EnvelopeSlotDecl {
-    std::string name;
-    std::string target_matrix;
-    std::string polarization; // "plus" | "minus" | "both" | ""
-    bool is_complex = true;
-    bool spatial = true;
-    bool temporal = false;
-    bool amplitude = false;
-    std::optional<int> group;
     int line = 0;
 };
 
@@ -277,7 +277,6 @@ struct SystemDocument {
 
     std::vector<ParameterDecl> params;
     std::vector<MatrixDecl> matrices;
-    std::vector<EnvelopeSlotDecl> envelopes;
     std::vector<GuardDecl> guards;
     std::vector<KernelBlock> kernels; // at most one per KernelKind
     std::optional<SummationHook> summation;
@@ -285,7 +284,6 @@ struct SystemDocument {
     // Precomputed lookups (populated by the parser; no hot-loop string hashing).
     std::unordered_map<std::string, int> param_index;
     std::unordered_map<std::string, int> matrix_index;
-    std::unordered_map<std::string, int> envelope_index;
     std::unordered_map<std::string, int> guard_index;
 
     int findParameter( const std::string& n ) const {
@@ -295,10 +293,6 @@ struct SystemDocument {
     int findMatrix( const std::string& n ) const {
         const auto it = matrix_index.find( n );
         return it == matrix_index.end() ? -1 : it->second;
-    }
-    int findEnvelope( const std::string& n ) const {
-        const auto it = envelope_index.find( n );
-        return it == envelope_index.end() ? -1 : it->second;
     }
     int findGuard( const std::string& n ) const {
         const auto it = guard_index.find( n );
@@ -312,10 +306,6 @@ struct SystemDocument {
     const MatrixDecl* matrix( const std::string& n ) const {
         const int i = findMatrix( n );
         return i < 0 ? nullptr : &matrices[(std::size_t)i];
-    }
-    const EnvelopeSlotDecl* envelope( const std::string& n ) const {
-        const int i = findEnvelope( n );
-        return i < 0 ? nullptr : &envelopes[(std::size_t)i];
     }
     const GuardDecl* guard( const std::string& n ) const {
         const int i = findGuard( n );
@@ -340,6 +330,21 @@ struct SystemDocument {
         for ( std::size_t i = 0; i < matrices.size(); ++i )
             if ( matrices[i].role == MatrixRole::State ) out.push_back( (int)i );
         return out;
+    }
+
+    // Ordered indices of the `& envelope` matrices (the declared envelope slots,
+    // C1 subplan 19).
+    std::vector<int> envelopeMatrices() const {
+        std::vector<int> out;
+        for ( std::size_t i = 0; i < matrices.size(); ++i )
+            if ( matrices[i].envelope ) out.push_back( (int)i );
+        return out;
+    }
+
+    // True when `name` names an `& envelope` matrix.
+    bool isEnvelopeMatrix( const std::string& name ) const {
+        const MatrixDecl* m = matrix( name );
+        return m && m->envelope;
     }
 };
 

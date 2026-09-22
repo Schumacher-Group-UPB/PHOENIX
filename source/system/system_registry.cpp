@@ -348,36 +348,21 @@ void SystemParameters::evaluateSystemGuards() {
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
 }
 
-Envelope* SystemParameters::builtinEnvelopeSlot( const std::string& name ) {
-    if ( name == "pulse" )            return &pulse;
-    if ( name == "pump" )             return &pump;
-    if ( name == "potential" )        return &potential;
-    if ( name == "mask" )             return &mask;
-    if ( name == "fftMask" || name == "fft_mask" ) return &fft_mask;
-    if ( name == "initialState" || name == "initState" ) return &initial_state;
-    if ( name == "initialReservoir" || name == "initReservoir" ) return &initial_reservoir;
-    return nullptr;
-}
-
 void SystemParameters::buildEnvelopeRegistry( int, char** ) {
     const System::SystemDocument& doc = System::activeDocument();
-    // Arbitrary declared slots get an empty owned Envelope here; the values are
-    // filled by parseEnvelopeSlots() from the `--envelope <slot>` grammar.
-    envelope_registry.build(
-        doc,
-        [this]( const std::string& name ) -> Envelope* { return builtinEnvelopeSlot( name ); },
-        []( const System::EnvelopeSlot& ) -> Envelope { return Envelope{}; } );
+    // C1 subplan 19: one slot per `& envelope` matrix, each owning an empty
+    // Envelope that parseEnvelopeSlots() fills from the `--envelope` grammar.
+    envelope_registry.build( doc );
 }
 
 void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
-    const System::SystemDocument& doc = System::activeDocument();
-
     // Group the `--envelope <slot>` blocks by slot. Repeated `--<slot>` markers
     // in the synthesized argv let Envelope::fromCommandlineArguments accumulate
     // several blocks for one slot into a single envelope (stacking, D-C1-36).
+    // `NAME1+NAME2 ...` populates several slots with the same parameters
+    // (C1 subplan 19 / D-C1-48).
     std::vector<std::string> order; // first-seen slot order (deterministic)
     std::unordered_map<std::string, std::vector<std::string>> blocks;
-    std::unordered_map<std::string, bool> temporal_of;
 
     for ( int i = 1; i < argc; ++i ) {
         const std::string tok = argv[i] ? argv[i] : "";
@@ -385,30 +370,45 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
 
         if ( i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '-' || argv[i + 1][0] == '\0' )
             throw std::runtime_error( "--envelope requires a declared slot name." );
-        const std::string slot = argv[i + 1];
+        const std::string spec = argv[i + 1];
 
-        const int si = doc.findEnvelope( slot );
-        if ( si < 0 && !builtinEnvelopeSlot( slot ) ) {
-            std::string names;
-            for ( const System::EnvelopeSlotDecl& e : doc.envelopes )
-                names += ( names.empty() ? "" : ", " ) + e.name;
-            throw std::runtime_error( "Unknown envelope slot '" + slot + "' for system '" + doc.name +
-                                      "'. Declared slots: " + ( names.empty() ? std::string( "(none)" ) : names ) + "." );
+        // Split `a+b+c` into the individual slot names.
+        std::vector<std::string> slots;
+        std::size_t start = 0;
+        while ( start <= spec.size() ) {
+            const std::size_t plus = spec.find( '+', start );
+            const std::string s = ( plus == std::string::npos ) ? spec.substr( start )
+                                                                : spec.substr( start, plus - start );
+            if ( !s.empty() ) slots.push_back( s );
+            if ( plus == std::string::npos ) break;
+            start = plus + 1;
         }
-        const bool temporal = si >= 0 ? doc.envelopes[(std::size_t)si].temporal : false;
+        if ( slots.empty() )
+            throw std::runtime_error( "--envelope requires a declared slot name." );
 
-        if ( blocks.find( slot ) == blocks.end() ) order.push_back( slot );
-        temporal_of[slot] = temporal;
+        for ( const std::string& slot : slots ) {
+            if ( envelope_registry.find( slot ) < 0 ) {
+                std::string names;
+                for ( const System::EnvelopeSlot& e : envelope_registry.slots() )
+                    names += ( names.empty() ? "" : ", " ) + e.name;
+                const System::SystemDocument& doc = System::activeDocument();
+                throw std::runtime_error( "Unknown envelope slot '" + slot + "' for system '" + doc.name +
+                                          "'. Declared slots: " + ( names.empty() ? std::string( "(none)" ) : names ) + "." );
+            }
+            if ( blocks.find( slot ) == blocks.end() ) order.push_back( slot );
+        }
 
         // The block runs to the next `--envelope`; the envelope parser stops at
         // the first non-keyword (a following flag) anyway, so trailing flags are
-        // harmless.
-        auto& toks = blocks[slot];
-        toks.push_back( "--" + slot );
-        for ( int j = i + 2; j < argc; ++j ) {
-            const std::string t = argv[j] ? argv[j] : "";
-            if ( t == "--envelope" ) break;
-            toks.push_back( t );
+        // harmless. Every slot in `a+b` gets the same block.
+        for ( const std::string& slot : slots ) {
+            auto& toks = blocks[slot];
+            toks.push_back( "--" + slot );
+            for ( int j = i + 2; j < argc; ++j ) {
+                const std::string t = argv[j] ? argv[j] : "";
+                if ( t == "--envelope" ) break;
+                toks.push_back( t );
+            }
         }
         ++i; // skip the slot token
     }
@@ -422,7 +422,7 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
         ptrs.reserve( storage.size() );
         for ( std::string& s : storage ) ptrs.push_back( s.data() );
 
-        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, temporal_of[slot] );
+        Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, /*time=*/true );
 
         Envelope* target = envelopeSlot( slot );
         if ( !target )
@@ -432,13 +432,11 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
 }
 
 Envelope* SystemParameters::envelopeSlot( const std::string& name ) {
-    if ( Envelope* e = envelope_registry.envelope( name ) ) return e;
-    return builtinEnvelopeSlot( name );
+    return envelope_registry.envelope( name );
 }
 
 const Envelope* SystemParameters::envelopeSlot( const std::string& name ) const {
-    if ( const Envelope* e = envelope_registry.envelope( name ) ) return e;
-    return const_cast<SystemParameters*>( this )->builtinEnvelopeSlot( name );
+    return envelope_registry.envelope( name );
 }
 
 std::string SystemParameters::toSystemRunstring() const {

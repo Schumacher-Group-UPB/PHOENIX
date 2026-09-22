@@ -85,19 +85,15 @@ psi_plus  : complex64 | complex32 & matrix & state & output & default 0.0
 psi_minus : complex64 | complex32 & matrix & state & only_when GUARD_TETM
 n_plus    : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR
 filtermat_plus : float16 & matrix & input & default 1.0
-pump_plus : complex64 | complex32 & matrix & input & init envelope pump
+pump_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
 dW        : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC & init random gaussian
 copy_src  : complex64 & matrix & input & init copy psi_plus
 fft_plus  : complex64 | complex32 & matrix & auxiliary & fft filter_by filtermat_plus
 out_only  : float32 & matrix & output
 
--- Envelopes --
-pulse : target psi_plus, complex, temporal
-pump  : target pump_plus, complex, spatial, temporal
-
 -- Guards --
 GUARD_TETM       : psi_minus not empty
-GUARD_RESERVOIR  : n_plus not empty or pump not empty
+GUARD_RESERVOIR  : n_plus not empty or pump_plus not empty
 GUARD_STOCHASTIC : dW != 0 and gamma_c > 0.0
 
 -- Kernel --
@@ -151,8 +147,8 @@ static void testFull() {
                && mt->derived_formula->op == "/",
            "derived FORMULA parsed to an AST" );
 
-    // Matrices
-    CHECK( d.matrices.size() == 9, "nine matrices" );
+    // Matrices (nine declared + the two synthesized pump_plus amp buffers).
+    CHECK( d.matrices.size() == 11, "eleven matrices" );
     const MatrixDecl* ps = d.matrix( "psi_plus" );
     CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi_plus state + output" );
     const MatrixDecl* pm = d.matrix( "psi_minus" );
@@ -168,20 +164,16 @@ static void testFull() {
     CHECK( cs && cs->init.size() == 1 && cs->init[0].kind == InitKind::Copy && cs->init[0].arg == "psi_plus",
            "copy init layer" );
     const MatrixDecl* pp = d.matrix( "pump_plus" );
-    CHECK( pp && pp->init.size() == 1 && pp->init[0].kind == InitKind::Envelope && pp->init[0].arg == "pump",
-           "envelope init layer" );
+    CHECK( pp && pp->envelope, "pump_plus is an & envelope matrix" );
+    CHECK( d.matrix( "pump_plus_amp" ) && d.matrix( "pump_plus_amp_next" ), "amp pair synthesized" );
     const MatrixDecl* oo = d.matrix( "out_only" );
     CHECK( oo && oo->role == MatrixRole::Output && oo->output, "& output only => output role + flag" );
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 3 && states[0] == 0 && states[1] == 1 && states[2] == 2, "ordered state list" );
 
-    // Envelopes
-    CHECK( d.envelopes.size() == 2, "two envelope slots" );
-    const EnvelopeSlotDecl* pulse = d.envelope( "pulse" );
-    CHECK( pulse && pulse->target_matrix == "psi_plus" && pulse->temporal && pulse->amplitude && pulse->is_complex,
-           "pulse slot" );
-    const EnvelopeSlotDecl* pump = d.envelope( "pump" );
-    CHECK( pump && pump->target_matrix == "pump_plus" && pump->temporal, "pump slot" );
+    // Envelopes (subplan 19: one slot per `& envelope` matrix).
+    const std::vector<int> envs = d.envelopeMatrices();
+    CHECK( envs.size() == 1 && d.matrices[(std::size_t)envs[0]].name == "pump_plus", "one envelope matrix" );
 
     // Guards
     CHECK( d.guards.size() == 3, "three guards" );
@@ -273,12 +265,13 @@ static void testBuiltins() {
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 2, "two state components (psi, n)" );
 
-    // Envelopes target the unsuffixed scalar matrices.
-    const EnvelopeSlotDecl* pulse = d.envelope( "pulse" );
-    CHECK( pulse && pulse->target_matrix == "pulse" && pulse->temporal && pulse->amplitude && pulse->is_complex,
-           "pulse envelope slot" );
-    const EnvelopeSlotDecl* init = d.envelope( "initialState" );
-    CHECK( init && init->target_matrix == "psi" && !init->temporal, "initialState envelope slot" );
+    // Envelopes are `& envelope` matrices (subplan 19).
+    const MatrixDecl* pulse = d.matrix( "pulse" );
+    CHECK( pulse && pulse->envelope && pulse->role == MatrixRole::Input, "pulse is an input envelope matrix" );
+    const MatrixDecl* init = d.matrix( "initial_state" );
+    CHECK( init && init->envelope, "initial_state is an envelope matrix" );
+    CHECK( d.matrix( "pulse_amp" ) && d.matrix( "pulse_amp_next" ), "pulse amp pair synthesized" );
+    CHECK( d.matrix( "initial_state_amp" ), "initial_state amp pair synthesized" );
 
     // Guards: five, no TETM (the scalar system has no twin branch).
     CHECK( d.guards.size() == 5, "five guards" );
@@ -319,7 +312,7 @@ static void testBuiltins() {
     CHECK( gt.ok(), "gptetm parses" );
     CHECK( gt.document.name == "gptetm", "gptetm metadata" );
     CHECK( gt.document.params.size() == 10, "gptetm has ten parameters" );
-    CHECK( gt.document.matrices.size() == 22, "gptetm has the plus/minus matrix set" );
+    CHECK( gt.document.matrices.size() == 38, "gptetm has the plus/minus matrix set + synthesized amps" );
     const MatrixDecl* gtm = gt.document.matrix( "psi_minus" );
     CHECK( gtm && gtm->role == MatrixRole::State && !gtm->only_when, "gptetm psi_minus unconditional" );
     CHECK( gt.document.stateMatrices().size() == 4, "gptetm four state components" );
@@ -336,23 +329,40 @@ static void testBuiltins() {
 // ---------------------------------------------------------------------------
 
 static void testKindNamespaces() {
-    std::printf( "-- unit: per-kind symbol namespaces --\n" );
-    // An envelope slot may share its name with the matrix it targets (natural
-    // once the GP `_plus` suffix is dropped). Duplicates within one kind are
-    // still rejected (covered by testInvalid).
-    const std::string src =
+    std::printf( "-- unit: envelope declaration rules --\n" );
+    // `& envelope` is legal on an input matrix (the slot name is the matrix
+    // name); a duplicate matrix is still rejected, and `& state & envelope` is
+    // a hard error (D-C1-48).
+    const std::string ok_src =
         "-- Matrices --\n"
         "psi : complex64 & matrix & state\n"
-        "pulse : complex64 & matrix & input\n"
-        "-- Envelopes --\n"
-        "pulse : target pulse, complex, spatial\n"
+        "pulse : complex64 & matrix & input & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = 0;\n";
-    const SystemParseResult r = parseSystemSource( src, "names.system" );
+    const SystemParseResult r = parseSystemSource( ok_src, "names.system" );
     if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "names.system" ).c_str() );
-    CHECK( r.ok(), "matrix and envelope slot may share a name" );
-    CHECK( r.document.findMatrix( "pulse" ) >= 0 && r.document.findEnvelope( "pulse" ) >= 0,
-           "both names resolve in their own namespace" );
+    CHECK( r.ok(), "input envelope matrix accepted" );
+    CHECK( r.document.matrix( "pulse" )->envelope && r.document.matrix( "pulse_amp" ), "amp synthesized" );
+
+    const std::string bad_src =
+        "-- Matrices --\n"
+        "psi : complex64 & matrix & state & envelope\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = 0;\n";
+    const SystemParseResult rb = parseSystemSource( bad_src, "bad.system" );
+    CHECK( !rb.ok() && hasMessage( rb, "state" ) && hasMessage( rb, "envelope" ),
+           "state + envelope rejected" );
+
+    const std::string dup_amp =
+        "-- Matrices --\n"
+        "psi : complex64 & matrix & state\n"
+        "pulse : complex64 & matrix & input & envelope\n"
+        "pulse_amp : complex64 & matrix & auxiliary\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = 0;\n";
+    const SystemParseResult rd = parseSystemSource( dup_amp, "dup.system" );
+    CHECK( !rd.ok() && hasMessage( rd, "must not be declared by hand" ),
+           "hand-declared synthesized amp rejected" );
 }
 
 // ---------------------------------------------------------------------------
@@ -437,9 +447,9 @@ static void testInvalid() {
                  "-- Matrices --\nm : complex64 & matrix & input\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "only valid for a state matrix" );
 
-    expectError( "unknown envelope target",
+    expectError( "retired Envelopes section",
                  "-- Envelopes --\np : target nope, complex\n-- Kernel --\nx\n",
-                 "targets unknown matrix 'nope'" );
+                 "retired" );
 
     expectError( "unknown matrix attribute",
                  "-- Matrices --\nm : complex64 & matrix & bogus\n-- Kernel --\nx\n",

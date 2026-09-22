@@ -36,32 +36,29 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
 }
 
 // Bind the bare (non-accessor) envelope / temporal-amplitude / noise matrices a
-// physics or SSFM kernel references by name. Both the GP-scalar (no suffix) and
-// GP-TE/TM (plus/minus) spellings are supplied; a kernel declares only the ones
-// it uses, so the extras are inert. Shared by the RK step verb and the SSFM
-// iterator (subplan 06).
+// physics or SSFM kernel references by name. C1 subplan 19: every `& envelope`
+// matrix is bound under its own name (the slot name is the matrix name), and
+// every declared temporal slot binds its auto-synthesized `<slot>_amp` /
+// `<slot>_amp_next` pair. Shared by the RK step verb and the SSFM iterator.
 inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
-                                MatrixContainer& matrix, const MatrixContainer::Pointers& dp,
-                                size_t stage_stride, void* random_number, size_t random_count ) {
-    // Spatial envelope matrices keep the GP spellings (the built-in kernels
-    // reference them by name). Their group counts are the declared temporal
-    // slot counts (C1 subplan 08).
-    const size_t n_pumps = solver.temporalAmplitudeCount( "pump" );
-    const size_t n_pulses = solver.temporalAmplitudeCount( "pulse" );
-    const size_t n_potentials = solver.temporalAmplitudeCount( "potential" );
-    m.emplace( "pump", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
-    m.emplace( "pump_plus", matrix.pump_plus.binding( dp.pump_plus, n_pumps * stage_stride ) );
-    m.emplace( "pump_minus", matrix.pump_minus.binding( dp.pump_minus, n_pumps * stage_stride ) );
-    m.emplace( "pulse", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
-    m.emplace( "pulse_plus", matrix.pulse_plus.binding( dp.pulse_plus, n_pulses * stage_stride ) );
-    m.emplace( "pulse_minus", matrix.pulse_minus.binding( dp.pulse_minus, n_pulses * stage_stride ) );
-    m.emplace( "potential", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
-    m.emplace( "potential_plus", matrix.potential_plus.binding( dp.potential_plus, n_potentials * stage_stride ) );
-    m.emplace( "potential_minus", matrix.potential_minus.binding( dp.potential_minus, n_potentials * stage_stride ) );
-    // C1 subplan 08: every declared temporal slot binds its amplitude vectors as
-    // `<slot>_amp` / `<slot>_amp_next`. The built-in slot names reproduce the
-    // historical pump_amp/pulse_amp/potential_amp bindings, so the emitted GP
-    // kernels are unchanged; an arbitrary temporal slot gets its own binding.
+                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride,
+                                void* random_number, size_t random_count ) {
+    // Spatial envelope matrices: one binding per declared `& envelope` matrix.
+    // A kernel declares only the ones it references, so the extras are inert.
+    for ( const System::EnvelopeSlot& slot : solver.system.envelope_registry.slots() ) {
+        MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
+        if ( h.complex_mat ) {
+            const size_t groups = h.complex_mat->matrixCount();
+            m.emplace( slot.name, h.complex_mat->binding( h.complex_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
+        } else if ( h.real_mat ) {
+            const size_t groups = h.real_mat->matrixCount();
+            m.emplace( slot.name, h.real_mat->binding( h.real_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
+        }
+        // A tagged (fft_mask) or unbound (initial_state) slot is not a kernel
+        // input; nothing to bind.
+    }
+    // Every declared temporal slot binds its amplitude vectors as `<slot>_amp` /
+    // `<slot>_amp_next`.
     for ( auto& ta : solver.dev_temporal_amplitudes ) {
         m.emplace( ta.slot + "_amp", DSL::SlangBuffer{ ta.amp.devicePtr(), ta.amp.count(), ta.amp.elemSize() } );
         m.emplace( ta.slot + "_amp_next", DSL::SlangBuffer{ ta.amp_next.devicePtr(), ta.amp_next.count(), ta.amp_next.elemSize() } );
@@ -137,7 +134,7 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
         }
     }
     // Bare input/auxiliary matrices referenced by name in the body.
-    bindEnvelopeInputs( m, solver_, matrix, dp, stage_stride,
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride,
                         dp.random_number, system.p.subgrid_N2_with_halo );
 
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );

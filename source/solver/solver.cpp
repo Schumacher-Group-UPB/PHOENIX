@@ -244,7 +244,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     if ( system.p.t - fft_cached_t >= system.fft_every ) {
         // Calculate the FFT
         fft_cached_t = system.p.t;
-        applyFFTFilter( system.fft_mask.size() > 0 );
+        applyFFTFilter( system.use_fft_mask );
     }
 
     // Drains the plan's timestamps into TimeIt, but only every --benchmark every

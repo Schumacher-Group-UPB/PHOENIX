@@ -60,12 +60,11 @@ const char* kFixture =
     "-- Matrices --\n"
     "a : complex64 & matrix & state\n"
     "b : complex64 & matrix & state & only_when G_B\n"
-    "-- Envelopes --\n"
-    "envA : target a, complex, spatial\n"
+    "ea : complex64 & matrix & input & envelope\n"
     "-- Guards --\n"
     "G_B   : q > 1.0\n"
-    "G_AND : envA not empty and G_B\n"
-    "G_OR  : envA empty or G_B\n"
+    "G_AND : ea not empty and G_B\n"
+    "G_OR  : ea empty or G_B\n"
     "G_NOT : not G_B\n"
     "G_MAT : b not empty\n"
     "-- Kernel --\n"
@@ -76,10 +75,10 @@ void testLeafKinds() {
     const SystemParseResult r = parseSystemSource( kFixture, "fixture" );
     CHECK( r.ok(), "fixture parses" );
 
-    // q = 2 (G_B true), envA non-empty.
+    // q = 2 (G_B true), ea non-empty.
     {
         const auto m = evaluateGuards( r.document,
-                                       makeCtx( { { "q", 2.0 } }, { { "envA", true } } ) );
+                                       makeCtx( { { "q", 2.0 } }, { { "ea", true } } ) );
         CHECK( guard( m, "G_B" ) == 1, "parameter comparison true" );
         CHECK( guard( m, "G_AND" ) == 1, "envelope-not-empty and guard" );
         CHECK( guard( m, "G_OR" ) == 1, "or true" );
@@ -87,29 +86,29 @@ void testLeafKinds() {
         CHECK( guard( m, "G_MAT" ) == 1, "gated matrix present when its guard is true" );
     }
 
-    // q = 0 (G_B false), envA non-empty.
+    // q = 0 (G_B false), ea non-empty.
     {
         const auto m = evaluateGuards( r.document,
-                                       makeCtx( { { "q", 0.0 } }, { { "envA", true } } ) );
+                                       makeCtx( { { "q", 0.0 } }, { { "ea", true } } ) );
         CHECK( guard( m, "G_B" ) == 0, "parameter comparison false" );
         CHECK( guard( m, "G_AND" ) == 0, "and with false" );
-        CHECK( guard( m, "G_OR" ) == 0, "envA empty false or G_B false" );
+        CHECK( guard( m, "G_OR" ) == 0, "ea empty false or G_B false" );
         CHECK( guard( m, "G_NOT" ) == 1, "not of false" );
         CHECK( guard( m, "G_MAT" ) == 0, "gated matrix absent when its guard is false" );
     }
 
-    // q = 2 (G_B true), envA empty.
+    // q = 2 (G_B true), ea empty.
     {
         const auto m = evaluateGuards( r.document,
-                                       makeCtx( { { "q", 2.0 } }, { { "envA", false } } ) );
+                                       makeCtx( { { "q", 2.0 } }, { { "ea", false } } ) );
         CHECK( guard( m, "G_AND" ) == 0, "and with empty envelope" );
-        CHECK( guard( m, "G_OR" ) == 1, "envA empty true or G_B" );
+        CHECK( guard( m, "G_OR" ) == 1, "ea empty true or G_B" );
     }
 
     // -dense forces a gated matrix present even when its guard is false.
     {
         const auto m = evaluateGuards( r.document,
-                                       makeCtx( { { "q", 0.0 } }, { { "envA", false } } ),
+                                       makeCtx( { { "q", 0.0 } }, { { "ea", false } } ),
                                        /*dense=*/true );
         CHECK( guard( m, "G_MAT" ) == 1, "-dense forces gated matrix present" );
     }
@@ -136,7 +135,7 @@ void testBuiltinGuards() {
         const auto m = evaluateGuards( activeDocument(),
                                        makeCtx( { { "stochastic_amplitude", 0.0 } },
                                                 { { "pump", true }, { "pulse", false },
-                                                  { "potential", false }, { "initialReservoir", false } } ) );
+                                                  { "potential", false }, { "initial_reservoir", false } } ) );
         CHECK( guard( m, "PHOENIX_USE_RESERVOIR" ) == 1, "gpscalar reservoir on with pump" );
         CHECK( guard( m, "PHOENIX_USE_PUMP" ) == 1, "gpscalar pump on" );
         CHECK( guard( m, "PHOENIX_USE_PULSE" ) == 0, "gpscalar pulse off" );
@@ -148,7 +147,7 @@ void testBuiltinGuards() {
         const auto m = evaluateGuards( activeDocument(),
                                        makeCtx( { { "stochastic_amplitude", 0.5 } },
                                                 { { "pump", false }, { "pulse", true },
-                                                  { "potential", false }, { "initialReservoir", true } } ) );
+                                                  { "potential", false }, { "initial_reservoir", true } } ) );
         CHECK( guard( m, "PHOENIX_USE_RESERVOIR" ) == 1, "gpscalar reservoir on via initial reservoir" );
         CHECK( guard( m, "PHOENIX_USE_PULSE" ) == 1, "gpscalar pulse on" );
         CHECK( guard( m, "PHOENIX_USE_STOCHASTIC" ) == 1, "gpscalar stochastic on" );

@@ -13,25 +13,18 @@ void PHOENIX::Solver::cacheValues() {
     cache_map_scalar["min_plus"].emplace_back( Math::abs( min_plus ) );
     cache_map_scalar["max_plus"].emplace_back( Math::abs( max_plus ) );
 
-    // Output Pulse, Pump and Potential Envelope functions to cache_map_scalar
-    for ( int g = 0; g < system.pulse.groupSize(); g++ ) {
-        if ( system.pulse.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
-            continue;
-        Type::complex pulse = system.pulse.temporal_envelope[g];
-        cache_map_scalar["pulse_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( pulse ) );
-        cache_map_scalar["pulse_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( pulse ) );
-    }
-    for ( int g = 0; g < system.pump.groupSize(); g++ ) {
-        if ( system.pump.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
-            continue;
-        Type::real pump = PHOENIX::Math::real( system.pump.temporal_envelope[g] );
-        cache_map_scalar["pump_" + std::to_string( g )].push_back( PHOENIX::Math::real( pump ) );
-    }
-    for ( int g = 0; g < system.potential.groupSize(); g++ ) {
-        if ( system.potential.temporal[g] & PHOENIX::Envelope::Temporal::Constant )
-            continue;
-        Type::real potential = PHOENIX::Math::real( system.potential.temporal_envelope[g] );
-        cache_map_scalar["potential_" + std::to_string( g )].push_back( PHOENIX::Math::real( potential ) );
+    // Output every declared envelope's non-constant temporal components to
+    // cache_map_scalar (C1 subplan 19: one series per declared `& envelope`
+    // matrix; `<slot>_<g>_real` / `_imag`).
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
+        if ( !s.envelope ) continue;
+        for ( int g = 0; g < s.envelope->groupSize(); g++ ) {
+            if ( s.envelope->temporal[g] & PHOENIX::Envelope::Temporal::Constant )
+                continue;
+            const Type::complex v = s.envelope->temporal_envelope[g];
+            cache_map_scalar[s.name + "_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( v ) );
+            cache_map_scalar[s.name + "_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( v ) );
+        }
     }
 
     // TE/TM Guard

@@ -639,7 +639,7 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
 // Parser
 // ---------------------------------------------------------------------------
 
-enum class Section { None, System, Parameters, Matrices, Envelopes, Guards };
+enum class Section { None, System, Parameters, Matrices, Guards };
 
 class Parser {
    public:
@@ -660,10 +660,9 @@ class Parser {
         result_.diagnostics.push_back( std::move( d ) );
     }
 
-    // Uniqueness is per declaration kind: a parameter, matrix, envelope slot and
-    // guard live in separate namespaces. This is what lets an envelope slot
-    // share its name with the matrix it targets (e.g. `pulse : target pulse, ...`),
-    // which is the natural naming once the GP `_plus` suffix is dropped.
+    // Uniqueness is per declaration kind: a parameter, matrix and guard live in
+    // separate namespaces (D-C1-48 removed the separate envelope-slot namespace:
+    // an `& envelope` matrix IS the slot, named after the matrix).
     bool declare( std::map<std::string, int>& names, const std::string& name, int line, const char* what ) {
         const auto it = names.find( name );
         if ( it != names.end() ) {
@@ -679,7 +678,6 @@ class Parser {
     void parseSystemLine( const Line& line, int line_no );
     void parseParameter( const Line& line, int line_no );
     void parseMatrix( const Line& line, int line_no );
-    void parseEnvelope( const Line& line, int line_no );
     void parseGuard( const Line& line, int line_no );
 
     // Kernel / hook blocks
@@ -696,6 +694,9 @@ class Parser {
 
     void validate();
     void buildIndexes();
+    // C1 subplan 19 (D-C1-49): synthesize `<name>_amp` / `<name>_amp_next` for
+    // every `& envelope` matrix. Run before buildIndexes()/validate().
+    void synthesizeEnvelopeAmplitudes();
     bool symbolExists( const std::string& name ) const;
     void validateExprSymbols( const ExprAst& e, const std::string& where );
 
@@ -706,7 +707,6 @@ class Parser {
     // Per-kind namespaces (see declare()).
     std::map<std::string, int> param_line_;
     std::map<std::string, int> matrix_line_;
-    std::map<std::string, int> envelope_line_;
     std::map<std::string, int> guard_line_;
 };
 
@@ -941,6 +941,8 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
 
         if ( key == "matrix" ) {
             has_matrix_marker = true;
+        } else if ( key == "envelope" ) {
+            d.envelope = true;
         } else if ( key == "state" || key == "input" || key == "auxiliary" ) {
             if ( role_set ) { error( line_no, 1, "matrix '" + name + "' declares more than one role" ); return; }
             MatrixRole role = MatrixRole::Auxiliary;
@@ -1038,66 +1040,6 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
     result_.document.matrices.push_back( std::move( d ) );
 }
 
-void Parser::parseEnvelope( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
-    if ( colon == std::string::npos ) { error( line_no, 1, "expected 'slot : target <matrix>, ...'" ); return; }
-    const std::string name = trim( t.substr( 0, colon ) );
-    const std::string rhs = trim( t.substr( colon + 1 ) );
-    if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid envelope slot name '" + name + "'" ); return; }
-    if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
-
-    EnvelopeSlotDecl d;
-    d.name = name;
-    d.line = line_no;
-
-    for ( const std::string& raw_seg : splitChar( rhs, ',' ) ) {
-        const std::vector<std::string> toks = splitWhitespace( trim( raw_seg ) );
-        if ( toks.empty() ) continue;
-        const std::string& key = toks[0];
-        if ( key == "target" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'target' needs exactly one matrix name" ); return; }
-            d.target_matrix = toks[1];
-        } else if ( key == "polarization" || key == "pol" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'polarization' needs exactly one value" ); return; }
-            const std::string v = toLower( toks[1] );
-            if ( v != "plus" && v != "minus" && v != "both" ) {
-                error( line_no, 1, "unknown polarization '" + toks[1] + "' (expected plus|minus|both)" );
-                return;
-            }
-            d.polarization = v;
-        } else if ( key == "complex" ) {
-            d.is_complex = true;
-        } else if ( key == "real" ) {
-            d.is_complex = false;
-        } else if ( key == "spatial" ) {
-            d.spatial = true;
-        } else if ( key == "temporal" ) {
-            d.temporal = true;
-        } else if ( key == "amplitude" ) {
-            d.amplitude = true;
-        } else if ( key == "group" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'group' needs exactly one integer" ); return; }
-            char* end = nullptr;
-            const long v = std::strtol( toks[1].c_str(), &end, 10 );
-            if ( end == toks[1].c_str() || *end != '\0' ) { error( line_no, 1, "'group' must be an integer" ); return; }
-            d.group = (int)v;
-        } else {
-            error( line_no, 1, "unknown envelope attribute '" + key + "'" );
-            return;
-        }
-    }
-
-    if ( d.target_matrix.empty() ) {
-        error( line_no, 1, "envelope slot '" + name + "' needs 'target <matrix>'" );
-        return;
-    }
-    if ( d.temporal ) d.amplitude = true;
-
-    if ( !declare( envelope_line_, name, line_no, "envelope slot" ) ) return;
-    result_.document.envelopes.push_back( std::move( d ) );
-}
-
 void Parser::parseGuard( const Line& line, int line_no ) {
     const std::string t = trim( line.text );
     const std::size_t colon = t.find( ':' );
@@ -1161,7 +1103,7 @@ void Parser::addSummation( const std::string& body, int line_no ) {
 bool Parser::symbolExists( const std::string& name ) const {
     const SystemDocument& doc = result_.document;
     return doc.findParameter( name ) >= 0 || doc.findMatrix( name ) >= 0
-        || doc.findEnvelope( name ) >= 0 || doc.findGuard( name ) >= 0;
+        || doc.findGuard( name ) >= 0;
 }
 
 void Parser::validateExprSymbols( const ExprAst& e, const std::string& where ) {
@@ -1203,6 +1145,8 @@ void Parser::validate() {
 
     // Matrix cross-references.
     for ( const MatrixDecl& m : doc.matrices ) {
+        if ( m.envelope && m.role == MatrixRole::State )
+            error( m.line, 1, "matrix '" + m.name + "' cannot be both '& state' and '& envelope' (a state is never an envelope)" );
         if ( m.only_when && !doc.guard( *m.only_when ) )
             error( m.line, 1, "matrix '" + m.name + "' references unknown guard '" + *m.only_when + "'" );
         if ( m.fft_filter_by && doc.findMatrix( *m.fft_filter_by ) < 0 )
@@ -1210,7 +1154,7 @@ void Parser::validate() {
         for ( const InitLayer& l : m.init ) {
             if ( l.kind == InitKind::Copy && doc.findMatrix( l.arg ) < 0 )
                 error( l.line, 1, "matrix '" + m.name + "' copies from unknown matrix '" + l.arg + "'" );
-            if ( l.kind == InitKind::Envelope && !l.arg.empty() && doc.findEnvelope( l.arg ) < 0 )
+            if ( l.kind == InitKind::Envelope && !l.arg.empty() && !doc.isEnvelopeMatrix( l.arg ) )
                 error( l.line, 1, "matrix '" + m.name + "' initializes from unknown envelope slot '" + l.arg + "'" );
         }
     }
@@ -1231,11 +1175,8 @@ void Parser::validate() {
         }
     }
 
-    // Envelope targets.
-    for ( const EnvelopeSlotDecl& e : doc.envelopes ) {
-        if ( doc.findMatrix( e.target_matrix ) < 0 )
-            error( e.line, 1, "envelope slot '" + e.name + "' targets unknown matrix '" + e.target_matrix + "'" );
-    }
+    // Envelope targets (subplan 19): an envelope IS a matrix, so there is no
+    // separate target to validate.
 
     // Guard expressions.
     for ( const GuardDecl& g : doc.guards ) validateExprSymbols( g.expr, "guard '" + g.name + "'" );
@@ -1311,15 +1252,38 @@ void Parser::validate() {
     }
 }
 
+void Parser::synthesizeEnvelopeAmplitudes() {
+    SystemDocument& doc = result_.document;
+    std::vector<MatrixDecl> synth;
+    for ( const MatrixDecl& env : doc.matrices ) {
+        if ( !env.envelope ) continue;
+        for ( const char* suffix : { "_amp", "_amp_next" } ) {
+            const std::string name = env.name + suffix;
+            if ( matrix_line_.count( name ) ) {
+                error( env.line, 1, "matrix '" + name + "' is synthesized from the '& envelope' declaration of '"
+                                        + env.name + "' and must not be declared by hand" );
+                continue;
+            }
+            MatrixDecl d;
+            d.name = name;
+            d.types = { DSL::VectorType::Complex64, DSL::VectorType::Complex32 };
+            d.role = MatrixRole::Auxiliary;
+            d.default_text = "0.0";
+            d.line = env.line;
+            synth.push_back( std::move( d ) );
+            matrix_line_[name] = env.line;
+        }
+    }
+    for ( MatrixDecl& d : synth ) doc.matrices.push_back( std::move( d ) );
+}
+
 void Parser::buildIndexes() {
     SystemDocument& doc = result_.document;
     doc.param_index.clear();
     doc.matrix_index.clear();
-    doc.envelope_index.clear();
     doc.guard_index.clear();
     for ( std::size_t i = 0; i < doc.params.size(); ++i ) doc.param_index.emplace( doc.params[i].name, (int)i );
     for ( std::size_t i = 0; i < doc.matrices.size(); ++i ) doc.matrix_index.emplace( doc.matrices[i].name, (int)i );
-    for ( std::size_t i = 0; i < doc.envelopes.size(); ++i ) doc.envelope_index.emplace( doc.envelopes[i].name, (int)i );
     for ( std::size_t i = 0; i < doc.guards.size(); ++i ) doc.guard_index.emplace( doc.guards[i].name, (int)i );
 }
 
@@ -1361,7 +1325,10 @@ SystemParseResult Parser::run() {
             if ( sec == "system" ) section = Section::System;
             else if ( sec == "parameters" ) section = Section::Parameters;
             else if ( sec == "matrices" ) section = Section::Matrices;
-            else if ( sec == "envelopes" ) section = Section::Envelopes;
+            else if ( sec == "envelopes" ) {
+                error( line_no, 1, "the '-- Envelopes --' section is retired: declare an envelope with '& envelope' on an input matrix" );
+                section = Section::None;
+            }
             else if ( sec == "guards" ) section = Section::Guards;
             else {
                 error( line_no, 1, "unknown section '-- " + sec + " --'" );
@@ -1379,7 +1346,6 @@ SystemParseResult Parser::run() {
             case Section::System:     parseSystemLine( line, line_no ); break;
             case Section::Parameters: parseParameter( line, line_no ); break;
             case Section::Matrices:   parseMatrix( line, line_no ); break;
-            case Section::Envelopes:  parseEnvelope( line, line_no ); break;
             case Section::Guards:     parseGuard( line, line_no ); break;
             case Section::None:       break;
         }
@@ -1389,6 +1355,7 @@ SystemParseResult Parser::run() {
     // embedded built-in name or the file path supplied by the caller).
     if ( result_.document.name.empty() && source_ != "<system>" ) result_.document.name = source_;
 
+    synthesizeEnvelopeAmplitudes();
     buildIndexes();
     validate();
     return std::move( result_ );

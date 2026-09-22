@@ -1107,7 +1107,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::String,
           .arg_signature = "<slot> <envelope arguments>",
           .details = "Sets the value of one envelope slot declared by the active system (its `-- Envelopes --` section). The first token is the slot name; the rest are the envelope arguments (amplitude, behaviour and optional named keywords — see the envelope syntax entry above). A slot may be given more than once to stack components. An undeclared slot name is an error.",
-          .examples = "--envelope pulse 1 add width 10 10\n--envelope pump 0.5 add width 5 5 time cos 100 20 0.05\n--envelope initialState 0.1 add width 7 7" },
+          .examples = "--envelope pulse 1 add width 10 10\n--envelope pump 0.5 add width 5 5 time cos 100 20 0.05\n--envelope initial_state 0.1 add width 7 7" },
 
         { .cli_key = "-tetm",
           .display_name = "TE/TM splitting",

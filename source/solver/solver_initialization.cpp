@@ -108,12 +108,16 @@ void Solver::initializeMatricesFromSystem() {
     const bool is_ssfm = system.iterator == "SSFM";
     bool use_fft = system.fft_every <= system.t_max or is_ssfm;
     if ( system.use_dense ) use_fft = true; // Dense mode: always allocate FFT matrices
-    // For now, both the plus and the minus components are the same. TODO: Change
-    const Type::uint32 min_slots = system.use_dense ? 1u : 0u;
-    Type::uint32 pulse_size     = std::max( min_slots, (Type::uint32)system.pulse.groupSize() );
-    Type::uint32 pump_size      = std::max( min_slots, (Type::uint32)system.pump.groupSize() );
-    Type::uint32 potential_size = std::max( min_slots, (Type::uint32)system.potential.groupSize() );
-    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, pulse_size, pump_size, potential_size, pulse_size, pump_size, potential_size, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
+    // C1 subplan 19: each `& envelope` matrix's group count is its resolved
+    // envelope's group size. An unpopulated envelope allocates 0 groups; -dense
+    // forces one so every declared matrix exists.
+    std::map<std::string, int> envelope_groups;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
+        int g = ( s.envelope ? s.envelope->groupSize() : 0 );
+        if ( system.use_dense && g == 0 ) g = 1;
+        envelope_groups[s.name] = g;
+    }
+    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, envelope_groups, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
 
     // C1 subplan 10: report the resolved declared state component list. This is
     // what swap/drain/restore/normalize/FFT-filter iterate; the diagnostics make
@@ -170,11 +174,11 @@ void Solver::initializeMatricesFromSystem() {
 
 namespace {
 
-// Upload one declared envelope slot into every matrix in its resolved target
-// set (C1 subplan 08). The target set and per-target polarization come from the
-// registry; `cleared` tracks which matrices already received a slot, so the
-// first slot that writes a matrix clears it and later slots stack onto it in
-// declaration order.
+// Upload one declared envelope slot (C1 subplan 19). The slot is its own matrix:
+// an `& envelope` input matrix is evaluated per group into that matrix; a state
+// component that declares `& init envelope <slot>` / `& init copy <slot>` takes
+// the envelope as its initial-condition host vector; an `fft filter_by` target is
+// evaluated into its full-grid tagged buffer and shifted.
 void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
                          std::set<std::string>& cleared ) {
     auto& system = solver.system;
@@ -182,7 +186,6 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     Envelope* env = slot.envelope;
     if ( !env || env->size() == 0 ) return;
 
-    const System::SystemDocument& doc = System::activeDocument();
     const Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
 
     // Shift a freshly uploaded FFT filter into place (DSL fft_shift kernel).
@@ -195,65 +198,65 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         solver.dispatcher().jit().launch( key, m, 0, shift_shape, name, 0, 0 );
     };
 
-    for ( const System::EnvelopeTarget& t : system.envelope_registry.targets( doc, slot ) ) {
-        const std::string& n = t.matrix;
-        const Envelope::Polarization pol = t.polarization;
+    const std::string& n = slot.matrix;
 
-        const System::MatrixSlot* ms = matrix.registry().slot( n );
-        if ( ms && !ms->active ) continue; // guard-gated matrix not allocated
-
-        const bool clear = cleared.insert( n ).second;
-
-        // State-initial host vectors: initialState / initialReservoir.
-        if ( n == "psi" || n == "psi_plus" || n == "psi_minus" ) {
-            Type::complex* dst = ( pol == Envelope::Polarization::Minus ) ? matrix.initial_state_minus.data()
-                                                                          : matrix.initial_state_plus.data();
-            if ( dst ) env->calculate( system.filehandler, dst, Envelope::AllGroups, pol, dim, 0.0, clear );
-            continue;
-        }
-        if ( n == "n" || n == "n_plus" || n == "n_minus" ) {
-            Type::complex* dst = ( pol == Envelope::Polarization::Minus ) ? matrix.initial_reservoir_minus.data()
-                                                                          : matrix.initial_reservoir_plus.data();
-            if ( dst ) env->calculate( system.filehandler, dst, Envelope::AllGroups, pol, dim, 0.0, clear );
-            continue;
-        }
-
-        // Per-group input matrices. The slot's own temporal groups drive the
-        // layers, bounded by what the matrix was allocated with.
-        const int groups = ms ? std::min( env->groupSize(), ms->group_count ) : 0;
-        auto uploadReal = [&]( DeviceMatrix<Type::real>& m ) {
-            for ( int g = 0; g < groups; g++ ) {
-                env->calculate( system.filehandler, m.getHostPtr( g ), g, pol, dim, 0.0, clear );
-                m.hostToDeviceSync( g );
-                solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+    // State initial conditions: a state whose declared init references this slot
+    // evaluates the envelope into its initial-condition host vector.
+    bool handled_state = false;
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( !c.initial ) continue;
+        const System::MatrixSlot* ms = matrix.registry().slot( c.name );
+        if ( !ms ) continue;
+        bool refs = false;
+        for ( const System::InitLayer& l : ms->init )
+            if ( ( l.kind == System::InitKind::Envelope || l.kind == System::InitKind::Copy ) && l.arg == n ) {
+                refs = true;
+                break;
             }
-        };
-        auto uploadComplex = [&]( DeviceMatrix<Type::complex>& m ) {
-            for ( int g = 0; g < groups; g++ ) {
-                env->calculate( system.filehandler, m.getHostPtr( g ), g, pol, dim, 0.0, clear );
-                m.hostToDeviceSync( g );
-                solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
-            }
-        };
-
-        if ( n == "pump" || n == "pump_plus" ) { uploadReal( matrix.pump_plus ); continue; }
-        if ( n == "pump_minus" ) { uploadReal( matrix.pump_minus ); continue; }
-        if ( n == "pulse" || n == "pulse_plus" ) { uploadComplex( matrix.pulse_plus ); continue; }
-        if ( n == "pulse_minus" ) { uploadComplex( matrix.pulse_minus ); continue; }
-        if ( n == "potential" || n == "potential_plus" ) { uploadReal( matrix.potential_plus ); continue; }
-        if ( n == "potential_minus" ) { uploadReal( matrix.potential_minus ); continue; }
-
-        // FFT filter: evaluate into a real host buffer (default 1.0) and shift.
-        if ( n == "fft_mask" || n == "fft_mask_plus" || n == "fft_mask_minus" ) {
-            TaggedDeviceBuffer& dst = ( pol == Envelope::Polarization::Minus ) ? matrix.fft_mask_minus : matrix.fft_mask_plus;
-            if ( dst.count() == 0 ) continue; // not allocated (FFT off)
-            Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 1.0 );
-            env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups, pol, dim, 1.0 /* Default if no mask is applied */, clear );
-            dst.fromHost( buffer.data() );
-            shift( pol == Envelope::Polarization::Minus ? "FFT Shift Minus" : "FFT Shift Plus", dst.devicePtr() );
-            continue;
-        }
+        if ( !refs ) continue;
+        env->calculate( system.filehandler, c.initial->data(), Envelope::AllGroups,
+                        Envelope::Polarization::Both, dim, 0.0, cleared.insert( c.name ).second );
+        handled_state = true;
     }
+    if ( handled_state ) return;
+
+    MatrixContainer::SlotHandle h = matrix.handleFor( n );
+
+    // FFT filter: evaluate into a real host buffer (default 1.0) and shift.
+    if ( h.tagged ) {
+        if ( h.tagged->count() == 0 ) return; // not allocated (FFT off)
+        Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 1.0 );
+        env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups,
+                        Envelope::Polarization::Both, dim, 1.0 /* Default if no mask is applied */,
+                        cleared.insert( n ).second );
+        h.tagged->fromHost( buffer.data() );
+        shift( "FFT Shift", h.tagged->devicePtr() );
+        return;
+    }
+
+    const bool clear = cleared.insert( n ).second;
+    auto uploadReal = [&]( DeviceMatrix<Type::real>& m ) {
+        const Type::uint32 groups = m.matrixCount();
+        for ( Type::uint32 g = 0; g < groups; g++ ) {
+            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g,
+                            Envelope::Polarization::Both, dim, 0.0, clear );
+            m.hostToDeviceSync( g );
+            solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+        }
+    };
+    auto uploadComplex = [&]( DeviceMatrix<Type::complex>& m ) {
+        const Type::uint32 groups = m.matrixCount();
+        for ( Type::uint32 g = 0; g < groups; g++ ) {
+            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g,
+                            Envelope::Polarization::Both, dim, 0.0, clear );
+            m.hostToDeviceSync( g );
+            solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
+        }
+    };
+
+    if ( h.real_mat ) { uploadReal( *h.real_mat ); return; }
+    if ( h.complex_mat ) { uploadComplex( *h.complex_mat ); return; }
+    // Declared-but-unbound slot with no state consumer: nothing to upload.
 }
 
 } // namespace
@@ -261,15 +264,15 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
 void reinitializeEnvelopeMatrices( Solver& solver ) {
     auto& system = solver.system;
 
-    // C1 subplan 08: drive the upload from the declared envelope slots. A slot
-    // resolves to its target set (matrix + `group` members) and writes each
-    // target with the matching per-component polarization; multiple slots
-    // targeting one matrix stack in declaration order.
+    // C1 subplan 19: one slot per `& envelope` matrix; each writes its own matrix
+    // (or the initial-condition host vector of the state that copies it).
     std::set<std::string> cleared;
     for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) {
-            if ( slot.name == "fftMask" )
-                PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
+            // A filter matrix whose `fft filter_by` names this slot has no mask.
+            for ( const System::MatrixSlot& ms : solver.matrix.registry().slots() )
+                if ( ms.fft_filter_by && *ms.fft_filter_by == slot.name )
+                    PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
             continue;
         }
         uploadEnvelopeSlot( solver, slot, cleared );

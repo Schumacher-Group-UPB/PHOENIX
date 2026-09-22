@@ -243,31 +243,17 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     initial_kernel_parameters = kernel_parameters;
 
     // Capture the startup envelope state (as runstrings) so "Reset to Initial"
-    // can rebuild envelopes exactly as launched. Keyed by the envelope CLI key.
-    const auto captureEnv = [&]( const char* key, const PHOENIX::Envelope& env ) {
-        if ( env.size() > 0 ) initial_envelopes_[key] = env.toRunstring( key );
-    };
-    captureEnv( "pulse",            pulse );
-    captureEnv( "pump",             pump );
-    captureEnv( "potential",        potential );
-    captureEnv( "mask",             mask );
-    captureEnv( "fftMask",          fft_mask );
-    captureEnv( "initialState",     initial_state );
-    captureEnv( "initialReservoir", initial_reservoir );
-    // C1 subplan 08: arbitrary declared slots are captured too, so "Reset to
-    // Initial" restores them. Built-in names are already captured above.
+    // can rebuild envelopes exactly as launched. Keyed by the declared slot name
+    // (C1 subplan 19: one slot per `& envelope` matrix).
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
-        if ( initial_envelopes_.find( s.name ) != initial_envelopes_.end() ) continue;
         initial_envelopes_[s.name] = s.envelope->toRunstring( s.name );
     }
 }
 
 void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const std::string& runstring ) {
-    // C1 subplan 08: built-in keys map onto the fixed members; an arbitrary
-    // declared slot owns its Envelope in the registry.
-    Envelope* target = builtinEnvelopeSlot( key );
-    if ( !target ) target = envelope_registry.envelope( key );
+    // C1 subplan 19: the key is a declared `& envelope` slot name.
+    Envelope* target = envelope_registry.envelope( key );
     if ( !target ) return;
 
     if ( runstring.empty() ) { *target = Envelope{}; return; }

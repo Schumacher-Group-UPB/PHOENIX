@@ -105,7 +105,7 @@ str3 = ['--tmax ',num2str(tmax),' --tstep ',num2str(dt),' --envelope fftMask 1.0
            
 % Initial condition
 str4 = ['--initRandom 0 1 --envelope pump ',num2str(p0),' add 1e12 1e12 0 0 plus 1 none gauss+noDivide '];  
-%str4_inherent = '--initRandom 0 1 --envelope initialReservoir 0 add 1 1 0 0 both 1 none gauss+noDivide ';      %load initial condition and potential
+%str4_inherent = '--initRandom 0 1 --envelope initial_reservoir 0 add 1 1 0 0 both 1 none gauss+noDivide ';      %load initial condition and potential
 
 % Physical parameters
 str5 = ['--system gptetm gamma_c ',num2str(gamma_C),' gamma_r ',num2str(gamma_R),' R ',num2str(R),' g_c ',num2str(gc),' g_r ',num2str(gr),' m_eff ',num2str(mc),' h_bar_s ',num2str(hbar),' delta_LT ',num2str(delta),' g_pm 0 '];   

@@ -6,6 +6,11 @@
 # accessors rewritten (in_wf_plus -> in(psi_plus), ...; D-C1-43); the
 # scalar/TETM branch selection is baked into the system:
 # scalar GP only (no `_minus` state, no `_plus` suffix).
+#
+# C1 subplan 19: envelopes are declared with `& envelope` on an input matrix
+# (D-C1-48). The parser synthesizes `<name>_amp` / `<name>_amp_next` and the
+# `n_<name>` scalar; `--envelope <name> ...` populates the slot. The state
+# initial conditions are input envelope matrices copied by `& init envelope`.
 
 -- System --
 name : gpscalar
@@ -25,32 +30,20 @@ h_bar_s : float64 | float32 = 6.5821195e-4 live
 stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
 
 -- Matrices --
-psi : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & default 0.0
-n : complex64 | complex32 & matrix & state & output reservoir_plus & normalize & only_when PHOENIX_USE_RESERVOIR & default 0.0
-pump : float64 | float32 | float16 & matrix & input & output_name pump_plus & default 0.0
-pulse : complex64 | complex32 & matrix & input & output_name pulse_plus & default 0.0
-potential : float64 | float32 | float16 & matrix & input & output_name potential_plus & default 0.0
-pump_amp : complex64 | complex32 & matrix & input & default 0.0
-pump_amp_next : complex64 | complex32 & matrix & input & default 0.0
-pulse_amp : complex64 | complex32 & matrix & input & default 0.0
-pulse_amp_next : complex64 | complex32 & matrix & input & default 0.0
-potential_amp : complex64 | complex32 & matrix & input & default 0.0
-potential_amp_next : complex64 | complex32 & matrix & input & default 0.0
+psi : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & init envelope initial_state & default 0.0
+n : complex64 | complex32 & matrix & state & output reservoir_plus & normalize & init envelope initial_reservoir & only_when PHOENIX_USE_RESERVOIR & default 0.0
+initial_state : complex64 | complex32 & matrix & input & envelope & output_name initial_state & default 0.0
+initial_reservoir : complex64 | complex32 & matrix & input & envelope & output_name initial_reservoir & default 0.0
+pump : float64 | float32 | float16 & matrix & input & envelope & output_name pump_plus & default 0.0
+pulse : complex64 | complex32 & matrix & input & envelope & output_name pulse_plus & default 0.0
+potential : float64 | float32 | float16 & matrix & input & envelope & output_name potential_plus & default 0.0
 fft : complex64 | complex32 & matrix & auxiliary & output fft_plus & fft filter_by fft_mask
-fft_mask : float64 | float32 | float16 & matrix & input & output_name fft_mask_plus & default 1.0
+fft_mask : float64 | float32 | float16 & matrix & input & envelope & output_name fft_mask_plus & default 1.0
 rk_error : float64 | float32 & matrix & auxiliary & default 0.0
 dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
 
--- Envelopes --
-pulse : target pulse, complex, spatial, temporal
-pump : target pump, real, spatial, temporal
-potential : target potential, real, spatial, temporal
-fftMask : target fft_mask, real, spatial
-initialState : target psi, complex, spatial
-initialReservoir : target n, complex, spatial
-
 -- Guards --
-PHOENIX_USE_RESERVOIR  : pump not empty or initialReservoir not empty
+PHOENIX_USE_RESERVOIR  : pump not empty or initial_reservoir not empty
 PHOENIX_USE_PUMP       : pump not empty
 PHOENIX_USE_PULSE      : pulse not empty
 PHOENIX_USE_POTENTIAL  : potential not empty
@@ -80,7 +73,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
         var rv_plus = cmul_scalar(rv, -(gamma_r + R * norm));
         #if PHOENIX_USE_PUMP
             [unroll]
-            for (int k = 0; k < n_pumps; ++k) {
+            for (int k = 0; k < n_pump; ++k) {
                 var gauss = pump_amp[k] * (1.0 - w) + w * pump_amp_next[k];
                 rv_plus = cadd(rv_plus, cmul_scalar(gauss, pump[i + k * stage_stride]));
             }
@@ -93,7 +86,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
     #if PHOENIX_USE_POTENTIAL
         [unroll]
-        for (int k = 0; k < n_potentials; ++k) {
+        for (int k = 0; k < n_potential; ++k) {
             var potential_val = potential[i + k * stage_stride] * (potential_amp[k] * (1.0 - w) + w * potential_amp_next[k]);
             wf_plus = cadd(wf_plus, cmul(cmul_scalar(potential_val, one_over_h_bar_s), wf_mi));
         }
@@ -101,7 +94,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
     #if PHOENIX_USE_PULSE
         [unroll]
-        for (int k = 0; k < n_pulses; ++k) {
+        for (int k = 0; k < n_pulse; ++k) {
             var gauss = pulse_amp[k] * (1.0 - w) + w * pulse_amp_next[k];
             wf_plus = cadd(wf_plus, cmul(cmul_scalar(pulse[i + k * stage_stride], one_over_h_bar_s), gauss));
         }
@@ -140,7 +133,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
     // MARK: Wavefunction
     var result = cmake(g_c * in_psi_norm, -h_bar_s * 0.5 * gamma_c);
-    for (int k = 0; k < n_potentials; ++k) {
+    for (int k = 0; k < n_potential; ++k) {
         var potential_val = potential[i + k * stage_stride] * potential_amp[k];
         result = cadd(result, potential_val);
     }
@@ -156,7 +149,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #if PHOENIX_USE_RESERVOIR
         result = cneg(cmul_scalar(in_rv, gamma_r));
         result = csub(result, cmul_scalar(in_rv, R * in_psi_norm));
-        for (int k = 0; k < n_pumps; ++k) {
+        for (int k = 0; k < n_pump; ++k) {
             var gauss = pump_amp[k];
             result = cadd(result, cmul_scalar(gauss, pump[i + k * stage_stride]));
         }
@@ -167,7 +160,7 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
 -- Kernel SSFM Independent --
     var result = csub(in(psi)[i], in(psi)[i]);
-    for (int k = 0; k < n_pulses; ++k) {
+    for (int k = 0; k < n_pulse; ++k) {
         var pulse_val = pulse[i + k * stage_stride];
         result = cadd(result, cmul(cmul_scalar(cmul_scalar(pulse_val, one_over_h_bar_s), dt), pulse_amp[k]));
     }

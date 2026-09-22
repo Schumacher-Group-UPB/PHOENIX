@@ -1054,11 +1054,13 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     if ( name == "n_pumps" ) return re( double( solverPumpCount( solver_ ) ) );
     if ( name == "n_pulses" ) return re( double( solverPulseCount( solver_ ) ) );
     if ( name == "n_potentials" ) return re( double( solverPotentialCount( solver_ ) ) );
-    // C1 subplan 08: general `n_<slot>` for an arbitrary declared temporal
-    // envelope slot (the built-in names above keep their historical spellings).
+    // C1 subplan 19: the parser synthesizes `n_<slot>` per declared `& envelope`
+    // matrix (D-C1-49). Resolve it from the envelope registry's group size — not
+    // from the amp buffer count, which is 0 until the first updateKernelTime().
     if ( name.size() > 2 && name[0] == 'n' && name[1] == '_' ) {
-        const std::size_t count = solverTemporalSlotCount( solver_, name.substr( 2 ) );
-        if ( count > 0 ) return re( double( count ) );
+        const std::string slot = name.substr( 2 );
+        if ( const Envelope* e = sys.envelopeSlot( slot ) )
+            return re( double( e->groupSize() ) );
     }
 
     // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;

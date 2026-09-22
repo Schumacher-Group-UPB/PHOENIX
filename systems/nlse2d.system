@@ -26,10 +26,8 @@ g : float64 | float32 = 1.0 unit eV_mum2 live
 m : float64 | float32 = 1.0 live
 
 -- Matrices --
-psi : complex64 | complex32 & matrix & state & output & default 0.0
-
--- Envelopes --
-initialState : target psi, complex, spatial
+psi : complex64 | complex32 & matrix & state & output & init envelope initial_state & default 0.0
+initial_state : complex64 | complex32 & matrix & input & envelope & output_name initial_state & default 0.0
 
 -- Kernel --
     var wf = in(psi)[i];

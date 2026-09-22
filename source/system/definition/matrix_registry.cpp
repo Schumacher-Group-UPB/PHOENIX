@@ -34,16 +34,15 @@ bool isVectorBuffer( const std::string& name ) {
         || name == "dW" || name == "random_number";
 }
 
-bool hasEnvelopeLayer( const std::vector<InitLayer>& layers ) {
-    for ( const InitLayer& l : layers )
-        if ( l.kind == InitKind::Envelope ) return true;
-    return false;
-}
-
-// Group count for a declared matrix. The built-in files do not declare
-// `count <n>` yet, so the GP envelope matrices derive theirs from the runtime
-// envelope sizes (subplan 08 owns making this fully declarative).
+// Group count for a declared matrix. C1 subplan 19: an `& envelope` matrix
+// takes its group count from the envelope registry's resolved envelope size
+// (absent => 0 groups, so an unpopulated envelope allocates nothing). Any other
+// matrix falls back to the declared `count` / the legacy name heuristic.
 int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
+    if ( d.envelope ) {
+        const auto it = opts.envelope_groups.find( d.name );
+        return it == opts.envelope_groups.end() ? 0 : std::max( 0, it->second );
+    }
     if ( d.group_count > 1 ) return d.group_count;
     const bool minus = d.name.size() >= 6 && d.name.compare( d.name.size() - 6, 6, "_minus" ) == 0;
     const bool plus = d.name.size() >= 5 && d.name.compare( d.name.size() - 5, 5, "_plus" ) == 0;
@@ -117,24 +116,10 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slots_.push_back( std::move( slot ) );
     }
 
-    // Synthesize the `envelope` init layers from the envelope section: every
-    // envelope slot that targets a matrix contributes one layer to it, in
-    // declaration order (D-C1-16 / D-C1-36). Matrix-declared layers keep their
-    // order and win if they already contain an envelope layer.
-    for ( std::size_t e = 0; e < doc.envelopes.size(); ++e ) {
-        const EnvelopeSlotDecl& env = doc.envelopes[e];
-        const int mi = find( env.target_matrix );
-        if ( mi < 0 ) continue; // the 01 parser validates targets; defensive
-        MatrixSlot& slot = slots_[(std::size_t)mi];
-        slot.envelope_slots.push_back( (int)e );
-        if ( !hasEnvelopeLayer( slot.init ) ) {
-            InitLayer layer;
-            layer.kind = InitKind::Envelope;
-            layer.arg = env.name;
-            layer.line = env.line;
-            slot.init.push_back( std::move( layer ) );
-        }
-    }
+    // C1 subplan 19: no envelope init layers are synthesized — an `& envelope`
+    // matrix is populated by `--envelope` directly, and a state that wants it as
+    // an initial condition declares `& init envelope <slot>` / `& init copy
+    // <slot>` itself.
 }
 
 std::vector<int> MatrixRegistry::stateComponents() const {

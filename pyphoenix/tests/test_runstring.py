@@ -48,11 +48,11 @@ class RunstringEmissionTest(unittest.TestCase):
     def test_multiple_envelope_blocks(self):
         cfg = {"envelope": [
             ["pump", 100, "add", "width", 4.5, 4.5],
-            ["initialState", 0.1, "add", "width", 7, 7],
+            ["initial_state", 0.1, "add", "width", 7, 7],
         ]}
         rs = _make().build_runstring(cfg)
         self.assertIn("--envelope pump 100 add width 4.5 4.5", rs)
-        self.assertIn("--envelope initialState 0.1 add width 7 7", rs)
+        self.assertIn("--envelope initial_state 0.1 add width 7 7", rs)
 
     def test_no_legacy_gp_flags(self):
         cfg = {"system": ["gpscalar", "gamma_c", 0.2], "N": [64, 64]}

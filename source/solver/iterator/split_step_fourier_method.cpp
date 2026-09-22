@@ -83,7 +83,7 @@ void SSFM::step( bool variable_time_step ) {
                 m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, full } );
             }
         }
-        bindEnvelopeInputs( m, *this, matrix, dp, full, dp.random_number, full );
+        bindEnvelopeInputs( m, *this, matrix, 0, full, dp.random_number, full );
         return m;
     };
     auto linearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Current ); };

@@ -170,34 +170,22 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
     }
 
     if ( e.category == EventCategory::Envelope ) {
-        // Normalize timeline keys to the canonical runstring keys used by
-        // SystemParameters::rebuildEnvelope / toRunstring().
-        std::string key = e.key;
-        if ( key == "fft_mask"          ) key = "fftMask";
-        if ( key == "initial_state"     ) key = "initialState";
-        if ( key == "initial_reservoir" ) key = "initialReservoir";
-
-        if ( key != "pulse" && key != "pump" && key != "potential" && key != "mask" &&
-             key != "fftMask" && key != "initialState" && key != "initialReservoir" ) {
+        // C1 subplan 19: the key is a declared `& envelope` slot name (the matrix
+        // name). An unknown slot is an error.
+        Envelope* target = sys.envelopeSlot( e.key );
+        if ( !target ) {
             PHOENIX::print::error( "ChangeTimeline: unknown envelope target '" + e.key + "'" );
             return;
         }
 
-        sys.rebuildEnvelope( key, e.value );
-        Envelope* target = &sys.pulse;
-        if      ( key == "pump"             ) target = &sys.pump;
-        else if ( key == "potential"        ) target = &sys.potential;
-        else if ( key == "mask"             ) target = &sys.mask;
-        else if ( key == "fftMask"          ) target = &sys.fft_mask;
-        else if ( key == "initialState"     ) target = &sys.initial_state;
-        else if ( key == "initialReservoir" ) target = &sys.initial_reservoir;
+        sys.rebuildEnvelope( e.key, e.value );
 
         if ( target->size() > 0 )
-            PHOENIX::print::info( "ChangeTimeline: applied envelope " + key
+            PHOENIX::print::info( "ChangeTimeline: applied envelope " + e.key
                                   + " (" + std::to_string( target->size() ) + " spatial, "
                                   + std::to_string( target->groupSize() ) + " temporal groups)" );
         else
-            PHOENIX::print::info( "ChangeTimeline: cleared envelope " + key );
+            PHOENIX::print::info( "ChangeTimeline: cleared envelope " + e.key );
         return;
     }
 

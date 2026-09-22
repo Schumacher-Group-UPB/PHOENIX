@@ -459,15 +459,24 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     buildEnvelopeRegistry( argc, argv );
     parseEnvelopeSlots( argc, argv );
 
-    // Set evaluation flags
-    use_reservoir = true;
-    use_pumps = pump.size() > 0;
-    use_pulses = pulse.size() > 0;
-    use_potentials = potential.size() > 0;
-    use_fft_mask = fft_mask.size() > 0;
+    // Set evaluation flags. C1 subplan 19: the fixed envelope members are gone,
+    // so the pre-guard fallback is derived from the declared slots by name. The
+    // `-- Guards --` evaluation later overrides these from the guard map.
+    auto envNonempty = [&]( const std::string& n ) {
+        const Envelope* e = envelopeSlot( n );
+        return e && e->size() > 0;
+    };
+    use_pumps = envNonempty( "pump" ) || envNonempty( "pump_plus" ) || envNonempty( "pump_minus" );
+    use_pulses = envNonempty( "pulse" ) || envNonempty( "pulse_plus" ) || envNonempty( "pulse_minus" );
+    use_potentials = envNonempty( "potential" ) || envNonempty( "potential_plus" ) || envNonempty( "potential_minus" );
     use_stochastic = p.stochastic_amplitude > 0.0;
-    if ( pump.size() == 0 && initial_reservoir.size() == 0 ) {
-        use_reservoir = false;
+    use_reservoir = use_pumps || envNonempty( "initial_reservoir" );
+    // The FFT mask is active when any declared filter matrix's `fft filter_by`
+    // names a non-empty envelope slot.
+    use_fft_mask = false;
+    for ( const System::MatrixDecl& m : System::activeDocument().matrices ) {
+        if ( !m.fft_filter_by ) continue;
+        if ( envNonempty( *m.fft_filter_by ) ) { use_fft_mask = true; break; }
     }
     if ( ( index = PHOENIX::CLIO::findInArgv( "-noReservoir", argc, argv ) ) != -1 ) {
         use_reservoir = false;
@@ -1074,9 +1083,10 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
             }
         }
     };
-    process( pump );
-    process( pulse );
-    process( potential );
+    // C1 subplan 19: iterate every declared envelope slot (the ads settings live
+    // on the slot's owned Envelope).
+    for ( const System::EnvelopeSlot& slot : envelope_registry.slots() )
+        if ( slot.envelope ) process( *slot.envelope );
     // Re-sort after merging envelope-derived entries with explicit --dt-adaptive entries.
     // Sorting on the full pair (not just the trigger time) makes the order of
     // same-time entries deterministic and puts duplicates next to each other.
@@ -1268,19 +1278,19 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // Reservoir suppression. -noReservoir is only distinguishable from the
     // automatic suppression when something would otherwise have enabled the
     // reservoir — a pump OR an initial reservoir envelope.
-    if ( !use_reservoir && ( pump.size() > 0 || initial_reservoir.size() > 0 ) )
-        ss << "-noReservoir\n";
+    {
+        const Envelope* init_res = envelopeSlot( "initial_reservoir" );
+        const bool would_enable = use_pumps || ( init_res && init_res->size() > 0 );
+        if ( !use_reservoir && would_enable )
+            ss << "-noReservoir\n";
+    }
 
-    // Envelopes (C1 subplan 08): every declared slot serialises under its own
-    // name. The built-in slot names match the legacy CLI keys, so a built-in
-    // runstring is unchanged; an arbitrary slot is emitted as `--<slot> ...`.
-    // `mask` is a fixed member that no built-in declares as a slot, so it is
-    // still emitted explicitly (a missing emission broke the round-trip).
+    // Envelopes (C1 subplan 19): every declared `& envelope` slot serialises
+    // under its own name via the namespaced `--envelope <slot> ...` grammar.
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
         ss << s.envelope->toRunstring( s.name, /*envelope_grammar=*/true );
     }
-    if ( mask.size() > 0 ) ss << mask.toRunstring( "mask", /*envelope_grammar=*/true );
 
     // Headless analysis tooling. Emitted so a config file / .phoenix project /
     // GUI relaunch (which rebuild a run from toRunstring) preserves the tracking.

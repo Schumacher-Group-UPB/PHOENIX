@@ -42,12 +42,12 @@ void PHOENIX::Solver::updateKernelTime() {
     // pulse/pump/potential triple is gone). Each slot's Envelope is evaluated at
     // t and t+dt; the kernels interpolate with the stage abscissa w.
     for ( auto& ta : dev_temporal_amplitudes ) {
-        if ( !ta.envelope ) continue;
+        if ( !ta.envelope || ta.envelope->temporal_envelope.empty() ) continue;
         ta.envelope->updateTemporal( system.p.t );
         upload_osc( ta.amp, ta.envelope->temporal_envelope );
     }
     for ( auto& ta : dev_temporal_amplitudes ) {
-        if ( !ta.envelope ) continue;
+        if ( !ta.envelope || ta.envelope->temporal_envelope.empty() ) continue;
         ta.envelope->updateTemporal( system.p.t + system.p.dt );
         upload_osc( ta.amp_next, ta.envelope->temporal_envelope );
     }

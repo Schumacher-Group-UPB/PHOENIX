@@ -47,6 +47,11 @@ struct MatrixBuildOptions {
     int groups_plus = 1;  // pulse/pump/potential group counts (plus side)
     int groups_minus = 1; // pulse/pump/potential group counts (minus side)
 
+    // C1 subplan 19: per-`& envelope`-matrix group counts, from the envelope
+    // registry's envelope sizes (name -> groupSize()). A name absent from the
+    // map resolves to 0 groups (an unpopulated envelope allocates nothing).
+    std::map<std::string, int> envelope_groups;
+
     // Allocation gates, mapped from the legacy `SystemParameters` booleans.
     bool use_twin_mode = false;
     bool use_reservoir = false;
@@ -79,10 +84,9 @@ struct MatrixSlot {
     std::optional<std::string> only_when;
     std::optional<std::string> group;
 
-    // Matrix-declared layers first, then one `envelope` layer per targeting
-    // envelope slot, in envelope declaration order.
+    // Matrix-declared layers (C1 subplan 19: envelopes are their own matrices,
+    // so no envelope layers are synthesized here).
     std::vector<InitLayer> init;
-    std::vector<int> envelope_slots; // indices into SystemDocument::envelopes
 
     bool complex_family = true; // element family, from the declared type union
     bool active = true;         // allocation gate result
