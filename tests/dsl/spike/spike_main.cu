@@ -19,7 +19,7 @@
 // field reads into the by-value KernelArguments param. In this Debug/MSVC -O0
 // configuration it is miscompiled (the param bytes arrive correctly — verified
 // — but typed field accesses can read wrong offsets), so the harness detects
-// the disagreement and reports aot_prod as unavailable. See the plan notes.
+// the disagreement and reports aot_prod as unavailable.
 //
 // Usage: PHOENIX_dsl_nvrtc_spike [sizes] [reps] [warmup]
 //   sizes  comma-separated interior grid sizes (default 256,1024)
@@ -49,9 +49,7 @@
 
 namespace NVRTC = PHOENIX::DSL::NVRTC;
 
-// ---------------------------------------------------------------------------
 // Slang emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count).
-// ---------------------------------------------------------------------------
 struct SlangBuffer {
     const void* data = nullptr;
     size_t count = 0;
@@ -70,9 +68,7 @@ static constexpr int kBlock = 256;
 // list as the baked slangc defines — single source of truth for the 7 physics
 // constants).
 
-// ---------------------------------------------------------------------------
 // Variant plumbing
-// ---------------------------------------------------------------------------
 
 enum VariantId : int { V_AOT_PROD, V_AOT_STYLE, V_VECTOR, V_BAKED };
 
@@ -99,9 +95,7 @@ struct KernelArgs {
     }
 };
 
-// ---------------------------------------------------------------------------
 // Per-size device state
-// ---------------------------------------------------------------------------
 
 struct SizeBuffers {
     int n = 0;
@@ -116,9 +110,7 @@ struct SizeBuffers {
     int grid = 0;
 };
 
-// ---------------------------------------------------------------------------
 // Small helpers
-// ---------------------------------------------------------------------------
 
 static void check( cudaError_t r, const char* what ) {
     if ( r != cudaSuccess ) {
@@ -175,9 +167,7 @@ static double maxRelDiff( const C2* a, const C2* b, int n ) {
     return m;
 }
 
-// ---------------------------------------------------------------------------
 // Launching
-// ---------------------------------------------------------------------------
 
 static void fillArgs( KernelArgs& a, const SizeBuffers& b, bool graph_dummy ) {
     (void)graph_dummy;
@@ -204,9 +194,7 @@ static void launchAot( const PHOENIX::DSL::Spike::AotConfig& cfg, const SizeBuff
     PHOENIX::DSL::Spike::launchAotReference( cfg, b.in, out, stream );
 }
 
-// ---------------------------------------------------------------------------
-// CUDA graph capture of a cuLaunchKernel launch (the plan's pass/fail check).
-// ---------------------------------------------------------------------------
+// CUDA graph capture of a cuLaunchKernel launch (the pass/fail check).
 
 static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t stream ) {
     // 1. direct launch reference
@@ -242,9 +230,7 @@ static bool graphCaptureOk( const Variant& v, const SizeBuffers& b, cudaStream_t
     return ok;
 }
 
-// ---------------------------------------------------------------------------
 // Steady-state timing (median us over reps after warmup).
-// ---------------------------------------------------------------------------
 
 static double medianUs( const std::function<void()>& step, int warmup, int reps, cudaStream_t stream ) {
     for ( int i = 0; i < warmup; ++i ) step();
@@ -271,9 +257,7 @@ static double medianUs( const std::function<void()>& step, int warmup, int reps,
     return double( us[us.size() / 2] );
 }
 
-// ---------------------------------------------------------------------------
 // main
-// ---------------------------------------------------------------------------
 
 static int runSpike( int argc, char** argv );
 
@@ -312,7 +296,7 @@ static int runSpike( int argc, char** argv ) {
     char arch[32];
     std::snprintf( arch, sizeof( arch ), "-arch=sm_%d%d", prop.major, prop.minor );
     // NVRTC has no -O flag: device code is optimized at the -O3-equivalent
-    // level by default (matching nvcc's default; the plan's "NVRTC -O3").
+    // level by default (matching nvcc's default).
     const std::vector<std::string> options = { arch, "-std=c++17" };
 
     std::printf( "PHOENIX DSL NVRTC pipeline spike\n" );

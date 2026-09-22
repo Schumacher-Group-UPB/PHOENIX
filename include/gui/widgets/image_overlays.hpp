@@ -2,6 +2,14 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file image_overlays.hpp
+ * @brief Overlay drawing helpers shared by matrix panels and envelope preview.
+ *
+ * All coordinates are screen-space; img_cursor/img_p1 are the corners of the
+ * drawn image.
+ */
+
 #include <algorithm>
 #include <cstdio>
 #include "imgui.h"
@@ -10,18 +18,19 @@
 
 namespace PHOENIX::Gui {
 
-// Overlay drawing helpers shared by the matrix panels and the envelope
-// editor preview. All coordinates are screen-space; img_cursor/img_p1 are
-// the corners of the drawn image.
-
-// Minimap (top-right corner): full-texture thumbnail with a viewport
-// rectangle showing the currently visible region. Returns the minimap
-// corners so callers can draw extra markers (e.g. tracked-point dots).
+/**
+ * @brief Minimap geometry returned by the overlay helpers, so callers can draw extra
+ * markers on top (e.g. tracked-point dots).
+ */
 struct MinimapRect {
-    ImVec2 p0, p1;
-    float  dim = 0.f;
+    ImVec2 p0, p1;    ///< screen-space corners of the minimap.
+    float  dim = 0.f; ///< minimap side length in pixels.
 };
 
+/**
+ * @brief Minimap (top-right corner): full-texture thumbnail with a viewport
+ * rectangle showing the currently visible region.
+ */
 inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
                                  ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
                                  float zoom_scale, float pan_u, float pan_v ) {
@@ -46,17 +55,19 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
     return { mini_p0, mini_p1, mini_dim };
 }
 
-// Corner minimap for an ImPlot heatmap (the ImPlot analogue of drawMinimap
-// above): a small nested plot in the top-right corner of the parent plot area
-// showing the FULL data extent, with a viewport rectangle over the currently
-// visible axis range. Call AFTER the parent plot's EndPlot/PopColormap, with
-// `data`/`rows`/`cols`/`vmin`/`vmax` and the physical extent of the heatmap.
-// Pass the full extent as the viewport (vp_*) to degenerate into a plain
-// thumbnail. Returns the minimap's screen rect so callers can draw extra
-// markers on top (e.g. the line cut's current position).
-//
-// The caller must establish a unique ID scope (ImGui::PushID per plot) so the
-// nested "##minimap" plot never collides with a sibling.
+/**
+ * @brief Corner minimap for an ImPlot heatmap (the ImPlot analogue of drawMinimap
+ * above): a small nested plot in the top-right corner of the parent plot area
+ * showing the FULL data extent, with a viewport rectangle over the currently
+ * visible axis range. Call AFTER the parent plot's EndPlot/PopColormap, with
+ * `data`/`rows`/`cols`/`vmin`/`vmax` and the physical extent of the heatmap.
+ * Pass the full extent as the viewport (vp_*) to degenerate into a plain
+ * thumbnail. Returns the minimap's screen rect so callers can draw extra
+ * markers on top (e.g. the line cut's current position).
+ *
+ * The caller must establish a unique ID scope (ImGui::PushID per plot) so the
+ * nested "##minimap" plot never collides with a sibling.
+ */
 inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_size,
                                     const float* data, int rows, int cols,
                                     double vmin, double vmax, ImPlotColormap cmap,
@@ -94,8 +105,10 @@ inline MinimapRect drawPlotMinimap( const ImVec2& plot_pos, const ImVec2& plot_s
     return { mini_p0, ImVec2( mini_p0.x + mini_dim, mini_p0.y + mini_dim ), mini_dim };
 }
 
-// Thin vertical colorbar on the right edge of the image, annotated with
-// the current min/max values.
+/**
+ * @brief Thin vertical colorbar on the right edge of the image, annotated with
+ * the current min/max values.
+ */
 inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
                            ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
                            double vmin, double vmax ) {
@@ -123,7 +136,6 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
     }
     dl->AddRect( bar_p0, bar_p1, IM_COL32( 180, 180, 180, 120 ) );
 
-    // Annotate top (max) and bottom (min)
     char vtxt[32];
     snprintf( vtxt, sizeof( vtxt ), "%.2e", vmax );
     dl->AddText( ImVec2( bar_p0.x, bar_p0.y - ImGui::GetTextLineHeight() ),
@@ -133,8 +145,10 @@ inline void drawColorbar( ImDrawList* dl, ColorPalette& cp,
                  IM_COL32( 200, 200, 200, 220 ), vtxt );
 }
 
-// Physical coordinate tick marks along the bottom (x) and left (y) edges,
-// mapped through the current zoom/pan.
+/**
+ * @brief Physical coordinate tick marks along the bottom (x) and left (y) edges,
+ * mapped through the current zoom/pan.
+ */
 inline void drawAxisTicks( ImDrawList* dl,
                             ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
                             float zoom_scale, float pan_u, float pan_v,

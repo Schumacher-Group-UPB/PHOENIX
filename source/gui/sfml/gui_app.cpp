@@ -69,7 +69,7 @@ std::string normalizeMatrixName( const std::string& raw ) {
 
 // Index of the MatrixRegistry row matching `name`, or -1 when no row does.
 // Resolution is document-driven: the declared matrix name first, then the
-// display label, then the declared group tag (first member). No GP name table.
+// display label, then the declared group tag (first member).
 int findMatrixRow( const GuiContext& ctx, const std::string& name ) {
     const std::string want = normalizeMatrixName( name );
     if ( want.empty() ) return -1;
@@ -235,8 +235,7 @@ class GuiApp {
         // mode with nothing to control.
         ctx_.mode = session_->hasSolver() ? AppMode::Running : AppMode::Setup;
 
-        // The old started_without_args auto-pause heuristic is gone: "start
-        // paused" is now an explicit Setup checkbox, and honouring it here means
+        // "Start paused" is an explicit Setup checkbox; honouring it here means
         // the pause is in place before the worker thread is started.
         solver_ctl_.setPaused( ctx_.mode == AppMode::Running && setup_.start_paused );
     }
@@ -521,7 +520,7 @@ class GuiApp {
 
         // An import-and-run-now resumes the run; pause it so the restored
         // matrices/layout can be inspected first, unless the process was launched
-        // with -start (D-A2-8).
+        // with -start.
         if ( import_restore )
             solver_ctl_.setPaused( !session_->system().start_immediately );
 
@@ -547,7 +546,6 @@ class GuiApp {
             data.snapshots.push_back( toPhoenixSnapshot( s ) );
     }
 
-    // --- Project save (A2 subplan 03) --------------------------------------
     // Runs at the post-Render frame boundary, so captureLayout() sees the
     // finished frame's window geometry. The device->host matrix gather needs the
     // solver parked (ScopedSolverPause). Returns nothing; success/failure is
@@ -575,7 +573,6 @@ class GuiApp {
             notifications_.push( NotificationLevel::Error, "Project save failed", err );
     }
 
-    // --- Developer -> Screenshot (A2 subplan 05) ----------------------------
     // Renders each requested window offscreen (frame-to-texture) and writes a
     // PNG per window to the run's screenshots folder. Runs at the frame
     // boundary (no ImGui frame open on any surface) so the offscreen contexts
@@ -649,7 +646,6 @@ class GuiApp {
             }
         }
 
-        // Restore the transient state the capture toggled.
         ctx_.mode = mode_saved;
         ctx_.windows.tracked_points.show_fft_ = tev_fft_saved;
         for ( const auto& t : cut_toggles ) {
@@ -673,12 +669,11 @@ class GuiApp {
                                      " skipped/not open)." );
     }
 
-    // --- Project import into the Setup (A2 subplan 03) ----------------------
     // Stages a .phoenix into the pre-launch configuration: the project's config
-    // is the base, overlaid by the boot CLI tokens (CLI > project, D-A2-8), and
-    // the Setup's own staged structural edits win at launch. `run_now` also
-    // composes the launch runstring (import base + Setup overrides) and raises
-    // the pending launch, so applyLaunch restores the saved matrices/state.
+    // is the base, overlaid by the boot CLI tokens (CLI > project), and the
+    // Setup's own staged structural edits win at launch. `run_now` also composes
+    // the launch runstring (import base + Setup overrides) and raises the
+    // pending launch, so applyLaunch restores the saved matrices/state.
     // Otherwise only the staged state + diff panel are populated.
     void stageProjectImport( const SetupImportRequest& req, bool run_now ) {
         PHOENIX::PhoenixLoadData project;
@@ -688,10 +683,10 @@ class GuiApp {
             return;
         }
 
-        // C1 subplan 14: register the project's embedded system definition under
-        // the `--system` token so prepareLaunch() below resolves the exact system
-        // even when its external file is absent on this machine. A pre-C1 project
-        // has no embed; resolution falls back to name/file.
+        // Register the project's embedded system definition under the `--system`
+        // token so prepareLaunch() below resolves the exact system even when its
+        // external file is absent on this machine. A project without an embed
+        // falls back to name/file.
         if ( !project.system_definition.empty() && !project.system_name.empty() ) {
             std::string reg_err;
             if ( !PHOENIX::System::registerSystemText( project.system_name, project.system_definition, reg_err ) ) {
@@ -953,7 +948,6 @@ class GuiApp {
     }
 
     bool doFrame() {
-        // --- Event handling ---
         while ( const auto event = surface_.rw.window.pollEvent() ) {
             ImGui::SFML::ProcessEvent( surface_.rw.window, *event );
             if ( event->getIf<sf::Event::Closed>() )
@@ -965,8 +959,8 @@ class GuiApp {
         }
         if ( !surface_.rw.window.isOpen() ) return false;
 
-        // --- Apply a pending layout load before NewFrame (imgui.ini is
-        // consumed there; window geometry/docking must be in place first) ---
+        // Apply a pending layout load before NewFrame (imgui.ini is consumed
+        // there; window geometry/docking must be in place first).
         if ( ctx_.pending_load_layout ) {
             applyLayout( *ctx_.pending_load_layout );
             ctx_.pending_load_layout.reset();
@@ -974,9 +968,9 @@ class GuiApp {
 
         ImGui::SFML::Update( surface_.rw.window, surface_.rw.tick() );
 
-        // --- Run the shortcuts queued by any surface's event loop (they need
-        // an active ImGui frame and/or a solver pause, so only the main frame
-        // can execute them) ---
+        // Run the shortcuts queued by any surface's event loop (they need an
+        // active ImGui frame and/or a solver pause, so only the main frame can
+        // execute them).
         auto& kb = ctx_.shortcuts;
         // Snapshots read device matrices, so the shortcut is inert without a
         // solver — which is the normal state in Setup mode.
@@ -999,7 +993,7 @@ class GuiApp {
             ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load() };
         }
 
-        // --- Update texture data and tracked series (skip when paused) ---
+        // Update texture data and tracked series (skip when paused).
         // Also skipped without a solver: there is no new data after a stop, and
         // sampling anyway would keep appending frames at a frozen t — which for
         // the envelope histories (no per-t de-duplication) would push the run's
@@ -1012,14 +1006,11 @@ class GuiApp {
             matrix_stats_.sample( ctx_ );
         }
 
-        // --- Remove panels the user closed via the × button ---
         panels_.removeClosed();
         env_editors_.removeClosed();
 
-        // --- Fullscreen dockspace host (transparent central node) ---
         dock_.renderDockspaceHost( panels_.panels.empty() ? "" : panels_.panels[0].title.c_str() );
 
-        // --- Update window title ---
         {
             auto& sys = session_->system();
             char title_buf[80];
@@ -1031,7 +1022,6 @@ class GuiApp {
             surface_.rw.window.setTitle( title_buf );
         }
 
-        // --- Clear & render ---
         surface_.rw.window.clear( sf::Color( 13, 13, 20 ) );
 
         // Every poppable subwindow renders exactly once per frame: here if it
@@ -1054,8 +1044,8 @@ class GuiApp {
 
         ImGui::SFML::Render( surface_.rw.window );
 
-        // --- Capture a pending layout save after Render so the imgui.ini
-        // snapshot reflects the finished frame's window geometry ---
+        // Capture a pending layout save after Render so the imgui.ini snapshot
+        // reflects the finished frame's window geometry.
         if ( ctx_.pending_save_layout ) {
             saveLayout( *ctx_.pending_save_layout, ctx_ );
             ctx_.pending_save_layout.reset();
@@ -1083,8 +1073,7 @@ class GuiApp {
         // screenshot of a live run is captured with the solver still present.
         runPendingScreenshot();
 
-        // --- Consume the pending stop request -----------------------------
-        // Here, and nowhere else: this is past ImGui::Render() and past the
+        // Consume the pending stop request. Here, and nowhere else: this is past
         // popout pump, so no window is mid-render and no ImGui frame is open on
         // any surface. onSessionStopped() freezes panels, detaches the registry
         // and destroys the solver — all of which windows read from — so doing it
@@ -1103,8 +1092,7 @@ class GuiApp {
                 onSessionStopped();
         }
 
-        // --- Consume the pending launch request ---------------------------
-        // Same boundary, and after the stop: a request raised in the same frame
+        // Consume the pending launch request. Same boundary, and after the stop:
         // as a stop should act on the already-stopped state. applyLaunch()
         // REPLACES the session, so every reference a window holds into the old
         // SystemParameters dies here — which is only safe because no ImGui frame
@@ -1115,8 +1103,8 @@ class GuiApp {
             applyLaunch( runstring );
         }
 
-        // --- Consume a pending Setup project import -------------------------
-        // Same frame boundary as the launch, and after the stop: a run-now import
+        // Consume a pending Setup project import. Same frame boundary as the
+        // launch, and after the stop: a run-now import
         // raises a pending_launch below, and staging populates the Setup. Nothing
         // here renders, so replacing the session is safe.
         if ( ctx_.pending_setup_import ) {

@@ -5,7 +5,6 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 
-// TODO: optional: return as tuple (with std::tie(r,g,b)) such that the Color class is not needed outside this class
 ColorPalette::Color &ColorPalette::getColor( double value, bool invert, bool cutoff ) {
     if (std::isnan(value))
         return black;
@@ -17,16 +16,12 @@ ColorPalette::Color &ColorPalette::getColor( double value, bool invert, bool cut
     return output_colors[indx];
 }
 
-/*
-    Read colormalette from TXT file. Colors can be either hex or r g b values
-*/
 void ColorPalette::readColorPaletteFromTXT( std::string filepath, int repetitions ) {
     PHOENIX::print::info( "Loading .txt colormap from " + filepath );
     for ( int o = 0; o < repetitions; o++ ) {
         std::ifstream file( filepath );
         std::string str;
         while ( std::getline( file, str ) ) {
-            // Check if line starts with #
             if ( str.at( 0 ) == '#' ) {
                 int r = (int)std::strtol( str.substr( 0, 2 ).c_str(), NULL, 16 );
                 int g = (int)std::strtol( str.substr( 2, 2 ).c_str(), NULL, 16 );
@@ -34,7 +29,6 @@ void ColorPalette::readColorPaletteFromTXT( std::string filepath, int repetition
                 input_colors.push_back( Color( r, g, b ) );
                 continue;
             }
-            // Split line by ' '
             std::vector<std::string> line;
             std::string word = "";
             for ( auto x : str ) {
@@ -54,9 +48,6 @@ void ColorPalette::readColorPaletteFromTXT( std::string filepath, int repetition
     }
 }
 
-/*
-    Reads gnuplot colorpalette .pal, converst contained hex colors to r,g,b and saves them into input_colors array
-*/
 void ColorPalette::readColorPaletteFromGnuplotDOTPAL( std::string filepath, int repetitions ) {
     PHOENIX::print::info( "Loading .pal gnuplot colormap from " + filepath );
     for ( int o = 0; o < repetitions; o++ ) {
@@ -86,19 +77,15 @@ void ColorPalette::readColorPaletteFromGnuplotDOTPAL( std::string filepath, int 
                 // Assuming 0-1 RGB range colors
                 else {
                     color.clear();
-                    // Find first non-space value (integer)
                     while ( i < str.size() && str.at( i ) == ' ' ) i++;
-                    // Skip the integer
                     while ( i < str.size() && str.at( i ) != ' ' ) i++;
                     for ( int k = 0; k < 3; k++ ) {
                         if ( i >= str.size() ) {
                             k = 3;
                             break;
                         }
-                        // Skip the spaces
                         while ( str.at( i ) == ' ' || str.at( i ) == '(' ) i++;
                         j = i;
-                        // Parse value
                         while ( str.at( i ) != ' ' && str.at( i ) != ',' && str.at( i ) != ')' ) i++;
                         color.push_back( (int)( 255.0 * std::strtod( str.substr( j, i - j ).c_str(), NULL ) ) );
                     }
@@ -118,9 +105,7 @@ double ColorPalette::lerp( double v0, double v1, double t ) {
 
 void ColorPalette::initColors() {
     int intermediateColors = std::floor( numberOfOutputColors / input_colors.size() );
-    // Creating interpolation list for colors
     for ( int c = 0; c < input_colors.size() - 1; c++ ) {
-        ;
         for ( int i = 0; i < intermediateColors; i++ ) {
             int r = (int)( lerp( input_colors[c].r, input_colors[( c + 1 ) % input_colors.size()].r, (double)( i ) / intermediateColors ) );
             int g = (int)( lerp( input_colors[c].g, input_colors[( c + 1 ) % input_colors.size()].g, (double)( i ) / intermediateColors ) );

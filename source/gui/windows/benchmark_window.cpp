@@ -62,7 +62,7 @@ struct Row {
     double total_us = 0.0;
     bool   has_delta = false;
     double delta_pct = 0.0;
-    // ---- cost model ----
+    // cost model
     unsigned long long bytes = 0;
     double gbs = 0.0;      // achieved bandwidth
     double pct_peak = 0.0; // vs the measured device bandwidth, 0 = unknown
@@ -125,9 +125,9 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
 
 bool BenchmarkWindow::liveInstrumentationSupported( GuiContext& ctx ) const {
     const auto& sys = ctx.system();
-    // Registry lookup, per the plan: no change to the deliberately-narrow
-    // Dispatcher seam. An unknown/disabled backend name falls back to supported,
-    // so a misconfigured name never wrongly disables the window.
+    // Registry lookup, so the deliberately-narrow Dispatcher seam is untouched.
+    // An unknown/disabled backend name falls back to supported, so a
+    // misconfigured name never wrongly disables the window.
     const PHOENIX::BackendCapabilities* caps = PHOENIX::BackendRegistry::find( sys.backend );
     return caps ? caps->supports_live_instrumentation : true;
 }
@@ -194,7 +194,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                        "aggregate taken at that moment." );
     }
 
-    // ---- Control bar ----
     // What this tab is, and what it is not. The distinction matters enough to
     // spend a line on: these timings come from instrumenting a LIVE simulation,
     // which costs enough on CUDA (~+105%, event nodes inside the captured graph;
@@ -211,8 +210,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     bool& bench_on = sys.benchmark.enabled;
     // Live sampling instruments the running execution plan, so the toggle only
-    // has an effect with a solver. There always is one today; the guard is for
-    // the solver-less setup mode the next stage adds.
+    // has an effect with a solver.
     ImGui::BeginDisabled( !ctx.hasSolver() );
     if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) && ctx.hasSolver() ) {
         // The solver thread reads sys.benchmark.* every step — park it around
@@ -269,7 +267,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         ImGui::TextDisabled( "%s", export_status_.c_str() );
     }
 
-    // ---- Record window (same backend config the CLI parses) ----
+    // Record window (same backend config the CLI parses).
     double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
     ImGui::Text( "Record window [ps]" );
     ImGui::SameLine();
@@ -290,8 +288,8 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     ImGui::TextDisabled( "0 = t_end" );
     attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
 
-    // ---- Sampling controls (the rest of BenchmarkConfig, which the CLI exposes
-    // as --benchmark warmup/iter/every/peak but this window previously did not) ----
+    // Sampling controls (the rest of BenchmarkConfig, which the CLI exposes as
+    // --benchmark warmup/iter/every/peak).
     {
         int warmup = sys.benchmark.warmup;
         ImGui::Text( "Warmup:" );
@@ -346,7 +344,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                        "NOTE: changing this here does not re-probe; it only changes the yardstick." );
     }
 
-    // ---- Filters / limits (above the table) ----
     ImGui::Text( "Export filter:" );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 130.f );
@@ -387,7 +384,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     }
     ImGui::Separator();
 
-    // ---- Aggregate (backend) ----
     if ( all_times.empty() ) {
         ImGui::TextDisabled( "No timing data yet — enable sampling above and let the simulation run." );
         return;
@@ -453,7 +449,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         rows.push_back( std::move( r ) );
     }
 
-    // ---- KPI strip ----
     {
         double cur_step = 0.0;
         for ( const auto& [key, vec] : all_times ) {
@@ -474,7 +469,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
             std::snprintf( kpi + len, sizeof( kpi ) - len, "   (warmup %d skipped)", shown_warmup );
         ImGui::TextUnformatted( kpi );
 
-        // ---- roofline strip ----
         if ( roofline.bytes_per_step > 0 ) {
             char rl[384];
             if ( roofline.peak_gbs > 0.0 ) {
@@ -504,7 +498,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         ImGui::TextDisabled( "%s", cache );
     }
 
-    // ---- Reference bar + grouping toggle ----
     if ( !has_reference_ ) {
         if ( ImGui::Button( "Set reference##bench_ref" ) ) {
             reference_.clear();
@@ -528,7 +521,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // ---- Kernel table (sortable via its own header row, above the data) ----
+    // Kernel table, sortable via its own header row above the data.
     const int ncols = has_reference_ ? 13 : 12;
     if ( ImGui::BeginTable( "##bench_table", ncols,
                             ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
@@ -678,7 +671,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // ---- Detail: histogram / trend of the selected kernel ----
+    // Detail: histogram / trend of the selected kernel.
     if ( selected_name_.empty() ) {
         ImGui::TextDisabled( "Select a kernel to inspect its distribution and trend." );
     } else {
@@ -759,7 +752,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         }
     }
 
-    // ---- roofline ----------------------------------------------------- //
+    // Roofline.
     //
     // Each kernel as a point: arithmetic intensity against the compute rate it
     // achieved, with the memory-bandwidth roof drawn through it. A point ON the
@@ -808,9 +801,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                 ImPlot::SetupAxisScale( ImAxis_Y1, ImPlotScale_Log10 );
                 ImPlot::SetupLegend( ImPlotLocation_NorthWest );
                 ImPlot::PlotLine( "memory roof", roof_x, roof, 2 );
-                // PlotScatter draws markers by default. (SetNextMarkerStyle was
-                // obsoleted in ImPlot v1.0 in favour of ImPlotSpec; the default
-                // is what we wanted anyway.)
+                // PlotScatter draws markers by default, which is what we want here.
                 ImPlot::PlotScatter( "kernels", xs.data(), ys.data(), (int)xs.size() );
                 // Drawn last so it sits on top of the general cloud, and named
                 // after the kernel so the legend identifies it.
@@ -832,8 +823,6 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         }
     }
 }
-
-// ---- Isolated kernel benchmark ----------------------------------------- //
 
 namespace {
 
@@ -932,7 +921,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
                            "re-records the execution plan afterwards. The physics is not disturbed\n"
                            "beyond that single step." );
 
-    // ---- knobs (the same set --benchmark kernels parses) ----
+    // Knobs (the same set --benchmark kernels parses).
     ImGui::SeparatorText( "Protocol" );
     ImGui::SetNextItemWidth( 90.f );
     ImGui::InputInt( "warmup##kb", &cfg.warmup, 0, 0 );
@@ -975,8 +964,6 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     ImGui::Separator();
 
     // BenchKernels::measure drives the live dispatcher, so it needs a solver.
-    // One always exists today; disabling is the no-solver path the next stage
-    // relies on.
     ImGui::BeginDisabled( !ctx.hasSolver() );
     if ( ImGui::Button( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
         // Park the solver for the whole measurement. This drives the dispatcher
@@ -1036,7 +1023,6 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
         return;
     }
 
-    // ---- summary strip ----
     ImGui::SeparatorText( "Per-step totals" );
     {
         const double hot = isolated_.hotStepTotalUs();
@@ -1080,7 +1066,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     isolatedTable( "##kb_sweep", "Summation order sweep", isolated_.sweep, cold_on, isolated_.peak_gbs );
     isolatedTable( "##kb_reduce", "Reductions", isolated_.reduce, cold_on, isolated_.peak_gbs );
 
-    // ---- summation order cost curve ----
+    // Summation order cost curve.
     //
     // The sweep is the one section whose SHAPE matters more than its rows: it
     // answers "what would a higher-order iterator cost me", and a curve says

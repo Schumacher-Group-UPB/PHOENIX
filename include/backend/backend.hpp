@@ -36,7 +36,7 @@ struct BackendCapabilities {
      * Whether the backend can express fp64 kernels. Drives the fp64-refusal
      * policy: selecting fp64 on a backend without fp64 support is refused with a
      * clear error and a hint to rerun with `--precision fp32`. Precision is a
-     * runtime choice only; there is no precision-specific build any more.
+     * runtime choice only.
      */
     bool supports_fp64 = true;
 
@@ -48,7 +48,7 @@ struct BackendCapabilities {
      * ask the same question (the `--rngEngine` validator, the GUI dropdown, the
      * capability report), and a backend that cannot build an engine must not be
      * able to be asked for it. Philox is pure DSL and therefore universal;
-     * curand is CUDA-native (D-15).
+     * curand is CUDA-native.
      */
     std::vector<const char*> rng_engines;
 
@@ -74,8 +74,8 @@ struct BackendCapabilities {
     bool supports_live_instrumentation = true;
 
     /**
-     * Auto-subgrid sizing hints, consulted by find_auto_subgridsize() when the
-     * user leaves the layout at 0 ("choose for me"). Per-backend because the
+     * @brief Auto-subgrid sizing hints, consulted by find_auto_subgridsize()
+     *        when the user leaves the layout at 0 ("choose for me"). Per-backend because the
      * sweet spot depends on the backend's launch/occupancy behaviour, and both
      * backends must state their own rather than share one hardcoded 750^2.
      *
@@ -109,8 +109,8 @@ namespace BackendRegistry {
  * The flags are what the BACKEND can express, not what the running device
  * supports: `supports_fp64` is true for Vulkan because the Slang -> SPIR-V path
  * emits fp64 fine, while an individual device may still lack `shaderFloat64`.
- * That per-device refusal (D-5/D-39) happens when the Vulkan context is created,
- * where the real answer is known.
+ * That per-device refusal happens when the Vulkan context is created, where the
+ * real answer is known.
  *
  * @return a stable reference to the registry; order defines the default (see
  *         defaultBackend()).

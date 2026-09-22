@@ -17,7 +17,7 @@ namespace PHOENIX {
 
 namespace {
 
-// Upload a single complex wavefunction/reservoir matrix to the solver (A2 resume).
+// Upload a single complex wavefunction/reservoir matrix to the solver.
 // Only the physical state is restored: the RK stage buffers are scratch and are
 // recomputed on the next iterate, so restoring them is unnecessary (and unsafe if
 // the corresponding matrix is not allocated). setFromHost is a no-op on a matrix
@@ -39,11 +39,11 @@ bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& 
     return false;
 }
 
-// C1 subplan 14: re-parse a project's embedded system definition and reject it
-// when it is not a valid document. The active system was already selected from
-// this text (via System::registerSystemText) before the session was built, so
-// this is a load-time guard that turns a corrupt embed into a clear error rather
-// than a downstream allocation surprise.
+// Re-parse a project's embedded system definition and reject it when it is not a
+// valid document. The active system was already selected from this text (via
+// System::registerSystemText) before the session was built, so this is a
+// load-time guard that turns a corrupt embed into a clear error rather than a
+// downstream allocation surprise.
 bool validateEmbeddedSystem( const PhoenixLoadData& project, std::string& err ) {
     if ( project.system_definition.empty() ) return true;
     const std::string name = project.system_name.empty() ? "embedded system" : project.system_name;
@@ -75,17 +75,17 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         return false;
     }
 
-    // C1 subplan 14: validate the embedded system definition before applying
-    // anything. The system itself was selected from this text at launch.
+    // Validate the embedded system definition before applying anything. The
+    // system itself was selected from this text at launch.
     if ( !validateEmbeddedSystem( project, err ) ) return false;
 
     const auto note = [&]( const std::string& m ) {
         if ( log ) log->push_back( m );
-        else PHOENIX::print::info( m );
+        else PHOENIX::print::warn( m );
     };
 
-    // Convert-on-mismatch (D-A2-5): if the saved grid differs from this run's,
-    // interpolate (physical equivalence, not bit-exact).
+    // Convert-on-mismatch: if the saved grid differs from this run's, interpolate
+    // (physical equivalence, not bit-exact).
     if ( !project.matrices.empty() && hasMismatchedGrid( project, system ) ) {
         const std::vector<int> want_N = { (int)system.p.N_c, (int)system.p.N_r };
         if ( !PhoenixProject::convertMatrices( project, DSL::precisionCeilingName( system.precision ),
@@ -127,9 +127,9 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
         for ( const auto& m : project.matrices ) {
             if ( m.is_complex ) restoreComplexMatrix( *solver, m );
         }
-        // A resize/migration invalidates the recorded execution plan? The plan is
-        // keyed by geometry; the grid is unchanged after a same-grid resume, so no
-        // re-record is needed. (convertMatrices does not change the run's grid.)
+        // The recorded execution plan is keyed by geometry; the grid is unchanged
+        // after a same-grid resume, so no re-record is needed. (convertMatrices
+        // does not change the run's grid.)
     }
 
     return true;
@@ -152,8 +152,8 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
 
-    // C1 subplan 14: embed the whole active system-definition text for exact
-    // provenance/reproduction (D-C1-40). Every profile carries it.
+    // Embed the whole active system-definition text for exact
+    // provenance/reproduction. Every profile carries it.
     data.system_name = system.system_name.empty() ? System::activeSystemSourceName() : system.system_name;
     data.system_definition = System::activeSystemText();
     data.system_hash = PhoenixProject::hashSystem( data.system_definition );

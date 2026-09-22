@@ -14,8 +14,6 @@
 
 namespace PHOENIX::Gui {
 
-// rebuildPreview - CPU-side envelope calculate → preview texture
-
 void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p ) {
     if ( !p.preview_dirty ) return;
     p.preview_dirty = false;
@@ -37,17 +35,14 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     const bool    is_phase = isPhase( p.preview_mode );
     ColorPalette& cp       = ctx.colormaps.resolve( p.colormap_idx, is_phase );
 
-    // Resolve seeds for all noise-layer components (regular layers carry none)
     for ( auto& comp : p.components )
         if ( comp.is_noise_layer )
             resolveNoiseSeed( comp.noise );
 
-    // Check whether any noise layer exists (for snapshot fallback logic)
     bool any_noise = false;
     for ( const auto& comp : p.components )
         if ( comp.is_noise_layer ) { any_noise = true; break; }
 
-    // Build envelope from non-noise-layer components (skip noise layers)
     Envelope tmp = buildEnvelopeFromPanel( p );
 
     // Preview evaluation. Static: sum of the raw spatial parts of every temporal
@@ -79,7 +74,6 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
         Gui::applyAllNoise( p.components, buf_ptr, (size_t)W, (size_t)H, sys.p.dx, sys.p.dy );
     };
 
-    // Colorize a display-value accessor into the preview pixels.
     auto colorize = [&]( auto&& displayVal ) {
         const auto [vmin, vmax] = computeValueRange(
             (size_t)N, [&]( size_t i ) { return displayVal( (int)i ); },
@@ -99,7 +93,6 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     const bool have_components = ( !p.components.empty() && tmp.amp.size() > 0 );
 
     if ( desc.is_complex ) {
-        // Complex target: calculate into complex buffer
         std::vector<Type::complex> buf( N, Type::complex{ 0.0, 0.0 } );
 
         if ( have_components ) {
@@ -112,7 +105,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             }
         } else if ( p.components.empty() && !p.matrix_snapshot.empty()
                   && (int)p.matrix_snapshot.size() == N && !any_noise )
-            buf = p.matrix_snapshot; // show current device data when no components defined
+            buf = p.matrix_snapshot;
 
         applyAllNoise( buf.data() );
 
@@ -120,7 +113,6 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             return displayValue( complexComponent( buf[i], p.preview_mode ), p.log_scale, is_phase );
         } );
     } else {
-        // Real target (pump, potential): calculate into real buffer
         std::vector<Type::real> buf( N, Type::real{ 0.0 } );
 
         if ( have_components ) {
@@ -148,8 +140,6 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
     p.preview.upload();
 }
 
-// applyToMatrix - write editor state into the GPU matrix
-
 void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision ) {
     // Pause the solver while writing host matrices and uploading to GPU so that
     // syncDisplayMatrices() (device→host) cannot race with hostToDeviceSync() (host→device).
@@ -176,7 +166,6 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
 
     auto& sys = ctx.system();
 
-    // Save current state as a revision before overwriting (skipped during live apply)
     if ( push_revision ) {
         EnvelopeEditorPanel::Revision rev;
         rev.label      = "Rev " + std::to_string( p.revisions.size() + 1 )
@@ -274,7 +263,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
             else
                 appendComponentToEnvelope( *desc.source_env, comp, std::vector<TemporalComponentEdit>{ fb } );
         }
-        // C1 subplan 20: recompute the minimal buffer set on the written-back envelope.
+        // Recompute the minimal buffer set on the written-back envelope.
         desc.source_env->finalizeLayers( std::string(), /*log=*/false );
         // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
         // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.

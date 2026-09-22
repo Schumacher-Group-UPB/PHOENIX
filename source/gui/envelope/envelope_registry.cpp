@@ -28,9 +28,9 @@ void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
     const System::SystemDocument& doc = System::activeDocument();
     const auto&                   reg = sys.envelope_registry;
 
-    // C1 subplan 19: one row per declared `& envelope` matrix (no target /
-    // polarization expansion). Targets stay null here — they are device- and
-    // solver-owned, so this half is valid without a solver.
+    // One row per declared `& envelope` matrix (no target / polarization
+    // expansion). Targets stay null here — they are device- and solver-owned,
+    // so this half is valid without a solver.
     for ( const System::EnvelopeSlot& slot : reg.slots() ) {
         const System::MatrixDecl* md = doc.matrix( slot.name );
 

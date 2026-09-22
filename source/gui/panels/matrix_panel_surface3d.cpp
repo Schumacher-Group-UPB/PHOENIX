@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <vector>
 #include "implot3d.h"
-#include "implot3d_internal.h" // ImPlot3D::GetCurrentPlot / ImPlot3DPlot (camera reset, subplan 02 Task 6)
+#include "implot3d_internal.h" // ImPlot3D::GetCurrentPlot / ImPlot3DPlot (camera reset)
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
@@ -17,7 +17,7 @@ namespace PHOENIX::Gui {
 void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     // A result panel (retained data — e.g. a browsed history frame) has no
     // registry row and no solver behind it: it reads the buffer it owns and the
-    // box size captured with it. A live panel walks the registry, like before.
+    // box size captured with it. A live panel walks the registry.
     const bool is_result = p.is_result;
     if ( is_result ) {
         if ( p.result_N_c <= 0 || p.result_N_r <= 0 ) return;
@@ -59,7 +59,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
 
     const bool is_phase_mode = isPhase( p.display_mode );
 
-    // ---- Freeze cache: sample once per data identity ----
     // Freeze pins the DATA: while frozen (and the key matches) we re-plot the
     // cached zs without touching shared host memory. The key covers everything
     // that changes the surface's shape or colour, so unfreeze/mode changes
@@ -120,7 +119,6 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
             }
         }
 
-        // Apply manual range or auto-scale
         const auto [zmin_c, zmax_c] = computeValueRange(
             n3d, [&]( size_t i ) { return zs[i]; },
             { is_phase_mode, p.use_manual_range, p.manual_min, p.manual_max, p.log_scale } );
@@ -146,11 +144,11 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
     ImPlot3D::PushColormap( cmap );
     if ( ImPlot3D::BeginPlot( "##surf3d", plot_sz ) ) {
         ImPlot3D::SetupAxes( "x (\xc2\xb5m)", "y (\xc2\xb5m)", "z" );
-        // ---- Reset view: pin the axes to the full extent and snap the camera
-        // back to its initial orientation (subplan 02, Task 6). Uses the
-        // internal plot state because ImPlot3D exposes no programmatic reset;
-        // RotationCond / RangeCond are left at None so the user can rotate and
-        // zoom again immediately. One frame only.
+        // Reset view: pin the axes to the full extent and snap the camera
+        // back to its initial orientation. Uses the internal plot state because
+        // ImPlot3D exposes no programmatic reset; RotationCond / RangeCond are
+        // left at None so the user can rotate and zoom again immediately. One
+        // frame only.
         if ( p.request_3d_reset ) {
             const double x_min = -0.5 * L_x;
             const double x_max =  0.5 * L_x;

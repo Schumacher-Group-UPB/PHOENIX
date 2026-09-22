@@ -2,6 +2,11 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file render_window.hpp
+ * @brief Slim SFML window wrapper plus per-frame clock/fps bookkeeping.
+ */
+
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 
@@ -9,18 +14,29 @@
 
 namespace PHOENIX::Gui {
 
-// Slim SFML window wrapper: owns the render window plus the per-frame
-// clock/fps bookkeeping the GUI displays. Everything else (ImGui, plots,
-// textures) is handled by the modules that need it.
+/**
+ * @brief Owns the render window plus the per-frame clock/fps bookkeeping the GUI
+ * displays. Everything else (ImGui, plots, textures) is handled by the modules
+ * that need it.
+ */
 struct RenderWindow {
-    sf::RenderWindow window;
-    sf::Clock        clock;
-    double           frametime = 0;
-    int              fps       = 0;
+    sf::RenderWindow window; ///< the OS window this surface renders into.
+    sf::Clock        clock;  ///< frame clock restarted by tick().
+    double           frametime = 0; ///< last frame time in milliseconds.
+    int              fps       = 0; ///< instantaneous frames per second.
 
-    // vsync=false is used by popout windows: N vsynced windows pumped in
-    // sequence on one thread would serialize into N*16ms per frame, so the
-    // secondary windows use a framerate limit instead.
+    /**
+     * @brief Create the OS window and apply the app icon.
+     *
+     * vsync=false is used by popout windows: N vsynced windows pumped in
+     * sequence on one thread would serialize into N*16ms per frame, so the
+     * secondary windows use a framerate limit instead.
+     *
+     * @param width  window width in pixels.
+     * @param height window height in pixels.
+     * @param title  window title.
+     * @param vsync  enable vertical sync (else a 60 fps limit).
+     */
     void create( unsigned width, unsigned height, const char* title, bool vsync = true ) {
         window.create( sf::VideoMode( { width, height } ), title,
                        sf::Style::Default, sf::State::Windowed, sf::ContextSettings( 0, 0, 1, 2, 0 ) );
@@ -34,7 +50,10 @@ struct RenderWindow {
             window.setFramerateLimit( 60 );
     }
 
-    // Restart the frame clock and refresh frametime/fps. Returns the delta time.
+    /**
+     * @brief Restart the frame clock and refresh frametime/fps.
+     * @return the elapsed time since the previous tick.
+     */
     sf::Time tick() {
         const sf::Time dt = clock.restart();
         frametime = dt.asMilliseconds();

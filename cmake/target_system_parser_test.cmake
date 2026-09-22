@@ -1,15 +1,3 @@
-# --- C1 phase: system-file grammar + parser unit test ---
-#
-# PHOENIX_system_parser_test — host-only unit harness for the C1 system-file
-# parser (include/system/definition/system_document.hpp +
-# source/system/definition/system_parser.cpp). Validates the grammar, the
-# collected-diagnostic error report and the cross-reference checks.
-#
-# No CUDA, no Vulkan: the parser is backend-neutral. It links
-# phoenix_dsl_parser for the shared DSL datatype-catalog helpers
-# (vectorTypeFromString / sameFamily / vectorRank). Built only when
-# ENABLE_TESTS=ON.
-
 if(ENABLE_TESTS)
 
 add_executable(PHOENIX_system_parser_test
@@ -19,7 +7,7 @@ add_executable(PHOENIX_system_parser_test
 
 target_include_directories(PHOENIX_system_parser_test PRIVATE
     "${PROJECT_SOURCE_DIR}/include"
-    "${CMAKE_BINARY_DIR}/system"   # generated: systems_gen.hpp (embedded built-ins)
+    "${CMAKE_BINARY_DIR}/system"
 )
 
 set_target_properties(PHOENIX_system_parser_test PROPERTIES
@@ -40,4 +28,4 @@ set_target_properties(PHOENIX_system_parser_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_system_test_dir}"
 )
 
-endif() # ENABLE_TESTS
+endif()

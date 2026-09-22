@@ -1,11 +1,3 @@
-# --- Console output: PHOENIX::print unit test ---
-#
-# PHOENIX_print_test — host-only, no CUDA/GUI/TTY required. Exercises the pure
-# pieces of the print module (format() and renderStatus()) so the 5-line status
-# layout, the runtime colour switch and the width truncation rule stay covered.
-# Built only when ENABLE_TESTS=ON; compiles source/misc/print.cpp directly so it
-# needs no link against the solver.
-
 if(ENABLE_TESTS)
 
 add_executable(PHOENIX_print_test
@@ -36,4 +28,4 @@ set_target_properties(PHOENIX_print_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_print_runtime_dir}"
 )
 
-endif() # ENABLE_TESTS
+endif()

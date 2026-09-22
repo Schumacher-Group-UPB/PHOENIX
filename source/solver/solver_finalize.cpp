@@ -4,15 +4,13 @@
 #include "misc/print.hpp"
 
 void PHOENIX::Solver::finalize() {
-    // The timestamp objects belong to the Dispatcher now (they live inside the
-    // execution plan); the Solver only held the labels.
+    // The timestamp objects live in the Dispatcher's execution plan; the Solver
+    // only held the labels.
     bench_plan_labels_.clear();
     bench_extra_labels_.clear();
-    // Wait for any asynchronous I/O to complete
     PHOENIX::print::info( "Outputting asynchronously... " );
     filehandler.waitForCompletion();
     outputMatrices( 0 /*start*/, system.p.N_c /*end*/, 0 /*start*/, system.p.N_r /*end*/, 1.0 /*increment*/ );
-    // Cache to files
     PHOENIX::print::info( "Caching to Files... " );
     cacheToFiles();
 }

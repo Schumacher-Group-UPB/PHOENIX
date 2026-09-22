@@ -40,7 +40,7 @@ std::string rangeString( const PHOENIX::ParameterDescriptor& d ) {
     return "";
 }
 
-// Parameters that keep a plain typed input even though drag-or-edit is now the
+// Parameters that keep a plain typed input even though drag-or-edit is the
 // default for numeric fields (see the exclusion list in plot_controls.hpp):
 // dragging is meaningless or dangerous for exact structural values, restart
 // directives, enum-like integers (rendered as combos anyway) and the RNG seed.
@@ -95,9 +95,9 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
 bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );
-    // Delegates to the drag-or-edit primitive so every existing call site (the
-    // Envelope Editor's numeric fields, ...) gains drag-to-change and
-    // double-click-to-type without a source change. Unbounded, auto speed.
+    // Delegates to the drag-or-edit primitive so call sites get
+    // drag-to-change and double-click-to-type.
+    // Unbounded, auto speed.
     return dragOrEditFloat( id, &v, 0.f, 0.f, 0.f, format );
 }
 

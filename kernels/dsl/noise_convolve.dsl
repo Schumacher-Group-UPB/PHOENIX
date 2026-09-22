@@ -1,9 +1,9 @@
 # PHOENIX DSL kernel -- noise_convolve (separable Gaussian convolution pass)
 #
-# Op-for-op mirror of `noise_convolve<ConvPass>`: one clamped
+# One clamped
 # (zero-flux border) 1-D convolution pass over the complex field's real/imag
 # channels. The axis is baked: PHOENIX_CONVOLVE_AXIS 1 = vertical, 0 =
-# horizontal (the AOT's ConvPass template). Kernel weights are computed inline
+# horizontal. Kernel weights are computed inline
 # from sigma, so no weight buffer is transferred.
 #
 # width/height/sigma are runtime scalars supplied by the RNG backend; the grid

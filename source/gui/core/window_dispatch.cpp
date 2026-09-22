@@ -46,15 +46,13 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     //     Exactly one of them exists at a time. Both are non-closable, so they
     //     must not both be submitted.
     //  2. PARAMS-ONLY - everything that reads SystemParameters and its own
-    //     models. These exist in BOTH modes; they were already written to
-    //     tolerate a missing solver (ctx.hasSolver() guards inside them).
+    //     models. These exist in BOTH modes (ctx.hasSolver() guards inside them).
     //  3. SOLVER-BACKED - windows whose entire content comes off a live solver.
     //     Listing them without one would give the user an empty shell, so they
     //     are dropped from the table instead.
     //
     // "Never rename an existing ImGui window ID" applies here: the ids below are
-    // the strings users' imgui.ini dock layouts reference. Only "Setup##setup"
-    // is new.
+    // the strings users' imgui.ini dock layouts reference.
     if ( ctx.mode == AppMode::Running )
         table.push_back( { "Control##ctrl", "Control", []( GuiContext& c ) { c.windows.control.render( c ); } } );
     else
@@ -62,8 +60,7 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
 
     table.push_back( { "Parameters", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); } } );
 
-    // Tier 2. The three concerns split out of the old flat Control window.
-    // They are listed in BOTH modes on purpose: after a Stop the snapshot list
+    // Tier 2. Listed in BOTH modes on purpose: after a Stop the snapshot list
     // (host copies) and the recorded timeline are still worth reading, and the
     // output cadence is worth setting before the next launch. The actions that
     // genuinely need a live solver are disabled inside each window with
@@ -80,9 +77,9 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); } } );
     table.push_back( { kTimeEvolutionWindowId, "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); } } );
 
-    // Time Evolution FFT popout (subplan 04): registered only while the FFT
-    // toggle is on, exactly like the per-cut kymograph FFT windows — it docks
-    // and pops like any other window and disappears when the toggle goes away.
+    // Time Evolution FFT popout: registered only while the FFT toggle is on,
+    // exactly like the per-cut kymograph FFT windows — it docks and pops like
+    // any other window and disappears when the toggle goes away.
     if ( ctx.windows.tracked_points.show_fft_ )
         table.push_back( { kTimeEvolutionFftWindowId, "Time Evolution FFT",
                            []( GuiContext& c ) { c.windows.tracked_points.renderFftWindow( c ); } } );
@@ -109,11 +106,9 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     table.push_back( { "Developer##dev", "Developer", []( GuiContext& c ) { c.windows.developer.render( c ); } } );
     table.push_back( { "Runstring##rswin", "Runstring", []( GuiContext& c ) { c.windows.runstring.render( c ); } } );
     table.push_back( { "Timeline##timeline", "Timeline", []( GuiContext& c ) { c.windows.timeline.render( c ); } } );
-    // History (subplan 06): the former "History Matrix" and "History Viewer"
-    // windows merged into one tabbed panel. The id is unchanged so users with
-    // History Matrix docked keep their layout; the old "History Viewer" window
-    // id disappears once — a deliberate, one-time layout change for anyone who
-    // had it docked. The container owns the viewer as its Browse tab.
+    // History: the History Matrix and History Viewer windows are one tabbed
+    // panel. The id is unchanged so users with History Matrix docked keep their
+    // layout. The container owns the viewer as its Browse tab.
     table.push_back( { "History Matrix##histmat", "History Matrix", []( GuiContext& c ) { c.windows.history_matrix.render( c ); } } );
 
     // Tier 3: nothing to show without a solver. The snapshot preview renders
@@ -151,7 +146,6 @@ bool* windowOpenFlag( GuiContext& ctx, const std::string& id ) {
     // frame their mode is active and can never be closed.
     if ( id == "Control##ctrl" || id == "Setup##setup" ) return nullptr;
 
-    // Named singleton windows (exact dispatch ids).
     if ( id == "Parameters" )              return &w.parameters.open;
     if ( id == "Snapshots##snap" )         return &w.snapshots.open;
     if ( id == "Overview##ovw" )           return &w.overview.open;

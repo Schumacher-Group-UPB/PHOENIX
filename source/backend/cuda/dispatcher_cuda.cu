@@ -28,15 +28,13 @@ DispatcherCUDA::~DispatcherCUDA() {
     timestamps_.clear();
 }
 
-// ---- Plan primitives: the CUDA-graph half of Dispatcher::solverSequence - //
-
 void DispatcherCUDA::beginPlanRecord() {
     cudaStreamCreate( &stream_ );
     kernels_->beginCapture();
     cudaStreamBeginCapture( stream_, cudaStreamCaptureModeGlobal );
     plan_recording_ = true;
     if ( !planRecordQuiet() )
-        PHOENIX::print::info( "Capturing CUDA Graph", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::debug( "Capturing CUDA Graph", PHOENIX::print::Style::Secondary );
 }
 
 void DispatcherCUDA::endPlanRecord() {
@@ -53,14 +51,12 @@ void DispatcherCUDA::endPlanRecord() {
     std::vector<cudaGraphNode_t> nodes( num_nodes );
     cudaGraphGetNodes( graph_, nodes.data(), &num_nodes );
     if ( !planRecordQuiet() )
-        PHOENIX::print::info( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::debug( "CUDA Graph created with " + std::to_string( num_nodes ) + " nodes", PHOENIX::print::Style::Secondary );
 }
 
 void DispatcherCUDA::synchronizeDevice() {
     cudaDeviceSynchronize();
 }
-
-// ---- per-kernel timing (see Dispatcher for the design) ------------------- //
 
 unsigned DispatcherCUDA::timestampCapacity() const {
     return KernelTiming::kMaxTimestampSlots;
@@ -80,14 +76,12 @@ void DispatcherCUDA::recordTimestamp( unsigned index ) {
     if ( index >= KernelTiming::kMaxTimestampSlots ) return;
     ensureTimestamps( index );
     // On the PLAN stream, not the default one. Recording on stream 0 while a
-    // capture is in progress on another stream is what made the old code
-    // impossible to capture, and forced the whole graph bypass.
+    // capture is in progress on another stream is what makes the plan
+    // impossible to capture.
     //
     // cudaEventRecordExternal is REQUIRED while capturing: without it the event
     // becomes internal to the graph, usable only as a dependency between its
-    // nodes, and cudaEventElapsedTime from outside reports 0. That is exactly
-    // what the first attempt did -- every captured kernel timed as 0.0 us while
-    // the one kernel launched outside the plan timed correctly.
+    // nodes, and cudaEventElapsedTime from outside reports 0.
     if ( plan_recording_ )
         cudaEventRecordWithFlags( timestamps_[index], static_cast<cudaStream_t>( planStream() ),
                                   cudaEventRecordExternal );
@@ -133,13 +127,10 @@ std::unique_ptr<Compute::Device::RNG> DispatcherCUDA::getRNG() {
     return std::make_unique<RngCUDA>( *kernels_, *this, engine, solver_.system.block_size );
 }
 
-// The reduction verbs are backend-neutral now (Dispatcher::reduceNorm /
+// The reduction verbs are backend-neutral (Dispatcher::reduceNorm /
 // reduceExtrema / reduceSum in source/backend/dispatcher.cpp), so CUDA supplies
 // nothing for them: the two-pass launches go through kernels_->launch and the
 // partials live in a Buffer from getBuffer(). See include/backend/reduce_plan.hpp.
-
-// ---- Full-grid <-> subgrid halo transfers ------------------------------ //
-
 
 void DispatcherCUDA::haloToFullGrid( void* full_grid, void* subgrid_ptrs, DSL::VectorType elem,
                                      const HaloTransferGeometry& geometry, StreamHandle stream ) {
@@ -161,7 +152,7 @@ void DispatcherCUDA::teardownPlan() {
     graph_created_ = false;
     // Per-subgrid launch argument lists reference the old subgrid pointer
     // layouts; drop them so they are rebuilt for the re-recorded plan. The
-    // reduce scratch is a persistent Buffer now, so it is not freed here.
+    // reduce scratch is a persistent Buffer, so it is not freed here.
     kernels_->invalidate();
 }
 

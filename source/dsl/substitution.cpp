@@ -1,7 +1,3 @@
-// Substitution pass (include/dsl/substitution.hpp).
-// Precision resolution, name->vector-index assignment, and the textually safe
-// body rewrite (vector-loads / textual bake).
-
 #include "dsl/substitution.hpp"
 
 #include <cctype>
@@ -42,7 +38,6 @@ std::string rewriteBody( const std::string& body,
     while ( p < n ) {
         const char c = body[p];
 
-        // Line comment.
         if ( c == '/' && p + 1 < n && body[p + 1] == '/' ) {
             const std::size_t nl = body.find( '\n', p );
             const std::size_t end = nl == std::string::npos ? n : nl;
@@ -51,7 +46,6 @@ std::string rewriteBody( const std::string& body,
             p = end;
             continue;
         }
-        // Block comment.
         if ( c == '/' && p + 1 < n && body[p + 1] == '*' ) {
             const std::size_t close = body.find( "*/", p + 2 );
             const std::size_t end = close == std::string::npos ? n : close + 2;
@@ -60,7 +54,6 @@ std::string rewriteBody( const std::string& body,
             p = end;
             continue;
         }
-        // String / character literal.
         if ( c == '"' || c == '\'' ) {
             const char q = c;
             const std::size_t end = body.find( q, p + 1 );
@@ -70,7 +63,6 @@ std::string rewriteBody( const std::string& body,
             p = stop;
             continue;
         }
-        // Identifier token.
         if ( std::isalpha( static_cast<unsigned char>( c ) ) || c == '_' ) {
             std::size_t end = p + 1;
             while ( end < n && isIdentifierChar( static_cast<unsigned char>( body[end] ) ) ) ++end;
@@ -131,8 +123,8 @@ VectorType resolveType( const std::vector<VectorType>& declared, PrecisionCeilin
 
 namespace {
 
-// One numeric literal (the strict grammar that used to be isValidBakedLiteral):
-// sign, integer/decimal/hex-float, optional suffix, nothing else.
+// One numeric literal: sign, integer/decimal/hex-float, optional suffix,
+// nothing else.
 bool isNumberLiteral( const std::string& s ) {
     if ( s.empty() ) return false;
     std::size_t p = 0;

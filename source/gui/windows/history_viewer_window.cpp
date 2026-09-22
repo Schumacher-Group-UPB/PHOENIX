@@ -158,8 +158,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Controls: key | rescan (display mode / colormap / log now live in the
-    //      embedded matrix panel's toolbar below) ----
+    // Display mode / colormap / log live in the embedded matrix panel's toolbar.
     {
         int ki = 0;
         for ( int i = 0; i < (int)keys.size(); ++i )
@@ -188,7 +187,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
     }
 
-    // ---- Timeline: slider + play ----
     const int n = index_.frameCount( key_ );
     if ( n > 0 ) {
         frame_idx_ = std::clamp( frame_idx_, 0, n - 1 );
@@ -218,7 +216,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Playback speed in frames per second (drag to change, double-click to type)" );
     }
 
-    // ---- Matrix cache readout / control (subplan 06) ----
+    // Matrix cache readout / control.
     {
         char buf[64];
         const std::size_t mb  = sys.filehandler.matrixCacheBytes() >> 20;
@@ -236,7 +234,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Cache memory budget in MB (drag to change, double-click to type)" );
     }
 
-    // ---- "Delete All" confirmation ----
     if ( confirm_delete_all_ ) {
         ImGui::OpenPopup( "Delete All History##hview" );
         const ConfirmResult res = renderConfirmBox(
@@ -248,7 +245,6 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             confirm_delete_all_ = false;
     }
 
-    // ---- Playback advance ----
     if ( playing_ && n > 1 ) {
         play_timer_ += ImGui::GetIO().DeltaTime;
         const double interval = 1.0 / (double)std::max( 0.2f, playback_fps_ );
@@ -258,12 +254,10 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         }
     }
 
-    // ---- Non-blocking load of the selected frame ----
-    // Never wait()/get() on a non-ready future: the previously loaded frame
-    // keeps rendering while the read is outstanding (see the loading indicator).
+    // Never wait()/get() on a non-ready future: the last loaded frame keeps
+    // rendering while the read is outstanding (see the loading indicator).
     const HistoryFrame* f = n > 0 ? index_.frameAt( key_, frame_idx_ ) : nullptr;
     if ( f ) {
-        // Consume a completed read.
         if ( pending_.valid() && pending_.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready ) {
             auto result = pending_.get();
             pending_ = {};
@@ -324,8 +318,8 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::TextDisabled( "loading frame %d/%d...", frame_idx_ + 1, n );
     }
 
-    // ---- Frame display: a full MatrixPanel body (2D / 1D / 3D + scales +
-    //      colormaps + colorbars), exactly like the Matrix View windows ----
+    // A full MatrixPanel body (2D / 1D / 3D + scales + colormaps + colorbars),
+    // exactly like the Matrix View windows.
     if ( loaded_.Nc > 0 && loaded_.Nr > 0 ) {
         ImGui::TextDisabled( "%dx%d  Lx=%.3f Ly=%.3f  dx=%.5f dy=%.5f",
                              loaded_.Nc, loaded_.Nr,

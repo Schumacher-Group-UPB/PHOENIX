@@ -5,7 +5,7 @@
 // noise_scale). The host + device side reuses the C++ core in
 // include/kernel/philox.hpp — the two are separate-language mirrors (the DSL
 // keeps its own copy, exactly like complex.slang). The (key, counter) mapping
-// is defined here and in philox.cuh together, so identical seeds give an
+// is defined here and in philox.hpp together, so identical seeds give an
 // identical noise stream on every backend.
 //
 // Every scalar helper is per-precision (float/double), like complex.slang's
@@ -52,7 +52,7 @@ namespace Rng
     // ---- Uniform / Gaussian noise, per channel, scaled by the amplitudes ----
 
     // Box-Muller pair from the two counter words, scaled per channel
-    // (parity with philox.cuh's gaussian_pair: z0 = r cos t, z1 = r sin t).
+    // (parity with philox.hpp's gaussian_pair: z0 = r cos t, z1 = r sin t).
     complex<float> gaussian_scaled(float real_amp, float imag_amp, uint w0, uint w1)
     {
         const float u0 = float((w0 >> 8) + 1u) / float(16777216.0);
@@ -71,7 +71,7 @@ namespace Rng
         return complex<double>(r * cos(t) * real_amp, r * sin(t) * imag_amp);
     }
 
-    // Uniform in [-amp, +amp] per channel (parity with philox.cuh's
+    // Uniform in [-amp, +amp] per channel (parity with philox.hpp's
     // uniform_signed: 2*u - 1).
     complex<float> uniform_scaled(float real_amp, float imag_amp, uint w0, uint w1)
     {
@@ -101,7 +101,7 @@ namespace Rng
     }
 
     // Unnormalized 1-D Gaussian weight at offset k (standard deviation sigma
-    // in pixels). Identical formula to philox.cuh so every correlated-noise
+    // in pixels). Identical formula to philox.hpp so every correlated-noise
     // path (host RNG, device convolve, analytic gain) agrees.
     float gaussianKernelWeight(float sigma, int k)
     {

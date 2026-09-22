@@ -1,5 +1,3 @@
-// Kernel emitter (include/dsl/emitter.hpp).
-
 #include <map>
 #include <vector>
 #include <cctype>

@@ -1,9 +1,12 @@
 #pragma once
 
-// Kernel emitter. Single responsibility: orchestrate the pipeline
-// parse -> resolve/substitute -> skeleton into a complete `DslKernel`
-// (emitted Slang source + the introspectable binding/param records the JIT
-// launcher and DeviceArguments consume), and format the text debug report.
+/**
+ * @file emitter.hpp
+ * @brief Kernel emitter: parse -> resolve/substitute -> skeleton -> a complete
+ *        `DslKernel` (emitted Slang source plus the introspectable binding/param
+ *        records the JIT launcher and DeviceArguments consume), and the text
+ *        debug report.
+ */
 
 #include <string>
 
@@ -13,18 +16,33 @@
 
 namespace PHOENIX::DSL {
 
-// Emit from an already-parsed metadata model.
+/**
+ * @brief Emit a kernel from an already-parsed metadata model.
+ * @param src      parsed DSL metadata (see parseDslSource()).
+ * @param cfg      emission configuration (kernel name, ceiling, geometry, bake set, flags).
+ * @param backend  codegen target; only CUDA is implemented.
+ * @return the emitted kernel: Slang source plus its binding/param records.
+ */
 DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg,
                       SkeletonBackend backend = SkeletonBackend::CUDA );
 
-// Emit from raw DSL source text (parses it first). `name` is used in error
-// messages. The kernel name comes from `cfg.kernel_name`.
+/**
+ * @brief Emit a kernel from raw DSL source text, parsing it first.
+ * @param source_text  the DSL kernel text.
+ * @param name         logical name used in parse error messages.
+ * @param cfg          emission configuration; the kernel entry name comes from `cfg.kernel_name`.
+ * @param backend      codegen target; only CUDA is implemented.
+ */
 DslKernel emitKernel( const std::string& source_text, const std::string& name,
                       const EmitConfig& cfg, SkeletonBackend backend = SkeletonBackend::CUDA );
 
-// Text debug report: precision profile, per-name declared -> selected ->
-// vector/index or baked literal, bake set, and the full emitted kernel source
-// before compilation.
+/**
+ * @brief Render the text debug report for an emitted kernel.
+ *
+ * Contains the precision profile, each name's declared -> selected -> vector
+ * index or baked literal, the bake set and the full emitted source
+ * pre-compilation.
+ */
 std::string debugReport( const DslKernel& kernel );
 
 } // namespace PHOENIX::DSL

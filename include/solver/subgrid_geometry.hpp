@@ -1,17 +1,20 @@
 #pragma once
 
-// Single source of truth for the subgrid geometry math that used to live
-// inline in Solver::initialize (solver_initialization.cpp):
-//   - deriveSubgridGeometry: fill the derived subgrid dimensions from the
-//     grid + chosen subgrid layout + halo.
-//   - buildHaloMap: the cross-subgrid halo copy map (6 ints per halo cell:
-//     dr, dc, from_row, from_col, to_row, to_col), one launch-domain entry per
-//     (subgrid, ring).
-// Both are used by Solver::initialize AND the autotuner (subplan 19), which
-// sweeps candidate subgrid layouts and must re-derive geometry + rebuild the
-// halo map per candidate to time the halo-sync kernel representatively.
-//
-// Host-compiler-safe (no CUDA API); nvcc and host TUs may both include it.
+/**
+ * @file subgrid_geometry.hpp
+ * @brief Single source of truth for the subgrid geometry math.
+ *
+ *   - deriveSubgridGeometry: fill the derived subgrid dimensions from the grid,
+ *     the chosen subgrid layout and the halo.
+ *   - buildHaloMap: the cross-subgrid halo copy map (4 ints per span:
+ *     dir, src_off, dst_off, len), one launch-domain entry per (subgrid, ring).
+ *
+ * Both are used by Solver::initialize AND the autotuner, which sweeps candidate
+ * subgrid layouts and must re-derive geometry + rebuild the halo map per
+ * candidate to time the halo-sync kernel representatively.
+ *
+ * Host-compiler-safe (no CUDA API); nvcc and host TUs may both include it.
+ */
 
 #include <string>
 #include <vector>
@@ -21,11 +24,17 @@
 
 namespace PHOENIX {
 
-// Human-readable error for an invalid subgrid layout (empty string = valid).
-// Shared by the CLI (calculateAuto throws) and the GUI validator so the two can
-// never disagree. `N_c`/`N_r` must be positive and exactly divisible by the
-// layout — deriveSubgridGeometry integer-divides, so a remainder silently drops
-// whole rows/columns.
+/**
+ * @brief Human-readable error for an invalid subgrid layout (empty = valid).
+ *
+ * Shared by the CLI (calculateAuto throws) and the GUI validator so the two can
+ * never disagree. `N_c`/`N_r` must be positive and exactly divisible by the
+ * layout — deriveSubgridGeometry integer-divides, so a remainder silently drops
+ * whole rows/columns.
+ *
+ * @param p  the kernel parameters carrying the grid and subgrid layout.
+ * @return   an error message, or the empty string when the layout is valid.
+ */
 inline std::string subgridLayoutError( const SystemParameters::KernelParameters& p ) {
     if ( p.N_c == 0 || p.N_r == 0 )
         return ""; // grid not known yet (the --help path calls calculateAuto early)
@@ -42,6 +51,10 @@ inline std::string subgridLayoutError( const SystemParameters::KernelParameters&
     return "";
 }
 
+/**
+ * @brief Fill the derived subgrid dimensions from the grid, layout and halo.
+ * @param p  the kernel parameters; its derived `subgrid_*` fields are written.
+ */
 inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
     p.subgrid_N_c = p.N_c / p.subgrids_columns;
     p.subgrid_N_r = p.N_r / p.subgrids_rows;
@@ -50,14 +63,21 @@ inline void deriveSubgridGeometry( SystemParameters::KernelParameters& p ) {
     p.subgrid_row_offset = p.subgrid_N_c + 2 * p.halo_size;
 }
 
-// The halo map for a subgrid geometry, as row SPANS. Each entry copies one
-// contiguous run of `len` elements: 4 ints `{dir, src_off, dst_off, len}` where
-// `dir = (dr+1)*3 + (dc+1)` identifies the neighbour and the offsets are in the
-// padded subgrid's linear space. A span is one row of an edge/corner band, so
-// every copy is contiguous in both source and destination (unlike the retired
-// per-cell 6-int form, which also carried the row/col maths into the kernel).
-// The map is shared by all subgrids; the source subgrid is resolved at run time
-// from (R, C, dr, dc).
+/**
+ * @brief The halo map for a subgrid geometry, as row SPANS.
+ *
+ * Each entry copies one contiguous run of `len` elements: 4 ints
+ * `{dir, src_off, dst_off, len}` where `dir = (dr+1)*3 + (dc+1)` identifies the
+ * neighbour and the offsets are in the padded subgrid's linear space. A span is
+ * one row of an edge/corner band, so every copy is contiguous in both source and
+ * destination. The map is shared by all subgrids; the source subgrid is resolved
+ * at run time from (R, C, dr, dc).
+ *
+ * @param subgrid_N_r  rows per subgrid.
+ * @param subgrid_N_c  columns per subgrid.
+ * @param halo_size    halo rings per subgrid.
+ * @return             the flattened span list.
+ */
 inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size ) {
     auto delta = []( int a, int b ) { return a == b ? 1 : 0; };
 
@@ -91,13 +111,20 @@ inline std::vector<int> buildHaloMap( Type::uint32 subgrid_N_r, Type::uint32 sub
     return halo_map;
 }
 
-// Ints per halo-map entry (span form). Single source for the kernel emission,
-// the launch geometry and the test reference.
+/** @brief Ints per halo-map entry (span form); single source for the kernel
+ *         emission, the launch geometry and the test reference. */
 inline constexpr int kHaloMapStride = 4;
 
-// Exact number of span entries a shared halo map holds for this geometry.
-// Derived from buildHaloMap: 2*N_r row-spans for the left/right bands plus
-// 6*halo for the top/bottom bands and the four corners.
+/**
+ * @brief Exact number of span entries a shared halo map holds for this geometry.
+ *
+ * Derived from buildHaloMap: 2*N_r row-spans for the left/right bands plus
+ * 6*halo for the top/bottom bands and the four corners.
+ *
+ * @param subgrid_N_r  rows per subgrid.
+ * @param halo_size    halo rings per subgrid.
+ * @return             the span count.
+ */
 inline Type::uint32 haloMapSpanCount( Type::uint32 subgrid_N_r, Type::uint32 halo_size ) {
     return 2 * subgrid_N_r + 6 * halo_size;
 }

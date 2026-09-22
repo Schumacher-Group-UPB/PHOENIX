@@ -59,7 +59,6 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const int  N_r       = is_result ? p.result_N_r : (int)sys.p.N_r;
     if ( N_c <= 0 || N_r <= 0 ) return;
 
-    // ---- Axis selector + prominent Track button + index slider ----
     ImGui::RadioButton( "X##slax", &p.slice_axis, 0 );
     ImGui::SameLine();
     ImGui::RadioButton( "Y##slax", &p.slice_axis, 1 );
@@ -112,7 +111,6 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const double L_along = is_result ? (double)( p.slice_axis == 0 ? p.result_L_y : p.result_L_x )
                                      : (double)( p.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
 
-    // ---- Freeze cache: sample once per cut identity ----
     // Freezing pins the DATA, not the cut selection — the key below includes
     // slice_index, so moving the slider while frozen takes one fresh sample at
     // the new position. Live panels only; result panels read their retained
@@ -267,8 +265,8 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     // row) so the abscissa is y; slice_axis==1 fixes a row (vary col) → x.
     const char* axis_label = ( p.slice_axis == 0 ) ? "y (\xc2\xb5m)" : "x (\xc2\xb5m)";
 
-    // Series colours from the canonical table (subplan 01) so they can never
-    // drift from the component toggles / Time Evolution.
+    // Series colours from the canonical table so they can never drift from the
+    // component toggles / Time Evolution.
     const auto comps = standardComponents();
 
     ImPlotAxisFlags xf = 0, yf = 0;
@@ -310,7 +308,6 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImPlot::EndPlot();
     }
 
-    // ---- Minimap: whole-matrix thumbnail with the picked cut highlighted ----
     if ( p.linecut_minimap && p.minimap_w > 0 && p.minimap_h > 0 &&
          (int)p.minimap_thumb.size() == p.minimap_w * p.minimap_h ) {
         const double L_x_full = is_result ? (double)p.result_L_x : (double)sys.p.L_x;

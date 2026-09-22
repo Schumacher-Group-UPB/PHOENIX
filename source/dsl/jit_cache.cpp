@@ -1,5 +1,3 @@
-// JitCache implementation (include/dsl/jit_cache.hpp).
-
 #include "dsl/jit_cache.hpp"
 
 #include <cstdlib>

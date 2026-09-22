@@ -167,7 +167,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 820, 640 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Kymograph##kymo", &open );
 
-    // ---- Top controls ----
     if ( ImGui::Button( "Clear All##kymo_clr" ) )
         cuts.clear();
     ImGui::SameLine();
@@ -177,9 +176,9 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             hist_window_ = h.window;
             max_hist     = h.max;
         }
-        // Retained-buffer memory readout (plan 07 / D-A2-17): the bytes stored
-        // across all cuts plus the frame count of the reference cut against its
-        // per-series cap (drop-oldest FIFO, so a series never exceeds `max_hist`).
+        // Retained-buffer memory readout: the bytes stored across all cuts plus
+        // the frame count of the reference cut against its per-series cap
+        // (drop-oldest FIFO, so a series never exceeds `max_hist`).
         // Each frame stores slice_len floats per component, so the footprint is
         // O(cuts), not O(cuts x frames).
         size_t bytes = 0, frames_used = 0;
@@ -278,7 +277,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Per-cut list ----
     int to_delete = -1;
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
         auto& tc = cuts[i];
@@ -291,7 +289,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
         ImGui::Indent( 22.f );
         // Row A: source component + shared colormap / fixed-range row. No Log
-        // here — the main heatmap has no log toggle today.
+        // here — the main heatmap has no log toggle.
         static const char* comp_names[] = { "|z|", "|z|^2", "Re", "Im", "arg" };
         int comp_int = (int)tc.display_comp;
         ImGui::SetNextItemWidth( 72.f );
@@ -357,7 +355,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // Count active cuts so we can distribute available height
     int n_active = 0;
     for ( const auto& tc : cuts )
         if ( tc.enabled && !tc.times.empty() ) ++n_active;
@@ -367,7 +364,6 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     const float plot_h  = std::max( 100.f, avail_h / (float)n_active - 6.f );
     const float bar_w   = 55.f;
 
-    // ---- Main heatmaps ----
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
         auto& tc = cuts[i];
         if ( !tc.enabled || tc.times.empty() ) continue;
@@ -524,7 +520,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
     char plot_id[64];
 
     if ( spatial ) {
-        // ---- k-space kymograph (spatial FFT per frame) ----
+        // k-space kymograph: spatial FFT per frame.
         if ( v.n_cols < 4 ) {
             ImGui::TextDisabled( "Cut too short for a spatial FFT." );
             endWindow();
@@ -561,7 +557,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
                        vmin, vmax, 0.0, tc.sfft_k_max, t_lo, t_hi,
                        cmap, plot_h, bar_w, follow, minimap );
     } else {
-        // ---- temporal spectrogram (per-column FFT across time) ----
+        // Temporal spectrogram: per-column FFT across time.
         if ( v.n_frames < 4 ) {
             ImGui::TextDisabled( "Not enough frames for a temporal FFT." );
             endWindow();

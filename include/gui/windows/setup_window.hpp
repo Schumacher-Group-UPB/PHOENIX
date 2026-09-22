@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file setup_window.hpp
+ * @brief "Setup" workspace: configure and launch the next run.
+ */
+
 #ifdef SFML_RENDER
 
 #include <string>
@@ -11,83 +16,105 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// "Setup" workspace: the window that exists INSTEAD of the Control window while
-// no run is active (AppMode::Setup). It is where the next run is configured and
-// launched, with two tabs: "Configure" (the workspace, structural and launch
-// settings) and "Project" (import a .phoenix, additive export-at-end).
-//
-// What lives in Configure and why:
-//
-//  - The workspace directory. Everything a run writes goes under it, and each
-//    launch gets its own <workspace>/run_NNN/ subfolder; layouts and configs
-//    stay at the root.
-//  - The six STRUCTURAL parameters. They have no registry setter on purpose
-//    (--config load and timeline replay both walk `d.set` unconditionally, so a
-//    setter would let a config load change N under a running solver), so they
-//    are staged as TEXT in the shared SetupModel and merged into the launch
-//    runstring by composeLaunchRunstring().
-//  - The launch-critical combos (precision, backend, device, iterator). These DO
-//    have setters and are driven straight through the registry — in Setup edit
-//    context, where `requires_restart` is vacuous.
-//
-// Everything else — physics, time control, output — is edited in the ordinary
-// Parameters window, which is available in both modes.
+/**
+ * @brief "Setup" workspace: the window that exists INSTEAD of the Control window
+ *        while no run is active (AppMode::Setup).
+ *
+ * It is where the next run is configured and launched, with two tabs:
+ * "Configure" (the workspace, structural and launch settings) and "Project"
+ * (import a .phoenix, additive export-at-end).
+ *
+ * What lives in Configure and why:
+ *
+ *  - The workspace directory. Everything a run writes goes under it, and each
+ *    launch gets its own <workspace>/run_NNN/ subfolder; layouts and configs
+ *    stay at the root.
+ *  - The six STRUCTURAL parameters. They have no registry setter on purpose
+ *    (--config load and timeline replay both walk `d.set` unconditionally, so a
+ *    setter would let a config load change N under a running solver), so they
+ *    are staged as TEXT in the shared SetupModel and merged into the launch
+ *    runstring by composeLaunchRunstring().
+ *  - The launch-critical combos (precision, backend, device, iterator). These DO
+ *    have setters and are driven straight through the registry — in Setup edit
+ *    context, where `requires_restart` is vacuous.
+ *
+ * Everything else — physics, time control, output — is edited in the ordinary
+ * Parameters window, which is available in both modes.
+ */
 class SetupWindow {
    public:
-    // Non-closable, like the Control window it replaces: closing the only way to
-    // start a run would leave the application with no way forward.
+    /**
+     * @brief Non-closable, like the Control window it replaces: closing the only way to
+     *        start a run would leave the application with no way forward.
+     */
     bool open = true;
 
+    /** @brief Render the Setup workspace. */
     void render( GuiContext& ctx );
 
-    // Called by GuiApp when a deferred launch request was rejected at the frame
-    // boundary, so the failure lands in the same report list the Validate button
-    // fills instead of only in a toast.
+    /**
+     * @brief Called by GuiApp when a deferred launch request was rejected at the frame
+     *        boundary, so the failure lands in the same report list the Validate button
+     *        fills instead of only in a toast.
+     */
     void setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings );
 
    private:
+    /** @brief Render the system / parameter section. */
     void renderSystemSection( GuiContext& ctx );
+    /** @brief Render the workspace-directory section. */
     void renderWorkspaceSection( GuiContext& ctx );
+    /** @brief Render the structural-parameters section. */
     void renderStructuralSection( GuiContext& ctx );
+    /** @brief Render the launch section. */
     void renderLaunchSection( GuiContext& ctx );
+    /** @brief Render the Project tab's project section. */
     void renderProjectSection( GuiContext& ctx );
+    /** @brief Render the Project tab's import section. */
     void renderImportSection( GuiContext& ctx );
+    /** @brief Render the Project tab's export section. */
     void renderExportSection( GuiContext& ctx );
+    /** @brief Raise a deferred import request, launching the run when @p run_now. */
     void raiseImport( GuiContext& ctx, bool run_now );
 
-    // Which tab is active (0 = Configure, 1 = Project). The top-level render
-    // honours ctx.goto_setup_project_tab, set by the menu's "Load Project...".
+    /**
+     * @brief Which tab is active (0 = Configure, 1 = Project). The top-level render
+     *        honours ctx.goto_setup_project_tab, set by the menu's "Load Project...".
+     */
     int active_tab_ = 0;
 
-    // Edit buffer for the workspace path, seeded from the live --path once.
+    /** @brief Edit buffer for the workspace path, seeded from the live --path once. */
     char workspace_buf_[512] = {};
-    bool workspace_synced_   = false;
+    bool workspace_synced_   = false; ///< whether the buffer was seeded
 
-    // Edit buffer + sync flag for the export-at-end path (SetupModel::export_path).
+    /** @brief Edit buffer + sync flag for the export-at-end path (SetupModel::export_path). */
     char export_buf_[512] = {};
-    bool export_synced_   = false;
+    bool export_synced_   = false; ///< whether the buffer was seeded
 
-    // Import review (Project tab): file, its manifest and the per-member
-    // restore toggles, staged into SetupModel on "Import".
+    /**
+     * @brief Import review (Project tab): file, its manifest and the per-member
+     *        restore toggles, staged into SetupModel on "Import".
+     */
     char         import_path_[512] = {};
-    std::string  last_import_loaded_; // file the manifest was last read from
-    bool         import_manifest_loaded_ = false;
-    PhoenixManifest import_manifest_;
-    int          import_mode_ = 0; // 0 = resume, 1 = replay
-    bool         import_restore_matrices_ = true, import_restore_state_ = true,
+    std::string  last_import_loaded_;              ///< file the manifest was last read from
+    bool         import_manifest_loaded_ = false;  ///< whether a manifest is loaded
+    PhoenixManifest import_manifest_;              ///< the loaded manifest
+    int          import_mode_ = 0;                 ///< 0 = resume, 1 = replay
+    bool         import_restore_matrices_ = true, import_restore_state_ = true, ///< import restore toggles
                  import_restore_layout_ = true, import_restore_snapshots_ = true,
                  import_restore_timeline_ = true;
 
-    // Last Validate result, rendered as a list until the next Validate/Launch.
+    /** @brief Last Validate result, rendered as a list until the next Validate/Launch. */
     std::vector<std::string> report_errors_;
     std::vector<std::string> report_warnings_;
-    bool                     report_ok_   = false;
-    bool                     have_report_ = false;
+    bool                     report_ok_   = false; ///< whether validation passed
+    bool                     have_report_ = false; ///< whether a report exists
 
-    // Backing store for the read-only runstring preview.
+    /** @brief Backing store for the read-only runstring preview. */
     std::vector<char> runstring_buf_;
     std::string       runstring_cache_;
 
+    /** @brief Read the import manifest when the selected file changes. */
     void readImportManifestIfChanged();
 };
 

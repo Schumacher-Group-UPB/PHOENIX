@@ -90,13 +90,11 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Header ----
     ImGui::TextUnformatted( s.label.c_str() );
     ImGui::SameLine();
     ImGui::TextDisabled( "t = %.4g ps", (double)s.time );
     ImGui::Separator();
 
-    // ---- Controls ----
     {
         static const char* modes[] = { "Abs\xC2\xB2", "Real", "Imag" };
         int mode = preview_mode_;
@@ -112,7 +110,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             preview_dirty_ = true;
     }
 
-    // ---- Matrix image ----
     if ( s.wf_plus.empty() ) {
         ImGui::TextWrapped( "Snapshot has no RAM matrix data (disk-only, not loaded). "
                             "Restore it first, or it will load on restore." );
@@ -125,7 +122,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // ---- Parameters list ----
     if ( ImGui::CollapsingHeader( "Parameters", ImGuiTreeNodeFlags_DefaultOpen ) ) {
         if ( ImGui::BeginTable( "##snaprev_params", 2,
                                 ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg ) ) {
@@ -148,7 +144,6 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
         }
     }
 
-    // ---- Envelopes summary ----
     if ( ImGui::CollapsingHeader( "Envelopes", ImGuiTreeNodeFlags_DefaultOpen ) ) {
         for ( const auto& [key, run] : s.envelopes ) {
             int spatial = 0;

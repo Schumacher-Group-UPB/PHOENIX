@@ -146,7 +146,6 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
     const double elapsed = ctx.frame.elapsed_time;
     const size_t iter    = ctx.frame.iterations;
 
-    // Record dt every frame
     dt_history_.push_back( (float)sys.p.dt );
     trimFront( dt_history_, kDtHistMax );
 
@@ -158,8 +157,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
 
         ImGui::TableSetColumnIndex( 0 );
         {
-            // The percentage and the time pair live INSIDE the bar, replacing
-            // the old separate "t = …" / "t_max = …" label rows.
+            // The percentage and the time pair live INSIDE the bar.
             const double frac = ( sys.t_max > 0.0 ) ? (double)sys.p.t / sys.t_max : 0.0;
             char overlay[80];
             std::snprintf( overlay, sizeof( overlay ), "%.0f%%  \xc2\xb7  %.1f / %.1f ps",
@@ -190,9 +188,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
         ImGui::EndTable();
     }
 
-    // ---- Rate readouts: a compact two-column table ----
     if ( elapsed > 0.0 ) {
-        // Update rolling-average history
         rate_history_.push_back( { sim_t, elapsed, iter } );
         trimFront( rate_history_, kRateHistMax );
     }
@@ -209,7 +205,6 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
             ms_per_it = d_wall * 1000.0 / d_iters;
     }
 
-    // Rolling-average ETA
     double eta_s = -1.0;
     if ( rate_history_.size() >= 2 ) {
         const auto& oldest = rate_history_.front();
@@ -231,7 +226,6 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
             ImGui::TextDisabled( "%s", label );
             if ( tip ) attachTooltip( "%s", tip );
             ImGui::TableSetColumnIndex( 1 );
-            // Values right-aligned in the value column.
             const float tw    = ImGui::CalcTextSize( value.c_str() ).x;
             const float avail = ImGui::GetContentRegionAvail().x;
             ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.f, avail - tw ) );
@@ -299,9 +293,9 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
                    "Closing a result panel releases its share." );
 }
 
-// Output section, merged from the former "Output" window. --outEvery simply
-// controls how often the solver thread downloads matrix data from the device;
-// the manual "Save matrices now" verb writes the current device matrices once.
+// --outEvery simply controls how often the solver thread downloads matrix data
+// from the device; the manual "Save matrices now" verb writes the current device
+// matrices once.
 void ControlWindow::renderOutput( GuiContext& ctx ) {
     auto& sys = ctx.system();
 

@@ -1,7 +1,6 @@
 # PHOENIX DSL kernel -- gp_scalar_linear_fourier (SSFM linear half-step)
 #
-# Op-for-op mirror of `gp_scalar_linear_fourier` in
-# include/kernel/kernel_gp_compute.cuh. Full-grid kernel: the skeleton is
+# Full-grid kernel: the skeleton is
 # emitted with halo=0 / ch=0, so `row_stride` = N_c and `stage_stride` = N2,
 # and the body derives the row/col indices from the linear padded index.
 #

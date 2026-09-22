@@ -1,5 +1,5 @@
 #include <ctime>
-#include <iomanip> // std::setprecision, std::setw, std::setfill
+#include <iomanip>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -16,9 +16,9 @@
 #include "solver/iterator_info.hpp"
 #include "system/definition/active_system.hpp"
 #include "backend/backend.hpp"
-// No backend headers and no <cuda_runtime.h>: every device fact printed here now
+// No backend headers and no <cuda_runtime.h>: every device fact printed here
 // comes from the active backend through the Compute::Device seam, so this file
-// no longer has to be recompiled — or even to compile at all — per backend.
+// does not have to be recompiled — or even to compile at all — per backend.
 #include "compute/device.hpp"
 #include "omp.h"
 
@@ -26,7 +26,6 @@
     #define PHOENIX_VERSION "unknown"
 #endif
 
-// File-Local Configuration
 static char major_seperator = '=';
 static char minor_seperator = '-';
 static char seperator = '.';
@@ -41,20 +40,12 @@ static size_t content_width() {
     return full > gutter ? full - gutter : 40;
 }
 
-/*
-Prints PHOENIX. Font is CyberLarge
-  _____    _     _    _____    _______   __   _   _____   _     _  
-|_____]   |_____|   |     |   |______   | \  |     |      \___/   
-|       . |     | . |_____| . |______ . |  \_| . __|__ . _/   \_ .
-
-*/
 void print_name() {
     std::ostringstream os;
 
-    os << PHOENIX::print::fillLine( content_width(), major_seperator ) << "\n"; // Horizontal Separator
+    os << PHOENIX::print::fillLine( content_width(), major_seperator ) << "\n";
     os << "\n";
 
-    // Print Phoenix LOGO
     os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( " _____    _     _    _____    _______   __   _   _____   _     _  ", content_width() ) << "\n";
     os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|_____]   |_____|   |     |   |______   | \\  |     |      \\___/   ", content_width() ) << "\n";
     os << EscapeSequence::ORANGE << EscapeSequence::BOLD << PHOENIX::print::centerString( "|       . |     | . |_____| . |______ . |  \\_| . __|__ . _/   \\_ .", content_width() ) << "\n";
@@ -62,7 +53,6 @@ void print_name() {
 
     std::stringstream ss;
 
-    // Program Description
     ss << EscapeSequence::RESET << EscapeSequence::UNDERLINE << EscapeSequence::BOLD << EscapeSequence::BLUE << "P" << EscapeSequence::GRAY << "aderborn " << EscapeSequence::BLUE << "H" << EscapeSequence::GRAY << "ighly " << EscapeSequence::BLUE << "O" << EscapeSequence::GRAY << "ptimized and " << EscapeSequence::BLUE << "E" << EscapeSequence::GRAY << "nergy efficient solver for two-dimensional" << EscapeSequence::RESET;
     os << PHOENIX::print::centerStringRaw( ss.str(), content_width(), "Paderborn Highly Optimized and Energy efficient solver for two-dimensional" ) << "\n";
     ss.str( "" );
@@ -73,16 +63,13 @@ void print_name() {
     ss.str( "" );
     ss.clear();
 
-    // Version Information
     ss << "Version: " << EscapeSequence::BOLD << EscapeSequence::BLUE << PHOENIX_VERSION << EscapeSequence::RESET;
     os << PHOENIX::print::centerStringRaw( ss.str(), content_width(), "Version: " + std::string( PHOENIX_VERSION ) ) << "\n";
 
-    // Citation Information
-    os << "\n" << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n"; // Horizontal Separator
+    os << "\n" << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n";
     ss.str( "" );
     ss.clear();
 
-    // Citation Message
     ss << "If you use this program, please cite the repository using: " << EscapeSequence::RESET;
     os << EscapeSequence::BOLD << EscapeSequence::GRAY << PHOENIX::print::centerStringRaw( ss.str(), content_width() ) << "\n";
     ss.str( "" );
@@ -102,16 +89,10 @@ void print_name() {
     PHOENIX::print::print( os.str() );
 }
 
-// --help / --helpVerbose / --markdown
 // One renderer over one table. Every CLI flag is a ParameterRegistry entry; the
 // registry parses (applyParametersFromArgv), drives the GUI editor, backs config
 // load and timeline replay, and documents. Adding a flag means adding one entry
 // there and nothing here.
-//
-// This replaced a hand-written `arguments` map that documented ~35 flags and a
-// second loop that dumped the registry: neither list was complete, so a reader
-// had to union them and an author had to remember both. (This file's own older
-// note asked for exactly this: drop `arginfo`, render from the registry map.)
 
 namespace {
 
@@ -321,7 +302,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
 
             // The iterator list is generated, not stored — it depends on which
             // solvers registered themselves. SSFM is hidden when the active
-            // system declares no SSFM kernel blocks (C1 subplan 11 / D-C1-22).
+            // system declares no SSFM kernel blocks.
             if ( d->cli_key && std::string( d->cli_key ) == "--iterator" ) {
                 os << PHOENIX::print::unifyLength( "", "", "Available:", L1, L2, L3 ) << "\n";
                 const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
@@ -336,7 +317,7 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             }
 
             // `--envelope` is generic; the slot names it accepts are the declared
-            // `& envelope` matrices of the active system document (C1 subplan 19).
+            // `& envelope` matrices of the active system document.
             if ( d->cli_key && std::string( d->cli_key ) == "--envelope" ) {
                 const auto& doc = PHOENIX::System::activeDocument();
                 const std::vector<int> envs = doc.envelopeMatrices();
@@ -413,7 +394,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     std::ostringstream os;
 
-    // Print Header
     os << EscapeSequence::BOLD << PHOENIX::print::fillLine( content_width(), major_seperator ) << EscapeSequence::RESET << "\n";
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Parameters ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
 
@@ -426,7 +406,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     const double subgrid_overhead = ( ( p.subgrid_N_r + 2.0 * p.halo_size ) * ( p.subgrid_N_c + 2 * p.halo_size ) * ( p.subgrids_columns * p.subgrids_rows ) / ( p.N_r * p.N_c ) - 1.0 ) * 100.0;
     os << PHOENIX::print::unifyLength( "Subgrid Overhead", std::to_string( subgrid_overhead ), "%", l, l, l, " " ) << "\n";
 
-    // Grid Dimensions
     os << PHOENIX::print::unifyLength( "Lx", PHOENIX::CLIO::to_str( p.L_x ), "mum", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "Ly", PHOENIX::CLIO::to_str( p.L_y ), "mum", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "dx", PHOENIX::CLIO::to_str( p.dx ), "mum", l, l, l, " " ) << "\n";
@@ -435,9 +414,9 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << PHOENIX::print::unifyLength( "System Configuration", "---", "---", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "tmax", PHOENIX::CLIO::to_str( t_max ), "ps", l, l, l, " " ) << "\n";
     os << PHOENIX::print::unifyLength( "dt", PHOENIX::CLIO::to_str( p.dt ), "ps", l, l, l, " " ) << "\n";
-    // The declared system parameters, in declaration order (C1 subplan 17: the
-    // summary must describe the ACTIVE system, not the GP fields). Derived
-    // parameters are solver-recomputed, so they are reported like base ones.
+    // The declared system parameters, in declaration order: the summary must
+    // describe the ACTIVE system, not the GP fields. Derived parameters are
+    // solver-recomputed, so they are reported like base ones.
     for ( const PHOENIX::System::ParameterDecl& d : PHOENIX::System::activeDocument().params ) {
         if ( !hasSystemValue( d.name ) ) continue;
         const ParamValue v = systemValue( d.name );
@@ -449,10 +428,9 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
         os << PHOENIX::print::unifyLength( d.name, text, d.unit, l, l, l, " " ) << "\n";
     }
 
-    // Boundary Conditions
     os << "Boundary Condition: " << ( p.periodic_boundary_x ? "Periodic" : "Zero" ) << "(x):" << ( p.periodic_boundary_y ? "Periodic" : "Zero" ) << "(y)\n";
 
-    // Envelopes (C1 subplan 19: one per declared `& envelope` matrix).
+    // Envelopes (one per declared `& envelope` matrix).
     os << PHOENIX::print::centerString( " Envelope Functions ", content_width(), '-' ) << "\n";
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
@@ -463,7 +441,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     double total = PHOENIX::TimeIt::totalRuntime();
     os << "Total Runtime: " << total << " s --> " << ( total / p.t * 1E3 ) << " ms/ps --> " << ( p.t / total ) << " ps/s --> " << ( total / iteration ) * 1e6 << " mus/it\n";
 
-    // Additional Information
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Infos ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
     auto available_iterators = PHOENIX::IteratorInfoRegistry::registry();
     os << "Calculations done using the '" << iterator << " - " << available_iterators.at( iterator ).description << "' solver\n";
@@ -484,7 +461,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Random Seed: " << random_seed << "\n";
     os << "RNG Engine: " << rng_engine << "\n";
 
-    // Precision and Device Info
     os << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
        << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
 
@@ -502,7 +478,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     for ( const auto& [label, value] : device_info.details )
         os << "  " << label << ": " << value << "\n";
 
-    // Footer
     os << EscapeSequence::BOLD << PHOENIX::print::fillLine( content_width(), '=' ) << EscapeSequence::RESET << "\n";
     PHOENIX::print::print( os.str() );
 }

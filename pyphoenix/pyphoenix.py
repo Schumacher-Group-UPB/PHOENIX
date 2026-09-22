@@ -34,9 +34,6 @@ class pyphoenix:
         self.debug=debug
         self.sfml=sfml
         self.tetm=tetm
-        # C1 clean break: the equation is selected with `--system <name|path>`
-        # and configured with `--system <name> <param> <value> ...`. The old
-        # `-tetm` twin switch is now the `gptetm` system definition.
         self.system=system if system is not None else ("gptetm" if tetm else "gpscalar")
         self.has_gpu=self.check_gpu()
         self.gpu_id=gpu_id
@@ -56,7 +53,6 @@ class pyphoenix:
         else:
             self.result_path=os.path.abspath(result_path)
         if hint_path is None:
-            #try environment variable
             if "PHOENIX_PATH" in os.environ:
                 path=os.path.abspath(os.environ["PHOENIX_PATH"])
                 self.find_binary(path)
@@ -71,8 +67,6 @@ class pyphoenix:
         try:
             c=subprocess.check_output(['nvidia-smi',"-x","-q"])
             data_dict = xmltodict.parse(c)
-            #if self.debug:
-            #    print(data_dict)
             if int(data_dict["nvidia_smi_log"]["attached_gpus"])>0:
                 return True
         except:
@@ -83,12 +77,6 @@ class pyphoenix:
 
     def find_binary(self,hint_path):
         # The binary is "PHOENIX", or "PHOENIX_GUI" when built with the SFML GUI.
-        #
-        # It used to be PHOENIX_<arch>_<precision>[_sfml], and `precision` was
-        # used ONLY to build that filename -- it was never passed to the solver.
-        # Both of those encodings are gone: there is only a GPU build, and the
-        # device precision is the runtime --precision (now emitted by
-        # build_runstring, which is where it always belonged).
         binname=os.path.join(os.path.join(os.path.abspath(hint_path),"**"),"PHOENIX")
         if self.sfml:
             binname=binname+"_GUI"
@@ -121,14 +109,11 @@ class pyphoenix:
         if not found:
             plat=platform.system()
             print("Warning: no working binary of PHOENIX found, trying to download suitable binary from last release from Github for",plat,platform.machine(),". This probably won't work because your system might be missing dependencies to run this binary.")
-            #baseurl="https://github.com/robertschade/PHOENIX/releases/download/"
             baseurl="https://github.com/Schumacher-Group-UPB/PHOENIX/releases/download/"
             tag="latest"
             # The release asset name, exactly as .github/workflows/release-*.yml
             # uploads it: "PHOENIX_GUI" / "PHOENIX", with ".exe" on Windows. The
             # extension is what keeps the two platforms' assets from colliding.
-            # (This previously appended "_<plat>_<machine>", which matched no
-            # asset that has ever been released, so the download always 404'd.)
             binname2=os.path.basename(binname)
             if platform.system()=="Windows":
                 binname2=binname2+".exe"
@@ -151,10 +136,6 @@ class pyphoenix:
                 cmd=binpath+" --help"
                 print("Trying to run the downloaded binary (",cmd,")")
                 try:    
-                    #env = os.environ.copy()
-                    #if not "LD_LIBRARY_PATH" in env:
-                    #    env["LD_LIBRARY_PATH"]=""
-                    #env["LD_LIBRARY_PATH"]=env["LD_LIBRARY_PATH"]+":"+os.path.dirname(binpath)
                     process = subprocess.Popen(cmd.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines = True)
                     self.stdout, self.stderr = process.communicate()
                     if process.returncode==0:
@@ -181,7 +162,7 @@ class pyphoenix:
         tokens=["--project","export"]
         value=save_phoenix
         if value is True:
-            pass  # default path + default profile (full)
+            pass
         elif isinstance(value,(tuple,list)) and len(value)==2:
             path,prof=value
             if path:
@@ -197,7 +178,7 @@ class pyphoenix:
         return runstring+" "+" ".join(tokens)
 
     def build_runstring(self,config,save_phoenix=None):
-        """Serialise a config dict to the C1 ``--system``/``--envelope`` CLI.
+        """Serialise a config dict to the ``--system``/``--envelope`` CLI.
 
         System parameters are supplied inline after the system name
         (``config["system"]`` = ``["gpscalar", "gamma_c", 0.005, ...]``);
@@ -240,17 +221,11 @@ class pyphoenix:
                 runstring=runstring+" --envelope"
                 for e in block:
                     runstring=runstring+" "+str(e)
-        #path
         runstring=runstring+" --path "+self.result_path
-        #loadFrom
         runstring=runstring+" --path ."
-        #sfml
         if not self.sfml:
             runstring=runstring+" -nosfml"
-        # Device precision. This is a RUNTIME choice; it used to only pick a
-        # differently-named binary and never reached the solver, so a
-        # precision="fp64" instance silently ran at whatever the binary defaulted
-        # to. One binary now serves every precision.
+        # Device precision is a runtime choice, not a build-time one.
         if self.precision:
             runstring=runstring+" --precision "+str(self.precision)
         if save_phoenix is not None:
@@ -261,14 +236,12 @@ class pyphoenix:
         if not self.have_bin:
             print("PHOENIX binary is missing. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
             return
-        # Create Target Directories
         os.makedirs(self.result_path, exist_ok=True)
         runstring=self.build_runstring(config,save_phoenix=save_phoenix)
 
         if self.debug:
             print(runstring)
 
-        # Path to the PHOENIX executable.
         env = os.environ.copy()
         if not "LD_LIBRARY_PATH" in env:
             env["LD_LIBRARY_PATH"]=""

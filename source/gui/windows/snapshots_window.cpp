@@ -19,10 +19,9 @@ namespace PHOENIX::Gui {
 void SnapshotsWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    // No imgui.ini entry exists for this window in layouts saved before the
-    // Control split, so give it a first-use geometry that is not the origin.
-    // With a fresh layout the dock builder places it in the left column instead
-    // (see createDefaultDockspace()).
+    // An old imgui.ini may have no entry for this window, so give it a first-use
+    // geometry that is not the origin. With a fresh layout the dock builder
+    // places it in the left column instead (see createDefaultDockspace()).
     ImGui::SetNextWindowSize( ImVec2( 300, 330 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 310, 40 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, "Snapshots##snap", &open ) ) {
@@ -39,7 +38,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     // its actions are disabled.
     const bool live = ctx.hasSolver();
 
-    // ---- Capture (primary action) ----
     ImGui::BeginDisabled( !live );
     const bool take_snap = accentButton( "Take Snapshot##snaptake" );
     ImGui::EndDisabled();
@@ -52,7 +50,6 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::TextUnformatted( "Storage" );
     ImGui::SameLine();
     {
-        // Storage mode for new snapshots: RAM / Disk / Both.
         const char* mode_names[] = { "RAM", "Disk", "Both" };
         int mode = (int)snapshots.storage_mode;
         ImGui::SetNextItemWidth( 90.f );
@@ -67,12 +64,11 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::SetNextItemWidth( 60.f );
     ImGui::InputInt( "##snap_max", &snapshots.max_snapshots );
     if ( snapshots.max_snapshots < 1 ) snapshots.max_snapshots = 1;
-    attachTooltip( "Host-RAM cap (D-A2-15): beyond this many, the oldest snapshot is auto-trimmed." );
+    attachTooltip( "Host-RAM cap: beyond this many, the oldest snapshot is auto-trimmed." );
     ImGui::SameLine();
     ImGui::TextDisabled( "memory: %.1f MB", (double)snapshots.storedBytes() / ( 1024.0 * 1024.0 ) );
     attachTooltip( "Host RAM held by the stored wavefunction/reservoir snapshots." );
 
-    // ---- Stored snapshots ----
     ImGui::SeparatorText( "Stored" );
 
     if ( ImGui::BeginListBox( "##snaps", ImVec2( -1, 80 ) ) ) {

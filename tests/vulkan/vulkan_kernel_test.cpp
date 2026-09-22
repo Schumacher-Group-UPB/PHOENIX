@@ -1,7 +1,7 @@
-// PHOENIX_vulkan_kernel_test — B234 subplan 21 phase B.
+// PHOENIX_vulkan_kernel_test.
 //
 // The first test in which a PHOENIX DSL kernel actually EXECUTES on Vulkan.
-// It closes the loop the earlier tests only set up:
+// It closes the loop the lower-level tests only set up:
 //
 //   DSL source -> emitKernel (the SAME emitter CUDA uses, no Vulkan skeleton)
 //              -> slangc -target spirv
@@ -120,9 +120,6 @@ int main() {
 
     const int n = 1024;
 
-    // ---------------------------------------------------------------------- //
-    // 1. Buffers + an Arguments scalar block.
-    // ---------------------------------------------------------------------- //
     {
         // Whole-grid geometry: {count, 1, 0, 0, count} degenerates the skeleton's
         // subgrid addressing to `i = tid` over `count` elements.
@@ -178,9 +175,6 @@ dst : float32 & matrix
         check( again == got, "scalar kernel: relaunch on the same bindings is stable" );
     }
 
-    // ---------------------------------------------------------------------- //
-    // 2. Pointer-array parameter -> push-constant device address.
-    // ---------------------------------------------------------------------- //
     {
         // `& matrix*` binds an array of per-subgrid base pointers. This is the
         // halo kernels' shape, and the reason bufferDeviceAddress is required.

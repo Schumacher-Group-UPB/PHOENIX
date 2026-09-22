@@ -170,8 +170,8 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
     }
 
     if ( e.category == EventCategory::Envelope ) {
-        // C1 subplan 19: the key is a declared `& envelope` slot name (the matrix
-        // name). An unknown slot is an error.
+        // The key is a declared `& envelope` slot name (the matrix name). An
+        // unknown slot is an error.
         Envelope* target = sys.envelopeSlot( e.key );
         if ( !target ) {
             PHOENIX::print::error( "ChangeTimeline: unknown envelope target '" + e.key + "'" );

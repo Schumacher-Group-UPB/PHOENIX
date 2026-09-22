@@ -158,7 +158,6 @@ void PHOENIX::parseCliPolicy( int argc, char** argv, CliConfig& cli ) {
 }
 
 void PHOENIX::SystemParameters::init( int argc, char** argv ) {
-    // Initialize system
     int index = 0;
 
     started_without_args = ( argc <= 1 );
@@ -179,8 +178,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         use_twin_mode = true;
 
     // The selected system declares whether it is a twin (TE/TM) system; a
-    // `psi_minus` state component is the marker until C1 subplan 10 makes the
-    // component list fully generic. `--system gptetm` therefore needs no -tetm.
+    // `psi_minus` state component is the marker. `--system gptetm` therefore
+    // needs no -tetm.
     if ( System::activeDocument().findMatrix( "psi_minus" ) >= 0 )
         use_twin_mode = true;
 
@@ -190,9 +189,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( "--test-runstring-roundtrip", argc, argv ) != -1 )
         test_runstring_roundtrip = true;
 
-    // Inline system parameters: `--system <name> <param> <value> ...` (C1
-    // subplan 03). Runs before the generic pass so the store is populated
-    // before resolveSystemParameters() copies it into the typed kernel fields.
+    // Inline system parameters: `--system <name> <param> <value> ...`. Runs
+    // before the generic pass so the store is populated before
+    // resolveSystemParameters() copies it into the typed kernel fields.
     applySystemParameterValues( argc, argv );
 
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
@@ -201,10 +200,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
 
-    // C1 subplan 18: `--output` takes a whitespace- and/or comma-separated token
-    // list (matrix names, globs, `not <pattern>`). The generic pass above reads
-    // only the first token, so gather the whole block here and re-tokenize it; a
-    // config-file line separator is skipped. Absent --output keeps the default.
+    // `--output` takes a whitespace- and/or comma-separated token list (matrix
+    // names, globs, `not <pattern>`). The generic pass above reads only the first
+    // token, so gather the whole block here and re-tokenize it; a config-file
+    // line separator is skipped. Absent --output keeps the default.
     {
         const int oi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, 0, "--" );
         if ( oi != -1 ) {
@@ -227,9 +226,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // Capability-based precision refusal: a backend without fp64 support cannot
-    // run at an fp64 device ceiling (D-5/D-39). Runtime decision: the ceiling
-    // is --precision; an explicit fp64 request on such a backend is refused,
-    // lower ceilings demote on the device side instead.
+    // run at an fp64 device ceiling. Runtime decision: the ceiling is
+    // --precision; an explicit fp64 request on such a backend is refused, lower
+    // ceilings demote on the device side instead.
     //
     // THROWS rather than exit()s: the GUI builds a candidate SystemParameters
     // from a Launch runstring while a window is open, and killing the process
@@ -269,13 +268,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( use_adaptive_timestep )
         PHOENIX::print::info( "Adaptive timestep enabled" );
 
-    // Grid geometry
     if ( ( index = PHOENIX::CLIO::findInArgv( { "L", "gridlength", "xmax" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.L_x = PHOENIX::CLIO::getNextInput( argv, argc, "L", ++index );
         p.L_y = PHOENIX::CLIO::getNextInput( argv, argc, "L", index );
     }
 
-    // Numerik
     if ( ( index = PHOENIX::CLIO::findInArgv( { "N", "gridsize" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.N_c = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_c", ++index );
         p.N_r = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_r", index );
@@ -302,7 +299,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         while ( index + 1 < argc && argv[index][0] != '-' ) {
             std::string t_str  = argv[index++];
             std::string dt_str = argv[index++];
-            // Strip optional "ps" suffix
             auto strip_ps = []( std::string& s ) { if ( s.size() >= 2 && s.substr( s.size() - 2 ) == "ps" ) s.erase( s.size() - 2 ); };
             strip_ps( t_str ); strip_ps( dt_str );
             dt_schedule.emplace_back( std::stod( t_str ), std::stod( dt_str ) );
@@ -326,15 +322,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    // The stochastic amplitude is now a system parameter
+    // The stochastic amplitude is a system parameter
     // (`--system <name> stochastic_amplitude <amp>`); the noise distribution and
     // correlation length remain general solver parameters (--noiseType /
     // --noiseCorrLength).
 
     // --imagTime AMP: enabling imaginary time + setting the normalization
     // constant. Multi-value, so parsed here (the registry skips it). Giving the
-    // flag enables imaginary time — historically a non-zero amplitude alone was
-    // the switch, so this keeps every existing config working. The GUI checkbox
+    // flag enables imaginary time; the flag, not a non-zero amplitude, is the
+    // switch, so every existing config keeps working. The GUI checkbox
     // (--imagTimeEnabled, cli_arg=false) toggles use_imaginary_time separately,
     // so turning the checkbox off can leave a non-zero amplitude in place.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "imagTime" }, argc, argv, 0, "--" ) ) != -1 ) {
@@ -355,23 +351,22 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     output_history_start_time = 0.0;
     // output_history_end_time / history_interval_ps are deliberately NOT reset here.
     // Their defaults live at their declaration in system_parameters.hpp: the keyword
-    // block below writes them directly, and applyParametersFromArgv() no longer sees
+    // block below writes them directly, and applyParametersFromArgv() does not see
     // them (cli_arg=false). Everything else in this block is multi_value
     // (--historyMatrix) or cli_arg=false, i.e. only reachable through the dedicated
     // parser below, so those resets are still the correct defaults.
     //
-    // --historyMatrix merges the old --historyMatrix / --historyTime /
-    // --historyEndTime / --historyInterval flags into one keyword block:
+    // --historyMatrix is one keyword block:
     //   --historyMatrix [zone <sx> <ex> <sy> <ey>] [interval <incr>]
     //                   [time <start> <every>] [end <endT>] [intervalPs <ps>]
-    // The legacy positional form (<sx> <ex> <sy> <ey> <incr>) still parses for
-    // backward compatibility. Presence of the flag alone enables history output.
+    // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
+    // Presence of the flag alone enables history output.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM" }, argc, argv, 0, "--" ) ) != -1 ) {
         do_output_history_matrix = true;
         if ( ++index < argc ) {
             const std::string first = argv[index];
             if ( std::isdigit( (unsigned char)first[0] ) ) {
-                // Legacy positional form: start_x end_x start_y end_y increment.
+                // Positional form: start_x end_x start_y end_y increment.
                 history_matrix_start_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_x", index );
                 history_matrix_end_x = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_x", index );
                 history_matrix_start_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_y", index );
@@ -425,7 +420,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    // Initialize t_0 as 0.
     p.t = 0.0;
     if ( ( index = PHOENIX::CLIO::findInArgv( "--t0", argc, argv ) ) != -1 ) {
         p.t = PHOENIX::CLIO::getNextInput( argv, argc, "t0", ++index );
@@ -447,21 +441,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         p.h_bar_s = PHOENIX::CLIO::getNextInput( argv, argc, "hbars", ++index );
     }
 
-    //////////////////////////////
-    // Custom Read-Ins go here! //
-    //////////////////////////////
-
-    // Declared envelope slots (C1 subplan 08/13): the registry resolves each
-    // `-- Envelopes --` slot (built-in names borrow the fixed members, arbitrary
-    // slots own an empty Envelope), then parseEnvelopeSlots() fills them from the
-    // namespaced `--envelope <slot> ...` grammar (D-C1-11). Runs before the
-    // `use_*` flags below, which are derived from the fixed members.
+    // Declared envelope slots: the registry resolves each `& envelope` matrix
+    // slot, then parseEnvelopeSlots() fills them from the namespaced
+    // `--envelope <slot> ...` grammar. Runs before the `use_*` flags below.
     buildEnvelopeRegistry( argc, argv );
     parseEnvelopeSlots( argc, argv );
 
-    // Set evaluation flags. C1 subplan 19: the fixed envelope members are gone,
-    // so the pre-guard fallback is derived from the declared slots by name. The
-    // `-- Guards --` evaluation later overrides these from the guard map.
+    // Set evaluation flags. The pre-guard fallback is derived from the declared
+    // slots by name. The `-- Guards --` evaluation later overrides these from the
+    // guard map.
     auto envNonempty = [&]( const std::string& n ) {
         const Envelope* e = envelopeSlot( n );
         return e && e->size() > 0;
@@ -483,10 +471,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         no_reservoir  = true;
     }
 
-    //////////////////////////////
-    // Headless analysis tooling //
-    //////////////////////////////
-    //
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
     // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
@@ -496,7 +480,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // grammar mirrors the envelope syntax: positional arguments first, then
     // named keywords in any order, terminated by the next dash-prefixed flag.
     {
-        // ---- --trackPoint ----
         int search = 0;
         for ( ;; ) {
             const int flag_idx = PHOENIX::CLIO::findInArgv(
@@ -545,7 +528,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             search = flag_idx + 1;
         }
 
-        // ---- --trackCut ----
         search = 0;
         for ( ;; ) {
             const int flag_idx = PHOENIX::CLIO::findInArgv(
@@ -562,7 +544,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             };
             if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
             // Positional axis: x|y (x = fix column/vary Y, y = fix row/vary X);
-            // 0|1 and row|col are accepted as legacy aliases.
+            // 0|1 and row|col are accepted as aliases.
             if ( i < block_end && !is_kw( argv[i] ) && !isBlockSeparator( argv[i] ) ) {
                 const std::string ax = argv[i++];
                 if      ( ax == "x" || ax == "X" || ax == "0" || ax == "col" ) spec.slice_axis = 0;
@@ -595,7 +577,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             search = flag_idx + 1;
         }
 
-        // ---- --matrixStats ----
         search = 0;
         for ( ;; ) {
             const int flag_idx = PHOENIX::CLIO::findInArgv(
@@ -867,7 +848,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-autotune", "--autotune" }, argc, argv );
         if ( flag_idx != -1 ) {
-            autotune.enabled = true; // flag present -> tuning on (default is off)
+            autotune.enabled = true;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             bool kw = false;
             bool saw_keyword = false;
@@ -1011,7 +992,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 }
             }
             if ( harness.spec.empty() )
-                PHOENIX::print::warn( "--harness needs a spec file as its first argument" );
+                PHOENIX::print::error( "--harness needs a spec file as its first argument" );
             else
                 PHOENIX::print::info( "Benchmark harness: spec='" + harness.spec + "'  warmup=" + std::to_string( harness.warmup ) +
                                                          "  reps=" + std::to_string( harness.reps ) + "  path=" + ( harness.path.empty() ? "<--path>/benchmarks/ (default)" : "'" + harness.path + "'" ) +
@@ -1026,20 +1007,20 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
 
     if ( PHOENIX::CLIO::findInArgv( "-dense", argc, argv ) != -1 ) {
-        // C1 subplan 05: -dense is allocation-only. It forces every declared
-        // matrix to allocate (MatrixBuildOptions::dense) without changing the
-        // kernel variant: the feature booleans stay guard-derived. The FFT mask
-        // has no guard, so it keeps its pre-C1 force-on.
+        // -dense is allocation-only. It forces every declared matrix to allocate
+        // (MatrixBuildOptions::dense) without changing the kernel variant: the
+        // feature booleans stay guard-derived. The FFT mask has no guard, so it
+        // keeps its force-on.
         use_dense    = true;
         use_fft_mask = true;
         PHOENIX::print::info( "Dense mode: all declared matrices allocated at startup" );
     }
 
-    PHOENIX::print::info( "Using Reservoir: " + std::to_string( use_reservoir ) );
-    PHOENIX::print::info( "Using Pumps: " + std::to_string( use_pumps ) );
-    PHOENIX::print::info( "Using Pulses: " + std::to_string( use_pulses ) );
-    PHOENIX::print::info( "Using Potentials: " + std::to_string( use_potentials ) );
-    PHOENIX::print::info( "Using Stochastic: " + std::to_string( use_stochastic ) );
+    PHOENIX::print::debug( "Using Reservoir: " + std::to_string( use_reservoir ) );
+    PHOENIX::print::debug( "Using Pumps: " + std::to_string( use_pumps ) );
+    PHOENIX::print::debug( "Using Pulses: " + std::to_string( use_pulses ) );
+    PHOENIX::print::debug( "Using Potentials: " + std::to_string( use_potentials ) );
+    PHOENIX::print::debug( "Using Stochastic: " + std::to_string( use_stochastic ) );
 
     // Startup backend capability report: active backend, precision support,
     // compute devices, and available RNG engines.
@@ -1047,11 +1028,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     // The declared envelope registry was already built and filled from the
     // `--envelope <slot>` grammar earlier in init(), before the `use_*` flags
-    // were derived from the fixed members.
+    // were derived.
 
-    ///////////////////////////////////////
-    // Custom Envelope Read-Ins go here! //
-    ///////////////////////////////////////
 }
 
 void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
@@ -1062,7 +1040,7 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
         using Temporal = PHOENIX::Envelope::Temporal;
         for ( int i = 0; i < env.size(); i++ ) {
             if ( env.ads_mode[i] == AdsMode::None ) continue;
-            // C1 subplan 20: the temporal components attached to this term (`add`).
+            // The temporal components attached to this term (`add`).
             bool any = false;
             for ( int j = 0; j < (int)env.temporal.size(); j++ ) {
                 if ( ( j < (int)env.temporal_term.size() ? env.temporal_term[j] : 0 ) != i ) continue;
@@ -1093,8 +1071,8 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
             }
         }
     };
-    // C1 subplan 19: iterate every declared envelope slot (the ads settings live
-    // on the slot's owned Envelope).
+    // Iterate every declared envelope slot (the ads settings live on the slot's
+    // owned Envelope).
     for ( const System::EnvelopeSlot& slot : envelope_registry.slots() )
         if ( slot.envelope ) process( *slot.envelope );
     // Re-sort after merging envelope-derived entries with explicit --dt-adaptive entries.
@@ -1137,7 +1115,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     constexpr int prec = std::numeric_limits<Type::real>::max_digits10;
     ss << std::setprecision( prec );
 
-    // Grid
     ss << "--N " << p.N_c << " " << p.N_r << "\n";
     ss << "--L " << p.L_x << " " << p.L_y << "\n";
     // Only emit an EXPLICIT --subgrids: calculateAuto() always fills the layout,
@@ -1146,7 +1123,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( subgrids_explicit )
         ss << "--subgrids " << p.subgrids_columns << " " << p.subgrids_rows << "\n";
 
-    // Time
     ss << "--tmax " << t_max << "\n";
     if ( !do_overwrite_dt )
         ss << "--tstep " << p.dt << "\n";
@@ -1186,11 +1162,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( bake_parameters )
         ss << "-bake\n";
 
-    // System selection + its declared parameters (C1 subplan 03). One line so
-    // the inline `<param> <value>` grammar parses back exactly.
+    // System selection + its declared parameters. One line so the inline
+    // `<param> <value>` grammar parses back exactly.
     ss << toSystemRunstring();
 
-    // Twin mode
     if ( use_twin_mode )
         ss << "-tetm\n";
 
@@ -1270,7 +1245,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << hline << "\n";
     }
 
-    // Boundary conditions
     ss << "--boundary "
        << ( p.periodic_boundary_x ? "periodic" : "zero" ) << " "
        << ( p.periodic_boundary_y ? "periodic" : "zero" ) << "\n";
@@ -1295,8 +1269,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             ss << "-noReservoir\n";
     }
 
-    // Envelopes (C1 subplan 19): every declared `& envelope` slot serialises
-    // under its own name via the namespaced `--envelope <slot> ...` grammar.
+    // Envelopes: every declared `& envelope` slot serialises under its own name
+    // via the namespaced `--envelope <slot> ...` grammar.
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
         ss << s.envelope->toRunstring( s.name, /*envelope_grammar=*/true );

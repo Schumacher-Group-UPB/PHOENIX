@@ -9,21 +9,19 @@
 #include "system/definition/matrix_registry.hpp"
 #include "misc/print.hpp"
 
-// NOTE: `getFullMatrix(true)` gathers through the SHARED static full-grid
+// `getFullMatrix(true)` gathers through the SHARED static full-grid
 // staging buffer (DeviceMatrix::fullGridBuffer), so it must not be called
 // concurrently for two matrices. Matrix output is deliberately single-threaded
 // here, which is what makes the shared staging safe. If output is ever
 // parallelized, each worker needs its own staging buffer (a toFullCopy()-style
 // method) before doing so.
 
-// C1 subplan 12 (extended by 18): output is driven by the declared matrix
-// registry instead of the hard-coded `fileoutputkeys` list. A slot is written
-// under its declared `output_name` (the matrix name unless the declaration
-// overrides it) when the `--output` token list selects it
-// (`System::selectedForRuntimeOutput` / `selectedForInitialOutput`) — by name,
-// on-disk alias, glob, `all`, or the `& output` flag, with `not <pattern>`
-// exclusions. Every allocated group of a multi-group matrix is written
-// (`KEY`, `KEY_1`, ...). No GP matrix names remain in this file.
+// Output is driven by the declared matrix registry. A slot is written under its
+// declared `output_name` (the matrix name unless the declaration overrides it)
+// when the `--output` token list selects it (`System::selectedForRuntimeOutput`
+// / `selectedForInitialOutput`) — by name, on-disk alias, glob, `all`, or the
+// `& output` flag, with `not <pattern>` exclusions. Every allocated group of a
+// multi-group matrix is written (`KEY`, `KEY_1`, ...).
 
 namespace {
 
@@ -43,7 +41,7 @@ const PHOENIX::Envelope* initialEnvelopeFor( const PHOENIX::SystemParameters& sy
 
 // An input matrix is dumped at startup when it actually has initial data: a
 // non-empty targeting envelope, or a file/copy init layer. A matrix with only a
-// `default` layer (a constant) is not dumped, matching the pre-C1 behaviour.
+// `default` layer (a constant) is not dumped.
 bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::Envelope* env ) {
     if ( env ) return true;
     for ( const PHOENIX::System::InitLayer& l : slot.init )
@@ -58,17 +56,17 @@ std::string outputName( const PHOENIX::System::MatrixSlot& slot ) {
 
 // `-dense` allocates every declared matrix, so `slot.active` alone would output
 // a guard-gated matrix (e.g. the reservoir) that the run does not actually use.
-// The evaluated guard map keeps output matching the pre-C1 behaviour: a
-// guard-off matrix is skipped even when allocation was forced.
+// The evaluated guard map skips a guard-off matrix even when allocation was
+// forced.
 bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System::MatrixSlot& slot ) {
     if ( !slot.only_when ) return true;
     const auto it = system.guard_defines.find( *slot.only_when );
     return it == system.guard_defines.end() ? true : it->second != 0;
 }
 
-// The pre-C1 runtime output wrote the FFT scratch only while the FFT filter was
-// scheduled (`fft_every < t_max`). Keep that: an allocated-but-unscheduled FFT
-// buffer (e.g. `-dense`) is not a meaningful spectrum.
+// The FFT scratch is written only while the FFT filter is scheduled
+// (`fft_every < t_max`): an allocated-but-unscheduled FFT buffer (e.g. `-dense`)
+// is not a meaningful spectrum.
 bool fftScheduled( const PHOENIX::SystemParameters& system ) {
     return system.fft_every < system.t_max;
 }
@@ -106,9 +104,9 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             continue;
         }
 
-        // C1 subplan 18: write every allocated group. Group 0 is the plain
-        // `<output_name>`; group k>0 gets a `_k` suffix before the caller's
-        // suffix (`KEY`, `KEY_1`, ...), matching the initial dump.
+        // Write every allocated group. Group 0 is the plain `<output_name>`;
+        // group k>0 gets a `_k` suffix before the caller's suffix (`KEY`,
+        // `KEY_1`, ...), matching the initial dump.
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {

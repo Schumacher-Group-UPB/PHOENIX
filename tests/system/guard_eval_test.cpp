@@ -1,5 +1,5 @@
-// guard_eval_test.cpp — host-only unit tests for the C1 subplan-05 guard
-// evaluator (include/system/definition/guard_eval.hpp +
+// guard_eval_test.cpp — host-only unit tests for the guard evaluator
+// (include/system/definition/guard_eval.hpp +
 // source/system/definition/guard_eval.cpp).
 //
 // Covers the three leaf kinds (parameter comparison, envelope emptiness,

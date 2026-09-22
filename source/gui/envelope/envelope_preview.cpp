@@ -26,7 +26,6 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
     const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
                                    ? ctx.envelopes[p.selected_target].is_complex : false;
 
-    // ---- Tab bar: Spatial / Temporal ----
     {
         static const char* tab_labels[] = { "Spatial", "Temporal" };
         int tab_int = (int)p.active_preview_tab;
@@ -36,7 +35,6 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
     ImGui::SameLine();
 
     if ( p.active_preview_tab == EnvelopeEditorPanel::PreviewTab::Spatial ) {
-        // Controls row for spatial view
         if ( is_complex_target ) {
             ImGui::SetNextItemWidth( 90.f );
             int mode_int = (int)p.preview_mode;
@@ -88,7 +86,6 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
 
         renderSpatialCanvas( ctx, p );
     } else {
-        // Controls row for temporal view
         ImGui::Checkbox( "Auto##tpauto", &p.temporal_auto_range );
         attachTooltip( "Auto-fit time axis to component extents" );
         if ( !p.temporal_auto_range ) {
@@ -136,7 +133,7 @@ Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
     }
 }
 
-// C1 subplan 20: a layer's amplitude is the host sum of its temporal components.
+// A layer's amplitude is the host sum of its temporal components.
 Type::complex componentTemporalValueAt( const SpatialComponentEdit& comp, float tk ) {
     Type::complex acc{ 0.0, 0.0 };
     for ( const auto& t : comp.temporals ) acc += temporalValueAt( t, tk );
@@ -156,7 +153,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
         if ( !comp.is_noise_layer && comp.enabled ) visible.push_back( ci );
     }
 
-    // Determine time range
     float t_lo = p.temporal_t_lo, t_hi = p.temporal_t_hi;
     if ( p.temporal_auto_range ) {
         bool any = false;
@@ -179,7 +175,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
     const int N_plot = std::max( 2, p.temporal_n_steps );
     const ImVec2 avail_tp = ImGui::GetContentRegionAvail();
 
-    // Color palette for components (cycle through a few distinct colors)
     static const ImVec4 comp_colors[] = {
         { 0.3f, 0.8f, 1.0f, 1.f }, { 1.0f, 0.6f, 0.1f, 1.f },
         { 0.4f, 1.0f, 0.4f, 1.f }, { 1.0f, 0.3f, 0.5f, 1.f },
@@ -236,7 +231,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 ImPlot::PlotLine( lbl, xs.data(), yim.data(), N_plot, _s );
             }
 
-            // ---- Interactive drag handles ----
             // Only draw drag handles when this component is selected. They edit
             // the layer's first temporal component (the primary one).
             if ( ci == p.selected_component && !comp.locked && !comp.temporals.empty() ) {
@@ -245,7 +239,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 double sigma_lo = (double)( t.t0 - std::abs( t.sigma ) );
                 double sigma_hi = (double)( t.t0 + std::abs( t.sigma ) );
 
-                // t0 handle: solid line in component color
                 bool changed = ImPlot::DragLineX( ci * 3 + 0, &t0_d, col, 2.f );
                 if ( changed ) {
                     const double shift = t0_d - (double)t.t0;
@@ -255,7 +248,6 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                     p.preview_dirty = true;
                 }
 
-                // sigma left handle: dashed dimmed line
                 ImVec4 sigma_col( col.x, col.y, col.z, 0.55f );
                 bool sl = ImPlot::DragLineX( ci * 3 + 1, &sigma_lo, sigma_col, 1.5f );
                 if ( sl ) {
@@ -317,7 +309,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 pre_cursor = ImGui::GetCursorScreenPos();
 
-    // Fill letterbox background when square aspect is active
     if ( p.square_aspect )
         dl->AddRectFilled( pre_cursor,
                            ImVec2( pre_cursor.x + full_w, pre_cursor.y + full_h ),
@@ -343,7 +334,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
     const bool   in_image = mp.x >= img_cursor.x && mp.x <= img_p1.x
                          && mp.y >= img_cursor.y && mp.y <= img_p1.y;
 
-    // ---- Zoom / pan / reset (shared helper) ----
     // Suppress panning while a component drag is active so the two interactions are exclusive.
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
@@ -364,7 +354,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         return { u * L_x - L_x * 0.5f, v * L_y - L_y * 0.5f };
     };
 
-    // Drag mechanics (component interaction on canvas)
     {
         ImVec2 mouse = ImGui::GetIO().MousePos;
 
@@ -428,7 +417,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             }
         }
 
-        // Right-click to add component at cursor position
         if ( canvas_hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Right )
              && p.drag_mode == EnvelopeEditorPanel::DragMode::None ) {
             auto [phx, phy] = screenToPhys( mouse );
@@ -441,11 +429,9 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         }
     }
 
-    // End drag when mouse is released
     if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
         p.drag_mode = EnvelopeEditorPanel::DragMode::None;
 
-    // Draw component overlays (reuse dl from above)
     for ( int ci = 0; ci < (int)p.components.size(); ci++ ) {
         const auto& comp = p.components[ci];
         ImVec2 center = physToScreen( comp.x, comp.y );
@@ -474,7 +460,6 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         dl->AddCircleFilled( center, 4.f, col_circle );
     }
 
-    // ---- Minimap overlay (visible only when zoomed in) ----
     if ( p.zoom_scale > 1.01f && tex_id )
         drawMinimap( dl, tex_id, img_cursor, img_p1, img_size,
                      p.zoom_scale, p.pan_u, p.pan_v );

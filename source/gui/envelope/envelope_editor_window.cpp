@@ -130,7 +130,6 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.preview.init( W, H );
 
-    // Select first available target and load its CLI-defined parameters.
     // loadMatrixSnapshot reads host data (deviceToHostSync) — park the solver.
     p.selected_target = ctx.envelopes.firstAvailable();
     if ( ctx.envelopes.validIndex( p.selected_target ) ) {
@@ -151,7 +150,6 @@ void EnvelopeEditorManager::removeClosed() {
 }
 
 void EnvelopeEditorManager::renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p ) {
-    // Rebuild CPU preview if dirty; live-apply to GPU if enabled
     const bool was_dirty = p.preview_dirty;
     rebuildPreview( ctx, p );
     if ( p.live_apply && was_dirty )
@@ -194,7 +192,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     ImGui::BeginChild( "##env_body", ImVec2( 0, -footer_h ), ImGuiChildFlags_None );
 
-    // -- Target dropdown --
     {
         ImGui::TextUnformatted( "Target matrix:" );
         ImGui::SameLine();
@@ -227,7 +224,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     ImGui::Separator();
 
-    // -- Spatial component list --
     {
         ImGui::TextUnformatted( "Spatial components:" );
         // Bordered fixed-height child so a run with many components does not
@@ -272,20 +268,17 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::EndChild();
     }
 
-    // -- Per-component parameter editor --
     if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() )
         renderComponentEditor( ctx, p );
 
     ImGui::EndChild(); // ##env_body (scrolling body)
 
-    // -- Pinned footer: Apply to Matrix + Live + Revisions --
     {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float btn_w = avail * 0.65f;
         if ( ImGui::Button( "Apply to Matrix", ImVec2( btn_w, 0 ) ) ) {
             applyToMatrix( ctx, p );
 
-            // Record timeline event
             if ( ctx.envelopes.validIndex( p.selected_target ) ) {
                 const auto& desc = ctx.envelopes[p.selected_target];
                 if ( desc.source_env && desc.source_env->size() > 0 ) {
@@ -304,7 +297,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         bool live_apply_before = p.live_apply;
         ImGui::Checkbox( "Live##live_apply", &p.live_apply );
         attachTooltip( "When active, every parameter change is immediately applied to the GPU matrix (no revision saved)." );
-        // Warn the user once when they first enable Live Apply
         if ( p.live_apply && !live_apply_before && !p.live_apply_warned )
             ImGui::OpenPopup( "live_apply_warning##lw" );
         if ( ImGui::BeginPopupModal( "live_apply_warning##lw", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
@@ -329,7 +321,6 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     if ( !p.last_apply_status.empty() )
         ImGui::TextDisabled( "%s", p.last_apply_status.c_str() );
 
-    // -- Revision history --
     // The header stays pinned in the footer; its expanded body floats as a
     // popup (spawned on the frame the header is clicked) so the footer height
     // stays a fixed two rows no matter how many revisions exist.
@@ -386,7 +377,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     auto markDirty = [&]() { p.preview_dirty = true; };
 
-    // -- Lock + layer type tabs (unchanged, stays at the top) --
     {
         if ( ImGui::Checkbox( "Lock##complock", &c.locked ) ) markDirty();
         attachTooltip( "Prevent this component from being moved or resized via the preview canvas." );
@@ -396,9 +386,8 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         int layer_type = c.is_noise_layer ? 1 : 0;
         static const char* layer_type_names[] = { "Regular", "Noise" };
         if ( radioRow( layer_type_names, 2, layer_type ) ) {
-            // A component is EITHER a spatial envelope layer OR a noise layer.
-            // Noise on top of an envelope layer is not a thing any more, so
-            // is_noise_layer is the single source of truth (there is no
+            // A component is EITHER a spatial envelope layer OR a noise layer,
+            // so is_noise_layer is the single source of truth (there is no
             // NoiseState::enabled that could disagree).
             c.is_noise_layer = ( layer_type == 1 );
             markDirty();
@@ -407,9 +396,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     if ( c.locked ) ImGui::BeginDisabled();
 
-    // ---- Regular layer parameters (hidden for noise layers) ----
     if ( !c.is_noise_layer ) {
-        // Shape
         guiSection( p.sec_shape, "Shape", [&] {
             if ( beginComponentTable( "##env_shape" ) ) {
                 if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
@@ -434,7 +421,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
         } );
 
-        // Placement
         guiSection( p.sec_place, "Placement", [&] {
             if ( beginComponentTable( "##env_place" ) ) {
                 if ( tableFloatRowLinked( "Center X", "##cx", "=##cx_link", c.link_center, c.x ) ) {
@@ -446,7 +432,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
         } );
 
-        // Phase & momentum
         guiSection( p.sec_phase, "Phase & momentum", [&] {
             if ( beginComponentTable( "##env_phase" ) ) {
                 if ( tableFloatRowLinked( "k0_x", "##k0x", "=##k0x_link", c.link_k0, c.k0_x ) ) {
@@ -459,12 +444,10 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
         } );
     } else {
-        // ---- Noise layer parameters (hidden for regular layers) ----
         ImGui::Spacing();
         renderNoiseParams( c.noise, markDirty );
     }
 
-    // ---- Behaviour (common to both layer kinds) ----
     guiSection( p.sec_behavior, "Behaviour", [&] {
         if ( beginComponentTable( "##env_behavior" ) ) {
             if ( tableRadioRow( "Polarization", "##envpol", kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
@@ -472,7 +455,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                                            ? ctx.envelopes[p.selected_target].is_complex : true;
             if ( tableRadioRow( "Behavior", "##envbeh", kBehaviorNames, 5, c.behavior_idx,
                                 is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
-            // Adaptive dt: combo + optional value on one row.
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
             ImGui::TextUnformatted( "Adaptive dt" );
@@ -493,7 +475,6 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         }
     } );
 
-    // ---- Temporal components (per layer, host-summed) ----
     guiSection( p.sec_temporal, "Temporal components", [&] {
         int remove_idx = -1;
         for ( int ti = 0; ti < (int)c.temporals.size(); ti++ ) {
@@ -522,7 +503,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         if ( ImGui::Button( "Add temporal component##envtadd" ) )
             c.temporals.push_back( TemporalComponentEdit{} );
         attachTooltip( "Several temporal components on one layer are summed on the host\n"
-                       "into that layer's single amplitude (D-C1-50)." );
+                       "into that layer's single amplitude." );
     } );
 
     if ( c.locked ) ImGui::EndDisabled();

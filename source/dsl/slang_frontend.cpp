@@ -1,7 +1,3 @@
-// Slang frontend implementation (include/dsl/slang_frontend.hpp).
-// Extracted from JitCompiler so the CUDA and Vulkan backends share one slangc
-// invocation path; JitCompiler now only owns the CUDA C++ -> PTX half.
-
 #include "dsl/slang_frontend.hpp"
 
 #include <cstdio>
@@ -62,7 +58,6 @@ std::vector<std::uint8_t> readBinaryFile( const std::string& path ) {
 // function of the emitted source, so the disk-cache key (which hashes the
 // emitted Slang source) stays correct.
 std::string injectCudaCodegenHints( std::string cu, const DslKernel& kernel ) {
-    // __launch_bounds__ on the entry point.
     if ( const auto it = kernel.defines.find( "PHOENIX_BLOCK_SIZE" ); it != kernel.defines.end() ) {
         const std::string needle = "extern \"C\" __global__ void " + kernel.entry_name + "(";
         const std::size_t at = cu.find( needle );

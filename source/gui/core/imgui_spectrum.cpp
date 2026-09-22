@@ -53,7 +53,7 @@ namespace ImGui {
             col[ImGuiCol_TextDisabled] = ColorConvertU32ToFloat4(Colors->GRAY500);
             col[ImGuiCol_WindowBg] = ColorConvertU32ToFloat4(Colors->GRAY100);
             col[ImGuiCol_ChildBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-            col[ImGuiCol_PopupBg] = ColorConvertU32ToFloat4(Colors->GRAY50); // not sure about this. Note: applies to tooltips too.
+            col[ImGuiCol_PopupBg] = ColorConvertU32ToFloat4(Colors->GRAY50); // applies to tooltips too
             col[ImGuiCol_Border] = ColorConvertU32ToFloat4(Colors->GRAY300);
             col[ImGuiCol_BorderShadow] = ColorConvertU32ToFloat4(Spectrum::Static::NONE); // We don't want shadows. Ever.
             col[ImGuiCol_FrameBg] = ColorConvertU32ToFloat4(Colors->GRAY75); // this isnt right, spectrum does not do this, but it's a good fallback

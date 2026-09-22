@@ -1,13 +1,15 @@
 #pragma once
 
-// A small move-only, backend-neutral device buffer that carries an element-type
-// tag (DSL::VectorType). Used for the MatrixContainer FFT/RNG staging buffers
-// and for the DeviceMatrix full-grid staging: the byte size is derived from the
-// tag, so a single storage layout serves every device precision.
-//
-// Backend-neutral and CUDA-free: all transfers go through Buffer::copyIn /
-// copyOut, and the device side is allocated via the Dispatcher's getBuffer()
-// verb, with the persistence flags following the usual Buffer protocol.
+/**
+ * @file tagged_device_buffer.hpp
+ * @brief A move-only, backend-neutral device buffer carrying an element-type tag.
+ *
+ * Used for the MatrixContainer FFT/RNG staging buffers and for the DeviceMatrix
+ * full-grid staging: the byte size is derived from the tag, so a single storage
+ * layout serves every device precision. All transfers go through
+ * Buffer::copyIn / copyOut and allocation through the Dispatcher's getBuffer()
+ * verb; the persistence flags follow the usual Buffer protocol.
+ */
 
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
@@ -22,18 +24,37 @@
 
 namespace PHOENIX {
 
+/**
+ * @brief A device buffer whose byte size is derived from a runtime DSL element
+ *        type.
+ */
 class TaggedDeviceBuffer {
    public:
+    /** @brief Construct an empty buffer (no allocation). */
     TaggedDeviceBuffer() = default;
+
+    /** @brief Destroy the buffer and release its allocation. */
     ~TaggedDeviceBuffer() = default;
 
+    /** @brief Non-copyable: owns a device allocation. */
     TaggedDeviceBuffer( const TaggedDeviceBuffer& ) = delete;
     TaggedDeviceBuffer& operator=( const TaggedDeviceBuffer& ) = delete;
+
+    /** @brief Move-only: transfers ownership of the device allocation. */
     TaggedDeviceBuffer( TaggedDeviceBuffer&& ) noexcept = default;
     TaggedDeviceBuffer& operator=( TaggedDeviceBuffer&& ) noexcept = default;
 
-    // Creates one Buffer of `count * vectorTypeSize(elem)` bytes via the
-    // dispatcher. Idempotent-free: must be called once before use.
+    /**
+     * @brief Allocate one Buffer of `count * vectorTypeSize(elem)` bytes.
+     *
+     * Must be called once before use.
+     *
+     * @param dispatcher  the active backend's buffer factory.
+     * @param elem        the device element type the byte size is derived from.
+     * @param count       the number of elements.
+     * @param name        the buffer's debug name.
+     * @param flags       the persistence protocol for the allocation.
+     */
     void construct( Dispatcher& dispatcher, DSL::VectorType elem, size_t count, const std::string& name, BufferPersistence flags ) {
         elem_ = elem;
         count_ = count;
@@ -49,64 +70,99 @@ class TaggedDeviceBuffer {
             buffer_->devicePtr();
     }
 
+    /** @return the device element type. */
     DSL::VectorType elem() const {
         return elem_;
     }
+    /** @return the number of elements. */
     size_t count() const {
         return count_;
     }
+    /** @return the device element size in bytes. */
     size_t elemSize() const {
         return DSL::vectorTypeSize( elem_ );
     }
 
-    // The device ADDRESS as a void*, for kernel bindings. On CUDA this is the
-    // device pointer; on Vulkan the buffer device address (devicePtr() is null
-    // there). Same reasoning as DeviceMatrix::rebuildSubgridPointers.
+    /**
+     * @brief The device ADDRESS as a void*, for kernel bindings.
+     *
+     * On CUDA this is the device pointer; on Vulkan the buffer device address
+     * (Buffer::devicePtr() is null there). Same reasoning as
+     * DeviceMatrix::rebuildSubgridPointers.
+     *
+     * @return the device address, or nullptr when unallocated.
+     */
     void* devicePtr() {
         return buffer_ ? reinterpret_cast<void*>( buffer_->deviceAddress() ) : nullptr;
     }
+    /** @return the host pointer of the backing buffer, or nullptr when unallocated. */
     void* hostPtr() {
         return buffer_ ? buffer_->hostPtr() : nullptr;
     }
+    /** @return the allocation size in bytes. */
     size_t sizeBytes() const {
         return count_ * elemSize();
     }
 
-    // device -> host copy of `byte_count` bytes from the buffer start (0 = the
-    // whole buffer).
+    /**
+     * @brief device -> host copy of @p byte_count bytes from the buffer start.
+     * @param dst         destination host pointer.
+     * @param byte_count  bytes to copy; 0 copies the whole buffer.
+     */
     void toHost( void* dst, size_t byte_count = 0 ) const {
         if ( !buffer_ ) return;
         if ( byte_count == 0 ) byte_count = sizeBytes();
         buffer_->copyOut( 0, byte_count, dst );
     }
 
-    // Zero the whole device allocation. Used to clear the RNG noise buffer when
-    // the stochastic amplitude is turned off, so a stale noise field can never
-    // linger in the buffer that a later re-enable would read.
+    /**
+     * @brief Zero the whole device allocation.
+     *
+     * Used to clear the RNG noise buffer when the stochastic amplitude is turned
+     * off, so a stale noise field can never linger in the buffer that a later
+     * re-enable would read.
+     */
     void zeroDevice() {
         if ( buffer_ ) buffer_->zeroDevice();
     }
 
-    // Re-allocates when the element type or count changed (otherwise keeps the
-    // existing allocation). The per-step oscillation uploads call this every
-    // step; the type/count rarely change, so it is normally a no-op.
+    /**
+     * @brief Ensure the buffer matches (@p elem, @p count), re-allocating if not.
+     *
+     * The per-step oscillation uploads call this every step; the type/count
+     * rarely change, so it is normally a no-op.
+     *
+     * @param dispatcher  the active backend's buffer factory.
+     * @param elem        the desired device element type.
+     * @param count       the desired number of elements.
+     * @param name        the buffer's debug name.
+     */
     void ensure( Dispatcher& dispatcher, DSL::VectorType elem, size_t count, const std::string& name ) {
         if ( buffer_ && elem_ == elem && count_ == count ) return;
         construct( dispatcher, elem, count, name, BufferPersistence::PersistentDevice );
     }
 
-    // host -> device copy of `byte_count` bytes to the buffer start (0 = the
-    // whole buffer).
+    /**
+     * @brief host -> device copy of @p byte_count bytes to the buffer start.
+     * @param src         source host pointer.
+     * @param byte_count  bytes to copy; 0 copies the whole buffer.
+     */
     void fromHost( const void* src, size_t byte_count = 0 ) {
         if ( !buffer_ ) return;
         if ( byte_count == 0 ) byte_count = sizeBytes();
         buffer_->copyIn( 0, byte_count, src );
     }
 
-    // Upload `n` host complex<double> values converted to the buffer's DEVICE
-    // element type (complex64 -> direct copy, complex32 -> demote). The host is
-    // always the fp64 source of truth; the temporal-envelope amplitude vectors
-    // ride this path.
+    /**
+     * @brief Upload @p n host complex<double> values converted to the buffer's
+     *        device element type (complex64 -> direct copy, complex32 -> demote).
+     *
+     * The host is always the fp64 source of truth; the temporal-envelope
+     * amplitude vectors ride this path.
+     *
+     * @param src  host source values.
+     * @param n    number of values.
+     */
     void fromHostComplex( const std::complex<double>* src, size_t n ) {
         if ( !buffer_ ) return;
         if ( elem_ == DSL::VectorType::Complex64 ) {
@@ -120,9 +176,9 @@ class TaggedDeviceBuffer {
     }
 
    private:
-    std::unique_ptr<Buffer> buffer_;
-    DSL::VectorType elem_ = DSL::VectorType::Float64;
-    size_t count_ = 0;
+    std::unique_ptr<Buffer> buffer_;                 ///< the backend allocation
+    DSL::VectorType elem_ = DSL::VectorType::Float64; ///< device element type
+    size_t count_ = 0;                                ///< number of elements
 };
 
 } // namespace PHOENIX

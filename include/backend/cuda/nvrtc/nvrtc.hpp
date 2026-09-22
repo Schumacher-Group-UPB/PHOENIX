@@ -1,20 +1,23 @@
 #pragma once
 
-// RAII wrapper around the NVRTC pipeline. Two small, single-responsibility
-// classes:
-//
-//   NvrtcProgram — owns an nvrtcProgram. Compiles a self-contained CUDA C++
-//                  source string (as produced by Slang -> CUDA C++ emission)
-//                  with the given options and exposes the PTX; a failed compile
-//                  throws std::runtime_error carrying the NVRTC compile log.
-//   CudaModule   — owns a CUmodule loaded from PTX, resolves kernels by name
-//                  (cuModuleGetFunction) and launches them with cuLaunchKernel
-//                  through a void** argument array (kernels operate only on raw
-//                  pointers).
-//
-// Both are move-only and throw on error; there is no CUDA return code to check
-// at call sites. Driver-API calls require a current context (the harness
-// retains the primary context at startup).
+/**
+ * @file nvrtc.hpp
+ * @brief RAII wrapper around the NVRTC pipeline. Two small, single-responsibility
+ *        classes:
+ *
+ *   NvrtcProgram — owns an nvrtcProgram. Compiles a self-contained CUDA C++
+ *                  source string (as produced by Slang -> CUDA C++ emission)
+ *                  with the given options and exposes the PTX; a failed compile
+ *                  throws std::runtime_error carrying the NVRTC compile log.
+ *   CudaModule   — owns a CUmodule loaded from PTX, resolves kernels by name
+ *                  (cuModuleGetFunction) and launches them with cuLaunchKernel
+ *                  through a void** argument array (kernels operate only on raw
+ *                  pointers).
+ *
+ * Both are move-only and throw on error; there is no CUDA return code to check
+ * at call sites. Driver-API calls require a current context (the harness
+ * retains the primary context at startup).
+ */
 
 #include <nvrtc.h>
 #include <cuda.h>
@@ -29,15 +32,24 @@ namespace PHOENIX::DSL::NVRTC {
 
 namespace detail {
 
+/**
+ * @brief Throw a std::runtime_error with the given message.
+ */
 [[noreturn]] inline void fail( const std::string& what ) {
     throw std::runtime_error( what );
 }
 
+/**
+ * @brief Throw when an NVRTC call did not succeed.
+ */
 inline void check( nvrtcResult r, const std::string& what ) {
     if ( r != NVRTC_SUCCESS )
         fail( what + ": " + nvrtcGetErrorString( r ) );
 }
 
+/**
+ * @brief Throw when a CUDA driver call did not succeed.
+ */
 inline void check( CUresult r, const std::string& what ) {
     if ( r == CUDA_SUCCESS ) return;
     const char* str = nullptr;
@@ -47,11 +59,15 @@ inline void check( CUresult r, const std::string& what ) {
 
 } // namespace detail
 
-// Compiles a CUDA C++ source string to PTX via NVRTC.
+/**
+ * @brief Compiles a CUDA C++ source string to PTX via NVRTC.
+ */
 class NvrtcProgram {
    public:
-    // `options` are passed verbatim to nvrtcCompileProgram (e.g. -arch=sm_86,
-    // -O3, -std=c++17). `name` is the informational NVRTC program name.
+    /**
+     * @brief `options` are passed verbatim to nvrtcCompileProgram (e.g. -arch=sm_86,
+     * -O3, -std=c++17). `name` is the informational NVRTC program name.
+     */
     NvrtcProgram( std::string source, std::string name, std::vector<std::string> options )
         : source_( std::move( source ) ), name_( std::move( name ) ), options_( std::move( options ) ) {
         detail::check( nvrtcCreateProgram( &program_, source_.c_str(), name_.c_str(), 0, nullptr, nullptr ),
@@ -59,17 +75,32 @@ class NvrtcProgram {
         compile();
     }
 
+    /**
+     * @brief Destroy the underlying nvrtcProgram.
+     */
     ~NvrtcProgram() {
         if ( program_ ) nvrtcDestroyProgram( &program_ );
     }
 
+    /**
+     * @brief Non-copyable: owns the nvrtcProgram handle.
+     */
     NvrtcProgram( const NvrtcProgram& ) = delete;
+    /**
+     * @brief Non-copyable: owns the nvrtcProgram handle.
+     */
     NvrtcProgram& operator=( const NvrtcProgram& ) = delete;
+    /**
+     * @brief Move-construct, transferring ownership of the program handle.
+     */
     NvrtcProgram( NvrtcProgram&& other ) noexcept : program_( other.program_ ), source_( std::move( other.source_ ) ),
         name_( std::move( other.name_ ) ), options_( std::move( other.options_ ) ), ptx_( std::move( other.ptx_ ) ),
         log_( std::move( other.log_ ) ) {
         other.program_ = nullptr;
     }
+    /**
+     * @brief Move-assign, transferring ownership of the program handle.
+     */
     NvrtcProgram& operator=( NvrtcProgram&& other ) noexcept {
         if ( this != &other ) {
             if ( program_ ) nvrtcDestroyProgram( &program_ );
@@ -84,10 +115,19 @@ class NvrtcProgram {
         return *this;
     }
 
+    /**
+     * @brief The PTX produced by the compile.
+     */
     const std::string& ptx() const { return ptx_; }
+    /**
+     * @brief The NVRTC compile log (empty on success).
+     */
     const std::string& log() const { return log_; }
 
    private:
+    /**
+     * @brief Compile the source and capture the PTX/log.
+     */
     void compile() {
         // The const char* pointers only need to stay valid for the duration of
         // nvrtcCompileProgram; they point into options_ (owned by this object).
@@ -113,27 +153,47 @@ class NvrtcProgram {
         detail::check( nvrtcGetPTX( program_, ptx_.data() ), "nvrtcGetPTX" );
     }
 
-    nvrtcProgram program_ = nullptr;
-    std::string source_;
-    std::string name_;
-    std::vector<std::string> options_;
-    std::string ptx_;
-    std::string log_;
+    nvrtcProgram program_ = nullptr; ///< the owned NVRTC program handle
+    std::string source_; ///< the CUDA C++ source
+    std::string name_; ///< the informational program name
+    std::vector<std::string> options_; ///< options passed to nvrtcCompileProgram
+    std::string ptx_; ///< the produced PTX
+    std::string log_; ///< the compile log
 };
 
-// Owns a loaded CUmodule and resolves/launches its kernels.
+/**
+ * @brief Owns a loaded CUmodule and resolves/launches its kernels.
+ */
 class CudaModule {
    public:
+    /**
+     * @brief Load a module from PTX.
+     */
     explicit CudaModule( const std::string& ptx ) {
         detail::check( cuModuleLoadData( &module_, ptx.c_str() ), "cuModuleLoadData" );
     }
+    /**
+     * @brief Unload the module.
+     */
     ~CudaModule() {
         if ( module_ ) cuModuleUnload( module_ );
     }
 
+    /**
+     * @brief Non-copyable: owns the CUmodule handle.
+     */
     CudaModule( const CudaModule& ) = delete;
+    /**
+     * @brief Non-copyable: owns the CUmodule handle.
+     */
     CudaModule& operator=( const CudaModule& ) = delete;
+    /**
+     * @brief Move-construct, transferring ownership of the module handle.
+     */
     CudaModule( CudaModule&& other ) noexcept : module_( other.module_ ) { other.module_ = nullptr; }
+    /**
+     * @brief Move-assign, transferring ownership of the module handle.
+     */
     CudaModule& operator=( CudaModule&& other ) noexcept {
         if ( this != &other ) {
             if ( module_ ) cuModuleUnload( module_ );
@@ -143,22 +203,29 @@ class CudaModule {
         return *this;
     }
 
+    /**
+     * @brief Resolve a kernel entry point by name.
+     */
     CUfunction kernel( const char* name ) const {
         CUfunction fn = nullptr;
         detail::check( cuModuleGetFunction( &fn, module_, name ), std::string( "cuModuleGetFunction(" ) + name + ")" );
         return fn;
     }
 
-    // `args` is the void** array: one entry per kernel parameter, each
-    // pointing at the by-value argument (scalars) or at the pointer value
-    // (buffer params, incl. Slang's 16-byte StructuredBuffer layout).
+    /**
+     * @brief Launch a resolved kernel.
+     *
+     * `args` is the void** array: one entry per kernel parameter, each
+     * pointing at the by-value argument (scalars) or at the pointer value
+     * (buffer params, incl. Slang's 16-byte StructuredBuffer layout).
+     */
     void launch( CUfunction fn, dim3 grid, dim3 block, void** args, CUstream stream = nullptr, size_t shared = 0 ) const {
         detail::check( cuLaunchKernel( fn, grid.x, grid.y, grid.z, block.x, block.y, block.z, shared, stream, args, nullptr ),
                        "cuLaunchKernel" );
     }
 
    private:
-    CUmodule module_ = nullptr;
+    CUmodule module_ = nullptr; ///< the loaded module
 };
 
 } // namespace PHOENIX::DSL::NVRTC

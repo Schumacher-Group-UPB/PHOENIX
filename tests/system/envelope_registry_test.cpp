@@ -1,4 +1,4 @@
-// envelope_registry_test.cpp — host-only unit tests for the C1 subplan-19
+// envelope_registry_test.cpp — host-only unit tests for the
 // envelope-slot registry (include/system/definition/envelope_registry.hpp):
 // one slot per `& envelope` matrix, own-matrix targets, the auto amplitude set,
 // and the parse error for `& envelope` on a state.
@@ -107,7 +107,7 @@ static void testEvaluation() {
     CHECK( std::fabs( buffer[2 * 5 + 2].imag() ) < 1e-9, "evaluation stays real" );
 }
 
-// `& envelope` on a state matrix is a parse error (D-C1-48).
+// `& envelope` on a state matrix is a parse error.
 static void testStateEnvelopeRejected() {
     std::printf( "-- unit: state + envelope rejected --\n" );
     const std::string src =
@@ -151,7 +151,7 @@ static void testBuiltins() {
     }
 }
 
-// C1 subplan 20 — a layer may carry several temporal components (host-summed).
+// A layer may carry several temporal components (host-summed).
 // Identical spatial profiles collapse to one buffer; the amp is their sum.
 static void testSameSpatialDifferentTime() {
     std::printf( "-- unit: same spatial / different time --\n" );

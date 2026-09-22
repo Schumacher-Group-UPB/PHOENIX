@@ -1,9 +1,5 @@
 string(TIMESTAMP BUILD_TIME "%Y-%m-%d %H:%M:%S")
 
-# The compiled-in backend set, for the build summary. Mirrors
-# BackendRegistry::all() (include/backend/backend.hpp): cuda behind
-# PHOENIX_BACKEND_CUDA, vulkan behind PHOENIX_BACKEND_VULKAN. The first in the
-# list is the runtime default; at least one must be enabled.
 set(_SUMMARY_BACKENDS "")
 if(PHOENIX_BACKEND_CUDA)
     list(APPEND _SUMMARY_BACKENDS "cuda")
@@ -32,25 +28,14 @@ add_custom_target(FinalMessage ALL
     COMMENT "Final build summary"
 )
 
-# Conditionally add optional hints
 if(NOT SFML)
     add_custom_command(TARGET FinalMessage PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "     i  To enable SFML+ImGui GUI, use: -DSFML=ON")
 endif()
 
-if(NOT PRECISION STREQUAL "fp64")
-    add_custom_command(TARGET FinalMessage PRE_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo "     i  Device precision is runtime: pass --precision fp16|fp32|fp64 (default fp32; host is always fp64)")
-endif()
-
 if(NOT PHOENIX_BACKEND_VULKAN)
     add_custom_command(TARGET FinalMessage PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the headless Vulkan compute backend, use: -DPHOENIX_BACKEND_VULKAN=ON")
-endif()
-
-if(NOT PHOENIX_DSL)
-    add_custom_command(TARGET FinalMessage PRE_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the Slang DSL toolchain + prelude harness, use: -DPHOENIX_DSL=ON")
 endif()
 
 if(NOT ENABLE_TESTS)

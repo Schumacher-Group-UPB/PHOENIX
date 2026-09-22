@@ -88,7 +88,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 pre_cursor = ImGui::GetCursorScreenPos();
 
-    // Fill letterbox background when square aspect is active
     if ( p.square_aspect )
         dl->AddRectFilled( pre_cursor,
                            ImVec2( pre_cursor.x + full_w, pre_cursor.y + full_h ),
@@ -109,14 +108,12 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const bool in_image = mouse.x >= img_cursor.x && mouse.x <= img_p1.x
                         && mouse.y >= img_cursor.y && mouse.y <= img_p1.y;
 
-    // ---- Zoom / pan / reset (shared helper) ----
     const float prev_zoom = p.zoom_scale, prev_u = p.pan_u, prev_v = p.pan_v;
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
                              is_hovered, is_active, in_image,
                              /*allow_pan=*/!p.history_region_pick ); // region drag replaces pan
 
-    // ---- Propagate zoom/pan to other linked panels ----
     if ( p.linked_zoom &&
          ( p.zoom_scale != prev_zoom || p.pan_u != prev_u || p.pan_v != prev_v ) ) {
         for ( auto& other : ctx.panels.panels ) {
@@ -127,7 +124,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // ---- History matrix region: drag a rectangle on the image ----
     // (Result panels can never arm this — the toolbar button is disabled and the
     // flag is cleared at stop — but the drag commits into the live system, so it
     // is guarded here too rather than relying on that.)
@@ -153,7 +149,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // ---- History region overlay (global region; drawn on every 2D panel) ----
     // Not on a result panel: the region lives in the LIVE SystemParameters, so
     // drawing it over a finished run's image would place another run's rectangle
     // on this one's pixels.
@@ -177,7 +172,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                              std::max( 0, (int)sys.history_matrix_end_y - 1 ) );
             ImVec2 s0 = toScreen( c0, r0 );
             ImVec2 s1 = toScreen( c1, r1 );
-            // clamp to the visible image
             s0.x = std::clamp( s0.x, img_cursor.x, img_p1.x );
             s0.y = std::clamp( s0.y, img_cursor.y, img_p1.y );
             s1.x = std::clamp( s1.x, img_cursor.x, img_p1.x );
@@ -186,13 +180,11 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // ---- Cursor hint ----
     if ( is_hovered && in_image )
         ImGui::SetMouseCursor( p.zoom_scale > 1.001f
                                ? ImGuiMouseCursor_ResizeAll
                                : ImGuiMouseCursor_Arrow );
 
-    // ---- Hover readout (coordinate mapping through zoom/pan) ----
     // A result panel reads its retained buffer and its captured box size; a
     // live panel reads the descriptor's host mirror under the display lock.
     if ( is_hovered && p.is_result && p.result_N_c > 0 && p.result_N_r > 0
@@ -238,7 +230,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const int    ri     = std::max( 0, std::min( p.image.height - 1, (int)( tex_v * p.image.height ) ) );
 
         // Host data is written by the solver thread under display_mutex — read
-        // it under the same lock (see panel_manager.cu blit comment).
+        // it under the same lock (see panel_manager.cpp blit comment).
         double val = 0.0;
         if ( auto lock = ctx.solver_ctl.displayLock(); is_complex && desc.complex_mat ) {
             const auto& hd = desc.complex_mat->getDisplayData();
@@ -260,7 +252,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e\nRight click to track", x_phys, y_phys, val );
     }
 
-    // ---- Tracked-point crosshair hover (subplan 02, Task 7) ----
     // Screen position of a tracked point in this panel's UV space, or empty if
     // outside the visible image. Shared by the hit test and the marker drawing.
     auto& tracked = ctx.tracked_points.points;
@@ -296,7 +287,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // ---- Right-click: add pixel to time-evolution tracker ----
     // validIndex() is not optional here: the block indexes ctx.matrices[p.selected]
     // unconditionally below, and a result panel carries selected == -1. Skipped
     // when a crosshair is hovered — that gesture opens the point menu instead.
@@ -336,7 +326,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ctx.windows.tracked_points.open = true;
     }
 
-    // ---- Max-value history overlay (top-right corner, always visible) ----
     if ( !p.hist_max.empty() ) {
         const std::vector<float> maxv = lastN( p.hist_max, (size_t)p.hist_window );
 
@@ -353,12 +342,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                           IM_COL32( 80, 220, 170, 220 ), htxt );
     }
 
-    // ---- Minimap overlay (visible only when zoomed in) ----
     if ( p.zoom_scale > 1.01f ) {
         const auto mini = drawMinimap( dl, tex_id, img_cursor, img_p1, img_size,
                                        p.zoom_scale, p.pan_u, p.pan_v );
 
-        // Tracked-point dots in minimap
         for ( int tp_idx = 0; tp_idx < (int)tracked.size(); ++tp_idx ) {
             const auto& mtp = tracked[tp_idx];
             if ( !mtp.enabled || mtp.matrix_idx != p.selected ) continue;
@@ -376,7 +363,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // ---- Tracked-point markers overlay ----
     {
         const bool highlight = ctx.windows.tracked_points.ts_hovered;
         int  menu_pt = -1; // tracked point this frame's popup was opened for
@@ -400,7 +386,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             dl->AddCircle( sx, rad, col, 0, lw );
 
             if ( is_hovered_pt ) {
-                // Filled centre dot in the point's own colour.
                 const auto& pc = tp.color;
                 dl->AddCircleFilled( sx, 3.f,
                                      IM_COL32( (int)( pc.x * 255 ), (int)( pc.y * 255 ),
@@ -418,7 +403,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             }
         }
 
-        // ---- Crosshair tooltip (hover) + context menu (right-click) ----
         // OpenPopup and BeginPopup must share the same ID scope — the panel id
         // keeps the per-panel "##pt_menu" popups from colliding.
         ImGui::PushID( p.panel_id );
@@ -478,9 +462,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::PopID();
     }
 
-    // ---- Colorbar overlay (right edge of image) ----
     if ( p.show_colorbar && ( !p.hist_min.empty() || ( p.is_result && p.result_range_valid ) ) ) {
-        // Choose the same colormap that the blit used
         auto& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
         // A re-rendered result panel labels the bar with the range of the mode
         // it is showing now, not with the last sample of the run's history.
@@ -492,7 +474,6 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         drawColorbar( dl, cp, img_cursor, img_p1, img_size, cb_vmin, cb_vmax );
     }
 
-    // ---- Physical axis tick overlays ----
     // A result panel labels its axes with the extent of the run it came from,
     // captured at stop. Reading the live sys.p.L_* here would relabel a kept
     // result with a later run's box size.

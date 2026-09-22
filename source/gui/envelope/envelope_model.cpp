@@ -32,8 +32,8 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
         static_cast<Envelope::AdsMode>( comp.ads_idx ),
         (Type::real)comp.ads_value
     );
-    // C1 subplan 20: each layer carries a list of temporal components; they are
-    // summed on the host. An empty list means a constant layer.
+    // Each layer carries a list of temporal components; they are summed on the
+    // host. An empty list means a constant layer.
     if ( temporals.empty() ) {
         env.addTemporal( 0, 0, 0, "constant" );
     } else {
@@ -76,7 +76,6 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         c.k0_x     = (float)env->k0_x[i];
         c.k0_y     = (float)env->k0_y[i];
         c.m        = env->m[i];
-        // Reverse-map EnvType bitmask to flag booleans
         c.flag_gauss    = ( env->type[i] & Envelope::EnvType::Gauss );
         c.flag_ring     = ( env->type[i] & Envelope::EnvType::Ring );
         c.flag_noDivide = ( env->type[i] & Envelope::EnvType::NoDivide );
@@ -100,7 +99,7 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
                 default:                       c.ads_idx = 0; c.ads_value = 0.f; break;
             }
         }
-        // C1 subplan 20: every temporal component attached to this term (spatial i).
+        // Every temporal component attached to this term (spatial i).
         for ( int j = 0; j < (int)env->temporal.size(); j++ ) {
             if ( ( j < (int)env->temporal_term.size() ? env->temporal_term[(std::size_t)j] : 0 ) != i )
                 continue;

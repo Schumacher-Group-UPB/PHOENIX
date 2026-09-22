@@ -1,16 +1,14 @@
-# systems/gpscalar.system -- built-in GP system definition (C1, subplan 02).
+# systems/gpscalar.system -- built-in GP system definition.
 #
-# Authored in the C1 system-file grammar (see include/system/definition/
-# system_document.hpp). The kernel bodies are the GP physics copied
-# byte-for-byte from kernels/dsl/gp_scalar*.dsl with only the binding
-# accessors rewritten (in_wf_plus -> in(psi_plus), ...; D-C1-43); the
+# Authored in the system-file grammar (see include/system/definition/
+# system_document.hpp). The kernel bodies are the GP physics; the
 # scalar/TETM branch selection is baked into the system:
 # scalar GP only (no `_minus` state, no `_plus` suffix).
 #
-# C1 subplan 19: envelopes are declared with `& envelope` on an input matrix
-# (D-C1-48). The parser synthesizes `<name>_amp` / `<name>_amp_next` and the
-# `n_<name>` scalar; `--envelope <name> ...` populates the slot. The state
-# initial conditions are input envelope matrices copied by `& init envelope`.
+# Envelopes are declared with `& envelope` on an input matrix. The parser
+# synthesizes `<name>_amp` / `<name>_amp_next` and the `n_<name>` scalar;
+# `--envelope <name> ...` populates the slot. The state initial conditions
+# are input envelope matrices copied by `& init envelope`.
 
 -- System --
 name : gpscalar

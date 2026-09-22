@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file snapshot_manager.hpp
+ * @brief Runtime wavefunction/reservoir snapshots and the full-state restore path.
+ */
+
 #ifdef SFML_RENDER
 
 #include <map>
@@ -15,68 +20,96 @@ struct PhoenixSnapshot;
 
 namespace PHOENIX::Gui {
 
-// Where a snapshot's wavefunction/reservoir data is stored.
+/** @brief Where a snapshot's wavefunction/reservoir data is stored. */
 enum class SnapshotStorage {
-    RAM,  // host vectors in memory (fast restore)
-    Disk, // files under <outputPath>/snapshots/ (async save)
-    Both, // RAM copy + async disk write
+    RAM,  ///< host vectors in memory (fast restore)
+    Disk, ///< files under <outputPath>/snapshots/ (async save)
+    Both, ///< RAM copy + async disk write
 };
 
-// Wavefunction/reservoir snapshots taken at runtime, restorable from the
-// Control window (or the S key). Captures the FULL simulation state so a
-// restore can reconstruct envelopes + parameters + matrices as they were.
-// Matrix data is ALWAYS kept host-side (RAM host_vector or disk files).
+/**
+ * @brief Wavefunction/reservoir snapshots taken at runtime, restorable from the
+ *        Control window (or the S key).
+ *
+ * Captures the FULL simulation state so a restore can reconstruct envelopes +
+ * parameters + matrices as they were. Matrix data is ALWAYS kept host-side (RAM
+ * host_vector or disk files).
+ */
 class SnapshotManager {
    public:
+    /** @brief One captured full simulation state. */
     struct Snapshot {
-        std::string label;
-        double      time = 0.0;
-        SnapshotStorage storage = SnapshotStorage::RAM;
+        std::string label;                        ///< user-facing label
+        double      time = 0.0;                   ///< simulation time at capture
+        SnapshotStorage storage = SnapshotStorage::RAM; ///< where the data lives
 
-        // Grid the snapshot was taken on. A snapshot outlives its run now (the
-        // GUI can stop and relaunch with a different --N), so the host vectors
-        // below are only meaningful against a grid of exactly this shape — a
-        // restore into a differently sized grid is refused, not resized.
+        /**
+         * @brief Grid the snapshot was taken on.
+         *
+         * A snapshot outlives its run (the GUI can stop and relaunch with a
+         * different --N), so the host vectors below are only meaningful against
+         * a grid of exactly this shape — a restore into a differently sized grid
+         * is refused, not resized.
+         */
         Type::uint32 N_c = 0, N_r = 0;
 
-        // RAM-backed wavefunction/reservoir (empty for pure disk snapshots).
+        /** @brief RAM-backed wavefunction/reservoir (empty for pure disk snapshots). */
         Type::host_vector<Type::complex> wf_plus, wf_minus;
         Type::host_vector<Type::complex> rv_plus, rv_minus;
 
-        // Disk file paths (empty for pure RAM snapshots).
+        /** @brief Disk file paths (empty for pure RAM snapshots). */
         std::string path_wf_plus, path_wf_minus;
         std::string path_rv_plus, path_rv_minus;
 
-        // Full-state capture: envelope runstrings (keyed by CLI key: "pulse",
-        // "pump", ...) and the kernel parameters at capture time. Restoring
-        // rebuilds envelopes + matrices so the pulse/pump/potential layout
-        // matches the snapshot, not just the wavefunction.
+        /**
+         * @brief Full-state capture: envelope runstrings (keyed by CLI key:
+         *        "pulse", "pump", ...) and the kernel parameters at capture time.
+         *
+         * Restoring rebuilds envelopes + matrices so the pulse/pump/potential
+         * layout matches the snapshot, not just the wavefunction.
+         */
         std::map<std::string, std::string> envelopes;
-        SystemParameters::KernelParameters params;
+        SystemParameters::KernelParameters params; ///< kernel parameters at capture time
     };
 
-    std::vector<Snapshot> snapshots;
-    int                   selected = -1;
+    std::vector<Snapshot> snapshots; ///< all captured snapshots
+    int                   selected = -1; ///< index of the selected snapshot, or -1
 
-    // Host-RAM storage cap (D-A2-15): taking a snapshot beyond this many drops
-    // the oldest (auto-trim) and notifies. Clamped to >= 1 at the take() site.
+    /**
+     * @brief Host-RAM storage cap: taking a snapshot beyond this many drops the
+     *        oldest (auto-trim) and notifies. Clamped to >= 1 at the take() site.
+     */
     int max_snapshots = 8;
 
-    // Storage mode for NEW snapshots (set from the Control window dropdown).
+    /** @brief Storage mode for NEW snapshots (set from the Control window dropdown). */
     SnapshotStorage storage_mode = SnapshotStorage::RAM;
 
+    /** @brief Whether a valid snapshot is selected. */
     [[nodiscard]] bool hasSelection() const { return selected >= 0 && selected < (int)snapshots.size(); }
 
-    // Total host RAM held by ALL snapshots' wavefunction/reservoir vectors
-    // (bytes). Used for the memory readout in snapshots_window.
+    /**
+     * @brief Total host RAM held by ALL snapshots' wavefunction/reservoir
+     *        vectors (bytes).
+     *
+     * Used for the memory readout in snapshots_window.
+     */
     [[nodiscard]] std::size_t storedBytes() const;
 
-    // Individual snapshot actions (each replaces one flag of the old
-    // four-bool handle()). All must be called with the solver parked.
-    // reset_flags = SystemParameters::ResetFlag bitmask controlling whether a
-    // restore also rebuilds parameters (ResetParams) and envelopes (ResetEnvelopes).
+    /**
+     * @brief Take a snapshot of the current solver state.
+     *
+     * Must be called with the solver parked.
+     */
     void take( Solver& solver );
+    /** @brief Remove the selected snapshot. Must be called with the solver parked. */
     void removeSelected( Solver& solver );
+    /**
+     * @brief Restore the selected snapshot.
+     *
+     * @p reset_flags is a SystemParameters::ResetFlag bitmask controlling whether
+     * a restore also rebuilds parameters (ResetParams) and envelopes
+     * (ResetEnvelopes). Must be called with the solver parked.
+     */
     void restoreSelected( Solver& solver, int reset_flags );
 
     /**
@@ -97,24 +130,40 @@ class SnapshotManager {
      */
     void restoreInitial( Solver& solver, int reset_flags );
 
-    // For a disk-backed snapshot: load its host vectors from disk into the
-    // snapshot's RAM fields (used before restore). No-op for RAM snapshots.
+    /**
+     * @brief For a disk-backed snapshot: load its host vectors from disk into
+     *        the snapshot's RAM fields (used before restore).
+     *
+     * No-op for RAM snapshots.
+     */
     void loadToRam( Solver& solver, Snapshot& s );
 
-    // Build a Snapshot holding a consistent HOST copy of the live solver state
-    // (wavefunctions/reservoir only) WITHOUT adding it to the list and WITHOUT
-    // envelopes/params — a read-only probe for the comparison tool (step 5).
-    // Must be called with the solver parked (ScopedSolverPause at the call
-    // site); it touches device state and must not race the solver thread.
+    /**
+     * @brief Build a Snapshot holding a consistent HOST copy of the live solver
+     *        state (wavefunctions/reservoir only).
+     *
+     * Without adding it to the list and without envelopes/params — a read-only
+     * probe for the comparison tool. Must be called with the solver parked
+     * (ScopedSolverPause at the call site); it touches device state and must not
+     * race the solver thread.
+     */
     Snapshot captureLive( Solver& solver );
 };
 
-// .phoenix <-> live snapshot conversions (A2 subplan 03). The live snapshot and
-// the project's PhoenixSnapshot differ only in how the matrices are carried
-// (Snapshots split per-part wavefunction/reservoir host vectors; PhoenixSnapshot
-// carries a generic PhoenixMatrix list). KernelParameters travels as opaque
-// params_json, serialised through ParameterRegistry so the two can never drift.
+/**
+ * @brief Convert a live snapshot to the project's `.phoenix` representation.
+ *
+ * The live snapshot and the project's PhoenixSnapshot differ only in how the
+ * matrices are carried (Snapshots split per-part wavefunction/reservoir host
+ * vectors; PhoenixSnapshot carries a generic PhoenixMatrix list). KernelParameters
+ * travels as opaque params_json, serialised through ParameterRegistry so the two
+ * can never drift.
+ */
 PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s );
+/**
+ * @brief Convert a `.phoenix` snapshot back to a live snapshot.
+ * @see toPhoenixSnapshot for the representation difference.
+ */
 SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& s );
 
 } // namespace PHOENIX::Gui

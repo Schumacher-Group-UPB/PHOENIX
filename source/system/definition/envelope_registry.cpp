@@ -1,8 +1,3 @@
-// C1 subplan 19 — EnvelopeRegistry construction and target resolution.
-//
-// Host-only and backend-neutral. See include/system/definition/
-// envelope_registry.hpp for the model.
-
 #include "system/definition/envelope_registry.hpp"
 
 namespace PHOENIX::System {

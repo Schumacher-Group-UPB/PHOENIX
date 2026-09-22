@@ -36,7 +36,7 @@ Info vulkanInfo( int index ) {
     // at all: its class, and whether it can express buffer device addresses. It
     // also carries the precision support, because the registry entry for Vulkan
     // claims fp64 (the Slang -> SPIR-V path emits it) while whether THIS device
-    // can run it is a per-device fact only this probe knows (D-5/D-39).
+    // can run it is a per-device fact only this probe knows.
     std::string description = d.type + ", Vulkan " + d.api_version + ", " + precisions;
     if ( !d.buffer_device_address ) description += ", NO bufferDeviceAddress (unusable)";
 

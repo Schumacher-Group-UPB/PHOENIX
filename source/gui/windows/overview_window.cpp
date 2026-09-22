@@ -23,14 +23,12 @@
 
 namespace PHOENIX::Gui {
 
-// ---- Envelope histories (moved from the retired "Envelope Temporal" window) ----
-
 void EnvelopeHistorySet::build( SystemParameters& sys ) {
     histories.clear();
 
-    // One history per declared temporal envelope slot (C1 subplan 09). The
-    // label is the slot name; the amplitude vector is read back from the
-    // system's envelope registry in sample().
+    // One history per declared temporal envelope slot. The label is the slot
+    // name; the amplitude vector is read back from the system's envelope
+    // registry in sample().
     const auto& reg = sys.envelope_registry;
     for ( int i : reg.temporalSlots() ) {
         EnvelopeHistory h;
@@ -80,8 +78,6 @@ void EnvelopeHistorySet::trimTo( int cap ) {
         trimFront( h.values_im, c );
     }
 }
-
-// ---- Matrix stats ----
 
 void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
     entries.clear();
@@ -135,8 +131,6 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
     }
 }
 
-// ---- Overview window ----
-
 void OverviewWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
@@ -169,7 +163,7 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Shared ring-buffer capacity + memory readout (plan 07 / D-A2-17) ----
+    // Shared ring-buffer capacity + memory readout.
     // Every envelope history shares one retained cap; each still owns its own
     // display-window slider below (a distinct feature). No hard ceiling on cap.
     int& cap = ctx.env_histories.max_hist;

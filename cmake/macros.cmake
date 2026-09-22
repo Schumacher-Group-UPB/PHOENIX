@@ -10,7 +10,6 @@ endmacro()
 
 macro(enable_sfml tgt)
     if(SFML)
-        # Link SFML (fetched via FetchContent) and imgui-sfml
         target_link_libraries(${tgt} PRIVATE
             sfml-graphics sfml-window sfml-system
             ImGui-SFML::ImGui-SFML
@@ -22,13 +21,10 @@ macro(enable_sfml tgt)
 
         if(SFML_STATIC)
             target_compile_definitions(${tgt} PRIVATE SFML_STATIC)
-            # SFML built from source (FetchContent) bundles its own Freetype.
-            # Only link the platform system libs required for a static SFML build.
             if(WIN32)
                 target_link_libraries(${tgt} PRIVATE opengl32 winmm gdi32)
             endif()
         else()
-            # Copy DLLs to output directory on Windows
             add_custom_command(TARGET ${tgt} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     $<TARGET_FILE:sfml-graphics>

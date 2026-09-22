@@ -2,35 +2,49 @@
 
 #include <string>
 
+/**
+ * @file bench_sink.hpp
+ * @brief Per-thread routing seam for kernel-launch benchmarking.
+ */
+
 namespace PHOENIX::Bench {
 
-// Per-thread routing for kernel-launch benchmarking.
-//
-// The Solver installs itself as the current sink for the duration of one
-// iteration (solver thread). launch() below queries this sink so it works in ANY
-// class (Solver AND DeviceMatrix methods), and any other thread (e.g. the GUI)
-// sees no sink -> zero benchmarking overhead outside the solver step.
+/**
+ * @brief Receives begin/end notifications for each benchmarked kernel launch.
+ *
+ * The Solver installs itself as the current sink for the duration of one
+ * iteration (on the solver thread). launch() below queries this sink so it works
+ * in any class (Solver and DeviceMatrix methods), and any other thread (e.g. the
+ * GUI) sees no sink — hence zero benchmarking overhead outside the solver step.
+ */
 struct Sink {
+    /** @brief Virtual destructor. */
     virtual ~Sink() = default;
+
+    /** @brief Called immediately before a kernel launch; @p name identifies the kernel. */
     virtual void begin( const std::string& name ) = 0;
+
+    /** @brief Called immediately after the matching launch returns. */
     virtual void end() = 0;
 };
 
-// Returns a reference to the current thread's sink (nullptr when idle).
+/** @brief Returns a reference to the current thread's sink (nullptr when idle). */
 Sink*& current();
 
+/** @brief Whether a sink is installed on the calling thread. */
 inline bool active() {
     return current() != nullptr;
 }
 
-// Benchmarks one kernel launch: runs `fn` with the sink's begin/end around it
-// when benchmarking is active, and directly otherwise.
-//
-// This is the single wrapper that replaced the byte-identical
-// CALL_SUBGRID_KERNEL / CALL_FULL_KERNEL macros. Those wrapped a `<<<>>>`
-// launch, which is why they were macros; a lambda carrying the launch works
-// just as well and lives here, in the general benchmarking header, instead of
-// in a CUDA-only macro file.
+/**
+ * @brief Benchmarks one kernel launch.
+ *
+ * Runs @p fn with the sink's begin/end around it when benchmarking is active on
+ * this thread, and calls it directly otherwise.
+ *
+ * @param name  kernel name handed to Sink::begin.
+ * @param fn    the launch to time.
+ */
 template <class F>
 inline void launch( const char* name, F&& fn ) {
     if ( active() ) {

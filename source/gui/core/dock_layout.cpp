@@ -21,13 +21,10 @@ ImGuiID createDefaultDockspace() {
     ImGui::DockBuilderSetNodeSize( dock_id, vp->Size );
     ImGuiID left_id, right_id;
     ImGui::DockBuilderSplitNode( dock_id, ImGuiDir_Left, 0.22f, &left_id, &right_id );
-    // Split the left column: run control on top, the snapshots window (carved
-    // out of the old flat Control window) underneath. Timeline recording and the
-    // output cadence now live in the Timeline/Parameters windows, so only
-    // Snapshots docks here. It has no entry in layouts saved before the split,
-    // so this is the only place that gives it a sane first-run home; it also
-    // carries a first-use size/position for the case where an older imgui.ini
-    // keeps this branch from running at all.
+    // Split the left column: run control on top, the Snapshots window
+    // underneath. A layout saved without a Snapshots entry leaves it at its
+    // default, so this is the only place that gives it a sane first-run home;
+    // it also carries a first-use size/position for an older imgui.ini.
     ImGuiID left_top_id, left_bottom_id;
     ImGui::DockBuilderSplitNode( left_id, ImGuiDir_Up, 0.5f, &left_top_id, &left_bottom_id );
     // Control and Setup are mode-exclusive — buildWindowTable() submits exactly

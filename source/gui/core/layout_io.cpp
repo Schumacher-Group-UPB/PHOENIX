@@ -27,8 +27,7 @@ namespace {
 // captureless lambda converted to a function pointer.
 constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = {
     { "parameters",       []( WindowRegistry& w ) -> bool& { return w.parameters.open; } },
-    // The three windows split out of the Control window. A layout saved before
-    // the split has no key for them, which leaves them at their default (open).
+    // A layout saved without these keys leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
     { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
     { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
@@ -37,9 +36,8 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     { "runstring",        []( WindowRegistry& w ) -> bool& { return w.runstring.open; } },
     { "timeline",         []( WindowRegistry& w ) -> bool& { return w.timeline.open; } },
     { "snapshot_preview", []( WindowRegistry& w ) -> bool& { return w.snapshot_preview.open; } },
-    // Subplan 06 merged History Matrix + History Viewer into one tabbed panel.
-    // The old "history_viewer" key still maps to the merged window so layouts
-    // saved before the merge keep working; both keys write the same flag.
+    // "history_viewer" and "history_matrix" both address the merged window,
+    // so either key restores the same open flag.
     { "history_viewer",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
     { "history_matrix",   []( WindowRegistry& w ) -> bool& { return w.history_matrix.open; } },
 };
@@ -215,8 +213,6 @@ void applyPanelLayoutState( MatrixPanel& p, const PanelLayoutState& s ) {
     p.subsample_3d      = std::max( 1, s.subsample_3d );
 }
 
-// Capture / save / load
-
 LayoutState captureLayout( const GuiContext& ctx ) {
     LayoutState layout;
 
@@ -234,7 +230,7 @@ LayoutState captureLayout( const GuiContext& ctx ) {
     for ( const auto& [name, get] : kOpenWindows )
         layout.windows_open[name] = get( ctx.windows );
 
-    // History-buffer caps + display windows (plan 07 / D-A2-17).
+    // History-buffer caps + display windows.
     layout.history.points_max_hist   = ctx.tracked_points.max_hist;
     layout.history.points_window     = ctx.windows.tracked_points.windowDepth();
     layout.history.cuts_max_hist     = ctx.tracked_cuts.max_hist;
@@ -274,10 +270,9 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
                                           (size_t)layout.imgui_ini_snapshot.size() );
 
     // 2) Rebuild the matrix panels from stored content state. A layout saved
-    //    against a different system (e.g. pre-C1 GP labels for a non-GP system)
-    //    references matrices that are not declared here; those panels are
-    //    dropped. Window IDs are untouched (they key on ##view_N), so docking
-    //    survives even when a panel's matrix disappears.
+    //    against a different system references matrices that are not declared
+    //    here; those panels are dropped. Window IDs are untouched (they key on
+    //    ##view_N), so docking survives even when a panel's matrix disappears.
     ctx.panels.clear();
     int               added = 0;
     std::vector<std::string> removed;
@@ -288,8 +283,8 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
             removed.push_back( s.matrix_label );
     }
     // Fall back to the generic first panel when every stored panel was removed,
-    // so a pre-C1 layout does not leave the workspace empty. A solver must exist
-    // (a live panel against the pre-launch grid would carry wrong dimensions).
+    // so the workspace is not left empty. A solver must exist (a live panel
+    // against the pre-launch grid would carry wrong dimensions).
     if ( added == 0 && !layout.panels.empty() && ctx.hasSolver() && ctx.matrices.count() > 0 )
         ctx.panels.add( ctx, 0 );
     if ( !removed.empty() ) {
@@ -305,7 +300,7 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
             get( ctx.windows ) = it->second;
     }
 
-    // 4) Restore history-buffer caps + display windows (plan 07 / D-A2-17).
+    // 4) Restore history-buffer caps + display windows.
     // A display window always clamps against its own cap. There is NO hard
     // ceiling on a cap (bounded only by memory / the int range); only the lower
     // clamp is enforced here. Lowering the envelope cap trims now so a paused
@@ -399,8 +394,6 @@ std::string loadLayout( const std::string& path, GuiContext& ctx ) {
     const std::string applied = applyLayoutState( ctx, layout );
     return warn.empty() ? applied : warn + applied;
 }
-
-// Native file dialogs (first NFD use in the codebase)
 
 namespace {
 // Shared NFD save/open helpers so the .layout and .phoenix pickers differ only

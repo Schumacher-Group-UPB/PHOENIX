@@ -183,13 +183,13 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     // The seed lives in SystemParameters and has just been set;
                     // re-seeding the device RNG is only meaningful when one
                     // exists. Without a solver the new seed is simply picked up
-                    // when the RNG is first created. (Always taken today.)
+                    // when the RNG is first created.
                     if ( std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
                         ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
                     // Turning the stochastic amplitude off must also clear the
                     // RNG noise buffer, or the last generated noise field stays
                     // in the matrix a later re-enable would read. The amplitude
-                    // is a system parameter (C1 subplan 03), hence the name.
+                    // is a system parameter, hence the name.
                     if ( std::strcmp( d.cli_key, "stochastic_amplitude" ) == 0 && ctx.hasSolver() ) {
                         if ( auto* amp = std::get_if<Type::real>( &*newval ); amp && *amp == 0.0 )
                             ctx.solver().clearRandomNumberBuffer();
@@ -323,7 +323,6 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
             // Solver::setRngEngine writes system.rng_engine and then rebuilds the
             // device RNG from it. With no solver only the first half applies —
             // the RNG is built from system.rng_engine when the solver is created.
-            // (The solver always exists today, so this takes the first branch.)
             if ( ctx.hasSolver() )
                 ctx.solver().setRngEngine( chosen );
             else

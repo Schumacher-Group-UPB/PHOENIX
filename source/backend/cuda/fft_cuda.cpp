@@ -12,13 +12,12 @@ namespace {
 // cuFFT errors are a distinct result channel — the CUDA runtime error checks do
 // not report them, so translate the result here.
 //
-// cuFFT 12 (CUDA 13) DELETED three long-deprecated enumerators —
-// CUFFT_INCOMPLETE_PARAMETER_LIST, CUFFT_PARSE_ERROR and CUFFT_LICENSE_ERROR —
-// so naming them unconditionally makes this file fail to compile against a
-// CUDA 13 toolkit. They are guarded rather than dropped so the strings stay
-// available on the 11.x/12.x toolchains that still return them; their `default`
-// fallback on cuFFT 12+ is unreachable, because a result that no longer exists
-// can never be returned.
+// cuFFT 12 (CUDA 13) does not define CUFFT_INCOMPLETE_PARAMETER_LIST,
+// CUFFT_PARSE_ERROR or CUFFT_LICENSE_ERROR, so naming them unconditionally
+// makes this file fail to compile against a CUDA 13 toolkit. They are guarded
+// rather than dropped so the strings stay available on the 11.x/12.x toolchains
+// that return them; on cuFFT 12+ the `default` fallback is unreachable, because
+// those results cannot occur.
 const char* cufftErrorString( cufftResult result ) {
     switch ( result ) {
         case CUFFT_SUCCESS: return "CUFFT_SUCCESS";
@@ -44,7 +43,6 @@ const char* cufftErrorString( cufftResult result ) {
     }
 }
 
-// Reports a failed cuFFT call and aborts the run.
 void checkCufft( cufftResult result, const char* what ) {
     if ( result != CUFFT_SUCCESS )
         fatal( std::string( what ) + ": " + cufftErrorString( result ) );

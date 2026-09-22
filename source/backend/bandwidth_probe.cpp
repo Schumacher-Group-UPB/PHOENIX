@@ -19,10 +19,6 @@ namespace {
 // number several times too high.
 constexpr std::size_t kBufferBytes = 128ull * 1024 * 1024;
 
-// Timing options for the probe. The amortisation argument this file used to
-// make in a comment is now the shared protocol in backend/kernel_timing.hpp,
-// and this is simply a caller of it.
-//
 // `batch` is small because a single rep here is already ~1 ms of work (128 MB
 // through the copy kernel): the submit cost is negligible against that without
 // much batching, and a large batch would only make each timed replay longer.

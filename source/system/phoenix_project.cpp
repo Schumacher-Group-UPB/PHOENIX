@@ -23,8 +23,8 @@
 namespace PHOENIX {
 
 // The manifest schema this binary writes and can read. A file written with a
-// higher schema_version is rejected (D-A2-5: newer PHOENIX may load older files,
-// older PHOENIX rejects newer files gracefully).
+// higher schema_version is rejected (newer PHOENIX may load older files, older
+// PHOENIX rejects newer files gracefully).
 namespace {
 constexpr int            kSchemaVersion   = 1;
 constexpr const char*    kManifest        = "manifest.json";
@@ -192,7 +192,6 @@ class PhoenixArchive {
     mutable std::string error_;
 };
 
-// --- manifest <-> JSON -----------------------------------------------------
 nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     nlohmann::json j;
     j["schema_version"]  = m.schema_version;
@@ -217,7 +216,7 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
         { "snapshots", m.snapshots },
         { "system_definition", m.has_system_definition ? "present" : "absent" },
     };
-    // C1 subplan 14: the declared system (name + hash); the raw text is the
+    // The declared system (name + hash); the raw text is the
     // `system.definition` member.
     j["system"]          = { { "name", m.system_name },
                              { "hash", m.system_hash },
@@ -288,7 +287,6 @@ std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m
     return j.dump( 2 );
 }
 
-// --- matrix / snapshot member helpers ---------------------------------------
 // `name` is the logical matrix name ("wavefunction_plus"); the archive member is
 // `<dir>/<name>.npy`.
 bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
@@ -360,8 +358,8 @@ std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const 
     return names;
 }
 
-// Nearest-neighbour grid resize (physical equivalence, D-A2-5). Used by
-// convertMatrices when a loaded grid differs from the current run's grid.
+// Nearest-neighbour grid resize (physical equivalence). Used by convertMatrices
+// when a loaded grid differs from the current run's grid.
 PhoenixMatrix resizeMatrix( const PhoenixMatrix& src, std::size_t rows, std::size_t cols ) {
     PhoenixMatrix out = src;
     out.rows = rows;
@@ -392,7 +390,6 @@ PhoenixMatrix resizeMatrix( const PhoenixMatrix& src, std::size_t rows, std::siz
 
 } // namespace
 
-// --- public API ------------------------------------------------------------
 bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, std::string& err ) {
     PhoenixArchive archive;
     if ( !archive.openWrite( path ) ) {
@@ -424,7 +421,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.has_timeline  = !in.timeline_json.empty();
     m.has_provenance = true; // written for every profile below
     m.created       = nowStringIso();
-    // C1 subplan 14: the embedded system definition (every profile).
+    // The embedded system definition (every profile).
     m.system_name = in.system_name;
     m.system_hash = in.system_hash.empty() && !in.system_definition.empty()
                         ? hashSystem( in.system_definition )
@@ -436,14 +433,13 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
         return false;
     }
 
-    // config.runstring — every profile.
     if ( !archive.writeMemberString( kConfig, in.runstring ) ) {
         err = archive.error();
         return false;
     }
 
-    // system.definition — every profile. Small text, and the exact provenance
-    // (D-C1-40) a reproduction needs, so it is not gated on the profile.
+    // system.definition — every profile. Small text, and the exact provenance a
+    // reproduction needs, so it is not gated on the profile.
     if ( !in.system_definition.empty() ) {
         if ( !archive.writeMemberString( kSystemDef, in.system_definition ) ) {
             err = archive.error();
@@ -458,7 +454,6 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
         return false;
     }
 
-    // config+state adds live state + matrices.
     if ( in.profile != PhoenixProfile::ConfigOnly ) {
         if ( in.has_state ) {
             nlohmann::json st;
@@ -480,7 +475,6 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
         }
     }
 
-    // full adds layout/panels/timeline + snapshots.
     if ( in.profile == PhoenixProfile::Full ) {
         if ( !in.layout_ini.empty() && !archive.writeMemberString( kLayout, in.layout_ini ) ) {
             err = archive.error();
@@ -555,7 +549,7 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
     }
     out.manifest = manifestFromJson( mj );
 
-    // Schema compatibility (D-A2-5): migrate forward (== current ok), reject newer.
+    // Schema compatibility: migrate forward (== current ok), reject newer.
     if ( out.manifest.schema_version > kSchemaVersion ) {
         err = "project was written by a NEWER PHOENIX (manifest schema " +
               std::to_string( out.manifest.schema_version ) + " > supported " +
@@ -568,8 +562,8 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
         return false;
     }
 
-    // C1 subplan 14: the embedded system definition (optional; absent in a
-    // pre-C1 project). Name/hash come from the manifest.
+    // The embedded system definition (optional; absent in an older project).
+    // Name/hash come from the manifest.
     out.system_name = out.manifest.system_name;
     out.system_hash = out.manifest.system_hash;
     archive.readMemberString( kSystemDef, out.system_definition );
@@ -675,7 +669,7 @@ bool PhoenixProject::readSystemDefinition( const std::string& path, std::string&
             // usable system name.
         }
     }
-    archive.readMemberString( kSystemDef, text ); // absent on a pre-C1 project
+    archive.readMemberString( kSystemDef, text ); // absent on an older project
     return true;
 }
 
@@ -685,10 +679,10 @@ std::string PhoenixProject::hashSystem( const std::string& text ) {
 
 bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                       const std::vector<int>& want_N, std::string& err ) {
-    // D-A2-5 convert-on-mismatch. Host data is always fp64, so "precision
-    // conversion" happens implicitly at device upload; the only real conversion
-    // here is a grid resize. want_N is {N_c, N_r} (the manifest's grid order);
-    // a matrix is stored rows=N_r (height) x cols=N_c (width).
+    // Convert-on-mismatch. Host data is always fp64, so "precision conversion"
+    // happens implicitly at device upload; the only real conversion here is a
+    // grid resize. want_N is {N_c, N_r} (the manifest's grid order); a matrix is
+    // stored rows=N_r (height) x cols=N_c (width).
     ( void )want_precision;
     if ( want_N.size() < 2 ) {
         err = "convert-on-mismatch: target grid must be {N_c, N_r}";

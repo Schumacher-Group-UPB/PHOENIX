@@ -84,13 +84,6 @@ std::size_t Solver::temporalAmplitudeCount( const std::string& slot ) const {
     return b ? b->count() : 0;
 }
 
-// CUDA event lifetime management for the benchmark event pool. Declarations are
-// in solver.hpp; definitions live here because the CUDA API calls are not
-// host-safe in a plain host-compiled translation unit.
-
-
-// ---- Benchmarking event plumbing (see solver.hpp) ----
-
 void Solver::benchStart( const std::string& name ) {
     if ( !system.benchmarkingActive() ) return;
 
@@ -163,9 +156,8 @@ void Solver::benchFlush() {
     }
 
     // The plan's timestamps are overwritten by every replay and reading them
-    // needs a device sync, so the readback cadence IS the sampling rate. Every
-    // other step is an untouched replay -- which is why benchmarking no longer
-    // costs an order of magnitude.
+    // needs a device sync, so the readback cadence IS the sampling rate; every
+    // other step is an untouched replay.
     if ( bench_plan_pairs_ == 0 ) return;
     const int every = std::max( 1, system.benchmark.every );
     if ( ++bench_since_read_ < (size_t)every ) return;
@@ -184,12 +176,6 @@ void Solver::end() {
     benchStop();
 }
 
-/*
-* Helper variable for caching the current time for FFT evaluations.
-* We dont need this variable anywhere else, so we just create it
-* locally to this file here.
-*/
-// TODO: Make these member variables of the solver class
 PHOENIX::Type::real fft_cached_t = 0.0;
 
 bool Solver::iterate( bool force_fixed_time_step ) {
@@ -204,11 +190,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     }
 
     if ( system.use_adaptive_timestep && system.use_adaptive_timestep != is_adaptive_ ) {
-        PHOENIX::print::error( "Cannot use variable time step with this solver." );
+        PHOENIX::print::warn( "Cannot use variable time step with this solver." );
         system.use_adaptive_timestep = false;
     }
 
-    // Check if the maximum time has been reached
     if ( system.p.t >= system.t_max )
         return false;
 
@@ -222,34 +207,27 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     bench_extra_idx_ = 0;
 
     // Re-evaluate the active `& regen` matrices (the stochastic `dW`) before the
-    // step. This stays outside the recorded plan (interface_spec §7) and is a
-    // no-op when no regen guard is active.
+    // step. This stays outside the recorded plan and is a no-op when no regen
+    // guard is active.
     regenerateRegenMatrices();
 
     updateKernelTime();
 
-    // Increase t.
     system.p.t = system.p.t + system.p.dt;
 
-    // Iterate the solver
     step( system.use_adaptive_timestep && !force_fixed_time_step );
-    // Call the normalization for imaginary time propagation if required
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
         normalizeImaginaryTimePropagation();
 
-    // For statistical purposes, increase the iteration counter
     system.iteration++;
 
-    // FFT Guard
     if ( system.p.t - fft_cached_t >= system.fft_every ) {
-        // Calculate the FFT
         fft_cached_t = system.p.t;
         applyFFTFilter( system.use_fft_mask );
     }
 
     // Drains the plan's timestamps into TimeIt, but only every --benchmark every
-    // steps: the readback needs a device sync, and paying that per step is what
-    // used to make benchmarking cost an order of magnitude. No-op when idle.
+    // steps: the readback needs a device sync. No-op when idle.
     benchFlush();
 
     return true;
@@ -259,10 +237,8 @@ void Solver::regenerateRegenMatrices() {
     if ( !system.evaluateStochastic() ) return;
 
     // A `& regen` matrix re-evaluates its init layers every iteration, but only
-    // while its guard is active (D-C1-45). Today the only bound regen matrix is
-    // the RNG-backed `dW`; a generic re-evaluation of arbitrary init layers
-    // arrives with the arbitrary-component work (subplan 10). Regeneration is
-    // deliberately outside the recorded plan (interface_spec §7).
+    // while its guard is active. Today the only bound regen matrix is the
+    // RNG-backed `dW`. Regeneration is deliberately outside the recorded plan.
     const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
 
     Compute::Device::NoiseRequest req;
@@ -309,7 +285,6 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
         final_error = std::numeric_limits<Type::real>::max();
     }
 
-    //  Set new timestep
     Type::real new_dt = std::min( system.p.dt * dh, system.dt_max );
     if ( new_dt < system.dt_min ) {
         new_dt = system.dt_min;
@@ -319,7 +294,6 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     updateKernelTime();
 
     if (final_error < system.tolerance) {
-        // Accept the solution and set the new time step
         return true;
     }
     
@@ -353,8 +327,8 @@ void Solver::setRngEngine( const std::string& engine ) {
 }
 
 void Solver::drainMatricesToHost() {
-    // C1 subplan 10: iterate the declared state components (current + buffer)
-    // instead of naming GP matrices. The active slot set already encodes the
+    // Iterate the declared state components (current + buffer) instead of
+    // naming GP matrices. The active slot set already encodes the
     // reservoir/twin gating, so no `use_reservoir`/`use_twin_mode` branch here.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         c.current->deviceToHostSync( 0, /*keep_host=*/true );
@@ -402,7 +376,6 @@ bool Solver::migrateBackend( const std::string& target_backend ) {
 }
 
 void Solver::swapBuffers() {
-    // C1 subplan 10: swap current<->buffer for every declared state component.
     for ( const MatrixContainer::StateComponent& c : matrix.components() )
         c.current->swap( *c.buffer );
 }

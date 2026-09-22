@@ -1,5 +1,4 @@
 // CUDA half of the autotuner (include/backend/cuda/autotuner_cuda.hpp).
-// Two overrides; everything else is in source/backend/autotuner.cu.
 
 #include "backend/cuda/autotuner_cuda.hpp"
 

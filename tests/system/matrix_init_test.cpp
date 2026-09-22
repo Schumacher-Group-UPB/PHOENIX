@@ -1,4 +1,4 @@
-// matrix_init_test.cpp — host-only unit tests for the C1 subplan-04 layered
+// matrix_init_test.cpp — host-only unit tests for the layered
 // matrix initialization (include/system/definition/matrix_init.hpp): each layer
 // kind, deterministic random init, and the file read + grid interpolation for
 // the npy / ash / txt formats the solver writes.

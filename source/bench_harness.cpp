@@ -44,16 +44,14 @@ struct ConfigResult {
     // The instrumented pass (with --benchmark), which is where the per-kernel
     // breakdown comes from. Its wall time is reported separately rather than as
     // the headline because the instrumentation is not free -- and it is not
-    // EQUALLY not-free across backends: CUDA carries per-kernel event nodes
-    // inside the captured graph, which costs it far more than Vulkan's
-    // in-command-buffer timestamps cost Vulkan. Reporting only this number made
-    // the harness rank the two backends the opposite way round from a real run.
+    // EQUALLY not-free across backends: CUDA carries per-kernel event nodes inside
+    // the captured graph, which costs it far more than Vulkan's in-command-buffer
+    // timestamps cost Vulkan.
     int    instr_steps     = 0;
     double instr_median_us = 0.0;
     double instr_mean_us   = 0.0;
 
-    // (instrumented - clean) / clean, in percent. The observer effect, made a
-    // reported metric instead of a silent bias.
+    // The observer effect as a reported metric: (instrumented - clean) / clean, %.
     double observerOverheadPct() const {
         if ( wall_median_us <= 0.0 || instr_median_us <= 0.0 ) return 0.0;
         return 100.0 * ( instr_median_us - wall_median_us ) / wall_median_us;
@@ -133,8 +131,8 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         args.push_back( "--path" );
         args.push_back( work_path );
 
-        // G3: what the harness ACTUALLY ran, injections included, so a reader can
-        // paste it and reproduce the number instead of guessing at the defaults.
+        // What the harness ACTUALLY ran, injections included, so a reader can paste
+        // it and reproduce the number instead of guessing at the defaults.
         pr.effective_argv = join( std::vector<std::string>( args.begin() + 1, args.end() ) );
 
         std::vector<char*> argv;
@@ -177,15 +175,11 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
                    ( system.use_twin_mode ? " tetm" : "" ) + ( system.use_reservoir ? " res" : "" );
 
         if ( instrumented ) {
-            // Per-kernel breakdown from the existing instrumentation store.
-            //
             // UNIT CONVERSION, and it is load-bearing: HarnessConfig::warmup counts
-            // STEPS, while AggregateOptions::warmup counts SAMPLES. Those were the
-            // same thing while every step produced a sample, but the plan's
-            // timestamps are now read back only every --benchmark every steps. Passing
-            // the step count straight through discarded far more samples than exist
-            // (200 steps of warmup against ~70 samples), which dropped every kernel
-            // from the report and left "kernel us/iter: 0.000".
+            // STEPS, while AggregateOptions::warmup counts SAMPLES. The plan's
+            // timestamps are read back only every --benchmark every steps, so passing
+            // the step count straight through discards more samples than exist and
+            // drops every kernel from the report.
             const int every = std::max( 1, system.benchmark.every );
             BenchmarkExport::AggregateOptions opts;
             opts.warmup = ( cfg.warmup + every - 1 ) / every;
@@ -202,16 +196,13 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
 }
 
 // Runs one spec line TWICE — once clean, once instrumented — and appends the
-// merged result to `out`. Returns false on failure (reported, harness continues
-// with the next config).
+// merged result to `out`. Returns false on failure (reported; the harness
+// continues with the next config).
 //
-// Two passes rather than one because the instrumentation is not free and, worse,
-// is not equally not-free across backends: injecting --benchmark into every
-// config made the harness report a CUDA wall time ~80% above the same config's
-// real CLI rate while barely moving Vulkan's, which inverted the ranking. The
-// clean pass restores a headline number that matches the CLI; the instrumented
-// pass still supplies the per-kernel breakdown, and the gap between them is
-// reported as the observer overhead.
+// Two passes because the instrumentation is not free and is not equally not-free
+// across backends: the clean pass restores a headline number that matches the
+// CLI, the instrumented pass still supplies the per-kernel breakdown, and the gap
+// between them is reported as the observer overhead.
 bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameters::HarnessConfig& cfg,
                    const std::string& out_dir, size_t index, const std::string& run_id,
                    const std::string& work_path, std::vector<ConfigResult>& out ) {
@@ -246,14 +237,12 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
 
     // The harness times every step itself, so it knows the real rate exactly.
     // collectMetadata's generic figure does NOT apply here: it divides the
-    // iteration count by TimeIt::totalRuntime(), which sums every recorded
-    // timing. In a normal run that is dominated by the "Main-Loop" timer and
-    // so approximates wall time, but this loop records no such timer -- the
-    // sum was just the kernel times (0.049 s), giving an absurd 60270 it/s
-    // against a real 4286.
+    // iteration count by TimeIt::totalRuntime(), which sums every recorded timing
+    // -- and this loop records no "Main-Loop" timer, so that sum is just the kernel
+    // times and yields an absurd iterations/s.
     //
-    // It is derived from the CLEAN pass: this figure is what gets compared
-    // against a CLI run, and the instrumented pass is not that run.
+    // It is derived from the CLEAN pass: this figure is what gets compared against
+    // a CLI run, and the instrumented pass is not that run.
     const double headline = r.wall_median_us > 0.0 ? r.wall_median_us : r.instr_median_us;
     r.meta.measured_it_s = headline > 0.0 ? 1.0e6 / headline : 0.0;
 
@@ -301,7 +290,6 @@ void printTable( const std::vector<ConfigResult>& results ) {
            "                Vulkan writes timestamps into an already-serial command buffer.\n"
            "  kernel_us   = sum of per-kernel means, measured during the instrumented pass.\n";
 
-    // Per-config per-kernel breakdown (now includes medians).
     for ( const auto& r : results )
         out << "\n" << BenchmarkExport::textSummary( r.meta, r.kernels ) << "\n";
 
@@ -385,11 +373,8 @@ void writeReportFile( const std::string& out_dir, const std::string& run_id,
           << "   (instrumentation overhead; NOT comparable across backends)\n";
         f << "kernel us/iter : " << sumKernelMeans( r.kernels ) << " (sum of per-kernel means, instrumented pass)\n";
 
-        // The FULL argv the harness ran, injections and defaults included, so the
-        // number above can be reproduced verbatim from a shell.
         f << "\neffective runstring (clean pass):\n  PHOENIX " << r.effective_argv << "\n";
 
-        // Resolved configuration (all parameters after parsing/auto-calculation).
         f << "\nresolved config:\n" << std::string( 78, '-' ) << "\n";
         f << r.resolved_config;
         if ( !r.resolved_config.empty() && r.resolved_config.back() != '\n' ) f << "\n";
@@ -428,7 +413,7 @@ int run( const SystemParameters& system ) {
     std::string line;
     while ( std::getline( spec, line ) ) {
         auto toks = tokenize( line );
-        if ( toks.empty() || toks[0][0] == '#' ) continue; // blank / comment
+        if ( toks.empty() || toks[0][0] == '#' ) continue;
         configs.push_back( std::move( toks ) );
     }
     if ( configs.empty() ) {

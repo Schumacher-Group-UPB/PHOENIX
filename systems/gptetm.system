@@ -1,14 +1,12 @@
-# systems/gptetm.system -- built-in GP system definition (C1, subplan 02).
+# systems/gptetm.system -- built-in GP system definition.
 #
-# Authored in the C1 system-file grammar (see include/system/definition/
-# system_document.hpp). The kernel bodies are the GP physics copied
-# byte-for-byte from kernels/dsl/gp_scalar*.dsl with only the binding
-# accessors rewritten (in_wf_plus -> in(psi_plus), ...; D-C1-43); the
+# Authored in the system-file grammar (see include/system/definition/
+# system_document.hpp). The kernel bodies are the GP physics; the
 # scalar/TETM branch selection is baked into the system:
 # TE/TM split GP (twin `_plus`/`_minus` state).
 #
-# C1 subplan 19: envelopes are declared with `& envelope` on an input matrix
-# (D-C1-48). Each plus/minus matrix is its own slot, so `--envelope
+# Envelopes are declared with `& envelope` on an input matrix. Each
+# plus/minus matrix is its own slot, so `--envelope
 # pulse_plus+pulse_minus ...` populates both with the same parameters. The
 # parser synthesizes `<name>_amp` / `<name>_amp_next` and `n_<name>`.
 

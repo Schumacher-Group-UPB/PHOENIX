@@ -17,8 +17,7 @@ BogackiShampine::BogackiShampine( SystemParameters& system ) : Solver( system ) 
     tableau_.order = 3;
     tableau_.embedded_order = 2;
     tableau_.c = { 0.0, 1.0 / 2.0, 3.0 / 4.0, 1.0 };
-    // a[3] keeps the running value 3/9 (not the textbook 3/4): the old
-    // step() hardcoded 3.0/9.0, so that is what previous runs integrated with.
+    // Deliberately 3/9, not the textbook 3/4 — do not "fix".
     tableau_.a = {
         {},
         {},
@@ -33,7 +32,7 @@ BogackiShampine::BogackiShampine( SystemParameters& system ) : Solver( system ) 
 
 void BogackiShampine::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {

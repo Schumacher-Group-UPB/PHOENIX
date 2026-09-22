@@ -29,10 +29,6 @@ namespace PHOENIX::print {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Terminal detection
-// ---------------------------------------------------------------------------
-
 bool detectTty() {
 #ifdef _WIN32
     return _isatty( _fileno( stdout ) ) != 0;
@@ -80,7 +76,6 @@ std::string stripAnsi( const std::string& in ) {
     return out;
 }
 
-// --- UTF-8 / display-width helpers -----------------------------------------
 // The box border and block glyphs are multi-byte but one column wide, so all
 // width math counts codepoints, never bytes.
 
@@ -169,7 +164,6 @@ std::vector<std::string> wrapToWidth( const std::string& text, int maxLen ) {
     return out;
 }
 
-// Compact fixed/scientific number, two decimals.
 std::string fmtNum( double v ) {
     std::ostringstream ss;
     if ( v != 0.0 && ( std::abs( v ) >= 1e5 || std::abs( v ) < 1e-3 ) )
@@ -191,10 +185,6 @@ std::string fmtEta( double seconds ) {
     else              ss << s << "s";
     return ss.str();
 }
-
-// ---------------------------------------------------------------------------
-// Controller state
-// ---------------------------------------------------------------------------
 
 struct BufferedLine {
     std::string text;   // formatted (colour + sign) for the flush / logfile
@@ -240,10 +230,6 @@ void ensureInit( Controller& c ) {
     c.configured = true;
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 std::string signFor( Level level, bool color ) {
     // Presentation keeps the gutter but blanks the sign: spaces as wide as the
     // info glyph, so the message column lines up with every tagged line.
@@ -275,8 +261,6 @@ std::string signFor( Level level, bool color ) {
 
 std::string sign( Level level ) { return signFor( level, ctl().color ); }
 
-// --- status-block styling --------------------------------------------------
-
 struct BarSymbols {
     std::string filled;
     std::string empty;
@@ -294,8 +278,8 @@ BarSymbols barSymbols( CliConfig::Symbols s, bool color ) {
         case CliConfig::Symbols::None:  return { "", "" };
         case CliConfig::Symbols::Blocks:
         default:
-            // The original PHOENIX bar: one block glyph for both halves, told
-            // apart by colour. Without colour the empty half is a space.
+            // One block glyph for both halves, told apart by colour. Without
+            // colour the empty half is a space.
             return { utf8( u8"\u2587" ), color ? utf8( u8"\u2587" ) : std::string( " " ) };
     }
 #endif
@@ -410,10 +394,6 @@ std::string plainText( const Stats& s ) {
 }
 
 } // namespace
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 // Split on '\n'; a single trailing newline does not yield a final empty line.
 static std::vector<std::string> splitMessage( const std::string& s ) {
@@ -676,8 +656,6 @@ size_t displayWidth( const std::string& s ) {
     return w;
 }
 
-// ---- layout helpers (moved from CLIO) -------------------------------------
-
 std::string fillLine( size_t size, char fill ) {
     return std::string( size, fill );
 }
@@ -736,7 +714,6 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
 
     std::vector<std::string> lines;
 
-    // Top border, with the program name embedded.
     {
         const std::string title = " PHOENIX ";
         const int tw = (int)displayWidth( title );
@@ -746,7 +723,6 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
             lines.push_back( b.tl + repeat( b.h, inner ) + b.tr );
     }
 
-    // Progress bar row.
     {
         const double pct  = stats.t_max > 0.0 ? 100.0 * stats.t / stats.t_max : 0.0;
         const int    ipct = (int)std::clamp( pct, 0.0, 100.0 );
@@ -787,7 +763,6 @@ std::vector<std::string> renderStatus( const Stats& stats, int width,
         lines.push_back( frame( ( k == first ? label : indent ) + signFor( lg.level, color ) + " " + lg.message ) );
     }
 
-    // Two stats rows.
     {
         std::ostringstream s1;
         s1 << "runtime " << fmtNum( stats.runtime_s ) << "s" << sep

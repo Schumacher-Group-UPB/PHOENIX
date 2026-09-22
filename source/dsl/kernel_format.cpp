@@ -1,5 +1,3 @@
-// Datatype-catalog helpers for the DSL data model (include/dsl/kernel_format.hpp).
-
 #include "dsl/kernel_format.hpp"
 
 #include <cstdint>

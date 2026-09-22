@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- halo_to_full (halo-padded subgrids -> full grid)
 #
-# Op-for-op mirror of `halo_grid_to_full_grid<T>`: gathers the interior of every
+# Gathers the interior of every
 # subgrid into the full grid buffer. Same indexing as halo_to_subgrid.dsl,
 # direction reversed.
 #

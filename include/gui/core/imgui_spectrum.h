@@ -21,9 +21,14 @@ namespace ImGui {
         const float CHECKBOX_BORDER_SIZE = 2.0f;
         const float CHECKBOX_ROUNDING = 2.0f;
 
+        /**
+         * @brief Apply the Spectrum theme colors to the current ImGui style.
+         * @param dark select the dark variant.
+         */
         void StyleColorsSpectrum(bool dark = false);
 
-        namespace { // Unnamed namespace, since we only use this here.
+        namespace {
+            /** @brief Convert an 0xRRGGBB literal to ImGui's 0xAABBGGRR format. */
             unsigned int Color(unsigned int c) {
                 // ImGui ImU32 format is 0xAABBGGRR; standard RGB literals are 0xRRGGBB.
                 // Swap R and B channels and add full alpha.
@@ -35,12 +40,14 @@ namespace ImGui {
             }
         }
 
+        /** @brief Replace the alpha channel of an ImGui color with @p alpha. */
         inline constexpr unsigned int color_alpha(unsigned int alpha, unsigned int c) {
             return ((alpha & 0xFF) << 24) | (c & 0x00FFFFFF);
         }
 
-        namespace Static { // static colors (same in both light and dark themes)
-            const unsigned int NONE = 0x00000000; // transparent
+        /** @brief Static colors identical in both the light and dark themes. */
+        namespace Static {
+            const unsigned int NONE = 0x00000000; ///< transparent
             const unsigned int WHITE = Color(0xFFFFFF);
             const unsigned int BLACK = Color(0x000000);
             const unsigned int GRAY200 = Color(0xF4F4F4);
@@ -69,7 +76,11 @@ namespace ImGui {
             const unsigned int GREEN700 = Color(0x12805C);
         }
 
-        // Theme-dependent color palette. Access via Spectrum::Colors->.
+        /**
+         * @brief Theme-dependent color palette: each field is a named color slot
+         * (GRAY50..PURPLE700) selected by the active theme. Access via
+         * Spectrum::Colors->.
+         */
         struct SpectrumPalette {
             unsigned int GRAY50, GRAY75, GRAY100, GRAY200, GRAY300, GRAY400, GRAY500, GRAY600, GRAY700, GRAY800, GRAY900;
             unsigned int BLUE400, BLUE500, BLUE600, BLUE700;
@@ -86,6 +97,6 @@ namespace ImGui {
             unsigned int PURPLE400, PURPLE500, PURPLE600, PURPLE700;
         };
 
-        extern const SpectrumPalette* Colors;
+        extern const SpectrumPalette* Colors; ///< active palette selected by SetTheme().
     }
 }

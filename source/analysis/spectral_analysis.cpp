@@ -87,7 +87,6 @@ bool addPeakTrack( PeakTracker& tr, const SpectralPeak& peak ) {
 
 std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
     const PointSeries& s, const PointSpectrum& spec, const SpectralConfig& cfg ) {
-    // Recompute every peak -> advance tracks / scatter / per-track FFT.
     const float df   = spec.df();
     const float tol  = ( cfg.track_tolerance > 0.f ) ? cfg.track_tolerance : 2.5f * df;
     const auto  peaks = analyzeSpectralPeaks( spec.freq, *spec.primaryMag(), cfg.threshold_rel, cfg.max_peaks );
@@ -95,7 +94,6 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
 
     std::map<int, std::vector<std::pair<float, float>>> pkfft;
 
-    // --- Track continuation (frequency continuity) ---
     if ( !tracks.empty() && !peaks.empty() ) {
         std::vector<int>   elig;
         std::vector<float> last_freq;
@@ -137,7 +135,6 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
         }
     }
 
-    // --- Auto-track new peaks ---
     if ( cfg.auto_track_new && !s.times.empty() ) {
         for ( const auto& p : peaks ) {
             if ( (int)tracks.size() >= std::max( 1, cfg.max_tracks ) ) break;
@@ -152,7 +149,6 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
         }
     }
 
-    // --- Loose scatter dump ---
     if ( cfg.dump_scatter && !s.times.empty() && !peaks.empty() ) {
         const bool adv = scatter.t.empty() || scatter.t.back() != t;
         if ( adv ) {
@@ -170,7 +166,6 @@ std::map<int, std::vector<std::pair<float, float>>> PeakTracker::update(
         }
     }
 
-    // --- Per-track FFT of the frequency drift ---
     for ( const auto& tr : tracks ) {
         if ( !tr.alive || tr.freq.size() < 4 ) continue;
         const int n = (int)tr.freq.size();

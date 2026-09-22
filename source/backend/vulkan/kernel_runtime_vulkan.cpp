@@ -41,7 +41,6 @@ void KernelRuntimeVulkan::probeToolchain( DSL::JitToolchain& tool ) {
     tool.arch_flag = "spirv";
     tool.device_name = caps.name;
     tool.driver_version = caps.driver_version;
-    // No CUDA toolkit include path: nothing downstream of slangc here.
     tool.cuda_include.clear();
 }
 

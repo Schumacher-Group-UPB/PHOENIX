@@ -1,6 +1,5 @@
 #include <omp.h>
 
-// Include Cuda Kernel headers
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
 #include "solver/device_matrix.hpp"
@@ -38,9 +37,8 @@ void PHOENIX::Solver::updateKernelTime() {
         dst.ensure( *dispatcher_, osc_type, host.size(), "osc" );
         dst.fromHostComplex( host.data(), host.size() );
     };
-    // C1 subplan 08: one amplitude vector per declared temporal slot (the fixed
-    // pulse/pump/potential triple is gone). Each slot's Envelope is evaluated at
-    // t and t+dt; the kernels interpolate with the stage abscissa w.
+    // One amplitude vector per declared temporal slot. Each slot's Envelope is
+    // evaluated at t and t+dt; the kernels interpolate with the stage abscissa w.
     for ( auto& ta : dev_temporal_amplitudes ) {
         if ( !ta.envelope || ta.envelope->temporal_envelope.empty() ) continue;
         ta.envelope->updateTemporal( system.p.t );

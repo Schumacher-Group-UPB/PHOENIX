@@ -6,28 +6,21 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 
-// TODO: make sure this does the right things for every possible input.
-
 // THROWS on invalid input rather than exit()ing. This runs inside the
-// SystemParameters constructor, which the GUI now calls to validate a Launch
+// SystemParameters constructor, which the GUI calls to validate a Launch
 // runstring while a window is open — an exit() there would kill the process and
 // every result it is still holding. The CLI catches it in main() and still ends
 // with a non-zero exit code.
 void PHOENIX::SystemParameters::validateInputs() {
-    // Warnings
     if ( output_every < 2 * p.dt ) {
         PHOENIX::print::warn( "Output Interval = " + PHOENIX::CLIO::to_str( output_every ) + " is very small! This may lead to slower runtimes due to extensive caching." );
     }
-    // Also: make sure Envelopes are constructed using try:catch blocks. if PHOENIX tries to read an envelope but fails, it should display a bright yellow message
-    // Maybe split envelope read-in and evaluation into two parts? read in in init, evaluate in validateInputs?
-    // Make sure everything that should be positive is positive
-    // Give warnings if any variables appear to be too large or too small
     // Every failure is both PRINTED (unchanged console behaviour for the CLI) and
     // collected, so the thrown message carries all of them rather than only the
     // first — a GUI Launch report should list everything that is wrong at once.
     std::string reasons;
     const auto fail = [&]( const std::string& msg ) {
-        PHOENIX::print::warn( msg );
+        PHOENIX::print::error( msg );
         if ( !reasons.empty() ) reasons += " ";
         reasons += msg;
     };
@@ -52,10 +45,10 @@ void PHOENIX::SystemParameters::validateInputs() {
         PHOENIX::print::warn( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?" );
     }
 
-    // C1 subplan 12/18: `--output` selects declared matrices by name, on-disk
-    // name or glob plus the general keywords; `not <pattern>` excludes. An
-    // unknown literal token is a clear error rather than a silently ignored
-    // output (a glob is a valid pattern even when it matches nothing).
+    // `--output` selects declared matrices by name, on-disk name or glob plus
+    // the general keywords; `not <pattern>` excludes. An unknown literal token
+    // is a clear error rather than a silently ignored output (a glob is a valid
+    // pattern even when it matches nothing).
     {
         const System::SystemDocument& doc = System::activeDocument();
         for ( const System::OutputToken& token : System::parseOutputTokens( output_keys ) ) {

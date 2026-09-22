@@ -1,7 +1,3 @@
-// C1 subplan 04 — layered matrix initialization + file read/interpolation.
-//
-// Host-only and backend-neutral. See include/system/definition/matrix_init.hpp.
-
 #include "system/definition/matrix_init.hpp"
 
 #include <algorithm>

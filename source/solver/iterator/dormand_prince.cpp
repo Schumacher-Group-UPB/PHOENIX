@@ -8,8 +8,6 @@
 
 namespace PHOENIX {
 
-// MARK: DormandPrince45
-
 DormandPrince45::DormandPrince45( SystemParameters& system ) : Solver( system ) {
     k_max_ = 7;
     halo_size_ = 7;
@@ -37,7 +35,7 @@ DormandPrince45::DormandPrince45( SystemParameters& system ) : Solver( system ) 
 
 void DormandPrince45::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
@@ -95,8 +93,6 @@ void DormandPrince45::step( bool variable_time_step ) {
 
 REGISTER_SOLVER( "DP45", DormandPrince45, true, "Dormand–Prince 5(4) method for time integration." );
 
-// MARK: DormandPrince85
-
 DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) {
     k_max_ = 12;
     halo_size_ = 12;
@@ -126,8 +122,7 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
     tableau_.b = { 5.4293734116568762e-2, 0.0, 0.0, 0.0, 0.0, 4.4503128927524089e+0,
                    1.8915178993145004e+0, -5.8012039600105848e+0, 3.1116436695781989e-1,
                    -1.5216094966251608e-1, 2.0136540080403035e-1, 4.4710615727772591e-2 };
-    // b_hat is derived from the error row the old step() used, so errorRow()
-    // reproduces it exactly.
+    // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
     tableau_.b_hat = {
         5.4293734116568762e-2 - 4.1173689122373888e-2,
         0.0, 0.0, 0.0, 0.0,
@@ -144,7 +139,7 @@ DormandPrince85::DormandPrince85( SystemParameters& system ) : Solver( system ) 
 
 void DormandPrince85::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {

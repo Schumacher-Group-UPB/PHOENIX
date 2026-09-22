@@ -9,8 +9,6 @@
 
 namespace PHOENIX::Compute::Host {
 
-// Internal helpers
-
 // Single-channel separable Gaussian convolution.
 // sigma_x / sigma_y are in pixel units.
 // Clamps at borders (zero-flux boundary).
@@ -20,7 +18,6 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
                                 Type::real sigma_x, Type::real sigma_y ) {
     const size_t N = N_c * N_r;
 
-    // Build normalised 1-D kernels
     auto makeKernel = []( Type::real sigma ) -> std::vector<Type::real> {
         const int r = std::max( 1, (int)std::ceil( 3.0 * sigma ) );
         std::vector<Type::real> k( 2 * r + 1 );
@@ -38,7 +35,6 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
     const int rx = (int)kx.size() / 2;
     const int ry = (int)ky.size() / 2;
 
-    // Horizontal pass (vary column, fixed row)
     std::vector<Type::real> tmp( N, 0 );
     for ( int r = 0; r < (int)N_r; ++r ) {
         for ( int c = 0; c < (int)N_c; ++c ) {
@@ -51,7 +47,6 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
         }
     }
 
-    // Vertical pass (vary row, fixed column)
     dst.assign( N, 0 );
     for ( int r = 0; r < (int)N_r; ++r ) {
         for ( int c = 0; c < (int)N_c; ++c ) {
@@ -65,7 +60,7 @@ static void gaussianConvolve2D( const std::vector<Type::real>& src,
     }
 }
 
-// Compute RMS of a buffer; returns 1 if all-zero to avoid divide-by-zero.
+// Returns 1 for an all-zero buffer to avoid a divide-by-zero at the call site.
 static Type::real computeRMS( const std::vector<Type::real>& v ) {
     const Type::real mean_sq = std::transform_reduce(
         v.begin(), v.end(), Type::real( 0 ),
@@ -113,8 +108,6 @@ static void whiteReal( Type::real* buf, size_t N, Type::real amp, Type::uint32 s
     }
 }
 
-// fillUniform
-
 void RNG::fillUniform( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
     whiteComplex( buf, N, amplitude, seed, false );
 }
@@ -123,8 +116,6 @@ void RNG::fillUniform( Type::real* buf, size_t N, Type::real amplitude, Type::ui
     whiteReal( buf, N, amplitude, seed, false );
 }
 
-// fillGaussian
-
 void RNG::fillGaussian( Type::complex* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
     whiteComplex( buf, N, amplitude, seed, true );
 }
@@ -132,8 +123,6 @@ void RNG::fillGaussian( Type::complex* buf, size_t N, Type::real amplitude, Type
 void RNG::fillGaussian( Type::real* buf, size_t N, Type::real amplitude, Type::uint32 seed ) {
     whiteReal( buf, N, amplitude, seed, true );
 }
-
-// fillCorrelated
 
 void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
                           Type::real amplitude, Type::uint32 seed,
@@ -150,7 +139,6 @@ void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
     const Type::real clamped_sx = std::max( sx, Type::real( 0.5 ) );
     const Type::real clamped_sy = std::max( sy, Type::real( 0.5 ) );
 
-    // Generate white noise for real and imaginary channels
     std::vector<Type::complex> white( N );
     whiteComplex( white.data(), N, Type::real( 1 ), seed, true );
 
@@ -160,12 +148,10 @@ void RNG::fillCorrelated( Type::complex* buf, size_t N_c, size_t N_r,
         white_im[i] = Math::imag( white[i] );
     }
 
-    // Convolve each channel
     std::vector<Type::real> corr_re, corr_im;
     gaussianConvolve2D( white_re, corr_re, N_c, N_r, clamped_sx, clamped_sy );
     gaussianConvolve2D( white_im, corr_im, N_c, N_r, clamped_sx, clamped_sy );
 
-    // Normalise to target amplitude and accumulate
     const Type::real scale_re = amplitude / computeRMS( corr_re );
     const Type::real scale_im = amplitude / computeRMS( corr_im );
     for ( size_t i = 0; i < N; ++i )

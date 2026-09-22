@@ -1,4 +1,4 @@
-// PHOENIX_vulkan_test — B234 subplan 21 phase B smoke test.
+// PHOENIX_vulkan_test — smoke test.
 //
 // Proves on the real machine that the two pieces that exist do what they claim:
 //   1. the capability probe enumerates devices without a Vulkan SDK install,

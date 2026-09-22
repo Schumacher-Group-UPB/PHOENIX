@@ -48,9 +48,8 @@ std::vector<SnapshotCompareWindow::FieldEntry> SnapshotCompareWindow::buildField
     const System::SystemDocument& doc = System::activeDocument();
 
     // Map a declared state-matrix name onto the snapshot vector it corresponds
-    // to. The Snapshot struct is still GP-shaped (arbitrary components land in
-    // subplan 10), so this is the one place the declared names meet the fixed
-    // storage.
+    // to. The Snapshot struct is still GP-shaped, so this is the one place the
+    // declared names meet the fixed storage.
     auto classify = []( const std::string& raw ) -> std::optional<FieldId> {
         std::string n;
         for ( char c : raw ) {
@@ -256,8 +255,8 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         const double dx = sys.p.L_x / (double)a_N_;
         const double dy = sys.p.L_y / (double)a_Nr_;
         // The energy approximation is a GP functional: only offer it when the
-        // active system declares the parameters it needs (C1 subplan 09). An
-        // arbitrary system gets the difference/overlap metrics but no energy row.
+        // active system declares the parameters it needs. An arbitrary system
+        // gets the difference/overlap metrics but no energy row.
         const System::SystemDocument& doc = System::activeDocument();
         const bool has_energy = doc.findParameter( "h_bar_s" ) >= 0
                              && doc.findParameter( "m_eff" )   >= 0
@@ -395,16 +394,15 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
 
     bool changed = false;
 
-    // ---- Controls (all gathered first, then ONE rebuild) ----
+    // All controls are gathered first, then ONE rebuild is run at the end.
     changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
     changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
 
-    // ---- Live-source auto-refresh (mirrors the FftCadence convention) ----
+    // Live-source auto-refresh, mirroring the FftCadence convention.
     {
         const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
         const bool has_solver = ctx.hasSolver();
 
-        // [spinner] [Live refresh] [Every frame] [Recompute: .. s]
         ImGui::BeginDisabled( !has_solver );
         constexpr float kSpinR = 6.f;
         const ImVec2    row    = ImGui::GetCursorScreenPos();
@@ -522,7 +520,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
     // would otherwise starve a later column).
     const ImVec2 plot_region = ImGui::GetContentRegionAvail();
 
-    // ---- A | B | Δ side by side ----
     {
         const float third_w  = ( plot_region.x - 2.f * ImGui::GetStyle().ItemSpacing.x ) / 3.f;
         const float canvas_h = std::max( 80.f, plot_region.y * plot_split_ );
@@ -584,7 +581,6 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    // ---- Metrics table ----
     if ( metrics_valid_ ) {
         if ( ImGui::CollapsingHeader( "Metrics", ImGuiTreeNodeFlags_DefaultOpen ) ) {
             if ( ImGui::BeginTable( "##cmp_metrics", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg ) ) {

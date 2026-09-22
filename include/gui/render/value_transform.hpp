@@ -2,6 +2,11 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file value_transform.hpp
+ * @brief Complex-value reduction, display transforms and colormap-range helpers.
+ */
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -11,13 +16,17 @@
 
 namespace PHOENIX::Gui {
 
-// How a complex matrix value is reduced to one displayable scalar.
-// Shared by the 2D image, 3D surface, hover readout and envelope preview.
+/**
+ * @brief How a complex matrix value is reduced to one displayable scalar.
+ * Shared by the 2D image, 3D surface, hover readout and envelope preview.
+ * Abs2 = |z|^2, Abs = |z|, Real = Re(z), Imag = Im(z), Phase = arg(z).
+ */
 enum class DisplayMode { Abs2 = 0, Abs, Real, Imag, Phase };
 
+/** @brief Whether @p m displays the complex phase (locks the colormap to [-pi, pi]). */
 inline bool isPhase( DisplayMode m ) { return m == DisplayMode::Phase; }
 
-// Reduce a complex value to the scalar selected by the display mode.
+/** @brief Reduce a complex value to the scalar selected by the display mode. */
 inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     switch ( mode ) {
         case DisplayMode::Abs:   return (double)Math::sqrt( Math::abs2( z ) );
@@ -28,15 +37,17 @@ inline double complexComponent( const Type::complex& z, DisplayMode mode ) {
     }
 }
 
-// Optional log10 display transform (never applied to phase values).
+/** @brief Optional log10 display transform (never applied to phase values). */
 inline double displayValue( double raw, bool log_scale, bool is_phase ) {
     if ( log_scale && !is_phase )
         return std::log10( std::max( raw, 1e-30 ) );
     return raw;
 }
 
-// FFT-shift index remapping: shifts DC from corners to centre.
-// Maps display pixel (r,c) back to the source layout ((r+H/2)%H, (c+W/2)%W).
+/**
+ * @brief FFT-shift index remapping: shifts DC from corners to centre.
+ * Maps display pixel (r,c) back to the source layout ((r+H/2)%H, (c+W/2)%W).
+ */
 inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
     if ( enabled ) {
         r = ( r + H / 2 ) % H;
@@ -45,23 +56,31 @@ inline int fftShiftIndex( int r, int c, int W, int H, bool enabled ) {
     return r * W + c;
 }
 
-// Single-axis FFT-shift: shift one display index back to source layout.
-// (0,0) top-left is the DC corner in the unshifted layout.
+/**
+ * @brief Single-axis FFT-shift: shift one display index back to source layout.
+ * (0,0) top-left is the DC corner in the unshifted layout.
+ */
 inline int fftShiftCoord( int i, int size, bool enabled ) {
     return enabled ? ( i + size / 2 ) % size : i;
 }
 
-// Colormap range determination shared by all colorized views:
-// phase mode locks to [-pi, pi], a manual range is passed through the log
-// transform, and otherwise the data is scanned via the accessor.
+/**
+ * @brief Colormap range determination shared by all colorized views:
+ * phase mode locks to [-pi, pi], a manual range is passed through the log
+ * transform, and otherwise the data is scanned via the accessor.
+ */
 struct RangeOptions {
-    bool   is_phase         = false;
-    bool   use_manual_range = false;
-    double manual_min       = 0.0;
-    double manual_max       = 1.0;
-    bool   log_scale        = false;
+    bool   is_phase         = false; ///< phase mode locks the range to [-pi, pi].
+    bool   use_manual_range = false; ///< use manual_min/manual_max.
+    double manual_min       = 0.0;   ///< manual range lower bound.
+    double manual_max       = 1.0;   ///< manual range upper bound.
+    bool   log_scale        = false; ///< apply the log10 transform to a manual range.
 };
 
+/**
+ * @brief Compute the (vmin, vmax) colormap range over @p n values produced by
+ * @p value (already display-transformed).
+ */
 template <typename Accessor> // double( size_t i ), already display-transformed
 inline std::pair<double, double> computeValueRange( size_t n, Accessor&& value, const RangeOptions& opt ) {
     if ( opt.is_phase )

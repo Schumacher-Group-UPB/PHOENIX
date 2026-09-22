@@ -16,19 +16,12 @@
 #include "system/envelope.hpp"
 #include "omp.h"
 
-/**
- * @brief Default Constructor for the System Class
- * Defaul-initializes system parameters, which are
- * overwritten by the user cmd input.
- *
- */
 PHOENIX::SystemParameters::SystemParameters() {
     // The compiled-in backend set is the only valid selection set, and its
     // first entry is the default. Hardcoding "cuda" here would break a
     // Vulkan-only build (no CUDA backend compiled in) that omits --backend.
     backend = BackendRegistry::defaultBackend().name;
 
-    // SI Rescaling Units
     p.m_e = 9.10938356E-31;
     p.h_bar = 1.0545718E-34;
     p.e_e = 1.60217662E-19;
@@ -48,14 +41,12 @@ PHOENIX::SystemParameters::SystemParameters() {
     p.g_pm = -p.g_c / 5;         // meV mum^2
     p.delta_LT = 0.025E-3;       // meV
 
-    // Numerics
     p.N_c = 400;
     p.N_r = 400;
     p.subgrids_columns = 0;
     p.subgrids_rows = 0;
     t_max = 1000;
     iteration = 0;
-    // RK Solver Variables
     p.t = 1000;
     output_every = 1;
     dt_max = 3;
@@ -66,17 +57,13 @@ PHOENIX::SystemParameters::SystemParameters() {
     // FFT Mask every x ps
     fft_every = 1; // ps
 
-    // Kernel Block Size
     block_size = 256;
     omp_max_threads = omp_get_max_threads();
 
-    // Default Solver is RK4
     iterator = "rk4";
 
-    // Output of Variables
     output_keys = { "mat", "scalar" };
 
-    // By Default, no stochstic noise is added
     p.stochastic_amplitude = 0.0;
 
     randomly_initialize_system = false;
@@ -93,16 +80,14 @@ std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t tota
     if ( max_per_axis == 0 ) max_per_axis = 5;
     const size_t side = std::max<size_t>( 1, size_t( std::sqrt( double( target_cells ) ) ) );
 
-    // `total/side + 1` (not a rounded divide): reproduces the historical
-    // 750-based heuristic exactly when side == 750, so an auto layout does not
-    // change under this refactor.
+    // `total/side + 1` (not a rounded divide): reproduces the 750-based
+    // heuristic exactly when side == 750, so an auto layout stays identical.
     size_t row_divisor = std::max<size_t>( 1, total_rows / side + 1 );
     size_t col_divisor = std::max<size_t>( 1, total_cols / side + 1 );
 
     // Walk up to the next exact divisor within the cap. If none exists, fall
-    // back to 1 (no split on that axis) so the grid always divides — the old
-    // loop could return a non-dividing value, which deriveSubgridGeometry then
-    // silently truncated.
+    // back to 1 (no split on that axis) so the grid always divides — a
+    // non-dividing value would be silently truncated by deriveSubgridGeometry.
     while ( total_rows % row_divisor != 0 && row_divisor < max_per_axis ) row_divisor++;
     while ( total_cols % col_divisor != 0 && col_divisor < max_per_axis ) col_divisor++;
     if ( total_rows % row_divisor != 0 ) row_divisor = 1;
@@ -112,11 +97,9 @@ std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t tota
 }
 
 void PHOENIX::SystemParameters::calculateAuto() {
-    // If hbar_s is < 0, calculate it
     if ( p.h_bar_s < 0 ) {
         p.h_bar_s = p.h_bar / p.e_e * 1E12;
     }
-    // If m_eff is < 0, calculate it
     if ( p.m_eff < 0 ) {
         p.m_eff = p.m_e / p.e_e * 1E8;
     }
@@ -124,15 +107,12 @@ void PHOENIX::SystemParameters::calculateAuto() {
     // SI scaling factor for the magic timestep. If the user choses a custom
     // effective mass, the magic timestep will be scaled accordingly.
     const auto dt_scaling_factor = p.m_e / p.e_e * 1E8 / p.m_eff;
-    // Spatial steps
     p.dx = p.L_x / ( p.N_c - 1 );
     p.dy = p.L_y / ( p.N_r - 1 );
     p.dV = p.dx * p.dy; // Volume element
-    // Inverse squared spatial steps
     p.one_over_dx2 = Type::real( 1.0 ) / ( p.dx * p.dx );
     p.one_over_dy2 = Type::real( 1.0 ) / ( p.dy * p.dy );
     p.m2_over_dx2_p_dy2 = Type::real( -2.0 ) * ( p.one_over_dx2 + p.one_over_dy2 );
-    // Number of grid points
     p.N2 = p.N_c * p.N_r;
 
     // Auto layout uses the ACTIVE backend's own sizing parameters. Resolved from
@@ -157,14 +137,14 @@ void PHOENIX::SystemParameters::calculateAuto() {
     // from the auto-suggested layout for a large grid. The FFT scratch buffers
     // are full-grid anyway, so this costs no extra memory.
     if ( iterator == "SSFM" && ( p.subgrids_columns != 1 || p.subgrids_rows != 1 ) ) {
-        PHOENIX::print::info( "SSFM is a global spectral method and does not support subgridding; forcing a 1x1 subgrid layout." );
+        PHOENIX::print::warn( "SSFM is a global spectral method and does not support subgridding; forcing a 1x1 subgrid layout." );
         p.subgrids_columns = 1;
         p.subgrids_rows = 1;
     }
 
-    // A non-dividing explicit --subgrids used to be accepted silently and drop
-    // the remainder rows/columns at deriveSubgridGeometry time. Refuse it here
-    // (the GUI validator uses the same helper, so the messages match).
+    // A non-dividing explicit --subgrids would otherwise be accepted silently
+    // and drop the remainder rows/columns at deriveSubgridGeometry time. Refuse
+    // it here (the GUI validator uses the same helper, so the messages match).
     const std::string subgrid_err = subgridLayoutError( p );
     if ( !subgrid_err.empty() )
         throw std::runtime_error( "Invalid subgrid layout: " + subgrid_err );
@@ -173,14 +153,12 @@ void PHOENIX::SystemParameters::calculateAuto() {
                          + "  subgrids=" + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows )
                          + "  dx=" + PHOENIX::CLIO::to_str( p.dx ) + "  dy=" + PHOENIX::CLIO::to_str( p.dy ) );
 
-    // Effective mass, scaled with hbar
     p.m_eff_scaled = -0.5 * p.h_bar_s * p.h_bar_s / p.m_eff;
     magic_timestep = 0.5 * p.dx * p.dy / dt_scaling_factor;
     if ( do_overwrite_dt ) {
         PHOENIX::print::info( "Set dt to magic time step: " + std::to_string( magic_timestep ) );
         p.dt = magic_timestep;
     }
-    // Calculate scaled imaginary values
     p.one_over_h_bar_s = 1.0 / p.h_bar_s;
     p.minus_i_over_h_bar_s = Type::complex( 0.0, -Type::real( 1.0 ) / p.h_bar_s );
     p.i_h_bar_s = Type::complex( 0.0, p.h_bar_s );
@@ -195,12 +173,11 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     PHOENIX::parseCliPolicy( argc, argv, cli );
     PHOENIX::print::configure( cli );
 
-    // Select the active system definition (C1 subplan 03) before anything reads
-    // the registry: --help renders the selected system's parameters, and init()
-    // parses its inline values. Defaults to the built-in `gpscalar`.
+    // Select the active system definition before anything reads the registry:
+    // --help renders the selected system's parameters, and init() parses its
+    // inline values. Defaults to the built-in `gpscalar`.
     resolveActiveSystem( argc, argv );
 
-    // Check if help is requested
     bool verbose_help = PHOENIX::CLIO::findInArgv( "--helpVerbose", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-hv", argc, argv ) != -1;
     if ( PHOENIX::CLIO::findInArgv( "--help", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-h", argc, argv ) != -1 || verbose_help ) {
         bool generate_markdown = PHOENIX::CLIO::findInArgv( "--markdown", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-mk", argc, argv ) != -1;
@@ -211,7 +188,6 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     print::info( "---------------------------- Inputting System Parameters --------------------------", print::Style::Bold );
 
-    // Read-In commandline arguments
     init( argc, argv );
 
     // Copy the resolved system parameters into the typed kernel fields before
@@ -225,16 +201,15 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // quantities (dx/dy/dV, one_over_h_bar_s, ...), so they evaluate last.
     evaluateDerivedFormulas();
 
-    // C1 subplan 05: evaluate the `-- Guards --` boolean expressions once, now
-    // that the system values, envelopes and derived formulas are all resolved.
-    // The resulting map gates matrix allocation and seeds the baked kernel
-    // `#define`s; the legacy `use_*` booleans are cached from it here.
+    // Evaluate the `-- Guards --` boolean expressions exactly once, after the
+    // system values, envelopes and derived formulas are all resolved. The
+    // resulting map gates matrix allocation and seeds the baked kernel
+    // `#define`s; the `use_*` booleans are cached from it here.
     evaluateSystemGuards();
 
     // Translate envelope ads settings into dt_schedule entries (needs base_dt from calculateAuto)
     buildDtScheduleFromEnvelopes();
 
-    // Validate them
     validateInputs();
 
     filehandler.init( argc, argv );
@@ -244,7 +219,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     // Capture the startup envelope state (as runstrings) so "Reset to Initial"
     // can rebuild envelopes exactly as launched. Keyed by the declared slot name
-    // (C1 subplan 19: one slot per `& envelope` matrix).
+    // (one slot per `& envelope` matrix).
     for ( const System::EnvelopeSlot& s : envelope_registry.slots() ) {
         if ( !s.envelope || s.envelope->size() == 0 ) continue;
         initial_envelopes_[s.name] = s.envelope->toRunstring( s.name );
@@ -252,7 +227,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 }
 
 void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const std::string& runstring ) {
-    // C1 subplan 19: the key is a declared `& envelope` slot name.
+    // The key is a declared `& envelope` slot name.
     Envelope* target = envelope_registry.envelope( key );
     if ( !target ) return;
 
@@ -264,8 +239,8 @@ void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const s
     while ( stream >> tok ) tokens.push_back( tok );
     if ( tokens.empty() ) { *target = Envelope{}; return; }
 
-    // Accept both the namespaced `--envelope <key> ...` spelling (C1 subplan 13)
-    // and the internal `--<key> ...` spelling (timeline/snapshot runstrings).
+    // Accept both the namespaced `--envelope <key> ...` spelling and the
+    // internal `--<key> ...` spelling (timeline/snapshot runstrings).
     std::vector<const char*> argv;
     argv.push_back( "phoenix" ); // dummy argv[0]
     std::string translated;      // must outlive the fromCommandlineArguments call
@@ -295,7 +270,7 @@ void PHOENIX::SystemParameters::resetSimulationState( int flags ) {
     if ( flags & ResetParams ) {
         kernel_parameters = initial_kernel_parameters;
         // Keep the generic system-parameter store in step with the restored
-        // typed fields (C1 subplan 03), so the GUI shows the restored values.
+        // typed fields, so the GUI shows the restored values.
         syncSystemValuesFromKernelFields();
     }
 

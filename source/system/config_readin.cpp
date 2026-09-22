@@ -20,7 +20,6 @@ std::vector<char*> PHOENIX::readConfigFromFile( int argc, char** argv ) {
     while ( ( config = PHOENIX::CLIO::getNextStringInput( argv, argc, "config", ++index ) ) != "" ) {
         PHOENIX::print::info( "Reading configs from file: '" + config + "'", PHOENIX::print::Style::Secondary );
 
-        // If config file exists, read all lines, split all lines and store them in the argv array
         if ( not std::filesystem::exists( config ) ) {
             PHOENIX::print::warn( "Config file '" + config + "' does not exist. Skipping.", PHOENIX::print::Style::ColorText );
             return buffer;

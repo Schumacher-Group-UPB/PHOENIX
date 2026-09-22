@@ -2,6 +2,11 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file history_index.hpp
+ * @brief Lazy index over PHOENIX history-matrix .txt files.
+ */
+
 #include <future>
 #include <map>
 #include <string>
@@ -15,49 +20,67 @@ class FileHandler;
 
 namespace PHOENIX::Gui {
 
+/** @brief One history-matrix frame discovered on disk. */
 struct HistoryFrame {
-    std::string key;         // e.g. "wavefunction_plus"
-    double      t  = 0;      // simulation time from the file header
-    int         Nc = 0, Nr = 0;
-    double      Lx = 0, Ly = 0, dx = 0, dy = 0;
-    std::string path;        // full path to the .txt file
+    std::string key;         ///< e.g. "wavefunction_plus"
+    double      t  = 0;      ///< simulation time from the file header
+    int         Nc = 0, Nr = 0; ///< grid columns/rows from the file header
+    double      Lx = 0, Ly = 0, dx = 0, dy = 0; ///< physical extent and spacing from the file header
+    std::string path;        ///< full path to the .txt file
 };
 
-// Lazy index over PHOENIX history-matrix .txt files (the timeoutput/ subfolder).
-// scan() reads only the header line of every file (cheap); matrix data is loaded
-// on demand via loadFrame(). Kept independent of the viewer UI so A2's
-// diff/derivative/multi-frame work can reuse the same data layer.
+/**
+ * @brief Lazy index over PHOENIX history-matrix .txt files (the timeoutput/ subfolder).
+ * scan() reads only the header line of every file (cheap); matrix data is loaded
+ * on demand via loadFrame(). Kept independent of the viewer UI so the
+ * diff/derivative/multi-frame work can reuse the same data layer.
+ */
 class HistoryIndex {
    public:
-    // Scan a directory for history matrices; clears previous contents.
-    // Returns the number of frames found (0 when the dir is missing/empty).
+    /**
+     * @brief Scan a directory for history matrices; clears previous contents.
+     * @return the number of frames found (0 when the dir is missing/empty).
+     */
     int scan( const std::string& dir );
 
+    /** @brief All discovered frames, sorted by (key, t). */
     const std::vector<HistoryFrame>& frames() const { return frames_; }
 
-    // Sorted unique matrix keys (e.g. "wavefunction_plus", "reservoir_plus").
+    /** @brief Sorted unique matrix keys (e.g. "wavefunction_plus", "reservoir_plus"). */
     [[nodiscard]] std::vector<std::string> keys() const;
 
+    /** @brief Number of frames stored under @p key. */
     int frameCount( const std::string& key ) const;
-    // index into the key's frames (sorted by time). Returns nullptr on invalid index.
+
+    /**
+     * @brief Index into the key's frames (sorted by time).
+     * @return nullptr on invalid index.
+     */
     [[nodiscard]] const HistoryFrame* frameAt( const std::string& key, int index ) const;
 
-    // Load a frame's full complex data (Nc*Nr complex values: the real block
-    // followed by the imaginary block). Returns false on read failure.
+    /**
+     * @brief Load a frame's full complex data (Nc*Nr complex values: the real block
+     * followed by the imaginary block).
+     * @return false on read failure.
+     */
     [[nodiscard]] bool loadFrame( const FileHandler& fh, const HistoryFrame& f, std::vector<Type::complex>& out ) const;
 
-    // Asynchronous equivalents: thin forwarders to FileHandler's read pool that
-    // compute Nc*Nr from the frame (so the loader never re-parses the header)
-    // and apply the kMaxFrameElements guard. requestFrame never blocks; the
-    // returned shared future becomes ready when the read completes. Prefetched
-    // paths already cached or in flight are ignored.
+    /**
+     * @brief Asynchronous equivalents: thin forwarders to FileHandler's read pool that
+     * compute Nc*Nr from the frame (so the loader never re-parses the header)
+     * and apply the kMaxFrameElements guard. requestFrame never blocks; the
+     * returned shared future becomes ready when the read completes. Prefetched
+     * paths already cached or in flight are ignored.
+     */
     [[nodiscard]] std::shared_future<std::shared_ptr<const FileHandler::LoadResult>>
         requestFrame( const FileHandler& fh, const HistoryFrame& f ) const;
+
+    /** @brief Queue asynchronous loads for several frames at once. */
     void prefetchFrames( const FileHandler& fh, const std::vector<const HistoryFrame*>& fs ) const;
 
    private:
-    std::vector<HistoryFrame> frames_;                    // sorted by (key, t)
-    std::map<std::string, size_t> key_offsets_;           // key -> first frame index
+    std::vector<HistoryFrame> frames_;                    ///< sorted by (key, t)
+    std::map<std::string, size_t> key_offsets_;           ///< key -> first frame index
 };
 
 } // namespace PHOENIX::Gui

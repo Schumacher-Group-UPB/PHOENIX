@@ -9,13 +9,21 @@
 
 #include "core/types.hpp"
 
+/**
+ * @file simple_binary.hpp
+ * @brief NumPy `.npy` / PHOENIX `.ash` and MATLAB v4 writers and readers.
+ */
+
+/** @brief Binary matrix file formats written and read by PHOENIX. */
 namespace PHOENIX::Output {
 
+/** @brief '<' on little-endian hosts, '>' on big-endian ones. */
 inline char endian_char() {
     int x = 1;
     return ( *reinterpret_cast<char*>( &x ) ) ? '<' : '>';
 }
 
+/** @brief NumPy dtype descriptor ("f8", "c16", ...) for a host type. */
 template <typename T>
 std::string type_char() {
     if constexpr ( std::is_same<T, float>::value )
@@ -47,6 +55,10 @@ std::string type_char() {
     return "?"; // Unknown type
 }
 
+/**
+ * @brief Build a NumPy v1 `.npy` header (magic + padded dict) for a @p shape array
+ * of type @p T. @p name is the 5-byte magic tail ("NUMPY" or "PHOENIX").
+ */
 template <typename T>
 std::vector<char> create_binary_header( const std::vector<size_t>& shape, const std::string& name ) {
     std::string header = "{'descr': '";
@@ -65,8 +77,6 @@ std::vector<char> create_binary_header( const std::vector<size_t>& shape, const 
     while ( ( 10 + header.size() ) % 16 != 15 ) header += ' ';
     header += '\n';
 
-    // Numpy magic string with header as text
-    //{ char( 0x93 ), ... name ..., 0x01, 0x00 };
     std::vector<char> final_header;
     final_header.push_back( 0x93 );
     final_header.insert( final_header.end(), name.begin(), name.end() );
@@ -81,9 +91,13 @@ std::vector<char> create_binary_header( const std::vector<size_t>& shape, const 
     return final_header;
 }
 
-// Specialization for complex numbers: Ensure (real, imag) pairs are stored correctly
-// Interleaved: [real, imag, real, imag, ...]
-// Non-interleaved: [real, real, ..., imag, imag, ...]
+/**
+ * @brief Flattens complex data into a real buffer.
+ * @param complex_data  the complex values.
+ * @param interleaved   true  -> [real, imag, real, imag, ...]
+ *                      false -> [real, real, ..., imag, imag, ...]
+ * @return the flattened real data.
+ */
 inline std::vector<Type::real> flatten_complex_data(const std::vector<Type::complex>& complex_data, bool interleaved = false) {
     std::vector<Type::real> flat_data(complex_data.size() * 2);
     
@@ -101,6 +115,13 @@ inline std::vector<Type::real> flatten_complex_data(const std::vector<Type::comp
     return flat_data;
 }
 
+/**
+ * @brief Writes a real/integer buffer as a NumPy `.npy` file.
+ * @param fstream  open output stream.
+ * @param dtype    magic tail ("NUMPY" or "PHOENIX").
+ * @param data     row-major element data.
+ * @param rows,cols matrix shape written into the header.
+ */
 template <typename T>
 void save_binary( std::ofstream& fstream, const std::string& dtype, const std::vector<T>& data, size_t rows, size_t cols ) {
     std::vector<size_t> shape = { rows, cols };
@@ -112,7 +133,11 @@ void save_binary( std::ofstream& fstream, const std::string& dtype, const std::v
     fstream.write( reinterpret_cast<const char*>( data.data() ), rows * cols * sizeof( T ) );
 }
 
-// Overload for complex number saving
+/**
+ * @brief Writes a complex buffer as a NumPy `.npy` file.
+ * @param interleaved  true -> real/imag interleaved (NumPy '<c16'); false -> all
+ *                     reals then all imags.
+ */
 inline void save_binary( std::ofstream& fstream, const std::string& dtype, const std::vector<Type::complex>& data, size_t rows, size_t cols, bool interleaved ) {
     std::vector<size_t> shape = { rows, cols };
     std::vector<char> header = create_binary_header<Type::complex>( shape, dtype );
@@ -125,52 +150,46 @@ inline void save_binary( std::ofstream& fstream, const std::string& dtype, const
     fstream.write( reinterpret_cast<char*>( flat_data.data() ), flat_data.size() * sizeof( Type::real ) );
 }
 
-// Write MATLAB v4 .mat file
-//
-// The MATLAB v4 format is quite simple for a single matrix variable:
-//   1) A 128‑byte descriptive text header (often "MATLAB 4.0 MAT‑file...").
-//   2) An array header of 5 int32 fields:
-//        type   (e.g. 0 == double matrix)
-//        mrows  (# of rows)
-//        ncols  (# of columns)
-//        imagf  (1 if complex, 0 if real)
-//        namelen (length of the variable name + 1 for '\0')
-//   3) The variable name (null‑terminated)
-//   4) The real part data, in column‑major order (mrows*ncols doubles).
-//   5) If imagf==1, the imaginary part data, also mrows*ncols doubles.
-
+/**
+ * @brief On-disk array header of the MATLAB v4 `.mat` format.
+ *
+ * A single-matrix v4 file is: a 128-byte descriptive text header, this 5x int32
+ * array header, the null-terminated variable name, the real part in column-major
+ * order, and — when imagf==1 — the imaginary part in column-major order.
+ */
 #pragma pack( push, 1 )
 struct MatlabV4ArrayHeader {
-    int32_t type; // 0 == double
-    int32_t mrows;
-    int32_t ncols;
-    int32_t imagf;   // 0 == real, 1 == complex
-    int32_t namelen; // includes the null terminator
+    int32_t type;    ///< 0 == double.
+    int32_t mrows;   ///< Number of rows.
+    int32_t ncols;   ///< Number of columns.
+    int32_t imagf;   ///< 0 == real, 1 == complex.
+    int32_t namelen; ///< Variable-name length including the null terminator.
 };
 #pragma pack( pop )
 
-// Helper: reorder a [rows x cols] buffer from row-major to column-major
-// so that MATLAB interprets it in the usual way.  If your data is already
-// column-major, you can skip this step.
+/**
+ * @brief Reorders a row-major [rows x cols] buffer to column-major, which is how
+ * MATLAB interprets stored matrix data.
+ */
 template <typename T>
 std::vector<T> rowMajorToColMajor( const std::vector<T>& src, size_t rows, size_t cols ) {
     std::vector<T> dst( rows * cols );
     for ( size_t j = 0; j < cols; ++j ) {
         for ( size_t i = 0; i < rows; ++i ) {
-            // Source is row-major => index = i*cols + j
-            // Destination is col-major => index = j*rows + i
             dst[j * rows + i] = src[i * cols + j];
         }
     }
     return dst;
 }
 
-// save_matlab4: Real T version
+/**
+ * @brief Writes a real/integer matrix as a MATLAB v4 `.mat` file.
+ * @param var_name  MATLAB variable name (written null-terminated).
+ */
 template <typename T>
 void save_matlab4( std::ofstream& fstream, const std::string& var_name, const std::vector<T>& data, size_t rows, size_t cols ) {
     assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (real)." );
 
-    // 1) Write the 128‑byte descriptive text header
     {
         char header[128];
         std::memset( header, 0, 128 );
@@ -179,37 +198,30 @@ void save_matlab4( std::ofstream& fstream, const std::string& var_name, const st
         fstream.write( header, 128 );
     }
 
-    // 2) Fill the array header
     MatlabV4ArrayHeader array_header;
-    array_header.type = 0; // 0 => T
+    array_header.type = 0;
     array_header.mrows = static_cast<int32_t>( rows );
     array_header.ncols = static_cast<int32_t>( cols );
-    array_header.imagf = 0; // real
-    // var_name.size() + 1 for null terminator
+    array_header.imagf = 0;
     array_header.namelen = static_cast<int32_t>( var_name.size() + 1 );
 
     fstream.write( reinterpret_cast<const char*>( &array_header ), sizeof( array_header ) );
-
-    // 3) Write the variable name (null‑terminated)
     fstream.write( var_name.c_str(), var_name.size() + 1 );
 
-    // 4) Reorder the real data to column-major; write it
     std::vector<T> colMajorData = rowMajorToColMajor( data, rows, cols );
     fstream.write( reinterpret_cast<const char*>( colMajorData.data() ), colMajorData.size() * sizeof( T ) );
 }
 
-// ---------------------------------------------------------------------------
-// In-memory NumPy (.npy) serialisation + parsing.
-//
 // save_binary() writes straight to an ofstream; the .phoenix archive needs the
-// same payload as an in-memory byte range. These two helpers wrap the same
+// same payload as an in-memory byte range. These helpers wrap the same
 // writer/reader semantics so a file written via save_binary() and one written
 // via serialize_npy() are byte-identical for the same input (and therefore a
 // NumPy/Python consumer sees them the same way).
-// ---------------------------------------------------------------------------
 
-// Serialise a real or integer buffer to the full .npy byte payload (header +
-// row-major data). Mirrors save_binary() (little-endian, order='C').
+/**
+ * @brief Serialises a real/integer buffer to the full .npy byte payload (header +
+ * row-major data). Mirrors save_binary() (little-endian, order='C').
+ */
 template <typename T>
 std::vector<char> serialize_npy( const std::vector<T>& data, size_t rows, size_t cols ) {
     const std::vector<size_t> shape = { rows, cols };
@@ -231,16 +243,23 @@ inline std::vector<char> serialize_npy( const std::vector<Type::complex>& data, 
     return bytes;
 }
 
-// A parsed NumPy array (row-major). Exactly one of complex_data/real_data is
-// populated; rows()/cols() describe the last two dims (N_r rows x N_c cols).
+/**
+ * @brief A parsed NumPy array (row-major).
+ *
+ * Exactly one of complex_data/real_data is populated; rows()/cols() describe the
+ * last two dims (N_r rows x N_c cols).
+ */
 struct NumPyArray {
-    std::vector<size_t>       shape;
-    bool                      complex = false; // true => complex_data, else real_data
-    std::vector<Type::complex> complex_data;
-    std::vector<Type::real>    real_data;
+    std::vector<size_t>       shape;      ///< Full shape, fastest dim last.
+    bool                      complex = false; ///< true => complex_data, else real_data.
+    std::vector<Type::complex> complex_data;   ///< populated when complex is true.
+    std::vector<Type::real>    real_data;      ///< populated when complex is false.
 
+    /** @brief Second-to-last dimension (N_r), or 0/1 for degenerate shapes. */
     size_t rows() const { return shape.size() >= 2 ? shape[shape.size() - 2] : ( shape.empty() ? 0 : 1 ); }
+    /** @brief Last dimension (N_c), or 0 when empty. */
     size_t cols() const { return shape.empty() ? 0 : shape.back(); }
+    /** @brief Product of all dimensions. */
     size_t elements() const {
         size_t n = 1;
         for ( auto s : shape ) n *= s;
@@ -248,17 +267,22 @@ struct NumPyArray {
     }
 };
 
-// Read a NumPy .npy payload from a byte range (the memory form of the file
-// handler's text-only loader). Handles v1.0/v2.0/v3.0 headers, little / big /
-// native endianness, complex (c8/c16), real (f4/f8) and integer (i1..u8)
-// dtypes, and converts Fortran-order input to row-major. Returns false and sets
-// `error` on any malformed input.
-//
-// `accept_phoenix` additionally accepts PHOENIX's own `.ash` binary container,
-// which is the same header layout under the 7-byte magic "\x93PHOENIX" (see
-// create_binary_header). This is what lets the file-init layer round-trip the
-// formats the solver writes (subplan 04). Default false keeps the strict .npy
-// behaviour for every existing caller.
+/**
+ * @brief Reads a NumPy `.npy` payload from an in-memory byte range.
+ *
+ * Handles v1.0/v2.0/v3.0 headers, little / big / native endianness, complex
+ * (c8/c16), real (f4/f8) and integer (i1..u8) dtypes, and converts Fortran-order
+ * input to row-major.
+ *
+ * @param bytes           the raw file payload.
+ * @param out             filled with the parsed array on success.
+ * @param error           set to a human-readable reason on failure.
+ * @param accept_phoenix  also accept PHOENIX's own `.ash` container, which is
+ *                        the same header layout under the 7-byte magic
+ *                        "\x93PHOENIX" (see create_binary_header). Default false
+ *                        keeps strict `.npy` behaviour.
+ * @return false on any malformed input.
+ */
 inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error,
                          bool accept_phoenix = false ) {
     out = NumPyArray{};
@@ -474,16 +498,15 @@ inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::s
     return true;
 }
 
-// save_matlab4: Complex version
-//
-// We assume the input `data` may be interleaved or not, but we flatten to
-// separate real block + separate imaginary block in column-major order.
-// That is how MATLAB v4 expects complex data: real block, then imag block.
-
+/**
+ * @brief Writes a complex matrix as a MATLAB v4 `.mat` file.
+ *
+ * MATLAB v4 expects complex data as a real block followed by an imaginary
+ * block, each in column-major order.
+ */
 inline void save_matlab4_complex( std::ofstream& fstream, const std::string& var_name, const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
     assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (complex)." );
 
-    // 1) 128‑byte descriptive text header
     {
         char header[128];
         std::memset( header, 0, 128 );
@@ -492,28 +515,18 @@ inline void save_matlab4_complex( std::ofstream& fstream, const std::string& var
         fstream.write( header, 128 );
     }
 
-    // 2) Array header
     MatlabV4ArrayHeader array_header;
-    array_header.type = 0; // 0 => double
+    array_header.type = 0;
     array_header.mrows = static_cast<int32_t>( rows );
     array_header.ncols = static_cast<int32_t>( cols );
-    array_header.imagf = 1; // 1 => complex
+    array_header.imagf = 1;
     array_header.namelen = static_cast<int32_t>( var_name.size() + 1 );
 
     fstream.write( reinterpret_cast<const char*>( &array_header ), sizeof( array_header ) );
-
-    // 3) Write the variable name (null‑terminated)
     fstream.write( var_name.c_str(), var_name.size() + 1 );
 
-    // 4) Flatten real & imag parts separately, then reorder each in column-major
-    //    so that MATLAB sees them as the correct shape.
-    //    We'll reuse flatten_complex_data() to get real+imag as separate blocks
-    //    in a single vector, then split them again for column-major reordering.
     const size_t N = rows * cols;
     const std::vector<Type::real> flat_interleaved = flatten_complex_data( data, /*interleaved=*/false );
-    // The above `false` means [all reals..., all imags...].
-    // Reals occupy flat_interleaved[0 .. N-1]
-    // Imags occupy flat_interleaved[N .. 2N-1]
 
     std::vector<Type::real> real_data( N ), imag_data( N );
     for ( size_t i = 0; i < N; ++i ) {
@@ -521,15 +534,11 @@ inline void save_matlab4_complex( std::ofstream& fstream, const std::string& var
         imag_data[i] = flat_interleaved[N + i];
     }
 
-    // Now reorder to column-major:
     std::vector<Type::real> real_col = rowMajorToColMajor( real_data, rows, cols );
     std::vector<Type::real> imag_col = rowMajorToColMajor( imag_data, rows, cols );
 
-    // 5) Write real block
     fstream.write( reinterpret_cast<const char*>( real_col.data() ), real_col.size() * sizeof( Type::real ) );
-
-    // 6) Write imaginary block
     fstream.write( reinterpret_cast<const char*>( imag_col.data() ), imag_col.size() * sizeof( Type::real ) );
 }
 
-} // namespace PHOENIX::simple_binary
+} // namespace PHOENIX::Output

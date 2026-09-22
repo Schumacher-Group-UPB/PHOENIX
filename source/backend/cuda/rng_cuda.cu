@@ -1,6 +1,6 @@
 #include "backend/cuda/rng_cuda.hpp"
 
-#include <thrust/complex.h> // (was reaching this via the old cuda/typedef.cuh)
+#include <thrust/complex.h>
 #include <thrust/device_ptr.h> // thrust::raw_pointer_cast
 
 #include "backend/kernel_runtime.hpp"
@@ -10,9 +10,8 @@
 
 namespace PHOENIX {
 
-// cuRAND engine kernels (AOT: the native engine's device state is cuRAND
-// state, so these cannot be re-expressed as DSL kernels — they are kept as an
-// opt-in that reproduces the legacy stream exactly).
+// cuRAND engine kernels: the native engine's device state is cuRAND state, so
+// these cannot be re-expressed as DSL kernels.
 
 namespace {
 
@@ -45,11 +44,8 @@ PHOENIX_GLOBAL void curand_fill_uniform( int i, curandState* state, C* buffer, c
 
 } // namespace
 
-// RngCUDA
-
 // Dispatch a cuRAND fill kernel over `buffer` (a device complex field of type
-// `elem`) at the device precision. The legacy stream is exactly reproduced at
-// fp64 (the pre-subplan-18 behavior); fp32 runs the same arithmetic in float.
+// `elem`) at the device precision; fp32 runs the same arithmetic in float.
 void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* buffer,
                               Type::uint32 count, Type::real real_amp, Type::real imag_amp, bool gaussian ) {
     const dim3 block( block_size_, 1, 1 );
@@ -70,8 +66,6 @@ void RngCUDA::fillCurandFill( DSL::VectorType elem, curandState* state, void* bu
         }
     }
 }
-
-// RngCUDA
 
 RngCUDA::RngCUDA( KernelRuntime& jit, Dispatcher& dispatcher, Engine engine, Type::uint32 block_size )
     : RngPhilox( jit, dispatcher, block_size ), engine_( engine ) {}

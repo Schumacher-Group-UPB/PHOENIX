@@ -153,7 +153,7 @@ void BufferVulkan::copyIn( size_t offset, size_t bytes, const void* src ) {
 
 void BufferVulkan::copyOut( size_t offset, size_t bytes, void* dst ) {
     if ( bytes == 0 ) return;
-    if ( not device_ ) return; // nothing on the device yet
+    if ( not device_ ) return;
 
     // Host-visible allocation: read back through the mapping. The memory was
     // requested as sequential-write, so it may well be uncached and this read

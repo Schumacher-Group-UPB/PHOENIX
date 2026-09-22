@@ -9,10 +9,11 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Display label for a declared matrix name. The GP names reproduce the pre-C1
-// panel labels exactly (so layouts saved by name keep resolving); any other
-// declared name is shown verbatim. The system grammar has no `display`
-// attribute yet, so the mapping lives here rather than in the document.
+// Display label for a declared matrix name. The GP names reproduce the
+// historical panel labels exactly (so layouts saved by name keep resolving);
+// any other declared name is shown verbatim. The system grammar has no
+// `display` attribute yet, so the mapping lives here rather than in the
+// document.
 std::string matrixDisplayLabel( const std::string& name ) {
     if ( name == "psi" || name == "psi_plus" )   return "Psi+";
     if ( name == "psi_minus" )                   return "Psi-";

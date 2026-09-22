@@ -1,11 +1,11 @@
 # PHOENIX DSL kernel -- reduce_extrema_blocks (pass 1: min/max of |x|^2 over a
 # field)
 #
-# Op-for-op mirror of `reduce_extrema_blocks<T>`. Each block
-# reduces its slice to one {min, max} pair. The AOT's MinMax pair is emitted as
+# Each block
+# reduces its slice to one {min, max} pair. The pair is emitted as
 # two consecutive reals (partials[2*block] = lo, [+1] = hi) so the buffer stays
 # a plain real matrix; min and max are reduced in two separate trees over the
-# identical binary-tree order, which is bit-identical to the AOT's pair combine
+# identical binary-tree order, which is bit-identical to a pair combine
 # (every element's {lo,hi} is {v,v}, so the pair reduce factorizes). Pass 2:
 # reduce_extrema_finish.
 #

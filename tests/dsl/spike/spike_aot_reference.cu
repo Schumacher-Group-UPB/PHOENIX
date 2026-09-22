@@ -1,12 +1,7 @@
 // spike_aot_reference.cu — self-contained scalar reference for the NVRTC spike
-// (see spike_aot_reference.hpp).
-//
-// This used to launch the production AOT `gp_scalar` kernel
-// (include/kernel/kernel_gp_compute.cuh). That kernel is retired (JIT replaces
-// AOT), so the reference is now a standalone CUDA kernel mirroring the retired
-// scalar branch op-for-op — the DSL variants are still validated against a
-// fixed reference on identical geometry/data. Test-local only; it is NOT part
-// of the solver's kernel path.
+// (see spike_aot_reference.hpp). The DSL variants are validated against this
+// fixed reference on identical geometry/data. Test-local only; it is NOT part of
+// the solver's kernel path.
 
 #include "spike_aot_reference.hpp"
 
@@ -19,7 +14,7 @@ namespace PHOENIX::DSL::Spike {
 
 namespace {
 
-// Mirror of the retired gp_scalar scalar branch (non-reservoir, no features).
+// Scalar reference branch (non-reservoir, no features).
 // K1 stage (ch = 0): the thread->padded-index mapping is GENERATE_SUBGRID_INDEX
 // with current_halo = 0.
 __global__ void spike_ref_scalar( int /*i*/, unsigned N_c, unsigned N_r, unsigned halo,

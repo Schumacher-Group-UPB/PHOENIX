@@ -1,8 +1,4 @@
-# systems/nlse2d.system -- plain 2D nonlinear Schrodinger equation (C1, subplan 17).
-#
-# The acceptance demo for C1's system-agnostic claim (D-C1-38): a genuinely
-# non-GP system authored entirely in the C1 system-file grammar and run
-# end-to-end with no core-code change.
+# systems/nlse2d.system -- plain 2D nonlinear Schrodinger equation.
 #
 # Physics (hbar = 1):
 #
@@ -13,8 +9,7 @@
 #     dpsi/dt = i/(2m) laplacian(psi) - i g |psi|^2 psi
 #
 # One complex `state` component, no reservoir/pump/potential, and no SSFM
-# kernel blocks -- so operator-split (SSFM) is unavailable for this system
-# (capability gate, D-C1-22).
+# kernel blocks -- so operator-split (SSFM) is unavailable for this system.
 
 -- System --
 name : nlse2d

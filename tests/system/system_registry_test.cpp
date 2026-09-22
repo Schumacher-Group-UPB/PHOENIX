@@ -1,5 +1,5 @@
 // system_registry_test.cpp — host-only unit tests for the system-derived
-// ParameterRegistry (C1 subplan 03).
+// ParameterRegistry.
 //
 // Asserts that the descriptors synthesized from a parsed SystemDocument match
 // the document's declarations (names, types, units, ranges, defaults) and that
@@ -107,7 +107,7 @@ static void testKindMapping() {
     CHECK( s && s->type == ParamType::String, "string maps to ParamType::String" );
 }
 
-// Derived formulas evaluate against the resolver (D-C1-32).
+// Derived formulas evaluate against the resolver.
 static void testDerivedFormula() {
     std::printf( "-- unit: derived formula evaluation --\n" );
     const std::string src =
@@ -145,8 +145,8 @@ static void testDerivedFormula() {
            "derived parameters are excluded from the registry" );
 }
 
-// C1 subplan 13: the registry exposes the namespaced `--envelope` descriptor and
-// none of the legacy per-envelope flags (D-C1-4 / D-C1-11 clean break).
+// The registry exposes the namespaced `--envelope` descriptor and none of the
+// per-envelope flags.
 static void testEnvelopeCliSurface() {
     std::printf( "-- unit: namespaced envelope CLI surface --\n" );
     selectActiveSystem( "gpscalar" );
@@ -160,7 +160,7 @@ static void testEnvelopeCliSurface() {
         CHECK( find( all, k ) == nullptr, "legacy per-envelope flag removed from the registry" );
 }
 
-// C1 subplan 16: the system catalogue lists the embedded built-ins and every
+// The system catalogue lists the embedded built-ins and every
 // external `.system` file loaded, rejects malformed files with the parser's
 // rendered diagnostics, and never lists an unusable system.
 static void testCatalog() {
@@ -171,7 +171,7 @@ static void testCatalog() {
     CHECK( entries.size() >= 2, "catalogue seeds the built-ins" );
     CHECK( cat.indexOf( "gpscalar" ) >= 0, "gpscalar is listed" );
     CHECK( cat.indexOf( "gptetm" ) >= 0, "gptetm is listed" );
-    CHECK( cat.indexOf( "nlse2d" ) >= 0, "nlse2d (C1 subplan 17) is listed" );
+    CHECK( cat.indexOf( "nlse2d" ) >= 0, "nlse2d is listed" );
     CHECK( entries[0].builtin && entries[0].valid, "built-ins are valid + marked builtin" );
 
     // A valid external file is added under its path, labelled by its declared name.

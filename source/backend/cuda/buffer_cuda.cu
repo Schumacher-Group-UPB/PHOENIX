@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "backend/cuda/cuda_error.hpp" // PHOENIX::checkCudaError
+#include "backend/cuda/cuda_error.hpp"
 
 namespace PHOENIX {
 
@@ -42,7 +42,7 @@ void BufferCUDA::copyIn( size_t offset, size_t bytes, const void* src ) {
 
 void BufferCUDA::copyOut( size_t offset, size_t bytes, void* dst ) {
     if ( bytes == 0 ) return;
-    if ( not device_ ) return; // nothing on the device yet
+    if ( not device_ ) return;
     checkCudaError( cudaMemcpy( dst, static_cast<const unsigned char*>( device_ ) + offset, bytes, cudaMemcpyDeviceToHost ), "BufferCUDA '" + name_ + "': cudaMemcpy (copyOut, device->host)" );
 }
 

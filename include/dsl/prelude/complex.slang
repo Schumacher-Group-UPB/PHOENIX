@@ -6,7 +6,7 @@
 // are overloaded per precision because Slang's math builtins are only
 // resolvable on concrete scalar types.
 //
-// Operation semantics mirror thrust::complex (the current Type::complex):
+// Operation semantics mirror thrust::complex:
 //   - mul/div use thrust's exact op ordering so results agree to the last ulp.
 //   - exp/sqrt are the standard formulas (thrust uses scaled FreeBSD variants;
 //     those differ only in overflow edge cases — outside the physics range).

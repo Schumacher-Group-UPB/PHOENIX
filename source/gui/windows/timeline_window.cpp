@@ -35,8 +35,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
     // The recorder points at SystemParameters::timeline, which the session
-    // always owns — so this is never taken today. It exists because the recorder
-    // became rebindable in preparation for sessions that swap their timeline.
+    // always owns.
     if ( !rec.attached() ) return;
 
     ImGui::SetNextWindowSize( ImVec2( 700, 400 ), ImGuiCond_FirstUseEver );
@@ -45,7 +44,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // ---- Recording (merged into this window) ----
     // Arming only makes sense against a run that can still produce events;
     // stopping must stay possible after a Stop.
     const bool can_toggle = ctx.hasSolver() || rec.recording;
@@ -100,11 +98,9 @@ void TimelineWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // Left: event table | Right: node graph placeholder
     const float avail_x = ImGui::GetContentRegionAvail().x;
     const float col_w   = avail_x * 0.52f;
 
-    // ---- Event table ----
     ImGui::BeginChild( "##tl_list", ImVec2( col_w, 0 ), true );
     {
         if ( ImGui::BeginTable( "##tltable", 5,
@@ -141,12 +137,11 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::EndChild();
     ImGui::SameLine();
 
-    // ---- Right panel: edit selected event ----
     ImGui::BeginChild( "##tl_edit", ImVec2( 0, 0 ), true );
     {
         if ( selected_event_ >= 0 && selected_event_ < (int)rec.timeline->events.size() ) {
-            // NOTE: a copy, not a reference, because resort() below reorders the
-            // vector in place and would invalidate any held reference/index.
+            // A copy, not a reference: resort() below reorders the vector in
+            // place and would invalidate any held reference/index.
             TimelineEvent e = rec.timeline->events[selected_event_];
 
             ImGui::TextUnformatted( "Edit Event" );
@@ -179,7 +174,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 }
             }
 
-            // Editable fields
             {
                 char key_buf[256];
                 std::strncpy( key_buf, e.key.c_str(), sizeof( key_buf ) - 1 );
@@ -221,7 +215,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
     }
     ImGui::EndChild();
 
-    // ---- Export popup ----
     if ( ImGui::BeginPopupModal( "Export Timeline##exportpop", nullptr,
                                  ImGuiWindowFlags_AlwaysAutoResize ) ) {
         ImGui::TextUnformatted( "Export timeline to:" );

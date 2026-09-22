@@ -1,9 +1,3 @@
-// Per-backend skeleton assembly (include/dsl/skeleton.hpp).
-// Fixed launch/indexing scaffolding + metadata-derived param/define generation.
-// Includes the Linear addressing prologue (block reductions), the `-- Shared --`
-// groupshared storage, the pointer-array (`& matrix*`) raw-pointer params (halo
-// kernels) and the cross-subgrid geometry defines.
-
 #include "dsl/skeleton.hpp"
 
 #include <stdexcept>
@@ -33,15 +27,6 @@ std::string pointerArraySlangType( const Binding& m ) {
     return std::string( "Ptr<Ptr<" ) + slangElementType( m.selected ) + ">>";
 }
 
-std::string geometryDefine( const char* name, int value ) {
-    std::string out = "#define PHOENIX_GEOM_";
-    out += name;
-    out += ' ';
-    out += std::to_string( value );
-    out += '\n';
-    return out;
-}
-
 // The fixed addressing prologue shared by every CUDA kernel. Geometry comes
 // from the baked PHOENIX_GEOM_* defines; `i`, `row_stride` and `stage_stride`
 // are the body-visible names. With geometry {count, 1, 0, 0, count} it
@@ -68,9 +53,7 @@ const char* kCudaPrologue = R"SLANG(
 // prologues it does NOT early-return out-of-range threads: a block reduction
 // must have every thread of a partially-filled block reach the barriers, so the
 // BODY guards its loads with `i < phx_domain` (and contributes the reduction's
-// identity). Early-returning here left the trailing shared-memory slots
-// uninitialized and corrupted every reduction whose count was not a multiple of
-// the block size.
+// identity) — otherwise the trailing shared-memory slots stay uninitialized.
 const char* kLinearPrologue = R"SLANG(
     const int phx_N_c = PHOENIX_GEOM_N_C;
     const int phx_N_r = PHOENIX_GEOM_N_R;

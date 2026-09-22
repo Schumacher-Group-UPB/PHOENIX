@@ -1,6 +1,3 @@
-// Isolated kernel benchmark (`--benchmark kernels`). See include/bench_kernels.hpp
-// for what this measures and why it exists alongside the runtime --benchmark.
-
 #include "bench_kernels.hpp"
 
 #include <algorithm>
@@ -36,23 +33,21 @@ namespace {
 
 using Captured = KernelRuntime::CapturedLaunch;
 
-// ---- L2 eviction, for the cache-cold column ---------------------------- //
-//
 // A batch of the same kernel runs cache-HOT: every launch after the first finds
-// its working set in L2. A real step does not look like that — the kernels
-// around this one evict it. So the cold column runs an eviction sweep between
-// launches and subtracts the sweep's own cost, measured the same way.
+// its working set in L2. A real step does not look like that — the kernels around
+// this one evict it. So the cold column runs an eviction sweep between launches
+// and subtracts the sweep's own cost, measured the same way.
 //
-// The sweep reuses Family::BandwidthProbe (the existing STREAM-style copy) over
-// a buffer larger than L2, so there is no new kernel and no new DSL source.
+// The sweep reuses Family::BandwidthProbe (the existing STREAM-style copy) over a
+// buffer larger than L2, so there is no new kernel and no new DSL source.
 //
 // SUBTRACTION IS AN APPROXIMATION, and a noise-limited one. The pair
 // (evict, kernel) is not exactly (evict) + (kernel) run separately: the two can
-// overlap at the tail, and the eviction leaves the cache holding ITS lines
-// rather than merely empty. The sweep also costs more than most of these
-// kernels, so cold is a small difference between two larger numbers. The
-// baseline is therefore re-measured per kernel (see measureOne) and the spread
-// of those baselines is reported as the column's noise floor.
+// overlap at the tail, and the eviction leaves the cache holding ITS lines rather
+// than merely empty. The sweep also costs more than most of these kernels, so
+// cold is a small difference between two larger numbers. The baseline is therefore
+// re-measured per kernel (see measureOne) and the spread of those baselines is
+// reported as the column's noise floor.
 struct Evictor {
     bool ready = false;
     KernelRuntime::Key key;
@@ -178,8 +173,6 @@ void measureOne( Dispatcher& disp, const SystemParameters& system, const Evictor
     row.cold.max_us = std::max( 0.0, combined.max_us - alone.median_us );
 }
 
-// ---- report ------------------------------------------------------------- //
-
 std::string sectionTable( const std::string& title, const std::vector<Row>& rows, bool cold_on, double peak_gbs ) {
     std::ostringstream ss;
     ss << "\n--- " << title << " ---\n";
@@ -249,20 +242,16 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
         Dispatcher& disp = solver->dispatcher();
         KernelRuntime& jit = disp.jit();
 
-        // ---- 1. Learn the launch list from ONE real step ---------------- //
-        //
         // Rather than rebuilding bindings per kernel family by hand (which would
         // drift from the solver the first time a verb changed), arm the capture
-        // sink and take one ordinary step. What comes back is exactly what a
-        // step launches: the right kernels, bindings, shapes and baked feature
-        // flags for THIS runstring.
+        // sink and take one ordinary step. What comes back is exactly what a step
+        // launches: the right kernels, bindings, shapes and baked feature flags for
+        // THIS runstring.
         //
-        // invalidate() must come FIRST. solverSequence only walks the verb
-        // sequence when it (re-)records the plan; once a plan exists it
-        // replays it, and a replay issues no launch() calls at all — so with a
-        // plan already recorded the sink would capture nothing. A freshly
-        // created solver has no plan, which is why the CLI mode worked without
-        // this and the GUI (measuring against a solver mid-run) did not.
+        // invalidate() must come FIRST. solverSequence only walks the verb sequence
+        // when it (re-)records the plan; once a plan exists it replays it, and a
+        // replay issues no launch() calls at all — so with a plan already recorded
+        // the sink would capture nothing.
         disp.invalidate();
 
         std::vector<Captured> captured;
@@ -309,7 +298,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             if ( b > 0.0 ) baselines.push_back( b );
         };
 
-        // ---- 2. Measure the captured kernels ---------------------------- //
         std::vector<Row>& step_rows = out.step;
         for ( const auto& label : order ) {
             if ( !system.benchmark.filter.empty() && label.find( system.benchmark.filter ) == std::string::npos )
@@ -327,12 +315,10 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             step_rows.push_back( std::move( row ) );
         }
 
-        // ---- 3. Summation order sweep ----------------------------------- //
-        //
-        // The sum kernel's cost grows with the number of K terms it folds, and
-        // that is what an iterator's order buys or costs. Key::weights is a
-        // RUNTIME field, so orders the current --iterator never uses can still be
-        // synthesized from a captured descriptor by varying it.
+        // The sum kernel's cost grows with the number of K terms it folds, and that
+        // is what an iterator's order buys or costs. Key::weights is a RUNTIME field,
+        // so orders the current --iterator never uses can still be synthesized from
+        // a captured descriptor by varying it.
         std::vector<Row>& sweep_rows = out.sweep;
         const Captured* sum_template = nullptr;
         for ( const auto& c : captured )
@@ -375,11 +361,9 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             }
         }
 
-        // ---- 4. Reductions ---------------------------------------------- //
-        //
-        // Not reachable by capturing one step: reductions run on output and
-        // adaptive steps, not every step. Driven directly, reusing the same
-        // Reduce::makePlan the dispatcher's own reduce verbs use.
+        // Not reachable by capturing one step: reductions run on output and adaptive
+        // steps, not every step. Driven directly, reusing the same Reduce::makePlan
+        // the dispatcher's own reduce verbs use.
         std::vector<Row>& reduce_rows = out.reduce;
         try {
             auto& wf = solver->matrix.wavefunction_plus;
@@ -438,11 +422,9 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             PHOENIX::print::warn( std::string( "Reduction section skipped: " ) + e.what() );
         }
 
-        // ---- 5. Resolve the cost model ----------------------------------- //
-        //
-        // Now, not earlier: a kernel variant publishes its byte count the first
-        // time it is LAUNCHED, so the sweep orders and the reduction passes only
-        // exist in the store once the measurements above have run.
+        // Now, not earlier: a kernel variant publishes its byte count the first time
+        // it is LAUNCHED, so the sweep orders and the reduction passes only exist in
+        // the store once the measurements above have run.
         {
             const auto costs = KernelCostStore::snapshot();
             const auto resolve = [&]( std::vector<Row>& rows ) {
@@ -473,8 +455,6 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
     }
     return out;
 }
-
-// ---- report ------------------------------------------------------------- //
 
 std::string formatReport( const Results& results, const SystemParameters& system, const std::string& run_id ) {
     const auto& cfg = system.benchmark.kernels;

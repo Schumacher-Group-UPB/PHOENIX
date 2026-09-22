@@ -1,12 +1,8 @@
 // CUDA half of the device seam (include/compute/device.hpp).
-//
 // Host-compiled: it uses only the CUDA *runtime* API, which cl.exe/g++ can
 // include and link against directly — no nvcc needed, and no device code here.
-//
-// The `details` entries are the lines that used to be printed inline by
-// SystemParameters::printSummary(). They live here now because they are facts
-// only the CUDA backend knows how to obtain; the summary just prints whatever
-// the active backend hands it.
+// The `details` entries are facts only the CUDA backend knows how to obtain;
+// the summary just prints whatever the active backend hands it.
 
 #include "compute/device_backends.hpp"
 
@@ -30,8 +26,8 @@ std::string num( double v ) {
 }
 
 // Peak theoretical bandwidth in GB/s: 2 (DDR) * clock * bus width / 8.
-// CUDA 13 removed memoryClockRate/memoryBusWidth from cudaDeviceProp, so the
-// same two numbers have to come from cudaDeviceGetAttribute there.
+// CUDA 13 does not expose memoryClockRate/memoryBusWidth on cudaDeviceProp, so
+// the same two numbers come from cudaDeviceGetAttribute there.
 double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 #if defined( CUDART_VERSION ) && ( CUDART_VERSION >= 13000 )
     (void)prop;
@@ -80,8 +76,7 @@ int cudaSelected( int hint_index ) {
 }
 
 // Make `hint_index` the current device for the process. The --gpu validator
-// (system_initialization.cpp) has already clamped the index; cudaSetDevice is
-// what the solver thread and the harness used to call directly.
+// (system_initialization.cpp) has already clamped the index.
 void cudaSelect( int hint_index ) {
     if ( hint_index >= 0 ) cudaSetDevice( hint_index );
 }

@@ -99,7 +99,7 @@ bool PHOENIX::CLIO::matchKeyword( char** argv, const int argc, int& index, const
 PHOENIX::Type::real PHOENIX::CLIO::getNextInput( char** argv, const int argc, const std::string name, int& index ) {
     if ( index >= argc )
         return 0.0;
-    PHOENIX::print::info( "Read input '" + name + "' as '" + std::string( argv[index] ) + "'", PHOENIX::print::Style::Secondary );
+    PHOENIX::print::debug( "Read input '" + name + "' as '" + std::string( argv[index] ) + "'", PHOENIX::print::Style::Secondary );
     PHOENIX::Type::real result = 0.0;
     try {
         result = std::stod( argv[index++] );
@@ -114,7 +114,7 @@ PHOENIX::Type::real PHOENIX::CLIO::getNextInput( char** argv, const int argc, co
 std::string PHOENIX::CLIO::getNextStringInput( char** argv, const int argc, const std::string name, int& index ) {
     if ( index >= argc )
         return "";
-    PHOENIX::print::info( "Read input " + name + " as " + std::string( argv[index] ), PHOENIX::print::Style::Secondary );
+    PHOENIX::print::debug( "Read input " + name + " as " + std::string( argv[index] ), PHOENIX::print::Style::Secondary );
     try {
         return std::string( argv[index++] );
     } catch ( const std::invalid_argument& e ) {

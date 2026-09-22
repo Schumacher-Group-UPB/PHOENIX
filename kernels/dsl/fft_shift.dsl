@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- fft_shift (2-D quadrant swap of a real filter mask)
 #
-# Op-for-op mirror of `fft_shift_2D`: swaps the four quadrants of
+# Swaps the four quadrants of
 # an N_c x N_r matrix so k = 0 lands in the center. Only the upper-left
 # quadrant threads do work (each cell is touched exactly once). Full-grid
 # kernel (geometry {N_c, N_r, 0, 0, N_c}); `row_stride` = N_c, `stage_stride`

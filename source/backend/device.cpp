@@ -1,9 +1,6 @@
 // Backend dispatch for the Compute::Device queries (include/compute/device.hpp).
-//
-// Deliberately trivial: the interesting code is per-backend, and this file's only
-// job is to route by name. It mirrors makeDispatcher()'s structure — same macros,
-// same "unknown name is not fatal" policy — so the two cannot disagree about
-// which backends exist.
+// Mirrors makeDispatcher()'s structure — same macros, same "unknown name is not
+// fatal" policy — so the two cannot disagree about which backends exist.
 
 #include "compute/device.hpp"
 #include "compute/device_backends.hpp"

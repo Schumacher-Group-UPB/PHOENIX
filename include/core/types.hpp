@@ -1,22 +1,19 @@
 #pragma once
 
 /**
- * The PHOENIX type system and its compiler-portability macros.
+ * @file types.hpp
+ * @brief PHOENIX type system and its compiler-portability macros.
  *
- * This header is BACKEND-NEUTRAL and CUDA-FREE. It is included by nvcc
- * translation units (`.cu`, where `__CUDACC__` is defined) and by host-compiler
- * ones (`.cpp` under cl.exe/g++, where it is not) — and, critically, it must
- * stay buildable with no CUDA toolkit present at all, because a Vulkan-only
- * build is the goal. That is why the scalar types are `std::`, not `thrust::`:
- * thrust ships with CUDA, so a thrust type here would make every consumer
- * require the toolkit.
+ * BACKEND-NEUTRAL and CUDA-FREE: included by nvcc translation units (`.cu`,
+ * where `__CUDACC__` is defined) and by host-compiler ones (`.cpp` under
+ * cl.exe/g++), and buildable with no CUDA toolkit present at all, because a
+ * Vulkan-only build is supported. Scalar types are therefore `std::`, never
+ * `thrust::`.
  *
- * There are no `__global__` kernels anywhere in PHOENIX any more — all device
- * code is JIT-compiled DSL (see kernels/dsl/). `Type::complex` is therefore a
- * HOST type: it describes matrix element layout and does host-side arithmetic
- * (envelopes, normalization, analysis). The device never sees it.
- *
- * Formerly include/cuda/typedef.cuh.
+ * There are no `__global__` kernels: all device code is JIT-compiled DSL (see
+ * kernels/dsl/). `Type::complex` is a HOST type describing matrix element layout
+ * and performing host-side arithmetic (envelopes, normalization, analysis); the
+ * device never sees it.
  */
 
 #include <algorithm>
@@ -26,36 +23,36 @@
 
 namespace PHOENIX::Type {
 
-// Real Numbers. The HOST side is always fp64 (single source of truth) — the
-// build's -DPRECISION no longer selects a host scalar type. The DEVICE
-// precision is a runtime choice: each matrix carries its own device element
-// type (DSL::VectorType) and the JIT kernels compile at the run's precision
-// ceiling (--precision). Host->device syncs convert (demote/widen) as needed.
+/**
+ * @brief Host real scalar. The host side is always fp64 (single source of truth). The
+ * DEVICE precision is a runtime choice: each matrix carries its own device
+ * element type (DSL::VectorType) and the JIT kernels compile at the run's
+ * precision ceiling (`--precision`). Host<->device syncs convert (demote/widen)
+ * as needed.
+ */
 using real = double;
 
-// Complex numbers.
-//
-// std::complex<T> is GUARANTEED by the standard to have the layout of T[2]
-// ([complex.numbers]), which is what lets DeviceMatrix reinterpret host buffers
-// as device elements when the sizes match. thrust::complex only happened to
-// have that layout. This also removes the reason for the
-// THRUST_DISABLE_ABI_NAMESPACE build flag, which existed solely to keep this
-// type's mangling identical between nvcc and the host compiler.
+/**
+ * @brief Host complex scalar. `std::complex<T>` is guaranteed by the standard to have
+ * the layout of `T[2]`, which is what lets DeviceMatrix reinterpret host
+ * buffers as device elements when the sizes match.
+ */
 using complex = std::complex<real>;
 
-using ulong = size_t;
-using uint32 = unsigned int;
+using ulong = size_t;        ///< Host unsigned size type.
+using uint32 = unsigned int; ///< Host 32-bit unsigned type.
 
-// Host-side matrix storage.
+/** @brief Host-side matrix storage. */
 template <typename T>
 using host_vector = std::vector<T>;
 
 } // namespace PHOENIX::Type
 
+// Portability annotations for code shared between nvcc and the host compiler.
 #ifdef __CUDACC__
-// nvcc path
+// nvcc path.
     #define PHOENIX_INLINE __inline__
-// For the GPU Version, the Kernel Functions are static to avoid name mangling
+// Kernel functions are static under nvcc to avoid name mangling.
     #define PHOENIX_COMPILER_SPECIFIC static
     #define PHOENIX_HOST_DEVICE __host__ __device__
     #define PHOENIX_DEVICE __device__
@@ -81,48 +78,55 @@ using host_vector = std::vector<T>;
 #endif
 
 /**
- * Scalar math helpers shared by host code.
+ * @brief Scalar math helpers shared by host code.
  *
- * Formerly PHOENIX::CUDA — renamed because nothing in here is CUDA: it is
- * real/imag/abs2/conjugate plus a set of `using std::` re-exports that let call
- * sites write `Math::sqrt(x)` uniformly for real and complex arguments.
+ * real/imag/abs2/conjugate/mi_conjugate/arg plus a set of `using std::`
+ * re-exports that let call sites write `Math::sqrt(x)` uniformly for real and
+ * complex arguments.
  */
 namespace PHOENIX::Math {
 
+/** @brief Real part of a complex value. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real real( const Type::complex& x ) {
     return x.real();
 }
+/** @brief Imaginary part of a complex value. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real imag( const Type::complex& x ) {
     return x.imag();
 }
 
-// For real numbers, the operators can be the same
+/** @brief Real part of a real value (identity), so generic code can call real() uniformly. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real real( const Type::real& x ) {
     return x;
 }
+/** @brief Imaginary part of a real value (always zero), so generic code can call imag() uniformly. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real imag( const Type::real& x ) {
     return Type::real( 0.0 );
 }
 
+/** @brief Squared modulus |z|² of a complex value. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real abs2( const Type::complex& x ) {
     const auto x_real = real( x );
     const auto x_imag = imag( x );
     return x_real * x_real + x_imag * x_imag;
 }
 
+/** @brief Squared magnitude of a real value. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real abs2( const Type::real x ) {
     return x * x;
 }
 
+/** @brief Complex conjugate. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::complex conjugate( const Type::complex z ) {
     return Type::complex( real( z ), -imag( z ) );
 }
 
-// Calculates -i*z
+/** @brief -i·z. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::complex mi_conjugate( const Type::complex z ) {
     return Type::complex( imag( z ), -real( z ) );
 }
 
+/** @brief Argument (phase) of a complex value. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE Type::real arg( const Type::complex z ) {
     return std::arg( z );
 }
@@ -143,11 +147,14 @@ using std::tan;
 
 } // namespace PHOENIX::Math
 
-// Ordering for complex numbers, by magnitude — needed so the extrema reductions
-// and std::minmax_element can rank complex values.
+/**
+ * @brief Complex ordering by magnitude — needed so the extrema reductions and
+ * std::minmax_element can rank complex values.
+ */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE bool operator<( const PHOENIX::Type::complex& a, const PHOENIX::Type::complex& b ) {
     return PHOENIX::Math::abs2( a ) < PHOENIX::Math::abs2( b );
 }
+/** @brief Complex ordering by magnitude (greater-than); see operator<. */
 PHOENIX_HOST_DEVICE static PHOENIX_INLINE bool operator>( const PHOENIX::Type::complex& a, const PHOENIX::Type::complex& b ) {
     return PHOENIX::Math::abs2( a ) > PHOENIX::Math::abs2( b );
 }

@@ -1,7 +1,6 @@
 # PHOENIX DSL kernel -- gp_scalar_independent (SSFM pulse + stochastic + swap)
 #
-# Op-for-op mirror of `gp_scalar_independent` in
-# include/kernel/kernel_gp_compute.cuh. Full-grid kernel (halo=0 / ch=0 baked).
+# Full-grid kernel (halo=0 / ch=0 baked).
 #
 # Binds (resolver decides by mode):
 #   in_wf_plus/minus        -> wavefunction_plus/minus (spatial result so far)
@@ -50,7 +49,6 @@ out_rv_minus : complex64 | complex32 & matrix
     }
     out_wf_plus[i] = cadd(in_wf_plus[i], result);
 
-    // MARK: Minus
     result = csub(in_wf_minus[i], in_wf_minus[i]);
     for (int k = 0; k < n_pulses; ++k) {
         var pulse = pulse_minus[i + k * stage_stride];
@@ -80,7 +78,6 @@ out_rv_minus : complex64 | complex32 & matrix
         result = cadd(result, dw);
     }
     out_wf_plus[i] = cadd(in_wf_plus[i], result);
-    // Swap the reservoirs
     #if PHOENIX_USE_RESERVOIR
         out_rv_plus[i] = in_rv_plus[i];
     #endif

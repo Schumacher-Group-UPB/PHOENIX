@@ -8,8 +8,6 @@
 
 namespace PHOENIX {
 
-// MARK: Heun2
-
 Heun2::Heun2( SystemParameters& system ) : Solver( system ) {
     k_max_ = 2;
     halo_size_ = 2;
@@ -36,8 +34,6 @@ void Heun2::step( bool variable_time_step ) {
 }
 
 REGISTER_SOLVER( "Heun2", Heun2, false, "Heun2" );
-
-// MARK: Heun3
 
 Heun3::Heun3( SystemParameters& system ) : Solver( system ) {
     k_max_ = 3;

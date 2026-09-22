@@ -1,6 +1,3 @@
-// Summation-kernel emitter (include/dsl/summation_emitter.hpp).
-// Butcher tableau + RK wiring flags -> DslSource (weights as baked scalar params).
-
 #include "dsl/summation_emitter.hpp"
 
 #include <iomanip>
@@ -54,13 +51,6 @@ std::string weightLiteral( double w ) {
 // innermost. Weight n is positional -- it always multiplies stage n, so callers
 // select a later stage by padding with leading zeros (see the contract on
 // DispatcherCUDA::intermediateSumK); skipping the zeros here makes that free.
-//
-// This matches the retired AOT's `sum_single_k` (kernel_summation.cuh), which is
-// what `runge_sum_to_input_kw` used -- but note the AOT only reached that path for
-// MORE than 7 weights. For 1-7 weights it used the hard-coded `k1`..`k7` variants,
-// which are left-associative and retain `0*K` terms. So this form is mathematically
-// equivalent to the AOT and cheaper, but it is not bit-for-bit the AOT's rounding on
-// the tableaus that actually ship.
 std::string sumTerms( const std::vector<double>& weights ) {
     std::vector<std::string> terms;
     for ( std::size_t n = 0; n < weights.size(); ++n )
@@ -315,7 +305,7 @@ std::string coreBody( const SummationOptions& o ) {
             b += dtUpdate( o.complex_dt, "io[i]", "io[i]" );
             break;
         case SummationMode::Error:
-            // cabs2 is the prelude's complex |z|^2 (abs2 is not defined there).
+            // cabs2 is the prelude's complex |z|^2.
             if ( o.reset )
                 b += "    rk_error[i] = cabs2(dt * res);\n";
             else
@@ -323,10 +313,10 @@ std::string coreBody( const SummationOptions& o ) {
             break;
     }
 
-    // C1 subplan 07: inject the system hook after the dt update. `w_sum` (the
-    // sum of the Butcher weights) is the conventional coefficient the GP
-    // Langevin term multiplies by; it is provided unconditionally so a hook may
-    // use it. The hook itself is opaque to this emitter.
+    // Inject the system hook after the dt update. `w_sum` (the sum of the
+    // Butcher weights) is the conventional coefficient the GP Langevin term
+    // multiplies by; it is provided unconditionally so a hook may use it. The
+    // hook itself is opaque to this emitter.
     if ( o.mode != SummationMode::Error ) {
         const std::string hook = hookSnippet( o );
         if ( !hook.empty() ) {
@@ -397,9 +387,9 @@ SummationSpec emitSummationSource( const SummationOptions& opts ) {
     add_scalar( "dt", real );
     for ( std::size_t k = 0; k < n; ++k ) add_scalar( "w" + std::to_string( k ), real );
 
-    // C1 subplan 07: the hook's extra matrices/scalars are declared as inputs.
-    // They are only added when the hook actually contributes to this kernel, so
-    // a component the hook does not touch carries no extra signature.
+    // The hook's extra matrices/scalars are declared as inputs. They are only
+    // added when the hook actually contributes to this kernel, so a component
+    // the hook does not touch carries no extra signature.
     if ( !hookSnippet( opts ).empty() ) {
         for ( const SummationHookBinding& b : opts.hook_inputs )
             add_matrix( b.name, b.types, false );

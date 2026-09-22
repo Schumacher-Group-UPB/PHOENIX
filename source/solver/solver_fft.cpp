@@ -4,14 +4,11 @@
 #include "system/system_parameters.hpp"
 #include "solver/solver.hpp"
 
-/*
- * This function calculates the Fast Fourier Transformation of every declared
- * state component that carries an FFT filter (a `fft filter_by <mask>` slot
- * bound to it, C1 subplan 10 / D-C1-28), saves the result in the component's
- * fft scratch buffer, applies the cached k-space mask and transforms back. The
- * forward transform happens unconditionally because the fft buffers are also
- * the GUI's k-space display; only the mask/inverse half is conditional.
- */
+// Forward-FFTs every declared state component that carries an FFT filter (a
+// `fft filter_by <mask>` slot bound to it), saves the result in the component's
+// fft scratch buffer, applies the cached k-space mask and transforms back. The
+// forward transform happens unconditionally because the fft buffers are also
+// the GUI's k-space display; only the mask/inverse half is conditional.
 
 void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;

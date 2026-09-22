@@ -70,8 +70,8 @@ void renderMatrixPanelWindow( GuiContext& ctx, MatrixPanel& p ) {
         p.saved_dock_id = dock_id;
 
     // The shared toolbar + view body, factored out so the history viewer can
-    // embed the same full matrix plot inside a tab (subplan 06) without opening
-    // a window of its own.
+    // embed the same full matrix plot inside a tab without opening a window of
+    // its own.
     renderMatrixPanelBody( ctx, p );
 
     endWindow();
@@ -90,12 +90,10 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                     : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
     const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
 
-    // ---- Toolbar: labelled groups (Source · Scale · View · History region · Export) ----
     // Groups wrap onto a new row via beginToolbarGroup when they do not fit;
     // per-view-mode controls are hidden (not disabled) — except result-panel
     // state restrictions, which stay BeginDisabled.
 
-    // -- Source: matrix | display mode | view mode --
     beginToolbarGroup( "Source" );
     {
         ImGui::SetNextItemWidth( 200.f );
@@ -144,10 +142,10 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         {
             // The 2D image and the line cut both resample the panel's retained
             // buffer, so both work on a result panel. The 3D surface reads the
-            // same retained buffer too since subplan 06 (renderMatrixPanelBody
-            // / the surface3d result branch), so all three are reachable on a
-            // result panel — as long as there IS retained data. A result panel
-            // with no data yet (result_N == 0) can only offer the 2D view.
+            // same retained buffer too (renderMatrixPanelBody / the surface3d
+            // result branch), so all three are reachable on a result panel — as
+            // long as there IS retained data. A result panel with no data yet
+            // (result_N == 0) can only offer the 2D view.
             static const char* view_labels[] = { "Image", "Line cut", "3D" };
             int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
             ImGui::SetNextItemWidth( 90.f );
@@ -171,7 +169,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     endToolbarGroup();
     toolbarSeparator();
 
-    // -- Scale: Log | Fix range [min max] | colormap | Colorbar | Axes --
     beginToolbarGroup( "Scale" );
     {
         // Shared row: the panel keeps its own serialized fields, the widget is
@@ -203,8 +200,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     endToolbarGroup();
     toolbarSeparator();
 
-    // -- View: Square | FFT shift | Reset view | Freeze | Link view | DL rate |
-    //         Stride (not line cut) | Mini + Auto X/Y (line cut only) --
     beginToolbarGroup( "View" );
     {
         ImGui::Checkbox( "Square##sq", &p.square_aspect );
@@ -262,7 +257,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     }
     endToolbarGroup();
 
-    // -- History region: Pick Region | Hide Region (2D image only) --
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
         toolbarSeparator();
         beginToolbarGroup( "History region" );
@@ -285,7 +279,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         endToolbarGroup();
     }
 
-    // -- Export: Save --
     toolbarSeparator();
     beginToolbarGroup( "Export" );
     {
@@ -331,8 +324,8 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     // Leave the horizontal toolbar flow: everything below sits on a fresh row.
     ImGui::NewLine();
 
-    // ---- Line-cut component visibility / legend (only in 1D mode, complex matrices) ----
-    // Rendered through the shared colour-coded row; the mask is a view over the
+    // Line-cut component visibility / legend (only in 1D mode, complex matrices):
+    // rendered through the shared colour-coded row; the mask is a view over the
     // panel's show_*_curve bools (kept for layout persistence).
     if ( p.view_mode == MatrixPanel::ViewMode::LineCut && src_is_complex ) {
         p.linecut_comp_mask = linecutMaskFromBools( p );
@@ -341,19 +334,19 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             applyMaskToBools( p, p.linecut_comp_mask );
     }
 
-    // ---- Re-render a result panel when a colorize control changed ----
-    // Done here rather than in PanelManager::updateAll(): once the run is
-    // stopped the frame loop skips updateAll() entirely (no solver, no new
-    // data), so the panel itself has to drive its own re-transform.
+    // Re-render a result panel when a colorize control changed. Done here
+    // rather than in PanelManager::updateAll(): once the run is stopped the
+    // frame loop skips updateAll() entirely (no solver, no new data), so the
+    // panel itself has to drive its own re-transform.
     if ( p.is_result ) {
         if ( !( colorizeKey( p ) == key_before ) ) p.result_dirty = true;
         ctx.panels.refreshResultIfDirty( ctx, p );
     }
 
-    // ---- Range info (always visible when data is available) ----
-    // A result panel that re-rendered reports the range of the mode it is
-    // showing NOW; hist_min/hist_max are the run's time series and still hold
-    // the mode it was stopped in.
+    // Range info (always visible when data is available). A result panel that
+    // re-rendered reports the range of the mode it is showing NOW;
+    // hist_min/hist_max are the run's time series and still hold the mode it
+    // was stopped in.
     if ( p.is_result && p.result_range_valid )
         ImGui::TextDisabled( "range: %.3e  \xe2\x80\x94  %.3e", p.result_vmin, p.result_vmax );
     else if ( !p.hist_min.empty() )
@@ -361,9 +354,9 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     else if ( p.is_result )
         ImGui::TextDisabled( "range: n/a" ); // keeps the SameLine() below anchored
 
-    // ---- Retained-memory readout (result panels only) ----
-    // Result panels hold a full host copy of the run's matrix (~16 MB at
-    // 1024^2 complex). Make that visible, and say how to get it back.
+    // Retained-memory readout (result panels only). Result panels hold a full
+    // host copy of the run's matrix (~16 MB at 1024^2 complex). Make that
+    // visible, and say how to get it back.
     if ( p.is_result && p.retainedBytes() > 0 ) {
         ImGui::SameLine();
         const double mb_self  = (double)p.retainedBytes() / ( 1024.0 * 1024.0 );
@@ -377,7 +370,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                        mb_self, mb_total );
     }
 
-    // ---- View mode dispatch ----
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D )
         renderMatrixPanelImage2D( ctx, p, avail );

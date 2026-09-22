@@ -1,15 +1,11 @@
 # PHOENIX DSL kernel -- gp_scalar (RK physics RHS), full feature set
 #
-# Mirror of the AOT scalar + TE/TM branches in the retired
-# include/kernel/kernel_gp_compute.cuh (`gp_scalar`), using the thrust-exact
-# prelude ops. The TE/TM cross operator is a deliberate correction versus the
-# AOT: hamilton_cross_plus builds J+ = delta_LT (del_x - i del_y)^2 acting on
+# The TE/TM cross operator builds J+ = delta_LT (del_x - i del_y)^2 acting on
 # in_wf_minus (and hamilton_cross_minus J- = delta_LT (del_x + i del_y)^2 on
-# in_wf_plus), matching the documented spin-orbit model; the AOT had the mixed
-# derivative sign flipped. Feature selection is compile-time baked: the body is
-# gated by #if PHOENIX_USE_* defines that the skeleton emits from
-# EmitConfig.flag_defines, so the runtime 6-boolean dispatch becomes baked
-# booleans at codegen.
+# in_wf_plus), matching the documented spin-orbit model. Feature selection is
+# compile-time baked: the body is gated by #if PHOENIX_USE_* defines that the
+# skeleton emits from EmitConfig.flag_defines, so the runtime 6-boolean dispatch
+# becomes baked booleans at codegen.
 #
 # Scalar ABI (vector-loads): every unbaked scalar reads
 # `arguments.<type>[index]` in the order below. `w` (RK stage abscissa) is a
@@ -107,7 +103,6 @@ out_rv_minus : complex64 | complex32 & matrix
     hamilton_cross_plus = cmi_conjugate(hamilton_cross_plus);
     hamilton_cross_minus = cmi_conjugate(hamilton_cross_minus);
 
-    // MARK: Wavefunction Plus
     var result = cmul_scalar(hamilton_regular_plus, one_over_h_bar_s * m_eff_scaled);
     #if PHOENIX_USE_POTENTIAL
         [unroll]
@@ -136,7 +131,6 @@ out_rv_minus : complex64 | complex32 & matrix
     #endif
     out_wf_plus[i] = result;
 
-    // MARK: Reservoir Plus
     #if PHOENIX_USE_RESERVOIR
         result = cmul_scalar(p_rv, -(gamma_r + R * np));
         #if PHOENIX_USE_PUMP
@@ -152,7 +146,6 @@ out_rv_minus : complex64 | complex32 & matrix
         out_rv_plus[i] = result;
     #endif
 
-    // MARK: Wavefunction Minus
     result = cmul_scalar(hamilton_regular_minus, one_over_h_bar_s * m_eff_scaled);
     #if PHOENIX_USE_POTENTIAL
         [unroll]
@@ -181,7 +174,6 @@ out_rv_minus : complex64 | complex32 & matrix
     #endif
     out_wf_minus[i] = result;
 
-    // MARK: Reservoir Minus
     #if PHOENIX_USE_RESERVOIR
         result = cmul_scalar(m_rv, -(gamma_r + R * nm));
         #if PHOENIX_USE_PUMP

@@ -1,14 +1,3 @@
-# --- C1 phase: layered matrix initialization unit test ---
-#
-# PHOENIX_matrix_init_test — host-only unit harness for the C1 subplan-04
-# layered init evaluator + file read/interpolation
-# (include/system/definition/matrix_init.hpp +
-# source/system/definition/matrix_init.cpp). Exercises every layer kind
-# (default/empty/random/envelope/copy/file), deterministic random init and the
-# npy/ash/txt read + grid resampling.
-#
-# No CUDA, no Vulkan. Built only when ENABLE_TESTS=ON.
-
 if(ENABLE_TESTS)
 
 add_executable(PHOENIX_matrix_init_test
@@ -34,4 +23,4 @@ set_target_properties(PHOENIX_matrix_init_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_system_test_dir}"
 )
 
-endif() # ENABLE_TESTS
+endif()

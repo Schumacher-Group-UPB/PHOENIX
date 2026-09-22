@@ -75,7 +75,6 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
                                             const std::map<std::string, std::string>& staged ) {
     std::string out;
 
-    // Staged structural lines first, in registry order.
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !d.structural || !d.cli_key ) continue;
         const auto it = staged.find( d.cli_key );
@@ -83,8 +82,6 @@ std::string composeLaunchRunstringFromBase( const std::string& base,
         out += structuralLine( d.cli_key, it->second );
     }
 
-    // Then everything else the base serializes to, minus the structural lines the
-    // staged ones just replaced.
     std::istringstream iss( base );
     std::string        line;
     while ( std::getline( iss, line ) )
@@ -145,7 +142,7 @@ std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
 std::string composeImportedRunstring( const std::string& project_runstring,
                                       const std::vector<std::string>& boot_tokens ) {
     // Project config is the base; append the boot CLI tokens on a trailing line
-    // so they win (CLI > project, D-A2-8). The project's --path is dropped.
+    // so they win. The project's --path is dropped.
     std::string out = PHOENIX::stripRunstringPaths( project_runstring );
     if ( !out.empty() && out.back() != '\n' ) out += '\n';
     for ( const auto& t : boot_tokens ) {
@@ -167,7 +164,6 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         return out;
     }
 
-    // ---- Parse ------------------------------------------------------------
     // argv[0] is the (ignored) program name, exactly as SimulationSession's
     // token constructor and bench_harness.cpp build it.
     std::vector<std::string> args;
@@ -193,7 +189,6 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         return out;
     }
 
-    // ---- Range checks, all host-side ---------------------------------------
     const auto& p = sys->p;
 
     // N_c/N_r are unsigned, so "positive" is "non-zero" here.

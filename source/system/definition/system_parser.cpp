@@ -1,13 +1,8 @@
-// System-file parser (include/system/definition/system_document.hpp).
-//
-// One parser for embedded built-in system files and external files (D-C1-8):
+// One parser for embedded built-in system files and external files:
 // line-oriented sections -> `SystemDocument`, with a collected-diagnostic error
 // report (file:line:column + source line) instead of throwing on the first
 // problem. The hot loop never touches this module: the document is parsed once
 // at startup and exposes precomputed name -> index lookups.
-//
-// Host-only and backend-neutral: the only dependency is the DSL type catalog
-// (include/dsl/kernel_format.hpp) for the numeric precision union.
 
 #include "system/definition/system_document.hpp"
 
@@ -27,10 +22,6 @@
 namespace PHOENIX::System {
 
 namespace {
-
-// ---------------------------------------------------------------------------
-// Small string helpers
-// ---------------------------------------------------------------------------
 
 std::string trim( const std::string& s ) {
     auto not_space = []( unsigned char c ) { return !std::isspace( c ); };
@@ -118,10 +109,6 @@ bool isReservedName( const std::string& s ) {
         || s == "state" || s == "input" || s == "output" || s == "auxiliary";
 }
 
-// ---------------------------------------------------------------------------
-// Line model (mirrors the DSL parser so bodies are sliced verbatim)
-// ---------------------------------------------------------------------------
-
 struct Line {
     std::string text;
     std::size_t offset = 0;
@@ -163,10 +150,6 @@ bool isSectionMarker( const std::string& line, std::string& name_out ) {
     name_out = toLower( collapseWhitespace( trim( t.substr( 2, t.size() - 4 ) ) ) );
     return true;
 }
-
-// ---------------------------------------------------------------------------
-// Expression tokens + recursive-descent parsers
-// ---------------------------------------------------------------------------
 
 struct Tok {
     enum class Kind { Ident, Number, Op, LParen, RParen, Comma, End };
@@ -284,8 +267,6 @@ struct ExprReader {
         return e;
     }
 
-    // --- guard (boolean) grammar -------------------------------------------
-
     bool guard( ExprAst& out ) {
         if ( !parseOr( out ) ) return false;
         if ( !atEnd() ) { fail( "unexpected token '" + cur().text + "'" ); return false; }
@@ -386,8 +367,6 @@ struct ExprReader {
         out = make( ExprAst::Kind::Present, name );
         return true;
     }
-
-    // --- formula (arithmetic) grammar --------------------------------------
 
     bool formula( ExprAst& out ) {
         if ( !parseAdd( out ) ) return false;
@@ -499,10 +478,6 @@ struct ExprReader {
         return false;
     }
 };
-
-// ---------------------------------------------------------------------------
-// Verbatim body scanning: `in(x)` / `out(x)` accessors + identifiers
-// ---------------------------------------------------------------------------
 
 // Walk a verbatim kernel/summation body, skipping comments and string/char
 // literals. Records every `in(<name>)` / `out(<name>)` accessor and every other
@@ -635,10 +610,6 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
     return v;
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
 enum class Section { None, System, Parameters, Matrices, Guards };
 
 class Parser {
@@ -661,8 +632,8 @@ class Parser {
     }
 
     // Uniqueness is per declaration kind: a parameter, matrix and guard live in
-    // separate namespaces (D-C1-48 removed the separate envelope-slot namespace:
-    // an `& envelope` matrix IS the slot, named after the matrix).
+    // separate namespaces. An `& envelope` matrix IS the slot, named after the
+    // matrix, so there is no separate envelope-slot namespace.
     bool declare( std::map<std::string, int>& names, const std::string& name, int line, const char* what ) {
         const auto it = names.find( name );
         if ( it != names.end() ) {
@@ -694,8 +665,8 @@ class Parser {
 
     void validate();
     void buildIndexes();
-    // C1 subplan 19 (D-C1-49): synthesize `<name>_amp` / `<name>_amp_next` for
-    // every `& envelope` matrix. Run before buildIndexes()/validate().
+    // Synthesize `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
+    // Run before buildIndexes()/validate().
     void synthesizeEnvelopeAmplitudes();
     bool symbolExists( const std::string& name ) const;
     void validateExprSymbols( const ExprAst& e, const std::string& where );
@@ -709,8 +680,6 @@ class Parser {
     std::map<std::string, int> matrix_line_;
     std::map<std::string, int> guard_line_;
 };
-
-// --- type lists ------------------------------------------------------------
 
 bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl& out ) {
     out = TypeDecl{};
@@ -832,8 +801,6 @@ bool Parser::parseFormulaExpr( const std::string& text, int line_no, ExprAst& ou
     }
     return true;
 }
-
-// --- section handlers ------------------------------------------------------
 
 void Parser::parseSystemLine( const Line& line, int line_no ) {
     const std::string t = trim( line.text );
@@ -1059,8 +1026,6 @@ void Parser::parseGuard( const Line& line, int line_no ) {
     result_.document.guards.push_back( std::move( g ) );
 }
 
-// --- kernel / hook blocks --------------------------------------------------
-
 void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) {
     SystemDocument& doc = result_.document;
     for ( const KernelBlock& existing : doc.kernels ) {
@@ -1097,8 +1062,6 @@ void Parser::addSummation( const std::string& body, int line_no ) {
     hook.identifiers = std::move( ids );
     doc.summation = std::move( hook );
 }
-
-// --- validation ------------------------------------------------------------
 
 bool Parser::symbolExists( const std::string& name ) const {
     const SystemDocument& doc = result_.document;
@@ -1160,7 +1123,7 @@ void Parser::validate() {
     }
 
     // Output names must be unique: they are on-disk file names, so two matrices
-    // resolving to the same name would overwrite each other (subplan 12).
+    // resolving to the same name would overwrite each other.
     {
         std::vector<std::pair<std::string, int>> seen; // name -> first line
         for ( const MatrixDecl& m : doc.matrices ) {
@@ -1175,15 +1138,13 @@ void Parser::validate() {
         }
     }
 
-    // Envelope targets (subplan 19): an envelope IS a matrix, so there is no
-    // separate target to validate.
+    // An envelope IS a matrix, so there is no separate target to validate.
 
-    // Guard expressions.
     for ( const GuardDecl& g : doc.guards ) validateExprSymbols( g.expr, "guard '" + g.name + "'" );
 
-    // Kernel accessors: in()/out() bind state matrices only (D-C1-43), and the
-    // referenced matrix must be declared. Also record the declared parameters
-    // the body references (the emitter consumes this list).
+    // Kernel accessors: in()/out() bind state matrices only, and the referenced
+    // matrix must be declared. Also record the declared parameters the body
+    // references (the emitter consumes this list).
     const auto check_bindings = [&]( const std::vector<BindingDecl>& bindings, const std::string& where ) {
         for ( const BindingDecl& b : bindings ) {
             const int mi = doc.findMatrix( b.name );
@@ -1196,9 +1157,9 @@ void Parser::validate() {
         }
     };
     // Bare matrix references (auxiliary/input matrices such as `dW` or `n_plus`
-    // are accessed by name, not through in()/out(); D-C1-43 reserves the
-    // accessors for state matrices). Record them as read inputs unless the
-    // matrix is already bound by an accessor.
+    // are accessed by name, not through in()/out(), which are reserved for state
+    // matrices). Record them as read inputs unless the matrix is already bound by
+    // an accessor.
     const auto add_bare = [&]( std::vector<BindingDecl>& bindings, const std::vector<std::string>& ids ) {
         for ( const std::string& id : ids ) {
             if ( doc.findMatrix( id ) < 0 ) continue;
@@ -1220,9 +1181,9 @@ void Parser::validate() {
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( k.body, k.line + 1, in, out, ids );
-        // D-C1-43: a state matrix is reachable only through in()/out(). A bare
-        // state reference (the accessor scanner consumes its target, so a state
-        // name surviving in `ids` is bare) is a document error.
+        // A state matrix is reachable only through in()/out(). A bare state
+        // reference (the accessor scanner consumes its target, so a state name
+        // surviving in `ids` is bare) is a document error.
         for ( const std::string& id : ids ) {
             const int mi = doc.findMatrix( id );
             if ( mi >= 0 && doc.matrices[(std::size_t)mi].role == MatrixRole::State )
@@ -1362,10 +1323,6 @@ SystemParseResult Parser::run() {
 }
 
 } // namespace
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 SystemParseResult parseSystemSource( const std::string& text, const std::string& source_name ) {
     Parser parser( text, source_name );

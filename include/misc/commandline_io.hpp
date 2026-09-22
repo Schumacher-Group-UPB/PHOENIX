@@ -6,20 +6,36 @@
 #include "core/types.hpp"
 #include "misc/print.hpp"
 
-namespace PHOENIX::CLIO {
-
-// Console decoration (the old prettyPrint/Control) and the layout helpers
-// (fillLine / unifyLength / centerString*) now live in PHOENIX::print
-// (include/misc/print.hpp). This header keeps only the argv parsing helpers.
+/**
+ * @file commandline_io.hpp
+ * @brief argv parsing helpers and the fatal-error path.
+ *
+ * Console decoration and layout helpers live in PHOENIX::print
+ * (include/misc/print.hpp); this header keeps the argv parsing helpers.
+ */
 
 /**
- * @brief Finds a string in a the argv array and returns its index.
+ * @brief Command-line parsing helpers: argv lookup, glob matching and keyword
+ *        block scanning.
+ */
+namespace PHOENIX::CLIO {
+
+/**
+ * @brief Finds a string in the argv array and returns its index.
  * @param toFind The string to find.
  * @param argc The number of commandline arguments.
  * @param argv The commandline arguments.
  * @param start The index to start searching from.
  */
 int findInArgv( const std::string& toFind, int argc, char** argv, int start = 0 );
+/**
+ * @brief Finds the first argv token matching any of @p toFind.
+ * @param toFind The candidate strings to find.
+ * @param argc The number of commandline arguments.
+ * @param argv The commandline arguments.
+ * @param start The index to start searching from.
+ * @param prefix Optional prefix stripped from @p argv before comparison.
+ */
 int findInArgv( const std::vector<std::string>& toFind, int argc, char** argv, int start = 0, const std::string& prefix = "" );
 
 /**
@@ -55,9 +71,9 @@ int keywordBlockEnd( int argc, char** argv, int begin );
  *
  * The `bool&` overload matches a bare toggle keyword that takes no value.
  *
- * Advancing `index` here rather than at each call site is the point: the
- * hand-rolled versions each had to remember to continue from the value's index
- * without skipping the following keyword.
+ * Advancing `index` here rather than at each call site is the point: a call site
+ * cannot forget to continue from the value's index without skipping the
+ * following keyword.
  *
  * @param argc Upper bound for reads. Pass the block end from keywordBlockEnd so
  * a keyword missing its value cannot swallow the next flag.
@@ -65,8 +81,11 @@ int keywordBlockEnd( int argc, char** argv, int begin );
  * `--benchmark from` reports as "benchmark.from".
  */
 bool matchKeyword( char** argv, const int argc, int& index, const std::string& keyword, PHOENIX::Type::real& out, const std::string& log_prefix = "" );
+/** @brief Integer-valued matchKeyword overload; see above. */
 bool matchKeyword( char** argv, const int argc, int& index, const std::string& keyword, int& out, const std::string& log_prefix = "" );
+/** @brief String-valued matchKeyword overload; see above. */
 bool matchKeyword( char** argv, const int argc, int& index, const std::string& keyword, std::string& out, const std::string& log_prefix = "" );
+/** @brief Bare toggle matchKeyword overload; see above. */
 bool matchKeyword( char** argv, const int argc, int& index, const std::string& keyword, bool& out );
 
 /**
@@ -80,13 +99,15 @@ bool matchKeyword( char** argv, const int argc, int& index, const std::string& k
  * index of the next parameter.
  */
 PHOENIX::Type::real getNextInput( char** arguments, const int argc, const std::string name, int& index );
+/** @brief String-returning variant of getNextInput; see above. */
 std::string getNextStringInput( char** arguments, const int argc, const std::string name, int& index );
 
 /**
- * Automatically calculates the correct representation of a number
- * If the decimal point surpasses the numerical precision, use
- * scientific notation. Else, use fixed point notation.
-*/
+ * @brief Formats a number using scientific notation when its magnitude is
+ *        outside the type's precision, and fixed-point notation otherwise.
+ * @param t  the value to format.
+ * @return the formatted string.
+ */
 template <typename T>
 std::string to_str( T t ) {
     auto numeric_precision = std::numeric_limits<T>::max_digits10;
@@ -103,18 +124,28 @@ std::string to_str( T t ) {
 
 namespace PHOENIX {
 
-// The one way a backend reports an unrecoverable device/API failure: print the
-// message (same pretty formatting every other error uses) and throw, so the run
-// aborts instead of continuing with corrupted state.
-//
-// A distinct exception type so the top-level handler can tell "already reported"
-// (a fatal()) from "reported for the first time here" (any other exception) and
-// never print the same failure twice.
+/**
+ * @brief Exception thrown by fatal() after the message has already been
+ *        printed.
+ *
+ * A distinct type so the top-level handler can tell "already reported" (a
+ * fatal()) from "reported for the first time here" (any other exception) and
+ * never print the same failure twice.
+ */
 class FatalError : public std::runtime_error {
    public:
+    /** @brief Construct with the already-printed failure description. */
     explicit FatalError( const std::string& what ) : std::runtime_error( what ) {}
 };
 
+/**
+ * @brief Reports an unrecoverable device/API failure and aborts the run.
+ *
+ * Prints @p message with the standard error formatting and throws FatalError,
+ * so the run stops instead of continuing with corrupted state.
+ *
+ * @param message  the failure description.
+ */
 [[noreturn]] inline void fatal( const std::string& message ) {
     PHOENIX::print::error( message, PHOENIX::print::Style::ColorText );
     throw FatalError( message );

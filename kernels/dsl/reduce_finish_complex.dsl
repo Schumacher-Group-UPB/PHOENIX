@@ -1,7 +1,6 @@
 # PHOENIX DSL kernel -- reduce_finish_complex (pass 2: reduce complex partials)
 #
-# Op-for-op mirror of `reduce_sum_finish<Acc>` for a complex
-# accumulator (plain-sum path). Same shape as reduce_finish_real.dsl.
+# Plain-sum path. Same shape as reduce_finish_real.dsl.
 
 -- Input --
 partials : complex64 | complex32 & matrix

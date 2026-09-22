@@ -71,7 +71,7 @@ Metadata collectMetadata( const SystemParameters& system ) {
     // The rate the user is shown (control window, printCMD): iterations over
     // cumulative wall time.
     //
-    // NOTE totalRuntime() sums EVERY recorded timing, not wall time. That works
+    // totalRuntime() sums EVERY recorded timing, not wall time. That works
     // for a normal run only because the "Main-Loop" timer (harness.cpp) wraps the
     // solver loop and dominates the sum. A driver that runs the solver without
     // that timer -- the --harness config matrix -- gets the sum of kernel times
@@ -100,7 +100,6 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         if ( key == "Main-Loop" ) continue; // GUI/outer-loop timer, not a kernel
         if ( !opts.filter.empty() && !globMatch( opts.filter, key ) ) continue;
 
-        // Slice the samples: skip warmup, then keep the last max_samples.
         const int n_total = (int)vec.size();
         int start = std::min( opts.warmup, n_total );
         int n = n_total - start;
@@ -166,12 +165,9 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured
     if ( stats.empty() ) return r;
 
     // launches_per_step comes from the timing drain, which is the only place
-    // that sees a whole step. It replaced a calls/max_calls ratio, which was
-    // wrong as soon as two kernels were sampled at different cadences: the
-    // plan's kernels are read every --benchmark every steps while the eager
-    // ones are read on the steps they run, so their call counts are not
-    // comparable and the ratio collapsed the traffic estimate to near zero
-    // (1.3 MB/step, hence an "ideal" of 370k it/s).
+    // that sees a whole step. Sample counts cannot stand in for it: the plan's
+    // kernels are read every --benchmark every steps while the eager ones are
+    // read on the steps they run, so their call counts are not comparable.
     for ( const auto& k : stats ) {
         if ( k.launches_per_step == 0 ) continue; // never drained; no per-step meaning
         r.bytes_per_step += std::uint64_t( k.bytes() ) * k.launches_per_step;
@@ -192,7 +188,7 @@ Roofline computeRoofline( const std::vector<KernelStats>& stats, double measured
 bool exportToJson( const std::string& path, const Metadata& meta, const std::vector<KernelStats>& kernels ) {
     nlohmann::json doc;
 
-    // Fixed insertion order => stable key order for B2 diffing.
+    // Fixed insertion order => stable key order for diffing.
     doc["metadata"]["git_commit"]      = meta.git_commit;
     doc["metadata"]["precision"]       = meta.precision;
     doc["metadata"]["grid"]["N"]       = { meta.N_c, meta.N_r };
@@ -297,7 +293,6 @@ std::string exportRun( const SystemParameters& system, const std::string& dir ) 
     const auto run_id  = makeRunId();
     const auto meta    = collectMetadata( system );
 
-    // Honor the benchmark config's export filter + warmup.
     AggregateOptions opts;
     opts.filter = system.benchmark.filter;
     opts.warmup = system.benchmark.warmup;
@@ -355,7 +350,6 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
     ss << "  total kernel time per step: " << std::fixed << std::setprecision( 3 ) << per_step << " us\n";
     ss << "  total wall time           : " << TimeIt::totalRuntime() << " s\n";
 
-    // ---- roofline ----
     const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     if ( rl.bytes_per_step > 0 ) {
         ss << "  traffic per step          : " << std::setprecision( 2 )

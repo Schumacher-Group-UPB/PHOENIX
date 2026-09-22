@@ -34,19 +34,16 @@ void renderNotifications( NotificationCenter& center ) {
 
     const double now = ImGui::GetTime();
 
-    // Fold freshly drained items into the active sets.
     for ( auto& n : center.drain() ) {
         n.created = now;
         if ( n.level == NotificationLevel::Modal ) modals.push_back( std::move( n ) );
         else                                     toasts.push_back( std::move( n ) );
     }
 
-    // Expire timed-out toasts.
     toasts.erase( std::remove_if( toasts.begin(), toasts.end(),
                                   [&]( const GuiNotification& n ) { return now - n.created > kToastLifetime; } ),
                   toasts.end() );
 
-    // ---- Toast stack (top-right, on top of everything) ----
     if ( !toasts.empty() ) {
         const ImGuiViewport* vp  = ImGui::GetMainViewport();
         const float          pad = 12.0f;
@@ -94,7 +91,6 @@ void renderNotifications( NotificationCenter& center ) {
         }
     }
 
-    // ---- Modal queue (one at a time, requires explicit OK) ----
     if ( !modals.empty() ) {
         static std::string active_key; // opens the popup once per distinct notification
         const std::string key = modals.front().title + "\x1f" + modals.front().message;

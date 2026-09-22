@@ -5,10 +5,9 @@
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::normalizeImaginaryTimePropagation() {
-    // C1 subplan 10 / D-C1-28: the normalization targets are the declared state
-    // components annotated `& normalize` (GP marks the wavefunction and the
-    // reservoir). Iterating the component handles removes the GP name
-    // hard-coding; the annotation decides which components participate.
+    // The normalization targets are the declared state components annotated
+    // `& normalize` (GP marks the wavefunction and the reservoir); the
+    // annotation decides which components participate.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         if ( !c.normalize ) continue;
 

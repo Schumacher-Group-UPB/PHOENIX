@@ -180,7 +180,7 @@ int main() {
         check( zero.size() == 5, "logs 0 hides the log area" );
     }
 
-    // ---- layout helpers (moved from CLIO) --------------------------------
+    // ---- layout helpers --------------------------------------------------
     {
         CliConfig cfg;
         cfg.color    = CliConfig::Color::Never;

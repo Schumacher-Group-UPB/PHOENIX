@@ -1,24 +1,23 @@
 #pragma once
 
-// PHOENIX compute-backend abstraction root.
-//
-// This namespace is the home of the backend-neutral compute interface
-// (matrices, parameters, kernel objects, execution plans, transfers). For now
-// this tree hosts the host-side (FFTW-backed) primitives that previously lived
-// inline in the solver and the GUI. Device-side CUDA code keeps calling its
-// APIs directly for now.
-//
-// Layout:
-//   compute/compute.hpp    this file — namespace root + capability tags
-//   compute/host/fft.hpp   PHOENIX::Compute::Host::FFT — host FFT primitives
-//   compute/host/...       (more host backends land later)
-//   compute/device/...     (CUDA/Vulkan backends land later)
+/**
+ * @file compute.hpp
+ * @brief Root of the backend-neutral compute interface.
+ *
+ * Hosts the host-side (FFTW-backed) primitives. Layout:
+ *   compute/compute.hpp    this file — namespace root + capability tags
+ *   compute/host/fft.hpp   PHOENIX::Compute::Host::FFT — host FFT primitives
+ *   compute/device/...     device-side backends
+ */
 namespace PHOENIX::Compute {
 
-// Capability tags used by the interface; extended as backends land.
-enum class Precision { fp32, fp64 };
+/** @brief Capability tag used by the compute interface. */
+enum class Precision {
+    fp32, ///< single precision.
+    fp64, ///< double precision.
+};
 
-// Host (CPU) execution primitives.
+/** @brief Host (CPU) execution primitives. */
 namespace Host {
 
 } // namespace Host

@@ -35,7 +35,7 @@ void BufferBase::freeHost() {
 
 void BufferBase::get() {
     if ( bytes_ == 0 ) return;
-    if ( not deviceAllocated() ) return; // nothing on the device yet
+    if ( not deviceAllocated() ) return;
     void* h = hostPtr();
     // Blocking copy: the host side may be freed right after, so it must not be
     // read/written asynchronously after this call returns.
@@ -45,7 +45,7 @@ void BufferBase::get() {
 
 void BufferBase::set() {
     if ( bytes_ == 0 ) return;
-    if ( not host_ ) return; // nothing on the host yet
+    if ( not host_ ) return;
     // copyIn allocates the device side on demand, which is exactly the
     // "device side is (re)allocated on demand" half of set()'s contract.
     copyIn( 0, bytes_, host_ );

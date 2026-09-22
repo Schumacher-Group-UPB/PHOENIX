@@ -14,11 +14,11 @@ namespace {
 struct ActiveSystemStorage {
     PHOENIX::System::SystemDocument document;
     std::string source_name;
-    std::string text; // raw source the document was parsed from (subplan 14)
+    std::string text; // raw source the document was parsed from
     bool loaded = false;
     int version = 0;
-    // Subplan 14: in-memory system texts registered by a .phoenix import, keyed
-    // by the name/path the runstring uses for `--system`.
+    // In-memory system texts registered by a .phoenix import, keyed by the
+    // name/path the runstring uses for `--system`.
     std::map<std::string, std::string> registered;
 };
 
@@ -48,8 +48,8 @@ void selectActiveSystem( const std::string& name_or_path ) {
 
     std::string text;
     std::string source = name_or_path;
-    // Subplan 14: a text registered by a .phoenix import wins over a built-in or
-    // a same-named file, so the project reproduces its exact system.
+    // A text registered by a .phoenix import wins over a built-in or a
+    // same-named file, so the project reproduces its exact system.
     const auto reg = s.registered.find( name_or_path );
     if ( reg != s.registered.end() ) {
         text = reg->second;

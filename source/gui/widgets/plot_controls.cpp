@@ -24,8 +24,7 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Colour used by the "Auto X" / "Auto Y" buttons when a follow is armed —
-// same green as the retired "Autoscale TS" button in the Time Evolution window.
+// Colour used by the "Auto X" / "Auto Y" buttons when a follow is armed.
 constexpr ImVec4 kFollowColor{ 0.20f, 0.60f, 0.20f, 0.90f };
 
 // History-buffer control clamps. Shared by historyWindowRow (window + capacity)
@@ -61,10 +60,6 @@ void attachDragTooltip() {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// 1. Per-axis autoscale
-// ---------------------------------------------------------------------------
-
 bool autoscaleButtons( const char* id, AxisFollow& f ) {
     ImGui::PushID( id );
     const bool x_changed = toggleButton( "Auto X", "Auto X", f.x, kFollowColor );
@@ -99,10 +94,6 @@ void breakFollowOnInteraction( AxisFollow& f ) {
     else if ( hy && !hx )   f.y = false;           // Y-axis region only
     else if ( ImPlot::IsPlotHovered() ) f.x = f.y = false; // 2-D body pan/zoom
 }
-
-// ---------------------------------------------------------------------------
-// 2. Scale controls: log / fixed range / colormap
-// ---------------------------------------------------------------------------
 
 bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleControls& s,
                        unsigned show_mask ) {
@@ -140,10 +131,6 @@ bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleCont
     ImGui::PopID();
     return changed;
 }
-
-// ---------------------------------------------------------------------------
-// 3. History-window control
-// ---------------------------------------------------------------------------
 
 bool bufferCapRow( int& cap ) {
     cap = std::max( cap, kMinHistoryWindow );
@@ -219,10 +206,6 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h ) {
     return changed;
 }
 
-// ---------------------------------------------------------------------------
-// 4. FFT recompute cadence
-// ---------------------------------------------------------------------------
-
 bool fftCadenceRow( const char* id, FftCadence& c ) {
     bool changed = false;
     ImGui::PushID( id );
@@ -250,10 +233,6 @@ bool fftCadenceDue( const FftCadence& c, FftTimePoint& last, bool force ) {
     }
     return false;
 }
-
-// ---------------------------------------------------------------------------
-// 5. Colour-coded component toggles
-// ---------------------------------------------------------------------------
 
 std::span<const CompInfo> standardComponents() {
     static const CompInfo s_comps[] = {
@@ -323,10 +302,6 @@ bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed
     return changed;
 }
 
-// ---------------------------------------------------------------------------
-// 6. Toolbar grouping
-// ---------------------------------------------------------------------------
-
 void toolbarGroupBreakIfNeeded( float estimated_width ) {
     if ( ImGui::GetContentRegionAvail().x < estimated_width )
         ImGui::NewLine();
@@ -361,10 +336,6 @@ void toolbarSeparator() {
     ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
 }
 
-// ---------------------------------------------------------------------------
-// 7. Drag-or-edit numeric inputs
-// ---------------------------------------------------------------------------
-
 bool dragOrEditFloat( const char* label, float* v, float speed, float min, float max,
                       const char* fmt ) {
     if ( speed == 0.f ) speed = std::max( std::fabs( *v ), 1.f ) * 0.01f;
@@ -396,10 +367,6 @@ bool dragOrEditInt( const char* label, int* v, float speed, int min, int max, co
     attachDragTooltip();
     return changed;
 }
-
-// ---------------------------------------------------------------------------
-// 8. Two-column table rows (label | field) for dense editors
-// ---------------------------------------------------------------------------
 
 bool tableFloatRow( const char* label, const char* id, float& v, const char* fmt ) {
     ImGui::TableNextRow();
@@ -438,10 +405,6 @@ bool tableRadioRow( const char* label, const char* id, const char* const* names,
     ImGui::TableSetColumnIndex( 1 );
     return radioRow( names, count, idx, disabled_mask );
 }
-
-// ---------------------------------------------------------------------------
-// 9. Export path helper (shared with subplan 10)
-// ---------------------------------------------------------------------------
 
 std::string exportDir( const PHOENIX::SystemParameters& sys, ExportKind kind ) {
     return sys.filehandler.exportDir( kind );

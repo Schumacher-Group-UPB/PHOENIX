@@ -1,19 +1,24 @@
 #pragma once
 
-// Reusable kernel-argument array builder — the "generateKernelArguments"
-// contract for JIT kernels. Turns an emitted DslKernel's param/metadata lists
-// into the ordered void** array that feeds cuLaunchKernel:
-//   - each matrix ParamSpec -> one SlangBuffer ({data ptr, count} by value —
-//     the ABI slangc emits for StructuredBuffer<T> on the CUDA target)
-//   - a pointer-array ParamSpec (halo kernels) -> one raw 8-byte pointer
-//     argument (the device base of the per-subgrid pointer array, T**)
-//   - the Arguments ParamSpec -> one SlangBuffer per used vector, stored in
-//     `used_vectors` (canonical) order — the emitted `struct Arguments` is a
-//     contiguous block of these {ptr,count} pairs.
-// Resolvers supply the runtime pointers (matrices from DeviceMatrix /
-// raw allocations, vectors from DeviceArguments), keeping this header free of
-// any backend dependency. ptrs_ points into this object's stable storage, so
-// the KernelArgList must outlive the launch. Move-only; owns no device memory.
+/**
+ * @file kernel_args.hpp
+ * @brief Reusable kernel-argument array builder for JIT kernels.
+ *
+ * Turns an emitted DslKernel's param/metadata lists into the ordered `void**`
+ * array that feeds the launcher:
+ *   - each matrix ParamSpec -> one SlangBuffer ({data ptr, count} by value —
+ *     the ABI slangc emits for StructuredBuffer<T> on the CUDA target)
+ *   - a pointer-array ParamSpec (halo kernels) -> one raw 8-byte pointer
+ *     argument (the device base of the per-subgrid pointer array, T**)
+ *   - the Arguments ParamSpec -> one SlangBuffer per used vector, stored in
+ *     `used_vectors` (canonical) order — the emitted `struct Arguments` is a
+ *     contiguous block of these {ptr,count} pairs.
+ *
+ * Resolvers supply the runtime pointers (matrices from DeviceMatrix / raw
+ * allocations, vectors from DeviceArguments), keeping this header free of any
+ * backend dependency. `pointers()` points into this object's stable storage, so
+ * the KernelArgList must outlive the launch. Move-only; owns no device memory.
+ */
 
 #include <algorithm>
 #include <cstddef>
@@ -26,44 +31,74 @@
 
 namespace PHOENIX::DSL {
 
-// Slang-emitted StructuredBuffer<T> ABI mirror (16 bytes: data ptr + count,
-// passed by value as the kernel parameter).
+/**
+ * @brief Slang-emitted StructuredBuffer<T> ABI mirror.
+ *
+ * 16 bytes (data ptr + count) passed by value as the kernel parameter.
+ */
 struct SlangBuffer {
-    const void* data = nullptr;
-    size_t count = 0;
-    // Optional actual element size in bytes of the buffer's device data. 0 =
-    // "unknown, skip the cross-check". When nonzero, KernelArgList::make
-    // verifies it matches the kernel binding's resolved DSL type — a runtime
-    // guard against precision mismatches (e.g. a complex32 kernel binding
-    // handed a complex64 buffer, or an "always fp64" kernel binding a demoted
-    // matrix). Populated by the DeviceMatrix / TaggedDeviceBuffer binding sites.
+    const void* data = nullptr; ///< device data pointer.
+    size_t count = 0;           ///< element count.
+    /**
+     * @brief Optional actual element size in bytes of the buffer's device data. 0 =
+     * "unknown, skip the cross-check". When nonzero, KernelArgList::make
+     * verifies it matches the kernel binding's resolved DSL type — a runtime
+     * guard against precision mismatches (e.g. a complex32 kernel binding
+     * handed a complex64 buffer). Populated by the DeviceMatrix /
+     * TaggedDeviceBuffer binding sites.
+     */
     size_t actual_elem_bytes = 0;
 };
 
+/**
+ * @brief Ordered `void**` argument block for one kernel launch.
+ *
+ * Built by make(); owns the resolved buffers and exposes both the positional
+ * pointer array (`pointers()`) the CUDA path uses and the name-keyed bindings
+ * (`named()`) a descriptor-based backend needs.
+ */
 class KernelArgList {
    public:
+    /** @brief Resolves a matrix / pointer-array name to its runtime buffer. */
     using MatrixResolver = std::function<bool( const std::string& name, SlangBuffer& out )>;
+    /** @brief Resolves an Arguments vector type to its runtime buffer. */
     using VectorResolver = std::function<bool( VectorType t, SlangBuffer& out )>;
 
-    // One resolved binding, by the name the KERNEL knows it by. The CUDA path
-    // never needs this — it hands the kernel a positional void** block — but a
-    // descriptor-based backend cannot use positions: it must write each buffer
-    // into the descriptor slot slangc's reflection assigned to that NAME.
-    // Arguments members appear as "arguments.<member>", matching how the
-    // reflection (and the emitted struct) names them.
+    /**
+     * @brief One resolved binding, keyed by the name the KERNEL knows it by.
+     *
+     * The CUDA path never needs this — it hands the kernel a positional void**
+     * block — but a descriptor-based backend cannot use positions: it must write
+     * each buffer into the descriptor slot slangc's reflection assigned to that
+     * NAME. Arguments members appear as "arguments.<member>", matching how the
+     * reflection (and the emitted struct) names them.
+     */
     struct NamedBuffer {
-        std::string name;
-        SlangBuffer buffer;
-        bool is_pointer = false; // a raw device address (Ptr<Ptr<T>>), not a buffer
+        std::string name;    ///< kernel-visible binding name.
+        SlangBuffer buffer;  ///< the resolved buffer / address.
+        bool is_pointer = false; ///< a raw device address (Ptr<Ptr<T>>), not a buffer
     };
 
+    /** @brief Construct an empty argument list. */
     KernelArgList() = default;
+    /** @brief Deleted copy constructor. */
     KernelArgList( const KernelArgList& ) = delete;
+    /** @brief Deleted copy assignment. */
     KernelArgList& operator=( const KernelArgList& ) = delete;
+    /** @brief Move-construct, taking ownership of @p other's storage. */
     KernelArgList( KernelArgList&& ) noexcept = default;
+    /** @brief Move-assign, replacing this list's storage. */
     KernelArgList& operator=( KernelArgList&& ) noexcept = default;
 
-    // Throws std::runtime_error when a required binding cannot be resolved.
+    /**
+     * @brief Build the argument list for @p kernel.
+     * @param kernel   the emitted kernel whose params are resolved.
+     * @param matrices resolves matrix / pointer-array names to buffers.
+     * @param vectors  resolves Arguments vector types to buffers.
+     * @return the resolved argument list.
+     * @throws std::runtime_error when a required binding cannot be resolved or a
+     *         buffer's element size disagrees with the kernel's binding type.
+     */
     static KernelArgList make( const DslKernel& kernel, const MatrixResolver& matrices,
                                const VectorResolver& vectors ) {
         KernelArgList list;
@@ -150,32 +185,37 @@ class KernelArgList {
         return list;
     }
 
+    /** @brief The positional argument block for the launch (nullptr when empty). */
     void** pointers() {
         return ptrs_.empty() ? nullptr : ptrs_.data();
     }
-    // Resolved bindings by kernel-visible name (see NamedBuffer).
+    /** @brief Resolved bindings by kernel-visible name (see NamedBuffer). */
     const std::vector<NamedBuffer>& named() const {
         return named_;
     }
+    /** @brief Number of positional arguments. */
     size_t size() const {
         return ptrs_.size();
     }
 
    private:
-    // The 16-byte ABI mirror of slangc's StructuredBuffer param ({data, count}),
-    // used for the matrix slots AND the Arguments vector block. SlangBuffer
-    // carries extra cross-check metadata (actual_elem_bytes) and is therefore 24
-    // bytes — only the leading ABI pair is ever handed to the kernel, so the
-    // vector block must be stored as AbiBuffer to keep its 16-byte stride.
+    /**
+     * @brief The 16-byte ABI mirror of slangc's StructuredBuffer param.
+     *
+     * Used for the matrix slots AND the Arguments vector block. SlangBuffer
+     * carries extra cross-check metadata (actual_elem_bytes) and is therefore 24
+     * bytes — only the leading ABI pair is ever handed to the kernel, so the
+     * vector block must be stored as AbiBuffer to keep its 16-byte stride.
+     */
     struct AbiBuffer {
-        const void* data;
-        size_t count;
+        const void* data; ///< device data pointer.
+        size_t count;     ///< element count.
     };
-    std::vector<NamedBuffer> named_;
-    std::vector<SlangBuffer> matrix_slots_;
-    std::vector<void*> pointer_slots_;
-    std::vector<AbiBuffer> args_members_;
-    std::vector<void*> ptrs_;
+    std::vector<NamedBuffer> named_;        ///< resolved bindings by kernel-visible name.
+    std::vector<SlangBuffer> matrix_slots_; ///< stable matrix-slot storage the ptrs point into.
+    std::vector<void*> pointer_slots_;      ///< stable pointer-array slot storage.
+    std::vector<AbiBuffer> args_members_;   ///< the Arguments struct's contiguous ABI pairs.
+    std::vector<void*> ptrs_;               ///< positional argument block.
 };
 
 } // namespace PHOENIX::DSL

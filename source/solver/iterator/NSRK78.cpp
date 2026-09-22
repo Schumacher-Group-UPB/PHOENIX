@@ -37,8 +37,7 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
     tableau_.b = { 4241.0 / 88200.0, 0.0, 0.0, 0.0, 0.0, 9946.0 / 23205.0, -10449.0 / 1925.0,
                    415449.0 / 1573075.0, -2025.0 / 5096.0, 48828125.0 / 44900856.0,
                    48828125.0 / 9843561.0, 463.0 / 12600.0, 0.0 };
-    // b_hat is derived from the error row the old step() used, so errorRow()
-    // reproduces it exactly.
+    // b_hat chosen so errorRow() reproduces this scheme's error estimate exactly.
     tableau_.b_hat = {
         3799.0 / 79800.0,
         0.0, 0.0, 0.0, 0.0,
@@ -56,7 +55,7 @@ NSRK78::NSRK78( SystemParameters& system ) : Solver( system ) {
 
 void NSRK78::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {

@@ -1,5 +1,5 @@
-// system_parser_test.cpp — host-only unit tests for the C1 system-file parser
-// (subplan 01). Exercises the grammar end to end: valid minimal/full fixtures,
+// system_parser_test.cpp — host-only unit tests for the system-file parser.
+// Exercises the grammar end to end: valid minimal/full fixtures,
 // accessor scanning, guard/formula ASTs, and a battery of malformed fixtures
 // whose collected diagnostics are asserted.
 //
@@ -34,9 +34,7 @@ static bool hasMessage( const SystemParseResult& r, const std::string& needle ) 
     return false;
 }
 
-// ---------------------------------------------------------------------------
 // Minimal valid file
-// ---------------------------------------------------------------------------
 
 static void testMinimal() {
     std::printf( "-- unit: minimal system file --\n" );
@@ -63,9 +61,7 @@ static void testMinimal() {
     CHECK( r.document.findMatrix( "psi" ) == 0 && r.document.findParameter( "gamma_c" ) == 0, "index lookups" );
 }
 
-// ---------------------------------------------------------------------------
-// Full fixture (covers every construct in the BRAINSTORM sketch)
-// ---------------------------------------------------------------------------
+// Full fixture (covers every construct the parser supports)
 
 static const char* kFullSrc = R"SRC(-- System --
 name : gpscalar
@@ -171,7 +167,7 @@ static void testFull() {
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 3 && states[0] == 0 && states[1] == 1 && states[2] == 2, "ordered state list" );
 
-    // Envelopes (subplan 19: one slot per `& envelope` matrix).
+    // Envelopes (one slot per `& envelope` matrix).
     const std::vector<int> envs = d.envelopeMatrices();
     CHECK( envs.size() == 1 && d.matrices[(std::size_t)envs[0]].name == "pump_plus", "one envelope matrix" );
 
@@ -207,9 +203,7 @@ static void testFull() {
     CHECK( hook_dw && hook_out, "summation hook bindings" );
 }
 
-// ---------------------------------------------------------------------------
-// Embedded built-in systems (subplan 02)
-// ---------------------------------------------------------------------------
+// Embedded built-in systems
 
 static void testBuiltins() {
     std::printf( "-- unit: embedded built-in systems --\n" );
@@ -265,7 +259,7 @@ static void testBuiltins() {
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 2, "two state components (psi, n)" );
 
-    // Envelopes are `& envelope` matrices (subplan 19).
+    // Envelopes are `& envelope` matrices.
     const MatrixDecl* pulse = d.matrix( "pulse" );
     CHECK( pulse && pulse->envelope && pulse->role == MatrixRole::Input, "pulse is an input envelope matrix" );
     const MatrixDecl* init = d.matrix( "initial_state" );
@@ -324,15 +318,13 @@ static void testBuiltins() {
     CHECK( gtk && gtk->body.find( "in_wf_plus" ) == std::string::npos, "gptetm accessor rewrite applied" );
 }
 
-// ---------------------------------------------------------------------------
 // Per-kind symbol namespaces
-// ---------------------------------------------------------------------------
 
 static void testKindNamespaces() {
     std::printf( "-- unit: envelope declaration rules --\n" );
     // `& envelope` is legal on an input matrix (the slot name is the matrix
     // name); a duplicate matrix is still rejected, and `& state & envelope` is
-    // a hard error (D-C1-48).
+    // a hard error.
     const std::string ok_src =
         "-- Matrices --\n"
         "psi : complex64 & matrix & state\n"
@@ -365,9 +357,7 @@ static void testKindNamespaces() {
            "hand-declared synthesized amp rejected" );
 }
 
-// ---------------------------------------------------------------------------
-// Declarative output naming (subplan 12)
-// ---------------------------------------------------------------------------
+// Declarative output naming
 
 static void testOutputNaming() {
     std::printf( "-- unit: output naming --\n" );
@@ -409,9 +399,7 @@ static void testOutputNaming() {
     CHECK( !rt.ok() && hasMessage( rt, "at most one file name" ), "& output rejects extra tokens" );
 }
 
-// ---------------------------------------------------------------------------
 // Malformed fixtures
-// ---------------------------------------------------------------------------
 
 static void expectError( const char* label, const std::string& src, const std::string& needle ) {
     const SystemParseResult r = parseSystemSource( src, "bad.system" );

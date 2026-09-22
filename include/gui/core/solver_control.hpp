@@ -2,6 +2,16 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file solver_control.hpp
+ * @brief The single seam between the GUI thread and the solver thread.
+ *
+ * All pause/resume choreography lives here: the GUI requests a pause via the
+ * shared SolverThreadState, then spins until the solver thread confirms it is
+ * idle (solver_actually_paused) so matrices and parameters can be mutated
+ * safely. Use ScopedSolverPause for any such mutation.
+ */
+
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -10,55 +20,71 @@
 
 namespace PHOENIX::Gui {
 
-// The single seam between the GUI thread and the solver thread.
-//
-// All pause/resume choreography lives here: the GUI requests a pause via the
-// shared SolverThreadState, then spins until the solver thread confirms it is
-// idle (solver_actually_paused) so matrices and parameters can be mutated
-// safely. Use ScopedSolverPause for any such mutation.
+/**
+ * @brief Owns pause/resume coordination and the dirty-flag policy between the GUI and
+ * the solver thread.
+ */
 class SolverControl {
    public:
-    // `system` is the session's parameter set and is always valid; `solver` is
-    // optional because a session may exist before its solver does (setup mode,
-    // next stage). Everything that only needs parameters keeps working either way.
+    /**
+     * @brief Construct with the session's parameter set and optional solver.
+     *
+     * @param system the session's parameter set; always valid.
+     * @param solver the live solver, or nullptr when the session has none yet.
+     */
     SolverControl( SystemParameters& system, Solver* solver ) : system_( &system ), solver_( solver ) {}
 
-    // Rebind when a session gains or loses its solver. Nothing calls these yet —
-    // today the solver exists for the GUI's whole lifetime — but every
-    // solver-touching method below is already written to tolerate a null one.
+    /** @brief Rebind when a session gains a solver. */
     void attachSolver( Solver* solver ) { solver_ = solver; }
+
+    /** @brief Rebind when a session loses its solver. */
     void detachSolver() { solver_ = nullptr; }
 
-    // Rebind the parameter set as well. A relaunch builds a FRESH
-    // SystemParameters (init() is only a partial reset, so a session never
-    // reuses one), which means the old pointer dangles the moment the previous
-    // session is destroyed. Only markParametersDirtyDebounced() reads it, but
-    // that is enough.
+    /**
+     * @brief Rebind the parameter set as well. A relaunch builds a FRESH
+     * SystemParameters (init() is only a partial reset, so a session never
+     * reuses one), which means the old pointer dangles the moment the previous
+     * session is destroyed. Only markParametersDirtyDebounced() reads it, but
+     * that is enough.
+     */
     void attachSystem( SystemParameters& system ) { system_ = &system; }
+
+    /** @brief Whether a solver is currently attached. */
     bool hasSolver() const { return solver_ != nullptr; }
 
-    // The thread state arrives with the first update() call, not at construction.
+    /**
+     * @brief Attach the thread state, which arrives with the first update() call
+     * rather than at construction.
+     */
     void attachThreadState( SolverThreadState* st ) { st_ = st; }
+
+    /** @brief The attached thread state, or nullptr. */
     SolverThreadState* threadState() { return st_; }
 
+    /** @brief Whether the user has requested a pause. */
     bool paused() const { return paused_; }
 
-    // User-facing pause/resume (Space key, Control window button).
+    /** @brief User-facing pause/resume (Space key, Control window button). */
     void setPaused( bool paused ) {
         paused_ = paused;
         if ( !st_ ) return;
         st_->paused.store( paused_ );
         if ( !paused_ ) st_->pause_cv.notify_all();
     }
+
+    /** @brief Toggle the user-facing pause state. */
     void togglePaused() { setPaused( !paused_ ); }
 
-    // pauseForUpdate: if the solver thread is running, request a pause and spin until
-    // it confirms it is idle (solver_actually_paused). Returns true when it auto-paused so
-    // the caller can pass the result straight into resumeAfterUpdate().
-    // When the GUI had already requested a pause (paused_==true) but the solver has not
-    // yet confirmed idleness, this still waits for the confirmation before returning so
-    // callers never mutate solver state while it is mid-iteration.
-    // Returns false when no solver thread is attached or idleness could not be confirmed.
+    /**
+     * @brief Request a pause and spin until the solver thread confirms it is idle.
+     *
+     * Returns true when it auto-paused, so the caller can pass the result
+     * straight into resumeAfterUpdate(). When the GUI had already requested a
+     * pause (paused_==true) but the solver has not yet confirmed idleness, this
+     * still waits for the confirmation before returning so callers never mutate
+     * solver state while it is mid-iteration. Returns false when no solver
+     * thread is attached or idleness could not be confirmed.
+     */
     [[nodiscard]] bool pauseForUpdate() {
         if ( !st_ ) return false;
         // No solver -> no worker thread to park, and nothing it could be racing
@@ -77,7 +103,7 @@ class SolverControl {
         return !was_paused && st_->solver_actually_paused.load();
     }
 
-    // resumeAfterUpdate: iff auto_paused is true, clears paused_ and wakes the solver.
+    /** @brief Resume iff @p auto_paused is true (the value returned by pauseForUpdate()). */
     void resumeAfterUpdate( bool auto_paused ) {
         if ( !auto_paused ) return;
         paused_ = false;
@@ -85,30 +111,38 @@ class SolverControl {
         st_->pause_cv.notify_all();
     }
 
-    // Lock guarding the host display matrices (written by the solver thread in
-    // syncDisplayMatrices/cacheValues/cacheMatrices). Returns an unlocked guard
-    // when no solver thread is attached, so callers can use one code path.
+    /**
+     * @brief Lock guarding the host display matrices (written by the solver thread in
+     * syncDisplayMatrices/cacheValues/cacheMatrices). Returns an unlocked guard
+     * when no solver thread is attached, so callers can use one code path.
+     */
     std::unique_lock<std::mutex> displayLock() {
         if ( !st_ ) return {};
         return std::unique_lock<std::mutex>( st_->display_mutex );
     }
 
-    // Tell the solver that kernel parameters changed (call under ScopedSolverPause).
-    // No-op without a solver: there is no execution plan to re-record, and the
-    // edited parameters are picked up when one is next created.
+    /**
+     * @brief Tell the solver that kernel parameters changed (call under ScopedSolverPause).
+     * No-op without a solver: there is no execution plan to re-record, and the
+     * edited parameters are picked up when one is next created.
+     */
     void markParametersDirty() {
         if ( !solver_ ) return;
         solver_->parameters_are_dirty = true;
     }
 
-    // Debounced variant: while a baked parameter is being edited (slider drag /
-    // rapid edits) a recompile per change would be a recompile storm. With
-    // baking on, the dirty flag is deferred until the edits settle (~250 ms);
-    // with baking off a re-record is cheap, so it fires immediately. The settle
-    // check runs from the GUI frame loop (pollDebouncedDirty). Call under
-    // ScopedSolverPause like markParametersDirty.
-    // bake_parameters is read off the session's SystemParameters rather than off
-    // the solver, so the debounce policy is well-defined with no solver attached.
+    /**
+     * @brief Debounced variant of markParametersDirty().
+     *
+     * While a baked parameter is being edited (slider drag / rapid edits) a
+     * recompile per change would be a recompile storm. With baking on, the
+     * dirty flag is deferred until the edits settle (~250 ms); with baking off
+     * a re-record is cheap, so it fires immediately. The settle check runs from
+     * the GUI frame loop (pollDebouncedDirty). Call under ScopedSolverPause like
+     * markParametersDirty. bake_parameters is read off the session's
+     * SystemParameters rather than off the solver, so the debounce policy is
+     * well-defined with no solver attached.
+     */
     void markParametersDirtyDebounced() {
         if ( !system_->bake_parameters ) {
             markParametersDirty();
@@ -118,8 +152,11 @@ class SolverControl {
         dirty_pending_ = true;
     }
 
-    // Fires the deferred dirty flag once the edits settled. Returns true when
-    // it did. Call once per GUI frame, after the windows rendered.
+    /**
+     * @brief Fires the deferred dirty flag once the edits settled.
+     * Call once per GUI frame, after the windows rendered.
+     * @return true when it fired.
+     */
     bool pollDebouncedDirty() {
         if ( !dirty_pending_ ) return false;
         if ( std::chrono::steady_clock::now() - last_edit_ < kDebounceDelay ) return false;
@@ -132,28 +169,32 @@ class SolverControl {
     }
 
    private:
-    SystemParameters*  system_ = nullptr; // always valid
-    Solver*            solver_ = nullptr; // null while a session has no solver
-    SolverThreadState* st_     = nullptr;
-    bool               paused_ = false;
+    SystemParameters*  system_ = nullptr; ///< always valid
+    Solver*            solver_ = nullptr; ///< null while a session has no solver
+    SolverThreadState* st_     = nullptr; ///< attached thread state, or null
+    bool               paused_ = false;   ///< user-requested pause state
 
-    // Debounced re-bake state.
-    static constexpr std::chrono::milliseconds kDebounceDelay{ 250 };
-    std::chrono::steady_clock::time_point last_edit_{};
-    bool dirty_pending_ = false;
+    static constexpr std::chrono::milliseconds kDebounceDelay{ 250 }; ///< settle time before the deferred dirty fires
+    std::chrono::steady_clock::time_point last_edit_{};              ///< time of the most recent debounced edit
+    bool dirty_pending_ = false;                                     ///< a deferred dirty flag is waiting
 };
 
-// RAII guard for "pause solver -> mutate parameters/matrices -> resume".
+/** @brief RAII guard for "pause solver -> mutate parameters/matrices -> resume". */
 class ScopedSolverPause {
    public:
+    /** @brief Pause (if needed) for the guard's lifetime. */
     explicit ScopedSolverPause( SolverControl& ctl ) : ctl_( ctl ), auto_paused_( ctl.pauseForUpdate() ) {}
+
+    /** @brief Resume iff this guard was the one that auto-paused. */
     ~ScopedSolverPause() { ctl_.resumeAfterUpdate( auto_paused_ ); }
+
+    /** @brief Non-copyable: the guard owns a pause that is released exactly once. */
     ScopedSolverPause( const ScopedSolverPause& ) = delete;
     ScopedSolverPause& operator=( const ScopedSolverPause& ) = delete;
 
    private:
-    SolverControl& ctl_;
-    bool           auto_paused_;
+    SolverControl& ctl_;         ///< the control this guard pauses.
+    bool           auto_paused_; ///< whether this guard performed the pause.
 };
 
 } // namespace PHOENIX::Gui

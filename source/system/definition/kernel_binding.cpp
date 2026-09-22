@@ -1,6 +1,3 @@
-// C1 subplan 06 — kernel accessor resolution (include/system/definition/
-// kernel_binding.hpp). Host-only and backend-neutral.
-
 #include "system/definition/kernel_binding.hpp"
 
 #include <cctype>
@@ -22,8 +19,8 @@ bool isIdentChar( unsigned char c ) {
 const ScalarCatalog& solverScalarCatalog() {
     // The first block is the GP compute kernel's scalar set in the exact order
     // `kernels/dsl/gp_scalar.dsl` declares it (so the emitted Arguments layout
-    // matches the pre-C1 kernel). The tail is the SSFM-only set. `w` is always
-    // baked per stage; the rest are vector-loaded (or baked under -bake).
+    // matches). The tail is the SSFM-only set. `w` is always baked per stage;
+    // the rest are vector-loaded (or baked under -bake).
     static const ScalarCatalog catalog = [] {
         ScalarCatalog c;
         const std::vector<DSL::VectorType> f = { DSL::VectorType::Float64, DSL::VectorType::Float32 };
@@ -53,7 +50,6 @@ const ScalarCatalog& solverScalarCatalog() {
         add( "n_pumps", i );
         add( "n_pulses", i );
         add( "n_potentials", i );
-        // SSFM-only scalars.
         add( "L_x", f );
         add( "L_y", f );
         add( "h_bar_s", f );
@@ -143,7 +139,7 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         if ( !added.insert( name ).second ) continue;
         src.inputs.push_back( { name, m->types, false } );
     }
-    // Outputs: always accessors (D-C1-43), bound as `out_<m>`.
+    // Outputs: always accessors, bound as `out_<m>`.
     for ( const BindingDecl& b : block.outputs ) {
         const MatrixDecl* m = doc.matrix( b.name );
         if ( !m ) continue;
@@ -159,12 +155,12 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         if ( ids.count( e.name ) && scalar_added.insert( e.name ).second )
             src.scalars.push_back( { e.name, e.types } );
 
-    // C1 subplan 17: system-declared parameters are kernel-visible too. A
-    // declared scalar the body references that the host catalog does not carry
-    // (a new system's own parameter, e.g. nlse2d's `g`/`m`) is declared from the
-    // document with its declared precision union; KernelRuntime::scalarValue()
-    // resolves its value from the generic system-value store. Catalog names win
-    // (they carry solver-computed values, not declared ones).
+    // System-declared parameters are kernel-visible too. A declared scalar the
+    // body references that the host catalog does not carry (a new system's own
+    // parameter, e.g. nlse2d's `g`/`m`) is declared from the document with its
+    // declared precision union; KernelRuntime::scalarValue() resolves its value
+    // from the generic system-value store. Catalog names win (they carry
+    // solver-computed values, not declared ones).
     for ( const ParameterDecl& p : doc.params ) {
         if ( p.type.kind != ScalarKind::Numeric ) continue;
         if ( !ids.count( p.name ) ) continue;
@@ -172,9 +168,9 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.scalars.push_back( { p.name, p.type.numeric } );
     }
 
-    // C1 subplan 19 (D-C1-49): every `& envelope` matrix gets a synthesized
-    // Int32 `n_<slot>` count scalar, resolved at codegen by
-    // KernelRuntime::scalarValue(). Declared only when the body references it.
+    // Every `& envelope` matrix gets a synthesized Int32 `n_<slot>` count scalar,
+    // resolved at codegen by KernelRuntime::scalarValue(). Declared only when the
+    // body references it.
     for ( const int mi : doc.envelopeMatrices() ) {
         const std::string n = "n_" + doc.matrices[(std::size_t)mi].name;
         if ( !ids.count( n ) ) continue;

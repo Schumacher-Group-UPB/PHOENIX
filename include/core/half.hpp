@@ -1,40 +1,41 @@
 #pragma once
 
-// IEEE-754 binary16 (half) conversion, without CUDA.
-//
-// The device matrix demotes real buffers to fp16 when the run's precision
-// ceiling asks for it. That conversion used to go through `__half` /
-// `__half2float` from <cuda_fp16.h> — the last CUDA header in the otherwise
-// backend-neutral matrix, and the one thing that stopped it from compiling
-// without the CUDA toolkit.
-//
-// Semantics match __float2half_rn / __half2float exactly: round-to-nearest-even
-// on the way down, exact on the way up, with subnormals, infinities and NaN
-// payload-bit preservation handled. Anything looser would make fp16 runs drift
-// silently against the previous builds rather than fail loudly.
-//
-// `half_t` is a plain 16-bit storage type, NOT an arithmetic type: it exists to
-// name the two bytes that land in a device buffer. All arithmetic happens in
-// float/double on the host and in the DSL kernel on the device.
+/**
+ * @file half.hpp
+ * @brief IEEE-754 binary16 (half) conversion, without CUDA.
+ *
+ * The device matrix demotes real buffers to fp16 when the run's precision
+ * ceiling asks for it. Semantics match `__float2half_rn` / `__half2float`
+ * exactly: round-to-nearest-even on the way down, exact on the way up, with
+ * subnormals, infinities and NaN payload-bit preservation handled. A looser
+ * conversion would let fp16 runs drift silently instead of failing loudly.
+ *
+ * `half_t` is a plain 16-bit storage type, NOT an arithmetic type: it names the
+ * two bytes that land in a device buffer. All arithmetic happens in float/double
+ * on the host and in the DSL kernel on the device.
+ */
 
 #include <cstdint>
 #include <cstring>
 
 namespace PHOENIX {
 
+/** @brief Plain two-byte binary16 storage; carries no arithmetic. */
 struct half_t {
-    std::uint16_t bits = 0;
+    std::uint16_t bits = 0; ///< raw binary16 bit pattern.
 };
 static_assert( sizeof( half_t ) == 2, "half_t must be exactly two bytes" );
 
 namespace detail {
 
+/** @brief Reinterpret the bit pattern of a float as uint32. */
 inline std::uint32_t floatToBits( float f ) {
     std::uint32_t u;
     std::memcpy( &u, &f, sizeof( u ) );
     return u;
 }
 
+/** @brief Reinterpret a uint32 bit pattern as a float. */
 inline float bitsToFloat( std::uint32_t u ) {
     float f;
     std::memcpy( &f, &u, sizeof( f ) );
@@ -43,7 +44,7 @@ inline float bitsToFloat( std::uint32_t u ) {
 
 } // namespace detail
 
-// float -> binary16, round-to-nearest-even.
+/** @brief Convert float to binary16, round-to-nearest-even. */
 inline half_t halfFromFloat( float value ) {
     const std::uint32_t u = detail::floatToBits( value );
     const std::uint32_t sign = ( u >> 16 ) & 0x8000u;
@@ -91,7 +92,7 @@ inline half_t halfFromFloat( float value ) {
     return out;
 }
 
-// binary16 -> float. Always exact: every half is representable as a float.
+/** @brief Convert binary16 to float. Always exact: every half is representable as a float. */
 inline float halfToFloat( half_t value ) {
     const std::uint32_t bits = value.bits;
     const std::uint32_t sign = ( bits & 0x8000u ) << 16;

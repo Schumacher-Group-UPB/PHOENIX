@@ -10,8 +10,8 @@ namespace PHOENIX::Compute::Host::FFT {
 
 namespace {
 
-// Per-precision FFTW API dispatch. plan_* create with FFTW_ESTIMATE (the
-// arrays are never touched, mirroring the original CPU solver path).
+// Per-precision FFTW API dispatch. FFTW_ESTIMATE is safe because the plan is
+// always executed with new-array execute on freshly allocated buffers.
 template <typename T>
 struct FftwApi;
 

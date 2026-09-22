@@ -16,7 +16,7 @@ Newton::Newton( SystemParameters& system ) : Solver( system ) {
     description_ = "Newton's method";
     tableau_.order = 1;
     tableau_.c = { 0.0 };
-    tableau_.a = { {}, {} }; // a[1] = stage 1 (no sum)
+    tableau_.a = { {}, {} };
     tableau_.b = { 1.0 };
     butcher_tableau_ = tableau_.format();
 }

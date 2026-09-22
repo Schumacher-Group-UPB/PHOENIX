@@ -147,8 +147,6 @@ vk::ApplicationInfo applicationInfo() {
 
 } // namespace
 
-// Capability probe (vulkan-free API, see vk_capabilities.hpp)
-
 const std::vector<DeviceInfo>& enumerateDevices() {
     static const std::vector<DeviceInfo> devices = []() -> std::vector<DeviceInfo> {
         std::vector<DeviceInfo> result;
@@ -228,8 +226,6 @@ std::string refuseFp64Message( int index_hint, const std::string& name_hint ) {
 std::string refuseFp64Message( const std::string& hint ) {
     return refuseFp64Message( -1, hint );
 }
-
-// Context
 
 namespace {
 

@@ -67,9 +67,9 @@ class Solver : public PHOENIX::Bench::Sink {
      * device itself (on Vulkan: the VkDevice and the VMA allocator). Everything
      * below allocates FROM it — the matrices, the envelope amplitude buffers, the
      * FFT, the RNG — so all of them must be destroyed before it. With the
-     * dispatcher declared later, Vulkan runs ended in a VMA assertion ("Some
-     * allocations were not freed before destruction of this memory block") as
-     * buffers were released against an already-dead allocator. Do not move it.
+     * dispatcher declared later, buffers are released against an already-dead
+     * allocator and VMA asserts ("Some allocations were not freed before
+     * destruction of this memory block"). Do not move it.
      */
     std::unique_ptr<Dispatcher> dispatcher_;
 
@@ -81,11 +81,10 @@ class Solver : public PHOENIX::Bench::Sink {
      * element type follows the run's complex ceiling (Complex32/Complex64); the
      * host upload converts from the fp64 source of truth.
      *
-     * C1 subplan 08: one entry per declared temporal slot, built from the
-     * system document's envelope registry — the retired fixed
-     * pulse/pump/potential triple is gone. The built-in slot names (`pulse`,
-     * `pump`, `potential`) keep the historical binding names, so the emitted
-     * GP kernels are unchanged.
+     * One entry per declared temporal slot, built from the system document's
+     * envelope registry. The built-in slot names (`pulse`, `pump`, `potential`)
+     * keep their established binding names, so the emitted GP kernels are
+     * unchanged.
      */
     struct TemporalAmplitude {
         PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes evaluated at t
@@ -93,16 +92,33 @@ class Solver : public PHOENIX::Bench::Sink {
         std::string slot;                     ///< declared envelope slot name (binding key)
         Envelope* envelope = nullptr;         ///< resolved source (no per-step name lookup)
     };
-    std::vector<TemporalAmplitude> dev_temporal_amplitudes;
+    std::vector<TemporalAmplitude> dev_temporal_amplitudes; ///< one entry per declared temporal slot
 
-    // Build dev_temporal_amplitudes from the system's declared temporal slots.
-    // Called once from Solver::initialize() (before the first step).
+    /**
+     * @brief Build dev_temporal_amplitudes from the system's declared temporal
+     *        slots.
+     *
+     * Called once from Solver::initialize(), before the first step.
+     */
     void initializeTemporalAmplitudes();
 
-    // The amplitude buffers of a declared temporal slot; nullptr when the slot
-    // is not a temporal envelope. Used by the binding layer and the count
-    // scalars (n_pumps/n_pulses/n_potentials and their general `n_<slot>` form).
+    /**
+     * @brief The amplitude buffer of a declared temporal slot.
+     *
+     * Used by the binding layer and the count scalars (n_pumps/n_pulses/
+     * n_potentials and their general `n_<slot>` form).
+     *
+     * @param slot  the declared envelope slot name.
+     * @return      the slot's amplitude buffer, or nullptr when the slot is not
+     *              a temporal envelope.
+     */
     const PHOENIX::TaggedDeviceBuffer* temporalAmplitude( const std::string& slot ) const;
+
+    /**
+     * @brief The number of amplitudes of a declared temporal slot.
+     * @param slot  the declared envelope slot name.
+     * @return      the amplitude count; 0 when the slot is not a temporal envelope.
+     */
     std::size_t temporalAmplitudeCount( const std::string& slot ) const;
 
     /** All compute matrices (device, plus host mirrors where persistence asks for them). */
@@ -125,8 +141,8 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /**
      * Host-side RNG (Philox) for the random initial-state noise. Deliberately the
-     * same generator as the GUI's envelope noise (Compute::Host::RNG), replacing
-     * the old PHOENIX::Noise, so host-generated fields agree between the two.
+     * same generator as the GUI's envelope noise (Compute::Host::RNG), so
+     * host-generated fields agree between the two.
      */
     Compute::Host::RNG host_rng_;
 
@@ -163,7 +179,7 @@ class Solver : public PHOENIX::Bench::Sink {
     void reseedRandomNumberGenerator( Type::uint32 seed );
 
     /**
-     * @brief Current noise stream position (A2 .phoenix resume, D-A2-3).
+     * @brief Current noise stream position, for resuming a saved run.
      *
      * The counter-based Philox engine exposes its per-step counter, so a saved
      * project can restore a mid-run stream exactly. Returns 0 for an engine that
@@ -309,8 +325,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * Called at the end of iterate(). The eager range is drained on the step it
      * occurred (its slots would be stale otherwise); the plan range is read only
      * every `--benchmark every` steps, because the readback needs a device sync
-     * and paying that per step is what used to make benchmarking cost an order of
-     * magnitude.
+     * and paying that per step is prohibitively expensive.
      */
     void benchFlush();
 
@@ -472,10 +487,9 @@ class Solver : public PHOENIX::Bench::Sink {
      *
      * @param power  the error-scaling exponent, i.e. 1/(order+1) for the scheme
      *               — each iterator passes its own.
-     * @param use_discrete_update_steps  documented intent: use t_delta for
-     *               adjustments of dt between dt_min and dt_max. NOTE: the
-     *               current implementation in solver.cu never reads this
-     *               parameter, so it has no effect today.
+     * @param use_discrete_update_steps  accepted for the documented intent of
+     *               using t_delta for dt adjustments between dt_min and dt_max;
+     *               the current implementation does not read it.
      * @return true when the step is ACCEPTED (error within tolerance); false when
      *         the caller must retry the step with the newly set dt.
      */
@@ -541,10 +555,10 @@ class Solver : public PHOENIX::Bench::Sink {
      * @brief Re-evaluate every active `& regen` matrix's init layers.
      *
      * Called once per step before the step is recorded/launched, and stays
-     * OUTSIDE the recorded execution plan (interface_spec §7): the kernels then
-     * read the freshly regenerated buffer. A `regen` slot whose guard is
-     * inactive is skipped entirely (no work, buffer untouched). C1 subplan 07;
-     * only the RNG-backed `dW` is bound so far.
+     * OUTSIDE the recorded execution plan: the kernels then read the freshly
+     * regenerated buffer. A `regen` slot whose guard is inactive is skipped
+     * entirely (no work, buffer untouched). Only the RNG-backed `dW` is bound so
+     * far.
      */
     void regenerateRegenMatrices();
 
@@ -576,9 +590,13 @@ class Solver : public PHOENIX::Bench::Sink {
     std::string description_;     ///< human-readable scheme description
     std::string butcher_tableau_; ///< pre-rendered tableau for the startup banner
 
-    // The single numeric source of truth for the scheme's coefficients. Each
-    // concrete iterator's constructor builds it and formats butcher_tableau_
-    // from it; step() reads the stage weights and node times from here.
+    /**
+     * @brief The single numeric source of truth for the scheme's coefficients.
+     *
+     * Each concrete iterator's constructor builds it and formats
+     * butcher_tableau_ from it; step() reads the stage weights and node times
+     * from here.
+     */
     RKTableau tableau_;
 
     /**
@@ -593,10 +611,7 @@ class Solver : public PHOENIX::Bench::Sink {
      *
      * MUST cover every stage index the iterator dispatches — each K stage
      * consumes one ring. Getting this wrong is not caught by the compiler:
-     * currentHaloFor() (backend/dispatcher.hpp) throws at dispatch time, and
-     * before that check existed the underflow wrapped to 2^32-1 and produced
-     * silently wrong results. See the post-mortem in
-     * source/solver/iterator/ralston.cpp.
+     * currentHaloFor() (backend/dispatcher.hpp) throws at dispatch time.
      */
     uint32_t halo_size_{ 0 };
 

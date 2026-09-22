@@ -67,9 +67,7 @@ namespace fs = std::filesystem;
     namespace NVRTC = PHOENIX::DSL::NVRTC;
 #endif
 
-// ---------------------------------------------------------------------------
 // Minimal check harness (hard unit checks -> exit code)
-// ---------------------------------------------------------------------------
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -98,9 +96,7 @@ static int g_checks = 0;
         }                                                               \
     } while ( 0 )
 
-// ---------------------------------------------------------------------------
 // File / process helpers
-// ---------------------------------------------------------------------------
 
 static std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
@@ -116,9 +112,7 @@ static std::string readFile( const std::string& path ) {
     return ss.str();
 }
 
-// ---------------------------------------------------------------------------
 // CUDA plumbing (runtime API for memory, driver API for the NVRTC pipeline)
-// ---------------------------------------------------------------------------
 
 static void cudaCheck( cudaError_t r, const char* what ) {
     if ( r != cudaSuccess ) {
@@ -172,7 +166,7 @@ struct C2 { float re = 0.0f, im = 0.0f; };
 struct D2 { double re = 0.0, im = 0.0; };
 
 // Build the void** launch array for an emitted kernel via the library
-// KernelArgList (this used to be the local LaunchPlan). Matrix params map to
+// KernelArgList. Matrix params map to
 // SlangBuffers (resolved by name), the Arguments struct
 // to one SlangBuffer per used vector in canonical order. OwnedArgVectors owns
 // the cudaMalloc'd per-vector device buffers — KernelArgList itself is a view
@@ -229,9 +223,7 @@ static double maxRelDiffC( const T* a, const T* b, int n, int row_offset ) {
     return m;
 }
 
-// ---------------------------------------------------------------------------
 // Unit checks (pure host, no CUDA)
-// ---------------------------------------------------------------------------
 
 static void unitParser() {
     std::printf( "-- unit: parser --\n" );
@@ -563,7 +555,7 @@ static void unitSummation() {
     CHECK( ke.source.find( "RWStructuredBuffer<complex<float>> rk_error" ) == std::string::npos, "error buffer not complex" );
 
     // Multi-element: the vectorized body loops over a flat domain index, bakes
-    // PHOENIX_EPT, and the prologue no longer declares `i`.
+    // PHOENIX_EPT, and the prologue does not declare `i`.
     SummationOptions ov = opts;
     ov.elements_per_thread = kSummationElementsPerThread;
     const SummationSpec specv = emitSummationSource( ov );
@@ -583,9 +575,9 @@ static void unitSummation() {
     CHECK_THROWS( emitSummationSource( SummationOptions{} ), "no weights refused" );
 }
 
-// C1 subplan 07: the system `-- Summation Hook --` is injected into the single
-// per-component summation kernel. The retired `dwTerm()` arithmetic must be
-// reproduced exactly by the GP hook, the reservoir read must gate on the baked
+// The system `-- Summation Hook --` is injected into the single
+// per-component summation kernel. The GP hook must reproduce the reference
+// `dwTerm()` arithmetic exactly, the reservoir read must gate on the baked
 // feature flags, and a per-component slice must not leak another component's
 // statement.
 static void unitSummationHook() {
@@ -630,11 +622,11 @@ static void unitSummationHook() {
         return emitKernel( spec.source, cfg );
     };
 
-    // Stochastic + reservoir: the exact retired dwTerm() expression, with `dW`
+    // Stochastic + reservoir: the exact reference dwTerm() expression, with `dW`
     // in place of `random_number` and `in(n)` in place of `reservoir_plus`.
     const DslKernel k = emitFor( gp.document, "psi", true, true );
     CHECK( k.source.find( "w_sum * dW[i] * csqrt((R * in_n[i] + gamma_c) / (4.0 * dV))" ) != std::string::npos,
-           "hook reproduces the retired dwTerm arithmetic" );
+           "hook reproduces the dwTerm arithmetic" );
     CHECK( k.source.find( "StructuredBuffer<complex<float>> dW" ) != std::string::npos, "hook declares dW input" );
     CHECK( k.source.find( "StructuredBuffer<complex<float>> in_n" ) != std::string::npos, "hook declares in_n input" );
     CHECK( usedOf( k, "dW" ) && usedOf( k, "in_n" ), "reservoir+stochastic hook uses dW and in_n" );
@@ -663,9 +655,7 @@ static void unitSummationHook() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // DeviceArguments unit checks — host-only, in-memory Buffer.
-// ---------------------------------------------------------------------------
 
 // In-memory Buffer for the host-side DeviceArguments semantics checks. Mirrors
 // BufferCUDA's persistence behavior but needs no CUDA runtime.
@@ -792,9 +782,7 @@ static void unitJitCache() {
     CHECK( true, "cache test cleanup" );
 }
 
-// ---------------------------------------------------------------------------
 // Device round-trips
-// ---------------------------------------------------------------------------
 #ifdef PHOENIX_BACKEND_CUDA
 // Emit -> slangc -> NVRTC a DSL source into a module + entry.
 struct CompiledKernel {
@@ -822,7 +810,7 @@ static CompiledKernel compileKernel( const Device& dev, const PHOENIX::DSL::DslK
     return CompiledKernel{ std::move( res.ptx ), std::move( res.module ), k.entry_name, k };
 }
 
-// Subplan 21 regression gate: the emitted source must also compile to SPIR-V.
+// Regression gate: the emitted source must also compile to SPIR-V.
 //
 // The Vulkan backend reuses the DSL bodies and the skeleton verbatim — measured
 // to work for every kernel family, with slangc mapping StructuredBuffer params
@@ -932,10 +920,10 @@ static void roundTripGpScalar( const Device& dev, const PHOENIX::DSL::DslKernel&
 // catching any real algebraic divergence, which shows up orders of magnitude larger.
 static constexpr double kAotUlpTol = 4.0 * 1.1920929e-7;
 
-// Hand-written CUDA reference implementing the RETIRED AOT scalar branch
+// Hand-written CUDA reference implementing the AOT scalar branch
 // (kernel_gp_compute.cuh gp_scalar, scalar non-reservoir path) bit-for-bit,
-// including GENERATE_SUBGRID_INDEX for an arbitrary current halo `ch`. Used to
-// check the DSL skeleton/body at every K-stage halo (ch = halo-Index), which
+// including GENERATE_SUBGRID_INDEX for an arbitrary current halo `ch`. Checks
+// the DSL skeleton/body at every K-stage halo (ch = halo-Index), which
 // the spike (ch=0 only) never covered.
 static const char* kRefScalarCu = R"CUF(struct C2f { float re; float im; };
 extern "C" __global__ void ref_scalar( int /*i*/, int N_c, int N_r, int halo, int ch, int row_offset,
@@ -1066,7 +1054,7 @@ static void roundTripGpScalarCh( const Device& dev, int n, int halo ) {
     }
 }
 
-// Hand-written CUDA reference mirroring the retired AOT `runge_sum_to_input_kw`
+// Hand-written CUDA reference mirroring the `runge_sum_to_input_kw` AOT kernel
 // (right-associative `w0*K0 + (w1*K1 + (w2*K2 + w3*K3))`, `out = in + dt*res`).
 static const char* kRefSumCu = R"CUF(
 struct C2f { float re; float im; };
@@ -1174,9 +1162,6 @@ static void roundTripSummationAot( const Device& dev, int n, int halo ) {
 
 // Regression guard: the summation emitter maps weight n to K stage n
 // POSITIONALLY, so a caller that wants a later stage pads with leading zeros.
-// RK4's `intermediateSumK<2, 0.5>` used to mean `0.5*K2` under the retired AOT's
-// `runge_sum_to_input_k1` (which offset by Index-1); the DSL emitter has no such rule
-// and silently summed K1 instead, degrading RK4 to a first-order scheme that blew up.
 // Here: weights {0, 0.5} must produce `in + dt*0.5*K1`, reading stage 1 and NOT stage 0.
 static void roundTripSummationStageOffset( const Device& dev, int n ) {
     std::printf( "-- device: summation stage selection via leading zeros --\n" );
@@ -1539,10 +1524,8 @@ static void roundTripDatatypeSmoke( const Device& dev ) {
     cudaFree( out_dev );
 }
 
-// ---------------------------------------------------------------------------
 // DeviceArguments device round-trip: real CUDA buffers behind the Buffer
 // factory, DSL kernel reading params via index accesses (vector-loads).
-// ---------------------------------------------------------------------------
 
 // Minimal cudaMalloc-backed Buffer for the DeviceArguments device round-trip
 // (the test cannot link the main binary's BufferCUDA).
@@ -1736,12 +1719,10 @@ static void roundTripDeviceArguments( const Device& dev ) {
     cudaFree( out_dev );
 }
 
-// ---------------------------------------------------------------------------
 // Every utility kernel must emit AND compile through the real pipeline
 // (parser -> emitter -> slangc -> NVRTC). Hard checks: a failed compile is a
 // failure. No device launch (the solver-side A/B lives in the smoke matrix +
 // manual physics comparison).
-// ---------------------------------------------------------------------------
 
 static void emitCompileUtilityKernels( const Device& dev ) {
     std::printf( "-- device: utility-kernel emission + compile --\n" );
@@ -1762,12 +1743,11 @@ static void emitCompileUtilityKernels( const Device& dev ) {
             const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, name, cfg );
             (void)compileKernel( dev, k, "s16_" + name );
             CHECK( true, ( label + " emits + compiles" ).c_str() );
-            // Subplan 21: the emitted source must also reach SPIR-V — that is
+            // The emitted source must also reach SPIR-V — that is
             // what lets the Vulkan backend share the DSL bodies and the
-            // skeleton with CUDA instead of forking them. Now that the source
-            // bakes PHOENIX_TARGET_*, the Vulkan TARGET variant is emitted
-            // separately so a backend-specialized body is checked in the branch
-            // Vulkan actually compiles.
+            // skeleton with CUDA instead of forking them. The Vulkan TARGET
+            // variant is emitted separately so a backend-specialized body is
+            // checked in the branch Vulkan actually compiles.
             PHOENIX::DSL::EmitConfig vk = cfg;
             vk.target = PHOENIX::DSL::DslTarget::Vulkan;
             const PHOENIX::DSL::DslKernel kv = PHOENIX::DSL::emitKernel( src, name, vk );
@@ -1892,13 +1872,10 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Halo family A/B: the DSL halo_sync / halo_to_subgrid / halo_to_full kernels
-// vs host references implementing the RETIRED AOT semantics (kernel_halo.cuh)
-// exactly — pure data movement, so the comparison is bit-exact. Covers a 2x3
-// subgrid layout with non-periodic and periodic boundaries, i.e. the cells that
-// were visibly wrong / crashed in the field.
-// ---------------------------------------------------------------------------
+// vs host references implementing the AOT semantics (kernel_halo.cuh) exactly —
+// pure data movement, so the comparison is bit-exact. Covers a 2x3 subgrid layout
+// with non-periodic and periodic boundaries.
 
 static bool sameC2( const C2& a, const C2& b ) {
     return a.re == b.re && a.im == b.im;
@@ -2271,13 +2248,7 @@ static void roundTripHalo( const Device& dev ) {
 }
 #endif // PHOENIX_BACKEND_CUDA
 
-// ---------------------------------------------------------------------------
-// main
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// C1 subplan 06: system-document -> DSL kernel binding
-// ---------------------------------------------------------------------------
+// system-document -> DSL kernel binding
 
 static void unitDocumentKernel() {
     std::printf( "-- unit: system document kernel binding --\n" );
@@ -2363,10 +2334,10 @@ static void unitDocumentKernel() {
         CHECK( has( src.inputs, "pump_plus" ) && has( src.inputs, "pump_minus" ), "gptetm bare twin pump" );
     }
 
-    // The built-ins declare the full SSFM set (capability gate, D-C1-22).
+    // The built-ins declare the full SSFM set (capability gate).
     CHECK( gp.document.hasSsfm() && te.document.hasSsfm(), "built-ins declare all three SSFM blocks" );
 
-    // C1 subplan 11: the step verbs iterate the declared state component list.
+    // The step verbs iterate the declared state component list.
     // A 1-component and an N-component system must emit distinct binding sets
     // (and hence distinct compiled variants). The component count is part of
     // the KernelRuntime cache key; the emitted source differing is the host-side
@@ -2423,7 +2394,7 @@ static void unitDocumentKernel() {
         }
     }
 
-    // D-C1-43: a non-state accessor is a clear parse error.
+    // A non-state accessor is a clear parse error.
     {
         const std::string bad =
             "-- Matrices --\n"
@@ -2442,7 +2413,7 @@ static void unitDocumentKernel() {
 
 #ifdef PHOENIX_BACKEND_CUDA
 // Emit + compile (slangc -> NVRTC) every document kernel family for both
-// built-in systems. This is the per-family compile gate for subplan 06: a body
+// built-in systems. This is the per-family compile gate: a body
 // or accessor-resolution change that breaks a family fails here, not at run
 // time. All feature flags are on so every #if block is compiled.
 static void compileDocumentKernels( const Device& dev ) {
@@ -2492,7 +2463,7 @@ static void compileDocumentKernels( const Device& dev ) {
             }
         }
 
-        // C1 subplan 07: the system summation hook must emit + compile for every
+        // The system summation hook must emit + compile for every
         // wavefunction component and every reservoir/stochastic combination.
         const std::map<std::string, int> combos[] = {
             { { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_STOCHASTIC", 1 } },

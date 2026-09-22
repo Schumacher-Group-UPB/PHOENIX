@@ -10,16 +10,6 @@
 #include "system/envelope.hpp"
 #include "system/filehandler.hpp"
 
-/**
- * @brief Helperfunction to cast a token seperated list to an enum,
- *        as long as the enum is contained in eval. If not, this
- *        function will throw an exception due to the mat .at access.
- * @tparam eval_enum Enum Class
- * @param input 'split_at' token seperated list of strings
- * @param split_at Token to split the input at
- * @param eval Map that maps a string to an enum
- * @return eval_enum Combined Enum
- */
 template <class eval_enum>
 eval_enum _cast_string_list_to_enum( const std::string& input, std::string split_at, std::map<std::string, eval_enum> eval ) {
     eval_enum ret = static_cast<eval_enum>( 0 );
@@ -63,8 +53,8 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->load_path.push_back( "" );
     this->ads_mode.push_back( p_ads_mode );
     this->ads_value.push_back( p_ads_value );
-    // C1 subplan 20: every addSpacial opens a new term/layer. finalizeLayers()
-    // may later collapse it with an identical spatial profile.
+    // Every addSpacial opens a new term/layer. finalizeLayers() may later
+    // collapse it with an identical spatial profile.
     this->group_identifier.push_back( this->layer_count_ );
     this->layer_count_++;
 }
@@ -90,15 +80,15 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     load_path.push_back( path );
     this->ads_mode.push_back( AdsMode::None );
     this->ads_value.push_back( 0.0 );
-    // C1 subplan 20: a file-loaded spatial component opens a new term/layer.
+    // A file-loaded spatial component opens a new term/layer.
     this->group_identifier.push_back( this->layer_count_ );
     this->layer_count_++;
 }
 
 void PHOENIX::Envelope::addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp ) {
-    // C1 subplan 20: temporal components are no longer de-duplicated by signature;
-    // each is attached to the term opened by the preceding addSpacial. Several
-    // temporal components may share a layer and are summed in updateTemporal().
+    // Temporal components are not de-duplicated by signature; each is attached to
+    // the term opened by the preceding addSpacial. Several temporal components
+    // may share a layer and are summed in updateTemporal().
     this->t0.push_back( t0 );
     this->sigma.push_back( sigma );
     this->freq.push_back( freq );
@@ -114,7 +104,7 @@ void PHOENIX::Envelope::addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real
 }
 
 void PHOENIX::Envelope::addTemporal( const std::string& path ) {
-    // C1 subplan 20: loaded temporal component, attached to the preceding term.
+    // Loaded temporal component, attached to the preceding term.
     t0.push_back( 0 );
     sigma.push_back( 0 );
     freq.push_back( 0 );
@@ -131,15 +121,13 @@ int PHOENIX::Envelope::size() const {
     return amp.size();
 }
 
-// C1 subplan 20: the number of layers == the number of spatial buffers. Each
-// layer carries a (possibly summed) temporal amplitude, so the kernel reads one
-// `NAME_amp[g]` per layer.
+// The number of layers == the number of spatial buffers. Each layer carries a
+// (possibly summed) temporal amplitude, so the kernel reads one `NAME_amp[g]`
+// per layer.
 int PHOENIX::Envelope::groupSize() const {
     return layer_count_;
 }
 
-// Returns the size of a specific group. This is the number of spacial components
-// that are present in the envelope that belong to the group g.
 int PHOENIX::Envelope::sizeOfGroup( int g ) const {
     int count = 0;
     for ( int i = 0; i < group_identifier.size(); i++ ) {
@@ -149,7 +137,7 @@ int PHOENIX::Envelope::sizeOfGroup( int g ) const {
     return count;
 }
 
-// C1 subplan 20 — minimal-buffer merge (D-C1-50). See the header for the rule.
+// Minimal-buffer merge; see the header for the rule.
 void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     const int n_terms = (int)amp.size();
     const std::string label = name.empty() ? std::string( "<envelope>" ) : ( "'" + name + "'" );
@@ -360,8 +348,7 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     layer_count_ = (int)layers.size();
     temporal_envelope.assign( (std::size_t)layer_count_, PHOENIX::Type::complex( 1.0, 0.0 ) );
 
-    // ---- Transparency log (owner request): what collapsed into what and how
-    // many buffers were used. ----
+    // Transparency log: what collapsed into what and how many buffers were used.
     if ( log ) {
         const std::size_t n_before = (std::size_t)n_terms;
         PHOENIX::print::info( "Envelope " + label + ": " + std::to_string( n_before ) + " term(s) -> "
@@ -392,24 +379,18 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
     const auto& key = all_keys.front();
 
     while ( ( index = PHOENIX::CLIO::findInArgv( all_keys, argc, argv, index, "--" ) ) != -1 ) {
-        // Spacial Component
         PHOENIX::print::info( "Parsing envelope '" + key + "'", PHOENIX::print::Style::Secondary );
         // If first argument is "load", save the next argument as the path to the file to load!
         if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", ++index ) == "load" ) {
             auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
             PHOENIX::print::info( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
-            // Ampltitude.
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
-            // Behaviour
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
-            // Polarization
             auto spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
             ret.addSpacial( path, amp, sbehavior, spol );
         } else {
             index--;
-            // Ampltitude.
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
-            // Behaviour
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
 
             // Peek at next token to detect named-parameter syntax
@@ -424,7 +405,6 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             PHOENIX::Type::real leg_ads_value = 0.0;
 
             if ( named_mode ) {
-                // Defaults
                 width_x = 0; width_y = 0;
                 pos_x = 0; pos_y = 0;
                 spol = "both";
@@ -433,8 +413,8 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 stype = "gauss+noDivide";
                 k0_x_val = 0.0; k0_y_val = 0.0;
 
-                // C1 subplan 20: a spatial `add` may be followed by zero or more
-                // `time` clauses; all attach to this term/layer.
+                // A spatial `add` may be followed by zero or more `time` clauses;
+                // all attach to this term/layer.
                 struct TemporalSpec {
                     std::string type;
                     PHOENIX::Type::real t0 = 0, sigma = 0, freq = 0;
@@ -477,7 +457,6 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         temporals.push_back( std::move( ts ) );
                     } else if ( kw == "ads" ) {
                         auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
-                        // Strip trailing "ps" suffix if present
                         if ( ads_str.size() >= 2 && ads_str.substr( ads_str.size() - 2 ) == "ps" )
                             ads_str.erase( ads_str.size() - 2 );
                         if ( AdsModeFromString.count( ads_str ) ) {
@@ -519,7 +498,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 continue; // Temporal already handled; skip the outer temporal block
 
             } else {
-                // Legacy positional mode; put back the peeked token and parse in order
+                // Positional mode; put back the peeked token and parse in order
                 index--;
                 width_x = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_x", index );
                 width_y = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_y", index );
@@ -530,7 +509,6 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
                 stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
 
-                // Optional momenta keyword
                 k0_x_val = 0.0; k0_y_val = 0.0;
                 auto momenta_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_momenta_peek", index );
                 if ( momenta_peek == "momenta" ) {
@@ -539,7 +517,6 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 } else {
                     index--;
                 }
-                // Optional ads keyword
                 auto ads_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads_peek", index );
                 if ( ads_peek == "ads" ) {
                     auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
@@ -562,7 +539,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
         PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
         // If the next argument is "time", read one or more temporal components
-        // (C1 subplan 20: several `time` clauses attach to the same `add`).
+        // (several `time` clauses attach to the same `add`).
         bool temporal_seen = false;
         while ( true ) {
             auto next = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_next", index );
@@ -577,7 +554,6 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 ret.addTemporal( path );
             } else {
                 index--;
-                // Temporal Component
                 PHOENIX::Type::real t0, sigma, freq;
                 auto s_type = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
                 t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
@@ -591,21 +567,16 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             ret.addTemporal( 0, 0, 0, "constant" );
     }
 
-    // C1 subplan 20: compute the minimal buffer set and log the collapses.
+    // Compute the minimal buffer set and log the collapses.
     ret.finalizeLayers( key );
 
     return ret;
 }
 
-/**
- * Hacky way to calculate the envelope as Math::real numbers.
- * This is only done at the beginning of the program and on the CPU.
- * Temporarily copying the results is probably fine.
- */
+// Host-side startup helper: compute as complex, copy out the real part.
 void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear ) {
     std::unique_ptr<PHOENIX::Type::complex[]> tmp_buffer = std::make_unique<PHOENIX::Type::complex[]>( dim.N_c * dim.N_r );
     calculate( tmp_buffer.get(), group, polarization, dim, default_value_if_no_mask, clear );
-// Transfer tmp_buffer to buffer as complex numbers
 #pragma omp parallel for
     for ( int i = 0; i < dim.N_c * dim.N_r; i++ ) {
         buffer[i] = Math::real( tmp_buffer[i] );
@@ -621,14 +592,11 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 buffer[i] = PHOENIX::Type::complex( 0.0, 0.0 );
             bool has_been_set = false;
             for ( int c = 0; c < amp.size(); c++ ) {
-                // If the group identifier does not match, skip the mask
                 if ( group >= 0 and group_identifier[c] != group )
                     continue;
-                // Check if the polarization matches or if the input polarization is both. If not, the envelope is skipped.
                 if ( pol[c] != PHOENIX::Envelope::Polarization::Both and pol[c] != polarization and polarization != PHOENIX::Envelope::Polarization::Both )
                     continue;
 
-                // Calculate X,Y in the grid space
                 auto cx = -dim.L_x / 2.0 + dim.dx * col;
                 auto cy = -dim.L_y / 2.0 + dim.dy * row;
                 // If type contains "local", use local coordinates instead
@@ -638,7 +606,6 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 }
                 has_been_set = true;
 
-                // Default Amplitude
                 PHOENIX::Type::complex amplitude( amp[c], 0.0 );
 
                 PHOENIX::Type::real exp_factor = 1, pre_fractor = 1, exp_function = 1;
@@ -648,9 +615,7 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 if ( cache[c] != nullptr ) {
                     amplitude = cache[c][i] * amp[c];
                 } else {
-                    // Calculate Content of Exponential function
                     exp_factor = 0.5 * ( Math::abs2( ( cx - x[c] ) / width_x[c] ) + Math::abs2( ( cy - y[c] ) / width_y[c] ) );
-                    // Calculate the exponential function
                     exp_function = std::exp( -std::pow( exp_factor, exponent[c] ) );
                     // If the type is a gaussian outer, we calculate std::exp(...)^N instead of std::exp((...)^N)
                     if ( type[c] & PHOENIX::Envelope::EnvType::OuterExponent )
@@ -678,7 +643,6 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                     amplitude = PHOENIX::Type::complex( 0.0, Math::real( amplitude ) );
 
                 PHOENIX::Type::complex contribution = amplitude * pre_fractor * exp_function * charge * momentum_phase;
-                // Add, multiply or replace the contribution to the buffer.
                 if ( behavior[c] & PHOENIX::Envelope::Behavior::Add )
                     buffer[i] = buffer[i] + contribution;
                 else if ( behavior[c] == PHOENIX::Envelope::Behavior::Multiply )
@@ -709,7 +673,7 @@ std::string PHOENIX::Envelope::toString() const {
             os << "  Buffer " << g << " - contains " << sizeOfGroup( g );
             os << ( sizeOfGroup( g ) == 1 ? " Spatial Envelope." : " Spatial Envelopes." ) << std::endl;
         }
-        // C1 subplan 20: list every temporal component summed into this layer.
+        // List every temporal component summed into this layer.
         for ( int j = 0; j < (int)temporal.size(); j++ ) {
             if ( ( j < (int)temporal_layer.size() ? temporal_layer[(size_t)j] : 0 ) != g )
                 continue;
@@ -751,8 +715,8 @@ std::string PHOENIX::Envelope::toString() const {
 }
 
 void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
-    // C1 subplan 20: one entry per layer. Each layer sums the temporal
-    // components assigned to it; a constant component contributes 1.0.
+    // One entry per layer. Each layer sums the temporal components assigned to
+    // it; a constant component contributes 1.0.
     if ( (int)temporal_envelope.size() != layer_count_ )
         temporal_envelope.assign( (std::size_t)layer_count_, PHOENIX::Type::complex( 0.0, 0.0 ) );
     else
@@ -803,7 +767,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
     constexpr int prec = std::numeric_limits<PHOENIX::Type::real>::max_digits10;
     ss << std::setprecision( prec );
 
-    // `--envelope <slot>` vs the internal `--<slot>` spelling (D-C1-11).
+    // `--envelope <slot>` vs the internal `--<slot>` spelling.
     const std::string flag = envelope_grammar ? "--envelope " + key : "--" + key;
 
     for ( int i = 0; i < size(); i++ ) {
@@ -832,9 +796,9 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             }
         }
 
-        // C1 subplan 20: every temporal component attached to this term (the
-        // per-layer `time` list). Constants are emitted explicitly so a term
-        // carrying both a constant and a shaped component round-trips.
+        // Every temporal component attached to this term (the per-layer `time`
+        // list). Constants are emitted explicitly so a term carrying both a
+        // constant and a shaped component round-trips.
         for ( int j = 0; j < (int)temporal.size(); j++ ) {
             if ( ( j < (int)temporal_term.size() ? temporal_term[(std::size_t)j] : 0 ) != i )
                 continue;

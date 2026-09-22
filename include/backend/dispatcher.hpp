@@ -57,11 +57,9 @@ class DeviceMatrix;
  * `halo_size - index` rings, and the final sum lands on the bare interior.
  *
  * Computed signed and checked, because `p.halo_size` is Type::uint32. An
- * iterator whose `halo_size_` is smaller than the stage index it dispatches used
- * to WRAP to 2^32-1 and hand a nonsense launch geometry to the kernel with no
- * diagnostic at all. Ralston4 (halo 3, dispatching calculateK<4>) and Heun2
- * (halo 2, dispatching finalSumK<3>) both did exactly that; see the post-mortem
- * comment in source/solver/iterator/ralston.cpp.
+ * iterator whose `halo_size_` is smaller than the stage index it dispatches
+ * would otherwise WRAP to 2^32-1 and hand a nonsense launch geometry to the
+ * kernel with no diagnostic at all.
  *
  * @param halo_size  the iterator's declared `halo_size_` (Solver::halo_size()).
  * @param index      the stage index being dispatched, i.e. the step verb's
@@ -118,9 +116,18 @@ class Dispatcher {
      */
     explicit Dispatcher( Solver& solver ) : solver_( solver ) {}
 
+    /**
+     * @brief Virtual destructor; tears down the backend device and its resources.
+     */
     virtual ~Dispatcher() = default;
 
+    /**
+     * @brief Non-copyable: the dispatcher owns the backend device itself.
+     */
     Dispatcher( const Dispatcher& ) = delete;
+    /**
+     * @brief Non-copyable: the dispatcher owns the backend device itself.
+     */
     Dispatcher& operator=( const Dispatcher& ) = delete;
 
     /**
@@ -184,7 +191,7 @@ class Dispatcher {
     virtual std::unique_ptr<Compute::Device::FFT> getFFT() = 0;
 
     /**
-     * @brief Create the backend's launch-shape autotuner (subplan 19/21).
+     * @brief Create the backend's launch-shape autotuner.
      *
      * The sweep itself is backend-neutral; the backend supplies its device
      * limit, its timer and its cache tag.
@@ -221,7 +228,7 @@ class Dispatcher {
         return *kernels_;
     }
     /**
-     * @brief Legacy spelling of kernels(), returning the same object.
+     * @brief Alternate spelling of kernels(), returning the same object.
      *
      * Kept because the SSFM iterator, the autotuner and the FFT filter all say
      * `dispatcher().jit()`.
@@ -343,9 +350,7 @@ class Dispatcher {
      *                      element size.
      * @param geometry      the MATRIX's own layout, which may differ from the
      *                      solver's (e.g. the 1x1 / halo-0 fft display matrices)
-     *                      — it must match the retired AOT kernels' per-matrix
-     *                      behavior exactly, so pass the matrix's geometry, never
-     *                      the solver's.
+     *                      — pass the matrix's geometry, never the solver's.
      * @param stream        the submission context: the default (none) for an
      *                      eager transfer, or the recorded-plan stream to make
      *                      the transfer part of the plan. A StreamHandle rather
@@ -394,8 +399,7 @@ class Dispatcher {
      *
      * The verb iterates the ordered declared state list
      * (`MatrixContainer::components()`) and binds each component's `in(<name>)`
-     * to its current or buffer storage and `out(<name>)` to its k-stage. There
-     * are no fixed wavefunction/reservoir pairs any more (D-C1-26).
+     * to its current or buffer storage and `out(<name>)` to its k-stage.
      *
      * @tparam Index  the stage number. Must satisfy `Index <= halo_size_` —
      *                enforced by currentHaloFor(), which derives this stage's
@@ -533,7 +537,7 @@ class Dispatcher {
      */
     virtual void endPlanRecord() = 0;
 
-    /** @brief Submit the previously recorded plan. CUDA: cudaGraphLaunch. */
+    /** @brief Submit the recorded plan. CUDA: cudaGraphLaunch. */
     virtual void replayPlan() = 0;
 
     /**
@@ -616,7 +620,7 @@ class Dispatcher {
      * Timestamps are written INTO the execution plan, not around it. That is the
      * whole point: on CUDA a `cudaEventRecord` issued during stream capture
      * becomes an event-record node, so every graph replay re-timestamps itself for
-     * free and benchmarking no longer has to bypass the graph. Vulkan does the
+     * free and benchmarking does not have to bypass the graph. Vulkan does the
      * same with `vkCmdWriteTimestamp2` into a query pool recorded in the plan
      * command buffer.
      *
@@ -700,11 +704,13 @@ class Dispatcher {
     /** @} */
 
    protected:
-    /** Set only for the duration of timeBatched(); see planRecordQuiet(). */
+    /** @brief Set only for the duration of timeBatched(); see planRecordQuiet(). */
     bool plan_record_quiet_ = false;
 
     /**
-     * The solver this dispatcher serves. Reachable directly from the nvcc-side
+     * @brief The solver this dispatcher serves.
+     *
+     * Reachable directly from the nvcc-side
      * definitions (dispatcher_steps.hpp, source/backend/dispatcher.cpp); neutral
      * host-compiled code cannot include solver.hpp and goes through
      * solver/solver_access.hpp instead.
@@ -712,34 +718,40 @@ class Dispatcher {
     Solver& solver_;
 
     /**
-     * JIT kernel runtime: compiles + caches the DSL-generated physics/summation
-     * kernels and owns the per-(kernel, subgrid) launch argument lists.
+     * @brief JIT kernel runtime: compiles + caches the DSL-generated
+     *        physics/summation kernels and owns the per-(kernel, subgrid) launch
+     *        argument lists.
+     *
      * Constructed by the concrete backend's constructor.
      */
     std::unique_ptr<KernelRuntime> kernels_;
 
     /**
-     * The subgrid the sequence content is currently being recorded for. Valid
-     * only while that content runs; the step verbs read it to pick the right
-     * per-subgrid argument list.
+     * @brief The subgrid the sequence content is currently being recorded for.
+     *
+     * Valid only while that content runs; the step verbs read it to pick the
+     * right per-subgrid argument list.
      */
     Type::uint32 current_subgrid_ = 0;
 
     /**
-     * The named-parameter store. Lazily created by parameters(), with its Buffers
+     * @brief The named-parameter store.
+     *
+     * Lazily created by parameters(), with its Buffers
      * from getBuffer. Subclasses never touch it directly.
      */
     std::unique_ptr<DeviceArguments> params_;
 
     /**
-     * Reusable device scratch for the two-pass reduction partials, grown on
-     * demand by ensureReduceScratch(). Owned by the base because the reduction
-     * logic is neutral; a concrete backend only supplies the Buffer via
+     * @brief Reusable device scratch for the two-pass reduction partials.
+     *
+     * Grown on demand by ensureReduceScratch(). Owned by the base because the
+     * reduction logic is neutral; a concrete backend only supplies the Buffer via
      * getBuffer(). On a backend whose Buffer holds a device reference (Vulkan),
      * a subclass destructor must reset this BEFORE tearing that device down.
      */
     std::unique_ptr<Buffer> reduce_scratch_;
-    size_t reduce_scratch_bytes_ = 0;
+    size_t reduce_scratch_bytes_ = 0; ///< size of reduce_scratch_ in bytes
 };
 
 } // namespace PHOENIX

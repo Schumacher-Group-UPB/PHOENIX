@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file window_registry.hpp
+ * @brief Aggregate of the singleton GUI windows owned by GuiApp.
+ */
+
 #ifdef SFML_RENDER
 
 #include "gui/windows/benchmark_window.hpp"
@@ -21,31 +26,35 @@
 
 namespace PHOENIX::Gui {
 
-// The singleton GUI windows, owned by GuiApp and reachable from any window
-// through GuiContext (e.g. the menu bar toggling open flags, or a matrix
-// panel opening the Time Evolution window after a right-click).
+/**
+ * @brief The singleton GUI windows.
+ *
+ * Owned by GuiApp for the whole program lifetime and reachable from any window
+ * through GuiContext (e.g. the menu bar toggling open flags, or a matrix panel
+ * opening the Time Evolution window after a right-click).
+ */
 struct WindowRegistry {
-    MenuBar             menu_bar;
-    // Control and Setup are mode-exclusive: buildWindowTable() submits exactly
-    // one of them per frame (see source/gui/core/window_dispatch.cpp).
+    MenuBar             menu_bar;             ///< Top application menu bar.
+    /**
+     * @brief Control and Setup are mode-exclusive: buildWindowTable() submits exactly
+     *        one of them per frame (see source/gui/core/window_dispatch.cpp).
+     */
     ControlWindow       control;
-    SetupWindow         setup;
-    // The two concerns split out of the flat Control window. Unlike Control
-    // they are ordinary closable windows and exist in BOTH modes.
+    SetupWindow         setup;                ///< Shown instead of Control while no run is active.
+    /** @brief Ordinary closable windows that exist in BOTH modes, unlike Control. */
     SnapshotsWindow     snapshots;
-    ParametersWindow    parameters;
-    OverviewWindow      overview;
-    TrackedPointsWindow tracked_points;
-    TrackedCutsWindow   tracked_cuts;
-    BenchmarkWindow     benchmark;
-    DeveloperWindow     developer;
-    RunstringWindow     runstring;
-    ProjectDialogs      projects;
-    TimelineWindow      timeline;
-    SnapshotPreviewWindow snapshot_preview;
-    SnapshotCompareWindow snapshot_compare;
-    // History is one window (subplan 06): HistoryMatrixWindow is the tabbed
-    // container; it owns the HistoryViewerWindow (Browse tab) itself.
+    ParametersWindow    parameters;           ///< Live editing of runtime parameters.
+    OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
+    TrackedPointsWindow tracked_points;       ///< Time series of tracked points.
+    TrackedCutsWindow   tracked_cuts;         ///< Kymographs of tracked line cuts.
+    BenchmarkWindow     benchmark;            ///< Runtime and isolated kernel benchmarks.
+    DeveloperWindow     developer;            ///< JIT / autotune / debug configuration.
+    RunstringWindow     runstring;            ///< Read-only CLI reproduction of the system state.
+    ProjectDialogs      projects;             ///< `.phoenix` and config save modals.
+    TimelineWindow      timeline;             ///< View and export parameter-change events.
+    SnapshotPreviewWindow snapshot_preview;   ///< Popup preview of a stored snapshot.
+    SnapshotCompareWindow snapshot_compare;   ///< Side-by-side snapshot comparison.
+    /** @brief Tabbed container that owns the HistoryViewerWindow (Browse tab) itself. */
     HistoryMatrixWindow   history_matrix;
 };
 

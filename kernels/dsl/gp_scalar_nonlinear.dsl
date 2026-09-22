@@ -1,7 +1,6 @@
 # PHOENIX DSL kernel -- gp_scalar_nonlinear (SSFM nonlinear full-step)
 #
-# Op-for-op mirror of `gp_scalar_nonlinear` in
-# include/kernel/kernel_gp_compute.cuh. Full-grid kernel (halo=0 / ch=0 baked).
+# Full-grid kernel (halo=0 / ch=0 baked).
 # Binds: in_wf_plus/minus -> fft buffers (spectrum), in_rv_plus/minus ->
 # reservoir_plus/minus (current reservoir), out_wf_plus/minus ->
 # wavefunction_plus/minus (spatial result), out_rv_plus/minus ->
@@ -53,7 +52,6 @@ out_rv_minus : complex64 | complex32 & matrix
         m_rv = in_rv_minus[i];
     #endif
 
-    // MARK: Wavefunction Plus
     var result = cmake(g_c * np, -h_bar_s * 0.5 * gamma_c);
     for (int k = 0; k < n_potentials; ++k) {
         var potential = potential_plus[i + k * stage_stride] * potential_amp[k];
@@ -67,7 +65,6 @@ out_rv_minus : complex64 | complex32 & matrix
     }
     out_wf_plus[i] = cmul(p_wf, cexp(cmul_scalar(cmul(minus_i_over_h_bar_s, cadd(result, cross)), dt)));
 
-    // MARK: Reservoir Plus
     #if PHOENIX_USE_RESERVOIR
         result = cneg(cmul_scalar(p_rv, gamma_r));
         result = csub(result, cmul_scalar(p_rv, R * np));
@@ -80,7 +77,6 @@ out_rv_minus : complex64 | complex32 & matrix
         out_rv_plus[i] = cadd(p_rv, cmul_scalar(result, dt));
     #endif
 
-    // MARK: Wavefunction Minus
     result = cmake(g_c * nm, -h_bar_s * 0.5 * gamma_c);
     for (int k = 0; k < n_potentials; ++k) {
         var potential = potential_minus[i + k * stage_stride] * potential_amp[k];
@@ -94,7 +90,6 @@ out_rv_minus : complex64 | complex32 & matrix
     }
     out_wf_minus[i] = cmul(m_wf, cexp(cmul_scalar(cmul(minus_i_over_h_bar_s, cadd(result, cross)), dt)));
 
-    // MARK: Reservoir Minus
     #if PHOENIX_USE_RESERVOIR
         result = cneg(cmul_scalar(m_rv, gamma_r));
         result = csub(result, cmul_scalar(m_rv, R * nm));
@@ -114,7 +109,6 @@ out_rv_minus : complex64 | complex32 & matrix
         in_rv = in_rv_plus[i];
     #endif
 
-    // MARK: Wavefunction
     var result = cmake(g_c * in_psi_norm, -h_bar_s * 0.5 * gamma_c);
     for (int k = 0; k < n_potentials; ++k) {
         var potential = potential_plus[i + k * stage_stride] * potential_amp[k];
@@ -128,7 +122,6 @@ out_rv_minus : complex64 | complex32 & matrix
     result = cmi_conjugate(result);
     out_wf_plus[i] = cmul(in_wf, cexp(cmul_scalar(cmul_scalar(result, one_over_h_bar_s), dt)));
 
-    // MARK: Reservoir
     #if PHOENIX_USE_RESERVOIR
         result = cneg(cmul_scalar(in_rv, gamma_r));
         result = csub(result, cmul_scalar(in_rv, R * in_psi_norm));

@@ -28,8 +28,6 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// Small shared bits
-
 // Marks a control whose value cannot take effect in this process. Used for the
 // six structural parameters and for the JitConfig fields that the KernelRuntime
 // consumes once, in its constructor.
@@ -39,7 +37,7 @@ void restartBadge() {
 }
 
 // NFD folder picker into a fixed char buffer. Returns true when the user picked
-// one (same usage as benchmark_window.cu's export buttons).
+// one.
 bool pickFolderInto( char* buf, size_t cap ) {
     nfdchar_t* out = nullptr;
     if ( NFD_PickFolder( &out, nullptr ) != NFD_OKAY ) return false;
@@ -70,14 +68,7 @@ std::string debugDumpDirFor( SystemParameters& sys ) {
     return sys.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.debug.path;
 }
 
-// The structural staging mechanism this tab pioneered now lives in
-// gui/core/launch_runstring.{hpp,cu}: the staging map is owned by GuiApp's
-// SetupModel and shared with the Setup window, and composeLaunchRunstring() is
-// the single serializer both use.
-
 } // namespace
-
-// Window frame
 
 void DeveloperWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
@@ -120,8 +111,6 @@ void DeveloperWindow::render( GuiContext& ctx ) {
 
     endWindow();
 }
-
-// JIT  (--jit)
 
 void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
@@ -183,7 +172,7 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
         attachTooltip( "Per-compile wall-clock timing, cache hit/miss, and stall reporting." );
     }
 
-    // ---- Fixed at startup ------------------------------------------------ //
+    // Fixed at startup.
     //
     // Everything below is consumed exactly once, in KernelRuntime's constructor
     // (workers spawned, JitCache created / bypass set / skipped, prewarm queued).
@@ -223,11 +212,9 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     }
     ImGui::EndDisabled();
 
-    // ---- Status ---------------------------------------------------------- //
     ImGui::SeparatorText( "Status" );
     // The status figures come from the live dispatcher's KernelRuntime, which
-    // only exists alongside a solver. Always present today; the else-branch is
-    // what the next stage's solver-less setup mode will show.
+    // only exists alongside a solver.
     if ( !ctx.hasSolver() ) {
         ImGui::TextDisabled( "PTX cache: no solver running" );
         ImGui::TextDisabled( "Compile queue: no solver running" );
@@ -251,8 +238,6 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
             ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "Compile queue: busy" );
     }
 }
-
-// Autotune  (--autotune)
 
 void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
@@ -368,7 +353,6 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
         }
     }
 
-    // ---- What is actually in force right now ----------------------------- //
     ImGui::SeparatorText( "Launch shape in force" );
     ImGui::TextDisabled( "Read-only: this is what the running solver uses." );
     if ( ImGui::BeginTable( "##at_current", 3,
@@ -408,8 +392,6 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
                         "Enable it here, save the config, and relaunch." );
 }
 
-// Debug  (--debug kernels)
-
 void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
     auto& dbg = sys.debug;
@@ -432,7 +414,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     // reaches no dump site at all, so ticking the box below produces no files
     // until something forces a fresh compile - a -bake parameter edit, a new
     // feature flag, a geometry change. Same shape of caveat as the live-sampling
-    // Enable checkbox in benchmark_window.cu, for the same kind of reason.
+    // Enable checkbox in the benchmark window, for the same kind of reason.
     ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ),
                         "Dumping is a COMPILE-TIME side effect - see the note below." );
 
@@ -451,7 +433,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
             // Force the execution plan to be re-recorded so that anything the
             // new plan has to compile passes the (now enabled) dump gate. With
             // no solver there is no plan yet; the flag is honoured by the first
-            // one that gets recorded. (Always taken today.)
+            // one that gets recorded.
             if ( ctx.hasSolver() )
                 ctx.solver().dispatcher().invalidate();
         }
@@ -475,7 +457,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
         attachTooltip( "Also print each kernel source to the console." );
     }
 
-    // ---- The two strings a compile worker reads -------------------------- //
+    // The two strings a compile worker reads.
     //
     // debugSelects() reads dbg.filter and debugDumpDir() reads dbg.path, both
     // from INSIDE the worker's compile path (workerMain -> dumpKernelCuda).
@@ -484,7 +466,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     // buffer or heap pointer swapped under a concurrent reader. Gate on the
     // runtime's own answer instead.
     // No solver means no compile workers exist to race, so the strings are
-    // trivially safe to edit then. (There is always a solver today.)
+    // trivially safe to edit then.
     const bool jit_idle = !ctx.hasSolver() || ctx.solver().dispatcher().kernels().compileQueueIdle();
 
     ImGui::SeparatorText( "Filter and output path" );
@@ -528,7 +510,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
             dbg.dump_kernels = true;
             // Re-record the plan: the dump gate sits on the COMPILE path, so
             // this only produces files for kernels the new plan has to build.
-            // Nothing to re-record without a solver. (Always taken today.)
+            // Nothing to re-record without a solver.
             if ( ctx.hasSolver() )
                 ctx.solver().dispatcher().invalidate();
         }
@@ -550,8 +532,6 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     if ( !debug_status_.empty() )
         ImGui::TextDisabled( "%s", debug_status_.c_str() );
 }
-
-// Structural parameters
 
 void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
@@ -628,7 +608,7 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     attachTooltip( "Re-seed every staging field from the running configuration.\n"
                    "Shared with the Setup window: this resets what the next Launch would use." );
 
-    // ---- The runstring these settings produce ---------------------------- //
+    // The runstring these settings produce.
     //
     // composeLaunchRunstring() takes the live runstring and swaps its structural
     // lines for the staged ones. Substitution rather than a copied-and-edited
@@ -664,8 +644,6 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     ImGui::InputTextMultiline( "##dev_runstring", runstring_buf_.data(), runstring_buf_.size(),
                                ImVec2( -1.f, std::max( 120.f, avail_y ) ), ImGuiInputTextFlags_ReadOnly );
 }
-
-// File I/O  (--filehandler)
 
 void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
@@ -716,8 +694,6 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
                         fh.matrixCacheLimit() >> 20 );
 }
 
-// Screenshot  (Developer -> Screenshot)
-
 void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     // The screenshot action captures EVERY window available in the current mode
     // (built from the dispatch table), transiently opening and closing each one,
@@ -727,7 +703,7 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     const std::string dir = exportDir( ctx.system(), ExportKind::Screenshot );
 
     ImGui::TextDisabled( "Capture every available window to a PNG in the run's screenshots folder." );
-    attachTooltip( "Each window is rendered offscreen (frame-to-texture, D-A2-22) so the output matches\n"
+    attachTooltip( "Each window is rendered offscreen (frame-to-texture) so the output matches\n"
                    "the on-screen content rather than a screen dump. Windows that are currently closed\n"
                    "are opened, captured and then closed again, so the whole UI is captured in one click." );
     ImGui::TextDisabled( "Target: %s", dir.c_str() );

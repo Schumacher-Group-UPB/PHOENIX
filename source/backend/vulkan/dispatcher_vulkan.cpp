@@ -1,10 +1,7 @@
 // DispatcherVulkan (see the header for the implemented surface).
-//
-// Every Dispatcher verb has a real implementation: the plan verbs record into a
-// single reusable command buffer (the Vulkan counterpart of the captured CUDA
-// graph), the factories create the context-backed Buffer/FFT/RNG, and the
-// reductions and halo transfers are the shared backend-neutral implementations.
-// Nothing here throws "not implemented" any more.
+// The plan verbs record into a single reusable command buffer (the Vulkan
+// counterpart of the captured CUDA graph); the reductions and halo transfers are
+// the shared backend-neutral implementations.
 
 #include "backend/vulkan/dispatcher_vulkan.hpp"
 
@@ -108,7 +105,6 @@ DispatcherVulkan::DispatcherVulkan( Solver& solver )
       // this the picker in the GUI and the capability report would name a device
       // the run then ignored.
       impl_( std::make_unique<Impl>( VK::ContextCreateInfo{ .device_index = solverSystem( solver ).cuda_device } ) ) {
-    // The kernel runtime is owned by the base (kernels_), exactly as on CUDA.
     kernels_ = std::make_unique<KernelRuntimeVulkan>( solver, *this, impl_->context );
 }
 
@@ -138,9 +134,9 @@ DispatcherVulkan::~DispatcherVulkan() {
 }
 
 void DispatcherVulkan::invalidate() {
-    // Mirror of DispatcherCUDA: mark the recorded plan stale so the next
-    // solverSequence re-records it. beginPlanRecord() resets and re-records the
-    // command buffer, so no other state has to change here.
+    // Mark the recorded plan stale so the next solverSequence re-records it.
+    // beginPlanRecord() resets and re-records the command buffer, so no other
+    // state has to change here.
     solverMarkParametersDirty( solver_ );
 }
 
@@ -160,15 +156,14 @@ std::unique_ptr<Compute::Device::FFT> DispatcherVulkan::getFFT() {
 }
 
 std::unique_ptr<Compute::Device::RNG> DispatcherVulkan::getRNG() {
-    // Philox only, and that costs nothing: it is expressed entirely in DSL
-    // kernels, so it works the moment kernels launch. Being counter-based it
-    // also produces the SAME stream as CUDA for a given seed, which is what
-    // makes a stochastic run comparable across backends at all (D-15). cuRAND is
-    // CUDA native and has no Vulkan counterpart.
+    // Philox only: it is expressed entirely in DSL kernels, and being
+    // counter-based it produces the SAME stream as CUDA for a given seed, which
+    // is what makes a stochastic run comparable across backends at all. cuRAND
+    // is CUDA native and has no Vulkan counterpart.
     return std::make_unique<RngPhilox>( *kernels_, *this, solverSystem( solver_ ).block_size );
 }
 
-// The reduction verbs are backend-neutral now (Dispatcher::reduceNorm /
+// The reduction verbs are backend-neutral (Dispatcher::reduceNorm /
 // reduceExtrema / reduceSum in source/backend/dispatcher.cpp): the partials live
 // in a Buffer from getBuffer(), and the readback is Buffer::copyOut. Vulkan
 // supplies nothing reduction-specific. See include/backend/reduce_plan.hpp.
@@ -228,8 +223,6 @@ StreamHandle DispatcherVulkan::planStream() {
     // which a stale command-buffer handle would silently break.
     return impl_->recording ? static_cast<StreamHandle>( static_cast<VkCommandBuffer>( *impl_->command ) ) : nullptr;
 }
-
-// ---- per-kernel timing (see Dispatcher for the design) ------------------- //
 
 bool DispatcherVulkan::supportsTimestamps() const {
     impl_->ensureTimestampPool( KernelTiming::kMaxTimestampSlots );

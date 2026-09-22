@@ -1,8 +1,3 @@
-// C1 subplan 05 — guard evaluation implementation.
-//
-// See include/system/definition/guard_eval.hpp for the model and the leaf
-// disambiguation rules. Host-only and backend-neutral.
-
 #include "system/definition/guard_eval.hpp"
 
 #include <cmath>
@@ -23,8 +18,8 @@ double evalNum( const SystemDocument& doc, const ExprAst& e, const GuardEvalCont
                 const std::function<bool( const std::string&, int& )>& guard_lookup );
 
 bool isEnvelopeSlot( const SystemDocument& doc, const std::string& name ) {
-    // C1 subplan 19: an envelope is an `& envelope` matrix, so the slot and the
-    // matrix share the name. `empty` / `not empty` resolve to the envelope view.
+    // An envelope is an `& envelope` matrix, so the slot and the matrix share
+    // the name. `empty` / `not empty` resolve to the envelope view.
     return doc.isEnvelopeMatrix( name );
 }
 bool isMatrix( const SystemDocument& doc, const std::string& name ) {
@@ -38,7 +33,7 @@ bool envelopeNonempty( const GuardEvalContext& ctx, const std::string& name ) {
     return ctx.envelope_nonempty && ctx.envelope_nonempty( name );
 }
 
-// `x empty`: envelope slot first (D-C1-24 / 02 correction), then matrix.
+// `x empty`: envelope slot first, then matrix.
 bool isEmpty( const SystemDocument& doc, const GuardEvalContext& ctx, const std::string& name ) {
     if ( isEnvelopeSlot( doc, name ) ) return !envelopeNonempty( ctx, name );
     if ( isMatrix( doc, name ) )       return !matrixPresent( ctx, name );
@@ -46,7 +41,7 @@ bool isEmpty( const SystemDocument& doc, const GuardEvalContext& ctx, const std:
 }
 
 // A bare identifier (presence test): matrix, then envelope, then parameter,
-// then a previously-evaluated guard.
+// then an already-evaluated guard.
 bool isPresent( const SystemDocument& doc, const GuardEvalContext& ctx,
                 const std::function<bool( const std::string&, int& )>& guard_lookup,
                 const std::string& name ) {

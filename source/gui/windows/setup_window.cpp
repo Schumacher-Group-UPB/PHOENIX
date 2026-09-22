@@ -37,25 +37,6 @@ void setInSetup( SystemParameters& sys, const ParameterDescriptor& d, const Para
     if ( d.set ) d.set( sys, v );
 }
 
-// One staged structural text field. Returns true when the text changed.
-bool stagedTextRow( const char* label, const char* key, const char* hint,
-                    std::map<std::string, std::string>& staged ) {
-    std::string& value = staged[key];
-    char         buf[256];
-    std::strncpy( buf, value.c_str(), sizeof( buf ) - 1 );
-    buf[sizeof( buf ) - 1] = '\0';
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( -1.f );
-    const std::string id = std::string( "##setup_" ) + key;
-    const bool changed = ImGui::InputText( id.c_str(), buf, sizeof( buf ) );
-    if ( changed ) value = buf;
-    if ( hint ) attachTooltip( "%s", hint );
-    return changed;
-}
-
 // Split a staged "a b" value into its two halves (empty -> both empty).
 void splitPair( const std::string& v, std::string& a, std::string& b ) {
     std::istringstream iss( v );
@@ -207,8 +188,7 @@ void SetupWindow::setLaunchReport( bool ok, std::vector<std::string> errors, std
 void SetupWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 460, 640 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( ImVec2( 10, 10 ), ImGuiCond_FirstUseEver );
-    // New id — the only one this stage adds. Never renamed afterwards: users'
-    // imgui.ini dock layouts will reference it from now on.
+    // Never renamed: users' imgui.ini dock layouts reference this id.
     beginWindow( ctx, "Setup##setup", nullptr );
 
     auto& sys = ctx.system();
@@ -309,8 +289,8 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
     const std::string staged     = ctx.setup.selected_system;
     const int         staged_idx = cat.indexOf( staged );
 
-    // NOTE: `cat.addFile()` above may have reallocated the catalogue's vector,
-    // so `entries` (bound before the button) must not be used past it. Re-fetch
+    // `cat.addFile()` above may have reallocated the catalogue's vector, so
+    // `entries` (bound before the button) must not be used past it. Re-fetch
     // through `cat.entries()` here.
     if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid ) {
         ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.4f, 0.35f, 1.f ) );

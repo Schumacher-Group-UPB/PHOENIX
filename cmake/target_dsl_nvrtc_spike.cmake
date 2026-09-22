@@ -1,40 +1,14 @@
-# --- JIT/DSL phase: NVRTC pipeline spike ---
-#
-# PHOENIX_dsl_nvrtc_spike — a standalone experiment (NOT production): runs the
-# JIT pipeline end-to-end on the scalar `gp_scalar` RHS. The Slang body
-# (tests/dsl/spike/gp_scalar.slang) is emitted to CUDA C++ at build time via
-# phoenix_emit_slang_cuda; the harness then NVRTC-compiles it (-arch, -O3),
-# loads the PTX via cuModuleLoadData, resolves/launches the kernel with void**
-# args, verifies CUDA-graph capture of cuLaunchKernel launches, and benchmarks
-# baked vs vector-loads vs aot-style vs the production AOT kernel.
-#
-# Variants are selected by slangc -D macros in one canonical body (textual
-# bake). The 7 physics constants are defined ONCE here and feed both the baked
-# slangc defines and the generated spike_params.h consumed by the harness — a
-# single source of truth.
-#
-# Built only when PHOENIX_DSL=ON, ENABLE_TESTS=ON and the CUDA backend is on
-# (it NVRTC-compiles at runtime and links the CUDA driver; see cmake/dsl.cmake).
-# Lives entirely under tests/ so the source/ glob of the main PHOENIX executable
-# is unaffected.
-
-if(PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA)
+if(ENABLE_TESTS AND PHOENIX_BACKEND_CUDA)
 
 set(_spike_slang    "${PROJECT_SOURCE_DIR}/tests/dsl/spike/gp_scalar.slang")
 set(_prelude_slang  "${PROJECT_SOURCE_DIR}/include/dsl/prelude/complex.slang")
 set(_dsl_gen_dir    "${CMAKE_BINARY_DIR}/dsl")
 
-# The 7 physics constants of the scalar GPE RHS — single source of truth.
 set(SPIKE_PHYS_NAMES  m_eff_scaled;m2_over_dx2_p_dy2;one_over_dy2;one_over_dx2;one_over_h_bar_s;g_c;gamma_c)
 set(SPIKE_PHYS_VALUES 1.0f;-0.5f;1.0f;1.0f;1.0f;3e-06f;0.15f)
 
-# Grid sizes for the baked variants (each baked kernel hardcodes its geometry).
 set(SPIKE_SIZES "256;1024" CACHE STRING "Grid sizes for the NVRTC spike baked variants")
 
-# --- per-variant slangc defines (geometry + physics) ---
-
-# vector_loads / aot_style: geometry comes from uniform kernel params (the
-# "everything runtime" upper bound); the two differ only in physics sourcing.
 set(SPIKE_VECTOR_DEFS
     SPIKE_N_C=geom_N_c
     SPIKE_N_R=geom_N_r
@@ -53,7 +27,6 @@ foreach(_name IN LISTS SPIKE_PHYS_NAMES)
     list(APPEND SPIKE_BAKED_DEFS  "SPIKE_${_up}=${_val}")
 endforeach()
 
-# --- generated harness constants (same numbers as the baked defines) ---
 file(MAKE_DIRECTORY "${_dsl_gen_dir}")
 set(_vals "float kSpikeParams[] = {")
 foreach(_v IN LISTS SPIKE_PHYS_VALUES)
@@ -70,10 +43,6 @@ inline constexpr ${_vals};
 inline constexpr size_t kSpikeParamCount = ${_count};
 ")
 
-# --- Slang -> CUDA C++ emission (build time), one .cu per variant ---
-# The emitted .cu files are consumed at RUNTIME by the harness (NVRTC compiles
-# their text), so they are not compiled sources — a custom target holds them
-# and the exe depends on it so the emission always runs before the harness.
 set(_spike_emitted_cus "")
 
 phoenix_emit_slang_cuda(
@@ -98,7 +67,6 @@ endforeach()
 
 add_custom_target(PHOENIX_dsl_spike_slang_emit DEPENDS ${_spike_emitted_cus})
 
-# --- the harness executable ---
 add_executable(PHOENIX_dsl_nvrtc_spike
     "${PROJECT_SOURCE_DIR}/tests/dsl/spike/spike_main.cu"
     "${PROJECT_SOURCE_DIR}/tests/dsl/spike/spike_aot_reference.cu"
@@ -114,11 +82,6 @@ target_compile_definitions(PHOENIX_dsl_nvrtc_spike PRIVATE
     SPIKE_GEN_CU_DIR="${_dsl_gen_dir}"
 )
 
-# Same mixed-compiler nvcc settings as the main GPU target (target_gpu.cmake)
-# and the prelude harness (target_dsl_prelude_test.cmake). The production GPU
-# target compiles with RDC (CUDA_SEPARABLE_COMPILATION ON + device-symbol
-# resolution); the spike mirrors that because the by-value KernelArguments/
-# InputOutput struct marshalling of the production kernels depends on it.
 add_dependencies(PHOENIX_dsl_nvrtc_spike PHOENIX_dsl_spike_slang_emit)
 set_target_properties(PHOENIX_dsl_nvrtc_spike PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
@@ -147,15 +110,6 @@ target_compile_options(PHOENIX_dsl_nvrtc_spike PRIVATE
 )
 
 if(MSVC)
-    # Mirror target_gpu.cmake: nvcc must run at -O0 under MSVC (the MSVC host
-    # driver conflicts at higher host optimization on this project). This is
-    # exactly the production constraint the spike quantifies for the AOT
-    # reference. NOTE (spike finding, 2026-08-18): in this Debug configuration
-    # nvcc -O0 miscompiles *device* field reads into the by-value
-    # KernelArguments param (the bytes arrive correctly — verified — but some
-    # kernels read wrong offsets), so the embedded aot_prod reference reports
-    # itself unusable and the harness excludes it. Release builds (host /O2,
-    # device -O0, no /RTC1) are expected to be unaffected.
     set_target_properties(PHOENIX_dsl_nvrtc_spike PROPERTIES
         CUDA_STANDARD 20
         CUDA_STANDARD_REQUIRED YES
@@ -178,4 +132,4 @@ set_target_properties(PHOENIX_dsl_nvrtc_spike PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL     "${_spike_runtime_dir}"
 )
 
-endif() # PHOENIX_DSL AND ENABLE_TESTS AND PHOENIX_BACKEND_CUDA
+endif()

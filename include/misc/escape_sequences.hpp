@@ -2,6 +2,19 @@
 
 #include <string>
 
+/**
+ * @file escape_sequences.hpp
+ * @brief ANSI terminal escape sequences, empty when PHOENIX_NO_ANSI_COLORS is
+ *        defined.
+ */
+
+/**
+ * @brief Terminal escape codes shared by the console modules.
+ *
+ * The sequences are `static inline std::string` so callers can take their
+ * address; with PHOENIX_NO_ANSI_COLORS the colour/style codes become empty while
+ * the cursor/line-control codes keep working.
+ */
 namespace EscapeSequence {
 
 #ifdef PHOENIX_NO_ANSI_COLORS

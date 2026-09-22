@@ -1,4 +1,4 @@
-"""Tests for the C1 ``--system`` / ``--envelope`` runstring emission.
+"""Tests for the ``--system`` / ``--envelope`` runstring emission.
 
 These exercise ``pyphoenix.pyphoenix.build_runstring`` without launching the
 solver: a bare instance is created with ``__new__`` and the fields the builder

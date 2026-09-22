@@ -1,7 +1,3 @@
-// Metadata-block parser (include/dsl/parser.hpp).
-// Single responsibility: `-- Input --` / `-- Output --` / `-- Kernel --`
-// sections -> DslSource metadata model, body verbatim.
-
 #include "dsl/parser.hpp"
 
 #include <algorithm>
@@ -238,7 +234,7 @@ DslSource parseDslSource( const std::string& text, const std::string& name,
             if ( seen.count( decl_name ) ) report_dup();
             seen[decl_name] = Kind::MatrixIn;
             out.inputs.push_back( { decl_name, std::move( types ), pointer_array } );
-        } else { // matrix in Output
+        } else {
             const auto it = seen.find( decl_name );
             if ( it != seen.end() ) {
                 if ( it->second == Kind::MatrixOut ) report_dup();

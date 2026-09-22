@@ -2,13 +2,20 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file mini_plot.hpp
+ * @brief Compact polyline mini-plot drawn directly with ImDrawList.
+ */
+
 #include <vector>
 #include "imgui.h"
 
 namespace PHOENIX::Gui {
 
-// Draw a compact polyline mini-plot with a dark background rectangle and
-// an overlay label in the top-left corner.  p0/p1 are screen-space corners.
+/**
+ * @brief Draw a compact polyline mini-plot with a dark background rectangle and
+ * an overlay label in the top-left corner.  p0/p1 are screen-space corners.
+ */
 inline void drawMiniHistPlot( ImDrawList* dl, ImVec2 p0, ImVec2 p1,
                                const float* data, int n, ImU32 line_col,
                                const char* overlay_text ) {

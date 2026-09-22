@@ -2,23 +2,29 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file zoom_pan.hpp
+ * @brief Shared zoom/pan interaction and letterbox layout helpers.
+ */
+
 #include <algorithm>
 #include "imgui.h"
 
 namespace PHOENIX::Gui {
 
-// Apply scroll-wheel zoom, left-drag pan, and double-click reset to a
-// zoom/pan state.  img_cursor/img_size describe the drawn image region in
-// screen space.  is_hovered / is_active / in_image come from the
-// InvisibleButton that covers the canvas.
-// allow_pan: set to false to suppress panning (e.g. when a component drag is active).
+/**
+ * @brief Apply scroll-wheel zoom, left-drag pan, and double-click reset to a
+ * zoom/pan state.  img_cursor/img_size describe the drawn image region in
+ * screen space.  is_hovered / is_active / in_image come from the
+ * InvisibleButton that covers the canvas.
+ * @param allow_pan set to false to suppress panning (e.g. when a component drag is active).
+ */
 inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan_v,
                                       ImVec2 img_cursor, ImVec2 img_size,
                                       bool is_hovered, bool is_active, bool in_image,
                                       bool allow_pan = true ) {
     const float uv_size = 1.0f / zoom_scale;
 
-    // Scroll-wheel zoom toward cursor
     if ( is_hovered && in_image && img_size.x > 0.f && img_size.y > 0.f ) {
         const float wheel = ImGui::GetIO().MouseWheel;
         if ( wheel != 0.0f ) {
@@ -45,22 +51,24 @@ inline void applyZoomPanInteraction( float& zoom_scale, float& pan_u, float& pan
         pan_v = std::clamp( pan_v - ( delta.y / img_size.y ) * cur_uv, 0.0f, 1.0f - cur_uv );
     }
 
-    // Double-click to reset
     if ( is_hovered && in_image && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) ) {
         zoom_scale = 1.0f;
         pan_u = pan_v = 0.0f;
     }
 }
 
-// Compute the on-screen placement of a W×H image inside the available
-// region. With square_aspect the image is letterboxed so grid pixels stay
-// square; the returned cursor offset centers it. Otherwise the image
-// stretches to fill the region.
+/**
+ * @brief On-screen placement of a W×H image inside the available region. With
+ * square_aspect the image is letterboxed so grid pixels stay square; the
+ * returned cursor offset centers it. Otherwise the image stretches to fill the
+ * region.
+ */
 struct LetterboxLayout {
-    ImVec2 cursor_offset; // add to the current cursor position before drawing
-    ImVec2 img_size;      // final on-screen image size
+    ImVec2 cursor_offset; ///< add to the current cursor position before drawing
+    ImVec2 img_size;      ///< final on-screen image size
 };
 
+/** @brief Compute the letterbox placement for a W×H image in @p avail. */
 inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_h, bool square_aspect ) {
     LetterboxLayout out{ { 0.f, 0.f }, avail };
     if ( !square_aspect || img_w <= 0 || img_h <= 0 ) return out;

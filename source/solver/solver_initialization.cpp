@@ -21,13 +21,10 @@ namespace PHOENIX {
 void Solver::initialize() {
     PHOENIX::print::info( "Creating Solver..." );
 
-    // C1 subplan 08: one amplitude buffer pair per declared temporal envelope
-    // slot. Built here so the binding layer and the count scalars see them
-    // before the first step.
+    // One amplitude buffer pair per declared temporal envelope slot. Built here
+    // so the binding layer and the count scalars see them before the first step.
     initializeTemporalAmplitudes();
 
-    // Number of subgrid points
-    // TODO: make this better, double definition
     system.p.halo_size = halo_size_;
 
     // The iterator declares k_max stages and each stage reads one ring further
@@ -37,12 +34,11 @@ void Solver::initialize() {
         throw std::runtime_error( "Solver: halo_size (" + std::to_string( halo_size_ ) +
                                   ") must be >= k_max (" + std::to_string( k_max_ ) + ")." );
 
-    // Launch-shape autotuning (subplan 19): sweep block size + subgrid layout
-    // once per {device, driver, precision, grid, feature flags}, cache the
-    // winner. Runs BEFORE the geometry derivation below so the tuned layout
-    // flows into the matrix construction and halo map. Manual overrides
-    // (--blocksize / --sg) always win; the tuner is best-effort and never
-    // breaks a run on failure.
+    // Launch-shape autotuning: sweep block size + subgrid layout once per
+    // {device, driver, precision, grid, feature flags}, cache the winner. Runs
+    // BEFORE the geometry derivation below so the tuned layout flows into the
+    // matrix construction and halo map. Manual overrides (--blocksize / --sg)
+    // always win; the tuner is best-effort and never breaks a run on failure.
     {
         std::unique_ptr<Autotuner> autotuner = dispatcher_->makeAutotuner();
         const Type::uint32 block_before = system.block_size;
@@ -85,9 +81,8 @@ void Solver::initialize() {
     PHOENIX::print::info( "Building Solver '" + name_ + ": " + description_ + "'" );
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
-    // Initialize all matrices
     initializeMatricesFromSystem();
-    // Then output all matrices to file. If --output was not passed in argv, this method outputs everything.
+    // Writes everything when --output was not passed.
     outputInitialMatrices();
 
     // Eagerly compile the standard GPE variant on the JIT worker. The geometry
@@ -101,16 +96,15 @@ void Solver::initialize() {
 void Solver::initializeMatricesFromSystem() {
     PHOENIX::print::info( "-------------------- Initializing Host and Device Matrices ------------------------", PHOENIX::print::Style::Bold );
 
-    // First, construct all required host matrices
     // The FFT working buffers (fft_plus/fft_minus) are needed by the SSFM
     // iterator on every step and by the FFT-filter path (applyFFTFilter) whenever
     // it can trigger (fft_every <= t_max). use_fft gates their allocation.
     const bool is_ssfm = system.iterator == "SSFM";
     bool use_fft = system.fft_every <= system.t_max or is_ssfm;
-    if ( system.use_dense ) use_fft = true; // Dense mode: always allocate FFT matrices
-    // C1 subplan 19: each `& envelope` matrix's group count is its resolved
-    // envelope's group size. An unpopulated envelope allocates 0 groups; -dense
-    // forces one so every declared matrix exists.
+    if ( system.use_dense ) use_fft = true;
+    // Each `& envelope` matrix's group count is its resolved envelope's group
+    // size. An unpopulated envelope allocates 0 groups; -dense forces one so
+    // every declared matrix exists.
     std::map<std::string, int> envelope_groups;
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         int g = ( s.envelope ? s.envelope->groupSize() : 0 );
@@ -119,18 +113,16 @@ void Solver::initializeMatricesFromSystem() {
     }
     matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, envelope_groups, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
 
-    // C1 subplan 10: report the resolved declared state component list. This is
-    // what swap/drain/restore/normalize/FFT-filter iterate; the diagnostics make
-    // the mapping visible under --cli verbose (no per-step cost).
+    // Report the resolved declared state component list. This is what
+    // swap/drain/restore/normalize/FFT-filter iterate; the diagnostics make the
+    // mapping visible under --cli verbose (no per-step cost).
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         PHOENIX::print::debug( "State component '" + c.name + "'" + ( c.normalize ? " [normalize]" : "" ) +
                                ( c.has_fft ? " [fft]" : "" ) );
     }
 
-    // Halo Map
     initializeHaloMap();
 
-    // Initial States
     PHOENIX::print::info( "Initializing Host Matrices..." );
 
     // Evaluate every envelope (initial state, initial reservoir, pump, pulse,
@@ -145,7 +137,6 @@ void Solver::initializeMatricesFromSystem() {
         if ( system.use_twin_mode )
             host_rng_.fillUniform( matrix.initial_state_minus.data(), matrix.initial_state_minus.size(), system.random_system_amplitude, system.random_seed + 1 );
     }
-    // Copy the initial state to the device wavefunction, synchronize it to the device and synchronize the halos
     matrix.wavefunction_plus.setTo( matrix.initial_state_plus );
     matrix.wavefunction_plus.hostToDeviceSync();
     dispatcher().synchronizeHalos( 0, matrix.wavefunction_plus.getSubgridDevicePtrs(), matrix.wavefunction_plus.deviceElemType() );
@@ -165,17 +156,12 @@ void Solver::initializeMatricesFromSystem() {
             dispatcher().synchronizeHalos( 0, matrix.reservoir_minus.getSubgridDevicePtrs(), matrix.reservoir_minus.deviceElemType() );
         }
     }
-
-    //////////////////////////////////////////////////
-    // Custom Envelope Initializations go here      //
-    // Just copy the one above and change the names //
-    //////////////////////////////////////////////////
 }
 
 namespace {
 
-// Upload one declared envelope slot (C1 subplan 19). The slot is its own matrix:
-// an `& envelope` input matrix is evaluated per group into that matrix; a state
+// Upload one declared envelope slot. The slot is its own matrix: an
+// `& envelope` input matrix is evaluated per group into that matrix; a state
 // component that declares `& init envelope <slot>` / `& init copy <slot>` takes
 // the envelope as its initial-condition host vector; an `fft filter_by` target is
 // evaluated into its full-grid tagged buffer and shifted.
@@ -264,8 +250,8 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
 void reinitializeEnvelopeMatrices( Solver& solver ) {
     auto& system = solver.system;
 
-    // C1 subplan 19: one slot per `& envelope` matrix; each writes its own matrix
-    // (or the initial-condition host vector of the state that copies it).
+    // One slot per `& envelope` matrix; each writes its own matrix (or the
+    // initial-condition host vector of the state that copies it).
     std::set<std::string> cleared;
     for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) {
@@ -282,12 +268,11 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
 void Solver::initializeHaloMap() {
     PHOENIX::print::info( "Initializing Halo Map..." );
 
-    // The cross-subgrid copy map (6 ints per halo cell) is pure geometry —
-    // built by the shared helper so the autotuner can rebuild it per candidate
-    // layout (see solver/subgrid_geometry.hpp).
+    // The cross-subgrid copy map (4 ints per span) is pure geometry, built by
+    // the shared helper so the autotuner can rebuild it per candidate layout.
     const std::vector<int> halo_map =
         buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
-    PHOENIX::print::success( "Designated number of halo spans: " + std::to_string( halo_map.size() / kHaloMapStride ), PHOENIX::print::Style::Secondary );
+    PHOENIX::print::debug( "Designated number of halo spans: " + std::to_string( halo_map.size() / kHaloMapStride ), PHOENIX::print::Style::Secondary );
     // Host copy first (its size drives the launch geometry), then upload.
     matrix.halo_map_host = halo_map;
     matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );

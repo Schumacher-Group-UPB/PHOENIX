@@ -1,4 +1,4 @@
-// matrix_registry_test.cpp — host-only unit tests for the C1 subplan-04
+// matrix_registry_test.cpp — host-only unit tests for the
 // MatrixRegistry: building the declared-slot list from a SystemDocument, the
 // ordered `state` component list, the synthesized `envelope` init layers and
 // the allocation gate.
@@ -67,13 +67,12 @@ static void testGpscalarSlots() {
     CHECK( dW && dW->regen, "dW is regen" );
     CHECK( dW && !dW->active, "dW inactive while stochastic is off" );
 
-    // The ordered state list is what subplans 10/11 consume.
     const std::vector<int> states = reg.stateComponents();
     CHECK( states.size() == 2, "gpscalar has two state components" );
     CHECK( states.size() == 2 && reg.slot( states[0] ).name == "psi", "state[0] == psi" );
     CHECK( states.size() == 2 && reg.slot( states[1] ).name == "n", "state[1] == n" );
 
-    // C1 subplan 19: envelopes are `& envelope` matrices; the parser synthesizes
+    // Envelopes are `& envelope` matrices; the parser synthesizes
     // their amp pair, and no envelope init layer is synthesized.
     CHECK( doc.matrix( "psi" ) && !doc.matrix( "psi" )->envelope, "psi is not an envelope" );
     CHECK( doc.matrix( "pump" ) && doc.matrix( "pump" )->envelope, "pump is an envelope matrix" );
@@ -165,7 +164,7 @@ static void testOutputSelection() {
         return false;
     };
 
-    // gpscalar: default `mat,scalar` reproduces the old fileoutputkeys.
+    // gpscalar: default `mat,scalar` reproduces the default file output keys.
     selectActiveSystem( "gpscalar" );
     MatrixRegistry gp;
     gp.build( activeDocument(), gpscalarOptions( /*reservoir=*/true ) );
@@ -208,10 +207,10 @@ static void testOutputSelection() {
            "output keywords recognized" );
     CHECK( !isOutputKeyword( "psi" ), "a matrix name is not a keyword" );
 
-    // --- C1 subplan 18: `all`, globs, `not`, multi-group selection ---
+    // `all`, globs, `not`, multi-group selection.
 
     // `all` selects every active grid matrix; 1-D amplitude buffers are excluded.
-    // C1 subplan 19 adds the initial_state / initial_reservoir envelope inputs.
+    // Includes the initial_state / initial_reservoir envelope inputs.
     const std::vector<std::string> all_out = selected( gp, { "all" }, /*initial=*/false );
     CHECK( all_out.size() == 10, "`all` selects ten grid matrices" );
     CHECK( has( all_out, "wavefunction_plus" ) && has( all_out, "reservoir_plus" ) && has( all_out, "pump_plus" )

@@ -81,7 +81,6 @@ void AnalysisEngine::sample( double t_ ) {
     if ( !src_ ) return;
     const float t = (float)t_;
 
-    // Points
     for ( auto& p : points_ ) {
         MatrixSlice m;
         if ( !src_->resolve( p.spec.matrix, m ) ) continue;
@@ -106,7 +105,6 @@ void AnalysisEngine::sample( double t_ ) {
         }
     }
 
-    // Cuts
     for ( auto& c : cuts_ ) {
         MatrixSlice m;
         if ( !src_->resolve( c.spec.matrix, m ) ) continue;
@@ -145,7 +143,6 @@ void AnalysisEngine::sample( double t_ ) {
             computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
     }
 
-    // Stats
     for ( auto& s : stats_ ) {
         if ( ++s.counter < std::max( 1, s.spec.every ) ) continue;
         MatrixSlice m;
@@ -172,7 +169,6 @@ size_t AnalysisEngine::writePoint( const PointState& p, const std::string& dir )
     const auto& s    = p.series;
     const auto& spec = p.spec;
 
-    // ---- raw series CSV ----
     if ( !s.times.empty() ) {
         auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
         std::vector<std::string> header{ "time_ps", "abs", "re", "im", "arg" };
@@ -187,7 +183,6 @@ size_t AnalysisEngine::writePoint( const PointState& p, const std::string& dir )
         if ( writeCsvFile( fname, header, rows ) ) ++n;
     }
 
-    // ---- spectrum CSV ----
     if ( !p.spectrum.empty() ) {
         auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
         std::vector<std::string> header{ "freq_1ps", "mag", "phase" };
@@ -204,7 +199,6 @@ size_t AnalysisEngine::writePoint( const PointState& p, const std::string& dir )
         if ( writeCsvFile( fname, header, rows ) ) ++n;
     }
 
-    // ---- tracked peaks CSV ----
     std::vector<std::string> pk_header{ "track", "t", "freq_1ps", "amplitude", "fwhm_1ps", "q", "rel_power" };
     std::vector<std::vector<std::string>> pk_rows;
     for ( const auto& tr : p.tracker.tracks ) {
@@ -228,7 +222,6 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
     const auto& spec = c.spec;
     auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
 
-    // ---- kymograph frames CSV (abs) ----
     if ( !s.times.empty() ) {
         std::vector<std::string> header{ "time_ps" };
         for ( int k = 0; k < s.slice_len; ++k ) header.push_back( "x_" + std::to_string( k ) );
@@ -245,7 +238,6 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
         if ( writeCsvFile( fname, header, rows ) ) ++n;
     }
 
-    // ---- k-space FFT CSV ----
     if ( !c.sfft.empty() ) {
         std::vector<std::string> header{ "frame", "k_1um", "mag", "phase" };
         std::vector<std::vector<std::string>> rows;
@@ -260,7 +252,6 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
         if ( writeCsvFile( fname, header, rows ) ) ++n;
     }
 
-    // ---- temporal FFT CSV ----
     if ( !c.tfft.empty() ) {
         std::vector<std::string> header{ "freq_1ps", "x", "mag", "phase" };
         std::vector<std::vector<std::string>> rows;

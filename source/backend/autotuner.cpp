@@ -1,17 +1,10 @@
-// Autotuner implementation (include/backend/autotuner.hpp) — the BACKEND-AGNOSTIC
-// half.
-//
-// Sweeps candidate {block size, subgrid layout} pairs for the current
-// {device, driver, precision, grid, feature flags}, times a full per-step
-// proxy per candidate on scratch buffers (warm-up + steady-state median via
-// Dispatcher::timeBatched), and persists the winner in the JIT disk cache. Runs
+// Autotuner implementation (include/backend/autotuner.hpp) — the backend-agnostic
+// half. Sweeps candidate {block size, subgrid layout} pairs for the current
+// {device, driver, precision, grid, feature flags}, times a full per-step proxy
+// per candidate, and persists the winner in the JIT disk cache. Host-compiled;
+// the backend-specific parts are the virtuals declared in the header. Runs
 // inside Solver::initialize BEFORE the subgrid geometry derivation so the
 // winning layout flows into the real matrix allocation and halo map.
-//
-// Host-compiled (solver.hpp and MatrixContainer are host-safe). The
-// backend-specific parts are the TWO virtuals declared in
-// the header; see backend/cuda/autotuner_cuda.hpp for the CUDA ones. Timing is
-// not one of them any more — it is shared (backend/kernel_timing.hpp).
 
 #include "backend/autotuner.hpp"
 
@@ -62,22 +55,7 @@ KernelTiming::Options tuningOptions( const SystemParameters& sys ) {
 
 } // namespace
 
-namespace {
-
-Type::uint32 gcd( Type::uint32 a, Type::uint32 b ) {
-    while ( b != 0 ) {
-        Type::uint32 t = b;
-        b = a % b;
-        a = t;
-    }
-    return a;
-}
-
-} // namespace
-
 Autotuner::Autotuner( Solver& solver ) : solver_( solver ) {}
-
-// Candidate space
 
 std::vector<Type::uint32> Autotuner::blockCandidates() const {
     const auto& cfg = solver_.system.autotune;
@@ -131,7 +109,6 @@ std::vector<std::pair<Type::uint32, Type::uint32>> Autotuner::subgridCandidates(
         for ( Type::uint32 r : rows_div )
             out.emplace_back( c, r );
 
-    // Dedup, preserving order.
     std::vector<std::pair<Type::uint32, Type::uint32>> unique;
     for ( const auto& e : out )
         if ( std::find( unique.begin(), unique.end(), e ) == unique.end() )
@@ -162,9 +139,6 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
     return out;
 }
 
-// Timing
-
-
 // Set the candidate config on the solver and time the full per-step proxy:
 //   t_step = t_halo + S * k_max * (t_physics + t_sum)      (RK, S = subgrids)
 //   t_step = t_nonlinear                                   (SSFM, full-grid)
@@ -188,9 +162,9 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
     // Per-launch overrides: the temporal-envelope group counts come from the
     // envelopes, not the (not-yet-filled) oscillation device buffers, so the
-    // timed kernel sees the real loop bounds. C1 subplan 19: one `n_<slot>` per
-    // declared `& envelope` matrix. Only relevant for unbaked (default) runs;
-    // -bake emits them as immediates at scalarValue().
+    // timed kernel sees the real loop bounds. One `n_<slot>` per declared
+    // `& envelope` matrix. Only relevant for unbaked (default) runs; -bake emits
+    // them as immediates at scalarValue().
     std::map<std::string, KernelRuntime::ScalarValue> overrides;
     size_t max_env_groups = 1;
     for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
@@ -228,15 +202,15 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         jit.kernelSync( key );
 
         KernelRuntime::MatrixBindings m;
-        // C1 subplan 11: the SSFM kernels bind `in_<component>`/`out_<component>`
-        // over the declared state list (not the retired literal GP names).
+        // The SSFM kernels bind `in_<component>`/`out_<component>` over the
+        // declared state list.
         for ( int ci : System::activeDocument().stateMatrices() ) {
             const std::string& cn = System::activeDocument().matrices[(std::size_t)ci].name;
             m.emplace( "in_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
             m.emplace( "out_" + cn, DSL::SlangBuffer{ address_of( cbuf ), full } );
         }
-        // C1 subplan 19: one binding per declared `& envelope` matrix plus its
-        // auto `<slot>_amp` pair. All complex names share the complex scratch,
+        // One binding per declared `& envelope` matrix plus its auto
+        // `<slot>_amp` pair. All complex names share the complex scratch,
         // all real names the real scratch (timing proxy; data never read).
         for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
             m.emplace( s.name, DSL::SlangBuffer{ address_of( s.is_complex ? cbuf : rbuf ), max_groups * full } );
@@ -250,7 +224,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
                                  tuningOptions( sys ) ).median_us;
     }
 
-    // ---- RK: physics (stage 1) + summation + halo sync ---- //
     const Type::uint32 ch = halo > 0 ? halo - 1 : 0; // currentHaloFor(halo, 1)
     const size_t max_groups = max_env_groups;
 
@@ -270,7 +243,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const void* cbase = address_of( cbuf );
     const void* rbase = address_of( rbuf );
 
-    // ---- physics kernel (gp_scalar stage 1, the dominant cost) ---- //
     KernelRuntime::Key phys;
     phys.family = KernelRuntime::Family::Physics;
     phys.stage = 1;
@@ -285,14 +257,14 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     jit.kernelSync( phys );
 
     KernelRuntime::MatrixBindings pm;
-    // C1 subplan 11: the physics kernel binds `in_<component>`/`out_<component>`
-    // over the declared state list (not the retired literal GP names).
+    // The physics kernel binds `in_<component>`/`out_<component>` over the
+    // declared state list.
     for ( int ci : System::activeDocument().stateMatrices() ) {
         const std::string& cn = System::activeDocument().matrices[(std::size_t)ci].name;
         pm.emplace( "in_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
         pm.emplace( "out_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
     }
-    // C1 subplan 19: one binding per declared `& envelope` matrix plus its auto
+    // One binding per declared `& envelope` matrix plus its auto
     // `<slot>_amp` pair (timing proxy; data never read).
     for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
         const size_t g = s.envelope ? size_t( s.envelope->groupSize() ) : 1;
@@ -307,7 +279,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         disp.timeBatched( [&]( StreamHandle s ) { jit.launch( phys, pm, 0, pshape, "autotune", 0, s, &overrides ); },
                           tuningOptions( sys ) ).median_us;
 
-    // ---- summation kernel (SumToInput, one representative weight) ---- //
     KernelRuntime::Key sum;
     sum.family = KernelRuntime::Family::SumToInput;
     sum.stage = 1;
@@ -316,10 +287,9 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     sum.stochastic = sys.use_stochastic;
     sum.reservoir = sys.use_reservoir;
     sum.weights = { 1.0 };
-    // C1 subplan 07: select the system summation hook for the primary
-    // wavefunction component so the timed kernel includes the hook arithmetic.
-    // Derived from the active document (the matrix registry is not built yet at
-    // autotune time).
+    // Select the system summation hook for the primary wavefunction component so
+    // the timed kernel includes the hook arithmetic. Derived from the active
+    // document (the matrix registry is not built yet at autotune time).
     {
         const System::SystemDocument& doc = System::activeDocument();
         for ( int ci : doc.stateMatrices() ) {
@@ -353,7 +323,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     const double sum_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( sum, sm, 0, sshape, "autotune", 0, s ); },
                                             tuningOptions( sys ) ).median_us;
 
-    // ---- halo sync (whole grid, once per step) ---- //
     // The halo_sync kernel bakes the map length into its source (emitKernel
     // reads matrix.halo_map.size()), so the candidate's map must be installed
     // BEFORE kernelSync. initializeHaloMap overwrites it later in
@@ -395,8 +364,6 @@ double Autotuner::timeCandidate( const Candidate& c ) {
     // k_max summation launches (matches a real RK step's launch sequence).
     return halo_us + double( S ) * double( solver_.maximum_k_used() ) * ( physics_us + sum_us );
 }
-
-// Cache
 
 // Deterministic per-config identity: toolchain (device/driver/arch/genver) +
 // precision + grid + halo + feature flags + iterator (k_max + RK-vs-SSFM
@@ -451,8 +418,6 @@ void Autotuner::storeCached( const Result& r ) {
                              + "subgrid_rows=" + std::to_string( r.subgrid_rows ) + "\n";
     cache->storeText( cacheKey(), text );
 }
-
-// Apply
 
 void Autotuner::applyResult( const Result& r ) {
     if ( !solver_.system.block_size_explicit ) solver_.system.block_size = r.block_size;
@@ -561,11 +526,11 @@ void Autotuner::apply() {
         if ( !solver_.dispatcher().jit().cache() ) return;              // no disk cache to persist into
 
         // Cache hit: apply and skip the sweep entirely (startup stays fast on
-        // subsequent runs — the plan's "no slowdown beyond the cache check").
-        // `--autotune force` skips the LOOKUP but not the store below, so a
-        // forced sweep refreshes the cached answer rather than bypassing the
-        // cache for good. Either path says which one it took, so a run that
-        // "did not seem to tune" can be told apart from one that reused a value.
+        // subsequent runs). `--autotune force` skips the LOOKUP but not the store
+        // below, so a forced sweep refreshes the cached answer rather than
+        // bypassing the cache for good. Either path says which one it took, so a
+        // run that "did not seem to tune" can be told apart from one that reused
+        // a value.
         if ( sys.autotune.force ) {
             PHOENIX::print::info( "Autotune: forced fresh sweep (ignoring cached configuration)", PHOENIX::print::Style::Secondary );
         } else {
@@ -593,7 +558,7 @@ void Autotuner::apply() {
         for ( const auto& c : cands ) {
             const double proxy = timeCandidate( c );
             rows.push_back( { c, proxy } );
-            PHOENIX::print::info( "  autotune: block=" + std::to_string( c.block )
+            PHOENIX::print::debug( "  autotune: block=" + std::to_string( c.block )
                                                 + "  subgrids=" + std::to_string( c.cols ) + "x" + std::to_string( c.rows )
                                                 + "  proxy=" + CLIO::to_str( proxy ) + " us/step", PHOENIX::print::Style::Secondary );
             if ( best_us < 0.0 || proxy < best_us ) {

@@ -19,8 +19,8 @@ namespace PHOENIX::GuiMode {
 int run( SystemParameters& system, const ProjectDirective& project,
          const std::vector<std::string>& boot_tokens ) {
     // Every GUI run gets its own <workspace>/run_NNN/ output folder, resolved in
-    // SimulationSession::initializeSolver() before anything writes a file. This
-    // is a RUN-MODE decision, set here and nowhere else: the headless harness,
+    // SimulationSession::initializeSolver() before anything writes a file. This is
+    // a RUN-MODE decision, set here and nowhere else: the headless harness,
     // --harness and every existing script keep writing straight into --path, so
     // their recorded output locations do not move.
     PHOENIX::SimulationSession::setOutputAutoSuffix( true );
@@ -33,21 +33,19 @@ int run( SystemParameters& system, const ProjectDirective& project,
     PHOENIX::SimulationSession boot( system );
 
     // `-start` skips the Setup workspace: the solver is built straight from the
-    // parsed command line and the run begins immediately, which is exactly what
-    // the GUI mode did unconditionally before this stage. WITHOUT it the GUI now
-    // opens in AppMode::Setup with no solver at all, so initializeSolver() must
-    // not run here — building a solver the user has not asked for would allocate
-    // the whole grid and compile kernels for a configuration they are about to
-    // change.
+    // parsed command line and the run begins immediately. WITHOUT it the GUI opens
+    // in AppMode::Setup with no solver at all, so initializeSolver() must not run
+    // here — building a solver the user has not asked for would allocate the whole
+    // grid and compile kernels for a configuration they are about to change.
     if ( system.start_immediately ) {
         if ( !boot.initializeSolver() ) {
             PHOENIX::print::error( "Solver initialization failed: " + boot.error(), PHOENIX::print::Style::ColorText );
             return 1;
         }
 
-        // Load timeline for replay if --timeline was provided. Only meaningful
-        // for the run the command line describes; a run launched from the Setup
-        // window is built from a runstring, which carries no timeline file.
+        // Only meaningful for the run the command line describes; a run launched
+        // from the Setup window is built from a runstring, which carries no
+        // timeline file.
         if ( !system.timeline_filepath.empty() ) {
             if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
                 PHOENIX::print::info( "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
@@ -62,21 +60,18 @@ int run( SystemParameters& system, const ProjectDirective& project,
 
     bool running = true;
 
-    // Only a session that HAS a solver has a worker to start. Without -start the
-    // GUI opens on the Setup workspace and the first thread is started by its
-    // Launch button instead.
+    // Only a session that HAS a solver has a worker to start; without -start the
+    // first thread is started by the Setup Launch button instead.
     if ( boot.hasSolver() )
         boot.startThread();
 
-    // The GUI's lifetime is governed by the WINDOW, not by simulation time.
-    // Gating on `system.p.t < system.t_max` (as this loop used to) would close
-    // the application the moment the simulation stopped advancing — which is
-    // precisely what a Stop does, and also what reaching t_max does. The GUI now
-    // has a stopped state and must stay open in it.
+    // The GUI's lifetime is governed by the WINDOW, not by simulation time: the
+    // GUI has a stopped state and must stay open in it (a Stop, or reaching t_max,
+    // must not close the application).
     //
     // Both endings are handled inside the GUI: it polls session.threadFinished()
     // each frame and runs the same teardown the Stop button requests (freeze
-    // panels, detach the registries, finish(), destroy the solver). So there is
+    // panels, detach the registries, finish(), destroy the solver), so there is
     // nothing to poll here — `running` goes false only when the user closes the
     // window.
     while ( running ) {
@@ -84,20 +79,19 @@ int run( SystemParameters& system, const ProjectDirective& project,
 
         // --disableRender creates no window and no GuiApp at all (PhoenixGUI's
         // update() then returns true unconditionally), so there is nothing to
-        // govern the lifetime and nothing that could poll the session. End with
-        // the solver instead, the way the headless harness does. Without -start
-        // there is no solver in that configuration and nothing would ever
-        // finish, so the flag is what bounds this.
+        // govern the lifetime and nothing that could poll the session. End with the
+        // solver instead, the way the headless harness does; without -start there is
+        // no solver and nothing would ever finish, so the flag is what bounds this.
         if ( system.disableRender && ( !boot.hasSolver() || boot.threadFinished() ) )
             break;
     }
 
-    // The window was closed. Act on whatever session is CURRENT — a Launch may
-    // have replaced the boot one, and that replacement is owned by the GUI.
+    // The window was closed. Act on whatever session is CURRENT — a Launch may have
+    // replaced the boot one, and that replacement is owned by the GUI.
     //
-    // If the GUI already tore the run down (Stop, or end-of-run) the session has
-    // no solver left and there is nothing to do — finish() was called back then,
-    // while the solver was still alive.
+    // If the GUI already tore the run down (Stop, or end-of-run) the session has no
+    // solver left and there is nothing to do — finish() was called back then, while
+    // the solver was still alive.
     //
     // Otherwise the user closed the window on a still-running solver: halt()
     // signals + wakes + joins but deliberately KEEPS the solver, which finish()
@@ -107,9 +101,9 @@ int run( SystemParameters& system, const ProjectDirective& project,
         if ( active.hasSolver() ) {
             active.halt();
 
-            // Benchmark auto-export, finishCMD, finalize and the timing summary
-            // live in the session, so this run mode and the headless one share
-            // one end-of-run path.
+            // Benchmark auto-export, finishCMD, finalize and the timing summary live
+            // in the session, so this run mode and the headless one share one
+            // end-of-run path.
             active.finish();
         }
     }

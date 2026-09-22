@@ -415,7 +415,7 @@ void SimulationSession::finish() {
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );
 
-    // End-of-run .phoenix project save (D-A2-9). The solver is still alive so the
+    // End-of-run .phoenix project save. The solver is still alive so the
     // live matrices + RNG position can be gathered; the run thread has joined.
     // The GUI's extras hook (setProjectExportExtras) attaches layout/snapshots/
     // timeline for a Full archive; headless has none.

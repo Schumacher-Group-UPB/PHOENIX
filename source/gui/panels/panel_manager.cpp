@@ -102,7 +102,6 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     const auto& desc = ctx.matrices[p.selected];
     if ( !desc.available ) return;
 
-    // Download cadence: skip unless counter hits the threshold
     const int cadence = std::max( 1, p.download_every );
     if ( p.download_counter++ % cadence != 0 ) return;
 

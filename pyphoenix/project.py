@@ -30,7 +30,7 @@ __all__ = ["PhoenixProject", "load_phoenix", "hash_system"]
 # Keep in sync with pyproject.toml [project].version.
 _PHOENIX_VERSION = "0.4.1"
 _SCHEMA_VERSION = 1
-# The three save profiles (D-A2-4). Public so the subprocess wrapper can reuse it.
+# The three save profiles. Public so the subprocess wrapper can reuse it.
 PROFILES = ("config-only", "config+state", "full")
 
 _MANIFEST = "manifest.json"
@@ -42,7 +42,7 @@ _LAYOUT = "layout.ini"
 _PANELS = "panels.json"
 _MATRICES_DIR = "matrices/"
 _SNAPSHOTS_DIR = "snapshots/"
-# C1 subplan 14: the raw system-definition text is embedded in every profile.
+# The raw system-definition text is embedded in every profile.
 _SYSTEM_DEF = "system.definition"
 
 
@@ -319,7 +319,7 @@ class PhoenixProject:
 
     @property
     def system_name(self) -> str:
-        """The ``--system`` token the project was written with (C1 subplan 14)."""
+        """The ``--system`` token the project was written with."""
         return self._manifest.get("system", {}).get("name", "")
 
     @property
@@ -392,7 +392,7 @@ class PhoenixProject:
         device = device or ""
         precision = precision or ""
 
-        # C1 subplan 14: the embedded system definition (every profile). The
+        # The embedded system definition (every profile). The
         # hash is derived when only the raw text is supplied.
         system_name = system_name or ""
         system_definition = system_definition or ""
@@ -459,7 +459,7 @@ class PhoenixProject:
             zf.writestr(_CONFIG, runstring or "")
             zf.writestr(_PROVENANCE, provenance)
 
-            # C1 subplan 14: the raw system text is embedded for exact
+            # The raw system text is embedded for exact
             # provenance/reproduction, in every profile.
             if has_system_definition:
                 zf.writestr(_SYSTEM_DEF, system_definition)

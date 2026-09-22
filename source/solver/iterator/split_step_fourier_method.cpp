@@ -17,14 +17,11 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
     butcher_tableau_ = "Not a Runge-Kutta method";
 }
 
-/**
- * Split Step Fourier Method
- *
- * The three physics kernels (linear half-step, nonlinear full-step, pulse/
- * stochastic independent step) are the DSL-generated full-grid kernels; the
- * FFT stays a library (cuFFT). Matrix bindings mirror the retired AOT io
- * layout per kernel.
- */
+// Split Step Fourier Method.
+//
+// The three physics kernels (linear half-step, nonlinear full-step, pulse/
+// stochastic independent step) are the DSL-generated full-grid kernels; the FFT
+// stays a library (cuFFT).
 void SSFM::step( bool variable_time_step ) {
     const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
     MatrixContainer::Pointers dp = matrix.pointers( 0 );
@@ -54,14 +51,14 @@ void SSFM::step( bool variable_time_step ) {
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
-    // Accessor resolution (subplan 11): the SSFM kernels come from the system
-    // document, so their bindings are `in_<component>` / `out_<component>` over
-    // the declared state list. A component carrying an FFT scratch reads the
-    // spectrum and writes its spatial result; every other component (a
-    // reservoir) reads/writes its current<->buffer pair per stage. The input and
-    // output roles differ per stage: nonlinear reads the current reservoir and
-    // writes the advanced buffer; independent reads the advanced buffer and
-    // writes the current reservoir (the swap).
+    // The SSFM kernels come from the system document, so their bindings are
+    // `in_<component>` / `out_<component>` over the declared state list. A
+    // component carrying an FFT scratch reads the spectrum and writes its
+    // spatial result; every other component (a reservoir) reads/writes its
+    // current<->buffer pair per stage. The input and output roles differ per
+    // stage: nonlinear reads the current reservoir and writes the advanced
+    // buffer; independent reads the advanced buffer and writes the current
+    // reservoir (the swap).
     auto ssfmBindings = [&]( BufferRole in_role, BufferRole out_role ) {
         KernelRuntime::MatrixBindings m;
         for ( const std::string& n : matrix.declaredStateComponents() ) {
@@ -99,17 +96,14 @@ void SSFM::step( bool variable_time_step ) {
         }
     };
 
-    // Linear Half Step
     transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.
     transformSpectra( FFTDirection::inverse );
 
-    // Nonlinear Full Step
     jit.launch( nonlinearKey(), nonlinearBindings(), 0, shape, "nonlinear_full_step", 0, 0 );
     // WF now holds the nonlinearly evolved wavefunction.
 
-    // Linear Half Step
     transformSpectra( FFTDirection::forward );
     jit.launch( linearKey(), linearBindings(), 0, shape, "linear_half_step", 0, 0 );
     // Transform back. WF now holds the half-stepped wavefunction.

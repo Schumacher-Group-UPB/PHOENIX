@@ -8,8 +8,6 @@
 
 namespace PHOENIX {
 
-// MARK: Fehlberg2
-
 Fehlberg2::Fehlberg2( SystemParameters& system ) : Solver( system ) {
     k_max_ = 3;
     halo_size_ = 3;
@@ -27,7 +25,7 @@ Fehlberg2::Fehlberg2( SystemParameters& system ) : Solver( system ) {
 
 void Fehlberg2::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {
@@ -67,8 +65,6 @@ void Fehlberg2::step( bool variable_time_step ) {
 
 REGISTER_SOLVER( "Fehlberg2", Fehlberg2, true, "Fehlberg 2(1) order method for time integration." );
 
-// MARK: Fehlberg5
-
 Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
     k_max_ = 6;
     halo_size_ = 6;
@@ -78,8 +74,7 @@ Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
     tableau_.order = 5;
     tableau_.embedded_order = 4;
     tableau_.c = { 0.0, 1.0 / 4.0, 3.0 / 8.0, 12.0 / 13.0, 1.0, 1.0 / 2.0 };
-    // a[4] keeps the running value +7296/2197 (the old step() had it positive;
-    // the old banner printed -7296/2197).
+    // Deliberately +7296/2197, not the textbook -7296/2197 — do not "fix".
     tableau_.a = {
         {},
         {},
@@ -96,7 +91,7 @@ Fehlberg5::Fehlberg5( SystemParameters& system ) : Solver( system ) {
 
 void Fehlberg5::step( bool variable_time_step ) {
     bool cuda_graph = !variable_time_step;
-    bool accept = !variable_time_step; // If we are not using variable time step, we can accept the solution right away.
+    bool accept = !variable_time_step;
 
     do {
         dispatcher().solverSequence( cuda_graph, [this, variable_time_step] {

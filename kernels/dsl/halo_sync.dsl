@@ -5,8 +5,7 @@
 # encodes the neighbour as (dr+1)*3 + (dc+1); the source subgrid is resolved at
 # run time from the target's (R, C) and that direction (or zeroed when the span
 # crosses a non-periodic boundary). Copying a whole run keeps the loads/stores
-# contiguous, so the compiler can vectorize them, and the map is ~8x smaller than
-# the retired per-cell form.
+# contiguous, so the compiler can vectorize them.
 #
 # One body, two element families: `$T` is supplied by the caller as either the
 # complex list (wavefunction / reservoir / pulse) or the real list (pump /
@@ -14,9 +13,8 @@
 #
 # The pointer array (`& matrix*`) binds the device array of per-subgrid base
 # pointers (T**), so one launch can reach every subgrid. The periodic wrap uses
-# unsigned modulo on purpose: it reproduces the AOT's uint32 wraparound
-# ((R+dr) with dr = -1 becomes 0xFFFFFFFF, then % rows wraps), which signed
-# arithmetic would not.
+# unsigned modulo on purpose: (R+dr) with dr = -1 becomes 0xFFFFFFFF, then
+# % rows wraps, which signed arithmetic would not.
 #
 # Whole-grid skeleton (geometry {span_num * subgrids, 1, 0, 0, ...}); the
 # cross-subgrid geometry (subgrid dims, layout, periodic flags) is baked.

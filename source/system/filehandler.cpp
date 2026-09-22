@@ -8,12 +8,10 @@
 #include <cstdio>
 #include "omp.h"
 
-// MARK: Constructor and Destructor
-
 PHOENIX::FileHandler::FileHandler() : outputPath( "data" ), workspacePath( "data/" ), outputName( "" ), stopWorker( false ) {
     const auto max_threads = omp_get_max_threads();
     workerThreads.reserve( max_threads );
-    PHOENIX::print::info( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads..." );
+    PHOENIX::print::debug( "Creating FileHandler with " + std::to_string( max_threads ) + " worker threads..." );
     for ( int i = 0; i < max_threads; i++ ) workerThreads.emplace_back( &PHOENIX::FileHandler::processQueue, this );
 }
 
@@ -54,13 +52,11 @@ PHOENIX::FileHandler::~FileHandler() {
     for ( auto& workerThread : workerThreads ) workerThread.join();
 }
 
-// MARK: Initializer
-
 void PHOENIX::FileHandler::init( int argc, char** argv ) {
     int index = 0;
-    // --workspace is the forward-looking spelling (the GUI calls this folder the
-    // workspace); --path/--outputPath keep working unchanged -- every example,
-    // notebook and baseline uses --path.
+    // --workspace is the GUI's spelling for this folder; --path/--outputPath
+    // keep working unchanged -- every example, notebook and baseline uses
+    // --path.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "path", "workspace", "outputPath" }, argc, argv, 0, "--" ) ) != -1 )
         outputPath = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
     if ( outputPath.back() != '/' )
@@ -72,7 +68,6 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
 
-    // Filetype
     if ( ( index = PHOENIX::CLIO::findInArgv( { "of", "outputFileType" }, argc, argv, 0, "--" ) ) != -1 ) {
         outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
     }
@@ -94,12 +89,10 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     }
     PHOENIX::print::info( "Output file type set to '" + outputFiletype + "'" );
 
-    // Verbose output flag
     if ( PHOENIX::CLIO::findInArgv( "-verboseIO", argc, argv ) != -1 ) {
         outputLog = true;
     }  
 
-    // Creating output directory.
     try {
         std::filesystem::create_directories( outputPath );
         PHOENIX::print::info( "Successfully created directory '" + outputPath + "'" );
@@ -107,7 +100,6 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         PHOENIX::print::error( "Error creating directory '" + outputPath + "'", PHOENIX::print::Style::ColorText );
     }
 
-    // Create timeoutput subdirectory if --historyMatrix is passed.
     if ( PHOENIX::CLIO::findInArgv( { "historyMatrix", "hm" }, argc, argv, 0, "--" ) != -1 ) {
         try {
             std::filesystem::create_directories( outputPath + "timeoutput" );
@@ -146,8 +138,6 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
     return outputPath;
 }
 
-// MARK: Asynchronous Matrix output Queue
-
 void PHOENIX::FileHandler::waitForCompletion() {
     std::unique_lock<std::mutex> lock( queueMutex );
     PHOENIX::print::info( "Waiting for FileHandler to finish, " + std::to_string( matrixQueue.size() ) + " items left in queue..." );
@@ -175,7 +165,6 @@ void PHOENIX::FileHandler::processQueue() {
         PHOENIX::FileHandler::QueueItem<Type::complex> complexItem;
         PHOENIX::FileHandler::QueueItem<Type::real> realItem;
         bool isComplex = false;
-        // Get next queue item
         {
             std::unique_lock<std::mutex> lock( queueMutex );
             queueCondition.wait( lock, [this] { return !matrixQueue.empty() || stopWorker; } );
@@ -194,14 +183,12 @@ void PHOENIX::FileHandler::processQueue() {
             matrixQueue.pop();
         }
 
-        // Process Queue Item
         if ( isComplex ) {
             outputMatrixToFile( complexItem.matrix.data(), complexItem.start_c, complexItem.end_c, complexItem.start_r, complexItem.end_r, complexItem.N_c, complexItem.N_r, complexItem.increment, complexItem.header, complexItem.fpath );
         } else {
             outputMatrixToFile( realItem.matrix.data(), realItem.start_c, realItem.end_c, realItem.start_r, realItem.end_r, realItem.N_c, realItem.N_r, realItem.increment, realItem.header, realItem.fpath );
         }
 
-        // After processing, check if queue is empty and notify waiting threads
         {
             std::lock_guard<std::mutex> lock( queueMutex );
             if ( matrixQueue.empty() ) {
@@ -210,8 +197,6 @@ void PHOENIX::FileHandler::processQueue() {
         }
     }
 }
-
-// MARK: Asynchronous Matrix read Queue (GUI history browsing)
 
 void PHOENIX::FileHandler::ensureReadThreads() const {
     // Lazy start: a headless run never browses history, so no read threads
@@ -247,7 +232,6 @@ PHOENIX::FileHandler::requestMatrixLoad( const std::string& path, std::size_t ex
         if ( inFlightIt != readInFlight.end() )
             return inFlightIt->second;
 
-        // Fresh job.
         std::promise<std::shared_ptr<const LoadResult>> job;
         future = job.get_future().share();
         readInFlight.emplace( path, future );
@@ -395,7 +379,6 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
         PHOENIX::print::warn( "Unable to load '" + filepath + "'", PHOENIX::print::Style::ColorText );
         return false;
     }
-    // Header
     getline( filein, line );
     inputstring = std::istringstream( line );
     // Read SIZE Nx Ny sLx sLy dx dy
@@ -404,7 +387,6 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
     Type::uint32 N = N_c * N_r;
     while ( getline( filein, line ) ) {
         inputstring = std::istringstream( line );
-        // If the line is empty or starts with "#", skip it.
         if ( line.size() < 1 || line[0] == '#' )
             continue;
         if ( i < N )
@@ -436,14 +418,12 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
         return false;
     }
 
-    // Header
     getline( filein, line );
     inputstring = std::istringstream( line );
     // Read SIZE Nx Ny sLx sLy dx dy
     Type::uint32 N_c, N_r;
     inputstring >> line >> line >> N_c >> N_r;
     while ( getline( filein, line ) ) {
-        // If the line is empty or starts with "#", skip it.
         if ( line.size() < 1 || line[0] == '#' )
             continue;
         while ( inputstring >> val ) {
@@ -468,7 +448,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
     const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
     const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
 
-    // Python npy format
     if ( outputFiletype == "npy" ) {
         std::vector<Type::complex> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) {
@@ -482,7 +461,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         out.close();
     }
 
-    // PHOENIX binary format
     if ( outputFiletype == "ash" ) {
         std::vector<Type::complex> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) {
@@ -496,7 +474,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         out.close();
     }
 
-    // Matlab format
     if ( outputFiletype == "mat" ) {
         std::vector<Type::complex> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) { 
@@ -510,7 +487,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         out.close();
     }
 
-    // .txt format 
     if ( outputFiletype == "txt" ) {
         out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
@@ -565,7 +541,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
     const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
     const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
 
-    // Python npy format
     if ( outputFiletype == "npy" ) {
         std::vector<Type::real> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) {
@@ -579,7 +554,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         out.close();
     }
 
-    // PHOENIX binary format
     if ( outputFiletype == "ash" ) {
         std::vector<Type::complex> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) {
@@ -593,7 +567,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         out.close();
     }
 
-    // Matlab format
     if ( outputFiletype == "mat" ) {
         std::vector<Type::real> submatrix;
         for ( int i = row_start; i < row_stop; i += increment ) {
@@ -607,7 +580,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         out.close();
     }
 
-    // .txt format
     if ( outputFiletype == "txt" ) {
         out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
         std::stringstream output_buffer;
@@ -654,7 +626,6 @@ std::vector<std::vector<PHOENIX::Type::real>> PHOENIX::FileHandler::loadListFrom
         return data;
     }
     while ( getline( filein, line ) ) {
-        // If the line is empty or starts with "#", skip it.
         if ( line.size() < 1 || line[0] == '#' )
             continue;
         inputstring = std::istringstream( line );

@@ -1,5 +1,16 @@
 #pragma once
 
+/**
+ * @file parameter_registry.hpp
+ * @brief The single table of CLI flags and the parsing that consumes it.
+ *
+ * The registry is assembled at startup from two sources: the general
+ * descriptors (`generalParameters()`) and the system descriptors synthesized
+ * from the selected system document (`systemParameters(doc)`). It drives the CLI
+ * parser, `--help` rendering, the GUI parameter editor, config loading and
+ * timeline replay.
+ */
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -27,19 +38,22 @@
 
 namespace PHOENIX {
 
-// Section headings for --help and for the GUI's parameter editor.
-//
-// Order here is the order sections print in. Time/Physics/Solver/Output/Misc are
-// the original set and also group the GUI editor, so an entry that has a
-// getter must NOT be moved between them — that would silently rearrange the GUI.
-// The rest were added for the documentation-only entries the help used to render
-// by hand.
-// `System` is the section for parameters declared by the active system
-// document (C1 subplan 03). Its rows are rendered under "System: <name>".
+/**
+ * @brief Section headings for `--help` and for the GUI's parameter editor.
+ *
+ * Order here is the order sections print in. Time/Physics/Solver/Output/Misc are
+ * the original set and also group the GUI editor, so an entry that has a getter
+ * must NOT be moved between them — that would silently rearrange the GUI. The
+ * rest exist for the documentation-only entries.
+ *
+ * `System` is the section for parameters declared by the active system document;
+ * its rows are rendered under "System: <name>".
+ */
 enum class ParamCategory { Files, Time, Numerics, Physics, SIScaling, Solver, Output, Envelope, Modes, Misc, System };
+/** @brief The CLI/editor value kind of a parameter. */
 enum class ParamType { Real, Int, Bool, String };
 
-// Human-readable category section header.
+/** @brief Human-readable category section header. */
 inline const char* categoryTitle( ParamCategory c ) {
     switch ( c ) {
         // The original five keep their exact titles: the GUI's parameter editor
@@ -61,7 +75,7 @@ inline const char* categoryTitle( ParamCategory c ) {
     return "Misc";
 }
 
-// Human-readable type label (used in --help output).
+/** @brief Human-readable type label (used in --help output). */
 inline const char* paramTypeName( ParamType t ) {
     switch ( t ) {
         case ParamType::Real:   return "<real>";
@@ -72,7 +86,7 @@ inline const char* paramTypeName( ParamType t ) {
     return "";
 }
 
-// Deserialize a CLI/timeline value string into a typed ParamValue.
+/** @brief Deserialize a CLI/timeline value string into a typed ParamValue. */
 inline ParamValue parseParamValue( ParamType type, const std::string& s ) {
     switch ( type ) {
         case ParamType::Real:   return ParamValue{ (Type::real)std::strtod( s.c_str(), nullptr ) };
@@ -89,7 +103,7 @@ inline ParamValue parseParamValue( ParamType type, const std::string& s ) {
     return ParamValue{ std::string{} };
 }
 
-// Serialize a ParamValue into a stable string (timeline events, config export).
+/** @brief Serialize a ParamValue into a stable string (timeline events, config export). */
 inline std::string paramValueToString( const ParamValue& v ) {
     if ( const auto* r = std::get_if<Type::real>( &v ) )    return std::to_string( (double)*r );
     if ( const auto* i = std::get_if<int>( &v ) )           return std::to_string( *i );
@@ -98,8 +112,7 @@ inline std::string paramValueToString( const ParamValue& v ) {
     return "";
 }
 
-// ---- Composite-value codecs (dt_schedule, output_keys) ----
-
+/** @brief Encode the dt schedule into its `trigger,dt;trigger,dt` string form. */
 inline std::string encodeDtSchedule( const std::vector<std::pair<Type::real, Type::real>>& sched ) {
     std::ostringstream oss;
     for ( size_t i = 0; i < sched.size(); ++i ) {
@@ -109,6 +122,7 @@ inline std::string encodeDtSchedule( const std::vector<std::pair<Type::real, Typ
     return oss.str();
 }
 
+/** @brief Decode the `trigger,dt;trigger,dt` string form into the dt schedule. */
 inline std::vector<std::pair<Type::real, Type::real>> decodeDtSchedule( const std::string& s ) {
     std::vector<std::pair<Type::real, Type::real>> out;
     std::istringstream iss( s );
@@ -122,6 +136,7 @@ inline std::vector<std::pair<Type::real, Type::real>> decodeDtSchedule( const st
     return out;
 }
 
+/** @brief Split a comma-separated string, dropping empty tokens. */
 inline std::vector<std::string> splitComma( const std::string& s ) {
     std::vector<std::string> out;
     std::string token;
@@ -131,6 +146,7 @@ inline std::vector<std::string> splitComma( const std::string& s ) {
     return out;
 }
 
+/** @brief Join strings with commas. */
 inline std::string joinComma( const std::vector<std::string>& v ) {
     std::ostringstream oss;
     for ( size_t i = 0; i < v.size(); ++i ) {
@@ -140,21 +156,33 @@ inline std::string joinComma( const std::vector<std::string>& v ) {
     return oss.str();
 }
 
+/**
+ * @brief One registry row: how a parameter is named, typed, edited, validated
+ *        and documented.
+ *
+ * A descriptor with no `set` documents without parsing; a descriptor with a
+ * `get` but no `set` prints a live default and is documented but is not parsed
+ * by applyParametersFromArgv.
+ */
 struct ParameterDescriptor {
-    const char* cli_key = nullptr;        // Canonical CLI key, e.g. "--tmax"
-    const char* display_name = nullptr;   // Human-readable label
-    const char* tooltip = nullptr;        // Optional hover tooltip (nullptr = none)
-    ParamCategory category = ParamCategory::Misc;
-    ParamType type = ParamType::Real;
-    bool runtime_updatable = false;       // Can change during a running simulation?
+    const char* cli_key = nullptr;        ///< Canonical CLI key, e.g. "--tmax".
+    const char* display_name = nullptr;   ///< Human-readable label.
+    const char* tooltip = nullptr;        ///< Optional hover tooltip (nullptr = none).
+    ParamCategory category = ParamCategory::Misc; ///< --help/editor section.
+    ParamType type = ParamType::Real;     ///< Value kind.
+    bool runtime_updatable = false;       ///< Can change during a running simulation?
 
-    // Single access path for live value: typed getter/setter on SystemParameters.
-    // NEVER bypass these (member-pointer writes would duplicate the apply logic).
+    /**
+     * @brief Single access path for live value: typed getter/setter on SystemParameters.
+     * NEVER bypass these (member-pointer writes would duplicate the apply logic).
+     */
     std::function<ParamValue( SystemParameters& )> get;
     std::function<void( SystemParameters&, const ParamValue& )> set;
 
-    // Restart-required parameters are still editable but never applied live; the
-    // GUI shows a "requires restart" prompt instead (e.g. iterator, cuda_device).
+    /**
+     * @brief Restart-required parameters are still editable but never applied live; the
+     * GUI shows a "requires restart" prompt instead (e.g. iterator, cuda_device).
+     */
     bool requires_restart = false;
 
     /** Fixed at startup: changing it requires a relaunch, because it changes the
@@ -172,82 +200,86 @@ struct ParameterDescriptor {
      *  Such entries still need a setter, because the CLI parser writes them. */
     bool launch_directive = false;
 
-    /** Declared by the active system document (C1 subplan 03). Its value is set
-     *  through the `--system <name> <param> <value>` grammar, never as a
-     *  top-level `--flag`, so applyParametersFromArgv skips it. It still has a
-     *  get/set (the generic store) so the GUI and timeline replay edit it. */
+    /** Declared by the active system document. Its value is set through the
+     *  `--system <name> <param> <value>` grammar, never as a top-level `--flag`,
+     *  so applyParametersFromArgv skips it. It still has a get/set (the generic
+     *  store) so the GUI and timeline replay edit it. */
     bool system_scoped = false;
 
-    bool is_flag = false;               // CLI arg carries no value (e.g. -adaptive)
-    bool multi_value = false;             // CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load
-    bool gpu_only = false;                // Only meaningful in GPU builds (block_size, cuda_device)
-    bool cpu_only = false;                // Only meaningful in CPU builds (omp_max_threads)
+    bool is_flag = false;       ///< CLI arg carries no value (e.g. -adaptive).
+    bool multi_value = false;   ///< CLI arg consumes several tokens (rkvdt, historyMatrix, ...) — skipped by config load.
+    bool gpu_only = false;      ///< Only meaningful in GPU builds (block_size, cuda_device).
+    bool cpu_only = false;      ///< Only meaningful in CPU builds (omp_max_threads).
 
-    // Optional validation metadata. A value is invalid when it falls outside
-    // [min, max]; step is reserved for future spinner widgets.
+    /**
+     * @brief Optional validation metadata. A value is invalid when it falls outside
+     * [min, max]; step is reserved for future spinner widgets.
+     */
     std::optional<Type::real> min;
     std::optional<Type::real> max;
     Type::real step = 0;
-    const char* choices = nullptr;        // "v1 v2 ..." enum for Int/String editors (rendered as combo)
+    const char* choices = nullptr; ///< "v1 v2 ..." enum for Int/String editors (rendered as combo).
 
-    const char* aliases = nullptr;
+    const char* aliases = nullptr; ///< Space-separated alternative CLI keys.
 
-    // Read-only display annotation: raw real field of KernelParameters captured
-    // by snapshots (snapshot-preview table). Never used for editing — KernelParameters
-    // stays a plain POD handed to the kernels; live edits go through get/set.
+    /**
+     * @brief Read-only display annotation: raw real field of KernelParameters captured
+     * by snapshots (snapshot-preview table). Never used for editing — KernelParameters
+     * stays a plain POD handed to the kernels; live edits go through get/set.
+     */
     Type::real SystemParameters::KernelParameters::*kernel_member = nullptr;
 
-    // True when this parameter is reachable from the CLI (listed in --help).
-    // False for GUI-only composite keys whose real CLI form is a multi-value
-    // arg (e.g. history-matrix sub-fields are set via --historyMatrix).
+    /**
+     * @brief True when this parameter is reachable from the CLI (listed in --help).
+     * False for GUI-only composite keys whose real CLI form is a multi-value
+     * arg (e.g. history-matrix sub-fields are set via --historyMatrix).
+     */
     bool cli_arg = true;
 
-    // Render Bool params as an ON/OFF toggle switch instead of a checkbox.
-    bool use_toggle = false;
+    bool use_toggle = false; ///< Render Bool params as an ON/OFF toggle switch instead of a checkbox.
 
-    // ---- Documentation (--help / --helpVerbose / --markdown) ----
-    // These carry what the retired hand-written `arguments` map in
-    // system_print_output.cpp used to hold. The registry is the single source of
-    // truth for the CLI: it parses (applyParametersFromArgv), drives the GUI
-    // editor, backs config load and timeline replay, and now documents. Adding a
-    // flag means adding one entry here and nowhere else.
-    //
-    // An entry with no `set` documents without parsing — the structural and
-    // keyword-block flags (--N, --benchmark, the envelopes) are parsed by
-    // dedicated code in system_initialization.cpp but still belong in --help.
+    /**
+     * @brief Documentation (--help / --helpVerbose / --markdown).
+     * The registry is the single source of truth for the CLI: it parses
+     * (applyParametersFromArgv), drives the GUI editor, backs config load and
+     * timeline replay, and documents. Adding a flag means adding one entry here
+     * and nowhere else.
+     *
+     * An entry with no `set` documents without parsing — the structural and
+     * keyword-block flags (--N, --benchmark, the envelopes) are parsed by
+     * dedicated code in system_initialization.cpp but still belong in --help.
+     */
+    const char* arg_signature = nullptr; ///< CLI input shape shown in the "Inputs" column.
 
-    // CLI input shape shown in the "Inputs" column. Defaults to paramTypeName(type)
-    // when null; set it for anything that is not a single scalar, e.g.
-    // "<int> <int>" or "<amp> <behavior> [width <wx> <wy>] ...".
-    const char* arg_signature = nullptr;
+    const char* unit = nullptr; ///< Physical unit appended to the printed default value, e.g. "ps^-1".
 
-    // Physical unit appended to the printed default value, e.g. "ps^-1".
-    const char* unit = nullptr;
+    const char* details = nullptr; ///< Long description for --helpVerbose (newlines start a new row).
 
-    // Long description for --helpVerbose. `tooltip` stays the one-liner used by
-    // plain --help and the GUI hover text. Newlines start a new wrapped row.
-    const char* details = nullptr;
+    const char* examples = nullptr; ///< Newline-separated example invocations.
 
-    // Newline-separated example invocations, each rendered as "Example: ...".
-    const char* examples = nullptr;
-
-    // Keyword table for flags that take a trailing keyword block (--benchmark,
-    // --harness, --debug): "keyword\tdescription" per line, rendered as indented
-    // sub-rows under the flag.
+    /**
+     * @brief Keyword table for flags that take a trailing keyword block (--benchmark,
+     * --harness, --debug): "keyword\tdescription" per line, rendered as indented
+     * sub-rows under the flag.
+     */
     const char* sub_rows = nullptr;
 
-    // Default shown when there is no getter to read a live value from (e.g.
-    // --config, which has no value at all).
+    /**
+     * @brief Default shown when there is no getter to read a live value from (e.g.
+     * --config, which has no value at all).
+     */
     const char* default_text = nullptr;
 
-    // Live default for parameters whose value is composite and so cannot come
-    // from the single-value `get` — "--N 400 400", "--boundary zero zero".
-    // Preferred over default_text; `get` is used when neither is set.
-    //
-    // Note the useful middle case: an entry with `get` but no `set` prints a live
-    // default and is documented, yet is NOT parsed by applyParametersFromArgv
-    // (which requires `set`). That is how the SI scalings are wired — they have
-    // dedicated parsing in system_initialization.cpp.
+    /**
+     * @brief Live default for parameters whose value is composite and so cannot come
+     * from the single-value `get` — "--N 400 400", "--boundary zero zero".
+     * Preferred over default_text; `get` is used when neither is set.
+     *
+     * Note the useful middle case: an entry with `get` but no `set` prints a live
+     * default and is documented, yet is NOT parsed by applyParametersFromArgv
+     * (which requires `set`). That is how the SI scalings are wired — they have
+     * dedicated parsing in system_initialization.cpp.
+     */
     std::function<std::string( SystemParameters& )> default_fn;
 };
 
@@ -256,33 +288,43 @@ struct ParameterDescriptor {
 namespace detail {
 using K = SystemParameters::KernelParameters;
 
+/** @brief Getter/setter factories over a real KernelParameters field. */
 inline auto getK( Type::real K::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.p.*m }; }; }
 inline auto setK( Type::real K::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.p.*m = std::get<Type::real>( v ); }; }
+/** @brief Getter/setter factories over a real SystemParameters field. */
 inline auto getS( Type::real SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
 inline auto setS( Type::real SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<Type::real>( v ); }; }
+/** @brief Getter/setter factories over an unsigned SystemParameters field. */
 inline auto getU( Type::uint32 SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ (int)( s.*m ) }; }; }
 inline auto setU( Type::uint32 SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = (Type::uint32)std::get<int>( v ); }; }
+/** @brief Getter/setter factories over an int SystemParameters field. */
 inline auto getI( int SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
 inline auto setI( int SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<int>( v ); }; }
+/** @brief Getter/setter factories over a bool SystemParameters field. */
 inline auto getB( bool SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
 inline auto setB( bool SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<bool>( v ); }; }
+/** @brief Getter/setter factories over a string SystemParameters field. */
 inline auto getSt( std::string SystemParameters::*m ) { return [m]( SystemParameters& s ) { return ParamValue{ s.*m }; }; }
 inline auto setSt( std::string SystemParameters::*m ) { return [m]( SystemParameters& s, const ParamValue& v ) { s.*m = std::get<std::string>( v ); }; }
 } // namespace detail
 
 namespace ParameterRegistry {
 
-// The built-in, system-independent descriptors: files/paths, time control,
-// numerics (grid), solver, output, SI scalings, envelope grammar and the
-// benchmarking/mode keyword blocks (D-C1-30). System physics parameters are
-// NOT here — they come from the active system document via systemParameters().
+/**
+ * @brief The built-in, system-independent descriptors.
+ *
+ * Files/paths, time control, numerics (grid), solver, output, SI scalings,
+ * envelope grammar and the benchmarking/mode keyword blocks. System physics
+ * parameters are NOT here — they come from the active system document via
+ * systemParameters().
+ */
 inline const std::vector<ParameterDescriptor>& generalParameters() {
     using K = SystemParameters::KernelParameters;
     using S = SystemParameters;
     using namespace detail;
 
     static const std::vector<ParameterDescriptor> registry = {
-        // ---- System selection (C1) ----
+        // System selection
         // The declaration + the inline values are parsed by
         // SystemParameters::resolveActiveSystem / applySystemParameterValues
         // before the generic pass, so this entry documents without setting.
@@ -296,7 +338,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--system gpscalar gamma_c 1.5 gamma_r 0.25\n--system ./my.system\n--system gptetm",
           .default_fn = []( S& s ) { return s.system_name; } },
 
-        // ---- Files & Paths (documentation-only: parsed by FileHandler) ----
+        // Files & Paths (documentation-only: parsed by FileHandler)
         { .cli_key = "--path",
           .display_name = "Working folder",
           .tooltip = "Working folder for generated data",
@@ -361,7 +403,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Convenience for the common headless/HPC invocation: implies -norender/-nosfml and --cli less (linear milestone progress instead of the live status block). An explicit --cli progress/loglevel keyword still wins. File output is unaffected.",
           .examples = "-headless\n-headless --cli progress json (milestone JSON records instead of text)" },
 
-        // ---- Time Control ----
+        // Time Control
         { .cli_key = "--tstep",
           .display_name = "dt",
           .tooltip = "Fixed timestep [ps]",
@@ -473,7 +515,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // Physics parameters are declared by the active system document
         // (systemParameters() below) and set via --system <name> <param> <value>.
 
-        // ---- SI Scalings (documentation-only: applied in calculateAuto) ----
+        // SI Scalings (documentation-only: applied in calculateAuto)
         { .cli_key = "--hbar",
           .display_name = "SI hbar",
           .tooltip = "SI value of the reduced Planck constant",
@@ -506,7 +548,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "SI electron charge value.",
           .examples = "--e 1 (sets the electron charge to 1)" },
 
-        // ---- Solver ----
+        // Solver
         { .cli_key = "--iterator",
           .display_name = "Iterator",
           .tooltip = "Time-stepping solver (change requires restart)",
@@ -566,7 +608,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
                   }
               }
               s.rng_engine = available.front();
-              PHOENIX::print::error( "RNG engine '" + e + "' is not available on backend '" + s.backend +
+              PHOENIX::print::warn( "RNG engine '" + e + "' is not available on backend '" + s.backend +
                                                   "' (available: " + BackendRegistry::rngEngineNames( s.backend ) +
                                                   "); falling back to '" + s.rng_engine + "'." );
           },
@@ -584,7 +626,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
               if ( e == "random" || e == "gauss" || e == "perlin" ) {
                   s.noise_type = e;
               } else {
-                  PHOENIX::print::error( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'." );
+                  PHOENIX::print::warn( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'." );
                   s.noise_type = "gauss";
               }
           } },
@@ -659,7 +701,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
               else if ( e == "fp32" ) s.precision = DSL::PrecisionCeiling::FP32;
               else if ( e == "fp64" ) s.precision = DSL::PrecisionCeiling::FP64;
               else {
-                  PHOENIX::print::error( "Unknown precision '" + e + "' (expected 'fp16', 'fp32' or 'fp64'); falling back to 'fp32'." );
+                  PHOENIX::print::warn( "Unknown precision '" + e + "' (expected 'fp16', 'fp32' or 'fp64'); falling back to 'fp32'." );
                   s.precision = DSL::PrecisionCeiling::FP32;
               }
           },
@@ -686,7 +728,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
               if ( BackendRegistry::isAvailable( e ) ) {
                   s.backend = e;
               } else {
-                  PHOENIX::print::error( "Unknown/disabled backend '" + e + "' (available: " + BackendRegistry::availableNames() + "); falling back to '" + BackendRegistry::defaultBackend().name + "'." );
+                  PHOENIX::print::warn( "Unknown/disabled backend '" + e + "' (available: " + BackendRegistry::availableNames() + "); falling back to '" + BackendRegistry::defaultBackend().name + "'." );
                   s.backend = BackendRegistry::defaultBackend().name;
               }
           },
@@ -727,7 +769,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = setB( &S::bake_parameters ),
           .is_flag = true },
 
-        // ---- Output ----
+        // Output
         { .cli_key = "--output",
           .display_name = "Output keys",
           .tooltip = "Whitespace/comma-separated matrix outputs written each output step (names, globs, all, not <pattern>, scalar)",
@@ -854,7 +896,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .min = Type::real( 0 ),
           .cli_arg = false },
 
-        // ---- Output extras (documentation-only: multi-token parsing) ----
+        // Output extras (documentation-only: multi-token parsing)
         { .cli_key = "--initRandom",
           .display_name = "Randomize initial state",
           .tooltip = "Randomly initialize Psi with the given amplitude",
@@ -865,7 +907,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator. This is the INITIAL state only; it does not enable the stochastic noise term (see --dw).",
           .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)" },
 
-        // ---- Envelope syntax (documentation-only) ----
+        // Envelope syntax (documentation-only)
         { .cli_key = "--[envelope]",
           .display_name = "Envelope syntax",
           .tooltip = "Amplitude and behaviour are required and positional; everything else is an optional named keyword in any order. Defaults: pos=(0,0), pol=both, exponent=1, charge=none, type=gauss+noDivide, momenta=(0,0), no temporal.",
@@ -893,7 +935,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes one 't:value' pair per line, and the final temporal envelope is linearly interpolated between those points.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour, pol.\nTemporal component: path.",
           .examples = "--[envelope] load 'path/to/spatial/envelope' 1 add both load 'path/to/temporal/envelope'" },
 
-        // ---- Benchmarking & Modes (documentation-only: keyword blocks) ----
+        // Benchmarking & Modes (documentation-only: keyword blocks)
         { .cli_key = "--benchmark",
           .display_name = "Runtime benchmarking",
           .tooltip = "Sample per-kernel timings inside a live simulation (see --benchmark kernels for isolated timing)",
@@ -964,7 +1006,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
            .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
-        // ---- Headless analysis tooling (documentation-only: keyword blocks) ----
+        // Headless analysis tooling (documentation-only: keyword blocks)
         // These are parsed by dedicated code in system_initialization.cpp (each
         // flag may repeat) and driven by the SimulationSession's AnalysisEngine;
         // they have no single scalar value, so they are documented here only.
@@ -1031,9 +1073,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // A launch directive, not configuration: it says how the process was
         // started, not what is simulated, so toRunstring() deliberately never
         // emits it and a relaunched run is unaffected by it. `launch_directive`
-        // is what keeps it out of the GUI Parameters window — the category
-        // alone no longer would, since Setup mode surfaces every descriptor
-        // that has a setter, and this one needs a setter for -start to parse.
+        // is what keeps it out of the GUI Parameters window, since Setup mode
+        // otherwise surfaces every descriptor that has a setter, and this one
+        // needs a setter for -start to parse.
         { .cli_key = "-start",
           .display_name = "Start immediately",
           .tooltip = "Skip the launcher/setup workspace and construct the solver straight from the parsed command line.",
@@ -1047,7 +1089,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .is_flag = true,
           .arg_signature = "no arguments" },
 
-        // ---- Structural (runtime_updatable = false) ----
+        // Structural (runtime_updatable = false)
         { .cli_key = "--N",
           .display_name = "Grid size",
           .tooltip = "Grid dimensions Nx x Ny",
@@ -1137,16 +1179,16 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
     return registry;
 }
 
-// ---------------------------------------------------------------------------
-// System-derived descriptors (C1 subplan 03)
-// ---------------------------------------------------------------------------
+// System-derived descriptors.
 
 namespace detail {
 
-// Stable storage for the strings owned by runtime-generated descriptors.
-// ParameterDescriptor stores `const char*`; system descriptors are synthesized
-// from the document, so their strings must outlive the descriptors. A deque
-// never invalidates references to existing elements on push_back.
+/**
+ * @brief Stable storage for the strings owned by runtime-generated descriptors.
+ * ParameterDescriptor stores `const char*`; system descriptors are synthesized
+ * from the document, so their strings must outlive the descriptors. A deque
+ * never invalidates references to existing elements on push_back.
+ */
 inline const char* intern( const std::string& s ) {
     static std::deque<std::string> pool;
     pool.push_back( s );
@@ -1155,8 +1197,10 @@ inline const char* intern( const std::string& s ) {
 
 } // namespace detail
 
-// Map a declared system parameter type onto the registry's CLI/editor type.
-// The system grammar has no integer kind, so numeric declarations are reals.
+/**
+ * @brief Map a declared system parameter type onto the registry's CLI/editor type.
+ * The system grammar has no integer kind, so numeric declarations are reals.
+ */
 inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
     switch ( d.type.kind ) {
         case System::ScalarKind::Bool:   return ParamType::Bool;
@@ -1166,10 +1210,12 @@ inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
     }
 }
 
-// One descriptor per declared (non-derived) system parameter. `get`/`set` route
-// through the generic store on SystemParameters, so the registry content is
-// runtime-derived while the hot loop still reads typed fields (the kernel
-// bridge copies store values into `kernel_parameters`).
+/**
+ * @brief One descriptor per declared (non-derived) system parameter. `get`/`set` route
+ * through the generic store on SystemParameters, so the registry content is
+ * runtime-derived while the hot loop still reads typed fields (the kernel
+ * bridge copies store values into `kernel_parameters`).
+ */
 inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDocument& doc ) {
     std::vector<ParameterDescriptor> out;
     out.reserve( doc.params.size() );
@@ -1212,9 +1258,11 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
     return out;
 }
 
-// The full registry: built-in general descriptors + the active system's
-// parameters. Rebuilt whenever the active document changes (startup selection;
-// a relaunch or GUI candidate construction with the same system is a no-op).
+/**
+ * @brief The full registry: built-in general descriptors + the active system's
+ * parameters. Rebuilt whenever the active document changes (startup selection;
+ * a relaunch or GUI candidate construction with the same system is a no-op).
+ */
 inline const std::vector<ParameterDescriptor>& all() {
     static std::vector<ParameterDescriptor> registry;
     static int built_version = -1;
@@ -1229,7 +1277,7 @@ inline const std::vector<ParameterDescriptor>& all() {
     return registry;
 }
 
-// Look up a descriptor by its canonical CLI key (first match).
+/** @brief Look up a descriptor by its canonical CLI key (first match). */
 inline const ParameterDescriptor* findParameter( const char* cli_key ) {
     if ( !cli_key ) return nullptr;
     for ( const auto& d : all() )
@@ -1237,12 +1285,14 @@ inline const ParameterDescriptor* findParameter( const char* cli_key ) {
     return nullptr;
 }
 
-// Apply every registry parameter whose CLI key/alias is present in argv, via the
-// descriptor setters (single source of truth for CLI parsing — used by startup
-// init(), config load, and any argv-like source). Single-value args and flags
-// are applied; multi-value args (--rkvdt, --historyMatrix, ...) are skipped and
-// must be handled by the caller. `include_restart_required` is true at startup
-// (iterator/device are set from the CLI) and false for live config loads.
+/**
+ * @brief Apply every registry parameter whose CLI key/alias is present in argv, via the
+ * descriptor setters (single source of truth for CLI parsing — used by startup
+ * init(), config load, and any argv-like source). Single-value args and flags
+ * are applied; multi-value args (--rkvdt, --historyMatrix, ...) are skipped and
+ * must be handled by the caller. `include_restart_required` is true at startup
+ * (iterator/device are set from the CLI) and false for live config loads.
+ */
 inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv,
                                     bool include_restart_required ) {
     int applied = 0;

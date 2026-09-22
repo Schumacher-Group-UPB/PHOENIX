@@ -2,6 +2,16 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file pixel_blit.hpp
+ * @brief The single colorization path from a host data buffer to a PixelImage.
+ *
+ * Shared by PanelManager (live matrix panels) and the snapshot-comparison
+ * window, so the two can never drift in how a complex/real buffer becomes
+ * colours. Options mirror the MatrixPanel fields that drive the 2D blit
+ * (matrix_panel_state.hpp).
+ */
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -14,33 +24,33 @@
 
 namespace PHOENIX::Gui {
 
-// The SINGLE colorization path for a host data buffer into a PixelImage.
-// Shared by PanelManager (live matrix panels) and the snapshot-comparison
-// window, so the two can never drift in how a complex/real buffer becomes
-// colours. Options mirror the MatrixPanel fields that drive the 2D blit
-// (matrix_panel_state.hpp).
+/** @brief Colorization options for one blit. */
 struct BlitOptions {
-    DisplayMode display_mode      = DisplayMode::Abs2;
-    bool        log_scale         = false;
-    bool        fft_shift         = false;
-    bool        use_manual_range  = false;
-    double      manual_min        = 0.0;
-    double      manual_max        = 1.0;
-    int         stride            = 1; // subsample: render every Nth element per axis
+    DisplayMode display_mode      = DisplayMode::Abs2; ///< how a complex value is reduced.
+    bool        log_scale         = false;             ///< apply the log10 display transform.
+    bool        fft_shift         = false;             ///< remap indices so DC is centred.
+    bool        use_manual_range  = false;             ///< use manual_min/manual_max.
+    double      manual_min        = 0.0; ///< manual range lower bound.
+    double      manual_max        = 1.0; ///< manual range upper bound.
+    int         stride            = 1; ///< subsample: render every Nth element per axis
 };
 
-// The value ranges the blit actually used, returned so a caller can label a
-// colorbar / publish a history sample / set a result range.
+/**
+ * @brief The value ranges the blit actually used, returned so a caller can label a
+ * colorbar / publish a history sample / set a result range.
+ */
 struct BlitRange {
-    double vmin = 0.0, vmax = 1.0;   // autoscale/colormap range (display-transformed)
-    double raw_min = 0.0, raw_max = 0.0; // pre-log component range (for history)
-    bool   valid  = false;
+    double vmin = 0.0, vmax = 1.0;       ///< autoscale/colormap range (display-transformed)
+    double raw_min = 0.0, raw_max = 0.0; ///< pre-log component range (for history)
+    bool   valid  = false;               ///< false when nothing was drawn.
 };
 
-// Colorize `data` (count elements, complex or real) into `img` using `cp`.
-// `img` must already be sized W×H; its width/height define the source grid.
-// `count` must be >= W*H. Returns the BlitRange (or .valid == false when nothing
-// was drawn, e.g. an empty image or a short buffer).
+/**
+ * @brief Colorize `data` (count elements, complex or real) into `img` using `cp`.
+ * `img` must already be sized W×H; its width/height define the source grid.
+ * `count` must be >= W*H. Returns the BlitRange (or .valid == false when nothing
+ * was drawn, e.g. an empty image or a short buffer).
+ */
 template <typename T>
 BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
                      const BlitOptions& opt, ColorPalette& cp ) {

@@ -1,11 +1,20 @@
 #pragma once
 
+/**
+ * @file solver_factory.hpp
+ * @brief Registration and creation of the concrete time-stepping schemes.
+ *
+ * Concrete iterators register themselves through REGISTER_SOLVER; the factory
+ * creates the one named by system.iterator. The macro also registers host-safe
+ * metadata (iterator_info.hpp) so help/summary code can list iterators without
+ * pulling in device headers.
+ */
+
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
 #include "solver/solver.hpp"
 #include "solver/iterator_info.hpp"
 
-// Include all the solvers here
 #include "solver/iterator/runge_kutta.cuh"
 #include "solver/iterator/bogacki.cuh"
 #include "solver/iterator/cash_karp.cuh"
@@ -30,33 +39,49 @@
 
 namespace PHOENIX {
 
+/**
+ * @brief Factory and registry for the concrete Solver subclasses.
+ *
+ * An iterator registers itself at static initialization time under its
+ * `--iterator` key; create() instantiates the one the run selected.
+ */
 class SolverFactory {
    public:
+    /** Instantiates the registered scheme. */
     using Creator = std::function<std::unique_ptr<Solver>( SystemParameters& )>;
 
     using Adaptive = std::true_type;
     using Fixed = std::false_type;
 
+    /** Host-safe metadata about one registered scheme. */
     struct Info {
-        std::string description;
-        bool is_adaptive;
+        std::string description; ///< human-readable scheme description
+        bool is_adaptive;        ///< true for embedded adaptive schemes
     };
+    /** A registered scheme: its metadata and its creator. */
     struct SolverInfo {
-        Info info;
-        Creator creator;
+        Info info;         ///< host-safe scheme metadata
+        Creator creator;   ///< instantiates the scheme
     };
 
-    // Register a solver with key, description, and creation function
+    /** Register a scheme under @p key with its description and adaptivity. */
     static void register_solver( const std::string& key, const std::string& description, const bool is_adaptive, Creator creator ) {
         registry_[key] = SolverInfo{ {description, is_adaptive}, std::move( creator ) };
     }
 
-    // Create a solver based on the iterator name in system parameters.
-    //
-    // SSFM is capability-gated by the active system document (D-C1-22): it is
-    // only available when the document declares all three SSFM kernel blocks.
-    // A system without them rejects `--iterator SSFM` with a clear error rather
-    // than silently falling back to another iterator.
+    /**
+     * @brief Instantiate the scheme named by system.iterator.
+     *
+     * SSFM is capability-gated by the active system document: it is only
+     * available when the document declares all three SSFM kernel blocks. A
+     * system without them rejects `--iterator SSFM` with a clear error rather
+     * than silently falling back to another iterator.
+     *
+     * @param system  the run's parameters.
+     * @return        the constructed scheme.
+     * @throws std::invalid_argument when the key is unknown or the scheme is
+     *         unavailable for the active system.
+     */
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
         const auto& key = system.iterator;
         if ( key == "SSFM" && !System::activeDocument().hasSsfm() ) {
@@ -76,8 +101,12 @@ class SolverFactory {
         throw std::invalid_argument( "Unknown solver: " + key );
     }
 
-    // List of available solver keys and their descriptions. SSFM is omitted
-    // when the active system declares no SSFM kernel blocks (D-C1-22).
+    /**
+     * @brief List of available solver keys and their descriptions.
+     *
+     * SSFM is omitted when the active system declares no SSFM kernel blocks.
+     * @return the keyed metadata of every selectable scheme.
+     */
     static std::map<std::string, Info> available_solvers() {
         std::map<std::string, Info> result;
         const bool ssfm_ok = System::activeDocument().hasSsfm();
@@ -89,12 +118,16 @@ class SolverFactory {
     }
 
    private:
-    static inline std::unordered_map<std::string, SolverInfo> registry_;
+    static inline std::unordered_map<std::string, SolverInfo> registry_; ///< keyed scheme registry
 };
 
-// Registration macro. Registers the concrete creator with SolverFactory (device
-// side) AND the host-safe metadata registry (see iterator_info.hpp) so host-only
-// code (help/summary) can list iterators without pulling in device headers.
+/**
+ * @brief Registration macro for a concrete iterator.
+ *
+ * Registers the concrete creator with SolverFactory (device side) AND the
+ * host-safe metadata registry (see iterator_info.hpp) so host-only code
+ * (help/summary) can list iterators without pulling in device headers.
+ */
 #define REGISTER_SOLVER( KEY, CLASS, ADAPTIVE, DESCRIPTION )                                                                                                       \
     namespace {                                                                                                                                                    \
     struct CLASS##Registrator {                                                                                                                                    \

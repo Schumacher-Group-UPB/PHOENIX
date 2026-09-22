@@ -66,7 +66,7 @@ InputSlice compSlice( const TrackedPoint& tp, int n, unsigned bit ) {
 }
 
 // Full-history mean sample spacing (keeps the frequency axis stable regardless
-// of the window slider, same as the pre-refactor code).
+// of the window slider).
 float meanDt( const TrackedPoint& tp ) {
     if ( tp.times.size() >= 2 )
         return ( tp.times.back() - tp.times.front() ) / (float)( (int)tp.times.size() - 1 );
@@ -170,7 +170,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         fft_ui_.cadence_seeded     = true;
     }
 
-    // ---- Controls row ----
     {
         const char* db_names[] = { "Linear", "Log", "dB" };
         ImGui::SetNextItemWidth( 110.f );
@@ -206,7 +205,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         attachTooltip( "Drag the two band lines on the spectrum; the Cursor tab\n"
                        "reports the integrated band power per point" );
     }
-    // ---- Per-subplot autoscale (only the sub-plots that are shown) ----
+    // Per-subplot autoscale, for the sub-plots that are shown.
     {
         ImGui::TextDisabled( "Spectrum" );
         ImGui::SameLine();
@@ -303,7 +302,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     }
     ImGui::Separator();
 
-    // ---- Recompute gate (same FftCadence protocol as the Kymograph) ----
+    // Recompute gate, same FftCadence protocol as the Kymograph.
     bool data_changed = ( (int)points.size() != fft_ui_.n_points_seen );
     for ( int i = 0; i < (int)points.size() && !data_changed; ++i ) {
         const auto& tp = points[i];
@@ -325,8 +324,8 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     if ( fft_ui_.band_lo >= fft_ui_.band_hi )
         std::swap( fft_ui_.band_lo, fft_ui_.band_hi );
 
-    // ---- Sub-plots (rows shown by their toggles; X is NOT linked across rows:
-    // rows 1 and 3 are frequency axes of different scale, row 2 is time) ----
+    // Sub-plots (rows shown by their toggles; X is NOT linked across rows:
+    // rows 1 and 3 are frequency axes of different scale, row 2 is time).
     const int   n_rows = 1 + ( fft_ui_.show_peak_track ? 1 : 0 )
                            + ( fft_ui_.show_peak_track_fft ? 1 : 0 )
                            + ( fft_ui_.show_fwhm    ? 1 : 0 )
@@ -638,7 +637,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         ImPlot::EndSubplots();
     }
 
-    // ---- Splitter: drag the line to resize the graphs vs the tabs ----
+    // Splitter: drag the line to resize the graphs vs the tabs.
     ImGui::InvisibleButton( "##tevfft_split", ImVec2( -1.f, 6.f ) );
     if ( ImGui::IsItemActive() )
         fft_ui_.subplot_h += ImGui::GetIO().MouseDelta.y;
@@ -654,7 +653,6 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // ---- Tabs: Peaks | Cursor | Window ----
     if ( ImGui::BeginTabBar( "##tevfft_tabs" ) ) {
         if ( ImGui::BeginTabItem( "Peaks" ) ) {
             renderPeaksTab( ctx );
@@ -1074,7 +1072,7 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     }
     ImGui::Separator();
 
-    // ---- Exports (through subplan 10's exportDir; one shared writeCsvFile) ----
+    // Exports through exportDir and the shared writeCsvFile.
     const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
     ImGui::TextDisabled( "Export to: %s", dir.c_str() );
 
@@ -1183,7 +1181,6 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
 void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    // ---- Overlay / extra-row toggles ----
     ImGui::Checkbox( "Chirp fit##an_chirp", &fft_ui_.overlay_chirp );
     attachTooltip( "Overlay the linear df/dt fit on each track (Peak track sub-plot)." );
     ImGui::SameLine();
@@ -1204,7 +1201,7 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     attachTooltip( "Onset = first time a track's amplitude reaches this fraction of its max." );
     ImGui::Separator();
 
-    // ---- Mode-spacing point + track selectors ----
+    // Mode-spacing point + track selectors.
     std::vector<int> pts_with_tracks;
     for ( int i = 0; i < (int)points.size(); ++i ) {
         int n = 0;
@@ -1262,7 +1259,6 @@ void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     }
     ImGui::Separator();
 
-    // ---- Fitted-metrics table ----
     if ( ImGui::BeginTable( "##an_tbl", 7,
             ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
             ImGuiTableFlags_ScrollX ) ) {

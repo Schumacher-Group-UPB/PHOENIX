@@ -1,12 +1,3 @@
-// C1 subplan 03 — SystemParameters side of the system-derived parameter
-// registry: selecting the active system document, applying the inline
-// `--system <name> <param> <value>` values, resolving them into the typed
-// kernel fields, and evaluating derived formulas.
-//
-// Host-only and backend-neutral. The registry itself (descriptor synthesis)
-// lives in include/system/parameter_registry.hpp; this TU owns the value store
-// and the GP kernel bridge, which C1 subplan 10 replaces with generic storage.
-
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -38,7 +29,6 @@ bool isSeparator( const char* token ) {
     return t.find_first_not_of( " \t" ) == std::string::npos;
 }
 
-// The declared default value, decoded by declaration type.
 ParamValue parseDeclDefault( const ParameterDecl& d ) {
     switch ( d.type.kind ) {
         case PHOENIX::System::ScalarKind::Bool: {
@@ -54,7 +44,6 @@ ParamValue parseDeclDefault( const ParameterDecl& d ) {
     }
 }
 
-// A CLI/inline value token, decoded by declaration type.
 ParamValue parseDeclValue( const ParameterDecl& d, const std::string& s ) {
     switch ( d.type.kind ) {
         case PHOENIX::System::ScalarKind::Bool: {
@@ -104,11 +93,11 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
     return {};
 }
 
-// Legacy GP physics flags that used to be top-level registry keys, and the old
-// per-envelope flags. They are rejected with a migration hint rather than
-// silently ignored (D-C1-35 hard break). A hint value prefixed with "envelope "
-// names a `--envelope <slot>` replacement; anything else is a declared system
-// parameter set inline after `--system <name>`.
+// GP physics and per-envelope flags. They are rejected with a migration hint
+// rather than silently ignored.
+// A hint value prefixed with "envelope " names a `--envelope <slot>`
+// replacement; anything else is a declared system parameter set inline after
+// `--system <name>`.
 const std::unordered_map<std::string, std::string>& legacyFlagHints() {
     static const std::unordered_map<std::string, std::string> m = {
         { "--gammaC", "gamma_c" }, { "--gamma_C", "gamma_c" }, { "--gammac", "gamma_c" }, { "--gamma_c", "gamma_c" },
@@ -121,7 +110,7 @@ const std::unordered_map<std::string, std::string>& legacyFlagHints() {
         { "--meff", "m_eff" },     { "--m_eff", "m_eff" },
         { "--hbar_scaled", "h_bar_s" }, { "--hbarscaled", "h_bar_s" }, { "--hbars", "h_bar_s" },
         { "--dw", "stochastic_amplitude" },
-        // Legacy per-envelope flags -> the namespaced `--envelope <slot>` grammar.
+        // Per-envelope flags -> the namespaced `--envelope <slot>` grammar.
         { "--pump", "envelope pump" },              { "--pulse", "envelope pulse" },
         { "--potential", "envelope potential" },    { "--fftMask", "envelope fftMask" },
         { "--initState", "envelope initialState" }, { "--initialState", "envelope initialState" },
@@ -145,7 +134,7 @@ void rejectLegacySystemFlags( int argc, char** argv, const std::string& system )
             hint = "--envelope " + target.substr( 9 ) + " <envelope arguments>";
         else
             hint = "--system " + system + " " + target + " <value>";
-        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid (C1 clean-break CLI). Use: " + hint );
+        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid (clean-break CLI). Use: " + hint );
     }
 }
 
@@ -162,8 +151,6 @@ std::string formatValue( const ParamValue& v ) {
     }
     return ss.str();
 }
-
-// --- derived-formula evaluation -------------------------------------------
 
 double lookupIdentifier( const std::string& name, const PHOENIX::SystemParameters& sys ) {
     // Declared system parameters (including already-evaluated derived ones).
@@ -236,8 +223,8 @@ void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
 
         const int pi = doc.findParameter( key );
         if ( pi < 0 ) {
-            // Hard error (D-C1-35): an unknown inline parameter must not fall
-            // back to the default silently.
+            // Hard error: an unknown inline parameter must not fall back to the
+            // default silently.
             throw std::runtime_error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
         }
         const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
@@ -325,10 +312,9 @@ void SystemParameters::evaluateSystemGuards() {
 
     guard_defines = System::evaluateGuards( doc, ctx, use_dense );
 
-    // Cache the legacy GP feature booleans from the guard map. The solver hot
-    // path and KernelRuntime::Key keep reading the bools, so no per-step guard
-    // lookup is introduced; an absent guard leaves the pre-C1 derivation (from
-    // init()) in place.
+    // Cache the GP feature booleans from the guard map. The solver hot path and
+    // KernelRuntime::Key keep reading the bools, so no per-step guard lookup is
+    // introduced; an absent guard leaves the derivation from init() in place.
     const auto apply = [&]( const char* guard, bool& flag ) {
         const auto it = guard_defines.find( guard );
         if ( it != guard_defines.end() ) flag = ( it->second != 0 );
@@ -341,8 +327,8 @@ void SystemParameters::evaluateSystemGuards() {
     apply( "PHOENIX_USE_STOCHASTIC", use_stochastic );
     apply( "PHOENIX_USE_FFT_MASK",   use_fft_mask );
 
-    // The legacy `-noReservoir` flag is an explicit user override, so it wins
-    // over the PHOENIX_USE_RESERVOIR guard.
+    // `-noReservoir` is an explicit user override, so it wins over the
+    // PHOENIX_USE_RESERVOIR guard.
     if ( no_reservoir ) use_reservoir = false;
 
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
@@ -350,17 +336,16 @@ void SystemParameters::evaluateSystemGuards() {
 
 void SystemParameters::buildEnvelopeRegistry( int, char** ) {
     const System::SystemDocument& doc = System::activeDocument();
-    // C1 subplan 19: one slot per `& envelope` matrix, each owning an empty
-    // Envelope that parseEnvelopeSlots() fills from the `--envelope` grammar.
+    // One slot per `& envelope` matrix, each owning an empty Envelope that
+    // parseEnvelopeSlots() fills from the `--envelope` grammar.
     envelope_registry.build( doc );
 }
 
 void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
     // Group the `--envelope <slot>` blocks by slot. Repeated `--<slot>` markers
     // in the synthesized argv let Envelope::fromCommandlineArguments accumulate
-    // several blocks for one slot into a single envelope (stacking, D-C1-36).
-    // `NAME1+NAME2 ...` populates several slots with the same parameters
-    // (C1 subplan 19 / D-C1-48).
+    // several blocks for one slot into a single envelope (stacking).
+    // `NAME1+NAME2 ...` populates several slots with the same parameters.
     std::vector<std::string> order; // first-seen slot order (deterministic)
     std::unordered_map<std::string, std::vector<std::string>> blocks;
 

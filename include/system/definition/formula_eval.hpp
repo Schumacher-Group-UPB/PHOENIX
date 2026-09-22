@@ -1,13 +1,16 @@
 #pragma once
 
-// Derived-formula evaluation (C1 subplan 03, D-C1-32).
-//
-// `ParameterDecl::derived_formula` is an arithmetic AST produced by the system
-// parser. This header evaluates it against an identifier resolver, so the
-// caller (SystemParameters) can supply the declared system parameters plus the
-// solver-computed base quantities without the evaluator knowing about either.
-// Host-only and backend-neutral; header-only so a host test can exercise it
-// without linking the solver.
+/**
+ * @file formula_eval.hpp
+ * @brief Derived-formula evaluation.
+ *
+ * `ParameterDecl::derived_formula` is an arithmetic AST produced by the system
+ * parser. This header evaluates it against an identifier resolver, so the caller
+ * (SystemParameters) can supply the declared system parameters plus the
+ * solver-computed base quantities without the evaluator knowing about either.
+ * Host-only and backend-neutral; header-only so a host test can exercise it
+ * without linking the solver.
+ */
 
 #include <algorithm>
 #include <cmath>
@@ -21,10 +24,12 @@
 
 namespace PHOENIX::System {
 
+/** @brief Maps an identifier referenced by a derived formula to its numeric value. */
 using FormulaResolver = std::function<double( const std::string& )>;
 
 namespace detail {
 
+/** @brief Apply a named arithmetic function to `args`. */
 inline double evalFormulaCall( const std::string& fn, const std::vector<double>& args ) {
     const auto need = [&]( std::size_t n ) {
         if ( args.size() != n )
@@ -46,6 +51,7 @@ inline double evalFormulaCall( const std::string& fn, const std::vector<double>&
     throw std::runtime_error( "unknown function '" + fn + "'" );
 }
 
+/** @brief Recursively evaluate one AST node. */
 inline double evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve ) {
     switch ( e.kind ) {
         case ExprAst::Kind::Number:
@@ -86,8 +92,12 @@ inline double evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve 
 
 } // namespace detail
 
-// Evaluate a derived formula. `resolve` maps an identifier to its numeric
-// value; an unknown identifier is the resolver's responsibility to reject.
+/**
+ * @brief Evaluate a derived formula.
+ * @param expr     the parsed arithmetic AST.
+ * @param resolve  maps an identifier to its numeric value; an unknown identifier
+ *                 is the resolver's responsibility to reject.
+ */
 inline double evaluateFormula( const ExprAst& expr, const FormulaResolver& resolve ) {
     return detail::evalFormulaNode( expr, resolve );
 }

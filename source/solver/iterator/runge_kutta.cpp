@@ -8,8 +8,6 @@
 
 namespace PHOENIX {
 
-// MARK: RK3
-
 RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
     k_max_ = 3;
     halo_size_ = 3;
@@ -18,7 +16,7 @@ RungeKutta3::RungeKutta3( SystemParameters& system ) : Solver( system ) {
     description_ = "Runge-Kutta 3th order method for time integration.";
     tableau_.order = 3;
     tableau_.c = { 0.0, 0.5, 1.0 };
-    tableau_.a = { {}, {}, { 0.5 }, { -1.0, 2.0 } }; // a[1] = stage 1 (no sum)
+    tableau_.a = { {}, {}, { 0.5 }, { -1.0, 2.0 } };
     tableau_.b = { 1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0 };
     butcher_tableau_ = tableau_.format();
 }
@@ -40,8 +38,6 @@ void RungeKutta3::step( bool variable_time_step ) {
 }
 
 REGISTER_SOLVER( "RK3", RungeKutta3, false, "Runge-Kutta 3" );
-
-// MARK: RK4
 
 RungeKutta4::RungeKutta4( SystemParameters& system ) : Solver( system ) {
     k_max_ = 4;

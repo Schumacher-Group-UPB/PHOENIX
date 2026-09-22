@@ -2,6 +2,12 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file envelope_model.hpp
+ * @brief Conversion layer between the editor's UI state and the solver's
+ *        Envelope class.
+ */
+
 #include <string>
 #include <vector>
 #include "system/envelope.hpp"
@@ -11,46 +17,53 @@
 
 namespace PHOENIX::Gui {
 
-// Conversion layer between the editor's UI state (SpatialComponentEdit etc.)
-// and the solver's Envelope class.
+/** @brief Name tables matching the index conventions of the edit structs. */
+extern const char* const kPolarizationNames[3]; ///< plus, minus, both
+extern const char* const kBehaviorNames[5];     ///< add, multiply, replace, adaptive, complex
+extern const char* const kTemporalNames[4];     ///< constant, gauss, iexp, cos
 
-// Name tables matching the index conventions of the edit structs.
-extern const char* const kPolarizationNames[3]; // plus, minus, both
-extern const char* const kBehaviorNames[5];     // add, multiply, replace, adaptive, complex
-extern const char* const kTemporalNames[4];     // constant, gauss, iexp, cos
-
-// "gauss+ring+..." string from the component's type flags.
+/** @brief "gauss+ring+..." string from the component's type flags. */
 std::string envTypeString( const SpatialComponentEdit& c );
 
-// Append one spatial component (with its temporal component list) to an Envelope.
-// Shared by buildEnvelopeFromPanel and the matrix apply write-back so the
-// component→Envelope mapping can never drift between the two paths.
-// `temporals` may differ from comp.temporals when the caller collapses all
-// components into a single fallback group (see applyToMatrix).
+/**
+ * @brief Append one spatial component (with its temporal component list) to an Envelope.
+ * Shared by buildEnvelopeFromPanel and the matrix apply write-back so the
+ * component→Envelope mapping can never drift between the two paths.
+ * `temporals` may differ from comp.temporals when the caller collapses all
+ * components into a single fallback group (see applyToMatrix).
+ */
 void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
                                 const std::vector<TemporalComponentEdit>& temporals );
 
-// Builds an Envelope from all non-noise-layer spatial components.
-// Noise layers are excluded; they are applied separately on preview/apply.
+/**
+ * @brief Builds an Envelope from all non-noise-layer spatial components.
+ * Noise layers are excluded; they are applied separately on preview/apply.
+ */
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p );
 
-// Populate an editor panel's components from the descriptor's source_env.
-// Called when a panel is first created and when the user switches target.
+/**
+ * @brief Populate an editor panel's components from the descriptor's source_env.
+ * Called when a panel is first created and when the user switches target.
+ */
 void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc );
 
-// Download the current matrix data for the selected target into
-// p.matrix_snapshot, so the preview can show the current state when no
-// envelope components are defined.
+/**
+ * @brief Download the current matrix data for the selected target into
+ * p.matrix_snapshot, so the preview can show the current state when no
+ * envelope components are defined.
+ */
 void loadMatrixSnapshot( EnvelopeEditorPanel& p, const EnvelopeDescriptor& desc );
 
-// Resolve the per-component noise seed for the next rebuild (0 = roll a new one).
+/** @brief Resolve the per-component noise seed for the next rebuild (0 = roll a new one). */
 void resolveNoiseSeed( NoiseState& ns );
 
-// Apply one component's noise overlay to a W×H buffer (complex or real).
-// Shared by the CPU preview and the matrix apply path. Noise comes from the
-// shared Philox host RNG (Compute::Host::RNG) — the same generator as the
-// solver's device noise. Called only for noise-layer components (regular
-// layers never carry noise).
+/**
+ * @brief Apply one component's noise overlay to a W×H buffer (complex or real).
+ * Shared by the CPU preview and the matrix apply path. Noise comes from the
+ * shared Philox host RNG (Compute::Host::RNG) — the same generator as the
+ * solver's device noise. Called only for noise-layer components (regular
+ * layers never carry noise).
+ */
 template <typename T>
 inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t H,
                                  Type::real dx, Type::real dy ) {
@@ -65,9 +78,11 @@ inline void applyComponentNoise( const NoiseState& ns, T* buf, size_t W, size_t 
     }
 }
 
-// Apply noise-layer components to a W×H buffer.
-// A component is EITHER a spatial envelope layer OR a noise layer; only the
-// noise layers contribute noise (regular layers carry none).
+/**
+ * @brief Apply noise-layer components to a W×H buffer.
+ * A component is EITHER a spatial envelope layer OR a noise layer; only the
+ * noise layers contribute noise (regular layers carry none).
+ */
 template <typename T>
 inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
                            T* buf, size_t W, size_t H, Type::real dx, Type::real dy ) {
@@ -77,13 +92,14 @@ inline void applyAllNoise( const std::vector<SpatialComponentEdit>& comps,
     }
 }
 
-// Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos).
+/** @brief Temporal type ↔ index helpers (0=constant, 1=gauss, 2=iexp, 3=cos). */
 inline int temporalTypeFromString( const std::string& name ) {
     for ( int i = 0; i < 4; i++ )
         if ( name == kTemporalNames[i] ) return i;
     return 0;
 }
 
+/** @brief Temporal index → type name (index clamped to the constant default). */
 inline const char* temporalTypeToString( int idx ) {
     return ( idx >= 0 && idx < 4 ) ? kTemporalNames[idx] : kTemporalNames[0];
 }

@@ -1,6 +1,6 @@
 # PHOENIX DSL kernel -- rng_gaussian (Philox Gaussian noise fill)
 #
-# Op-for-op mirror of `philox_fill_gaussian`: one complex
+# One complex
 # standard-normal pair per element from the counter (element, step) under key
 # (seed), each channel scaled by its amplitude. Stateless, counter-based, so
 # identical (seed, step) produce an identical stream on every backend.

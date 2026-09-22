@@ -46,7 +46,6 @@ void KernelRuntimeCUDA::probeToolchain( DSL::JitToolchain& tool ) {
     cudaDeviceGetAttribute( &minor, cudaDevAttrComputeCapabilityMinor, device_ );
     tool.arch_flag = "-arch=sm_" + std::to_string( major * 10 + minor );
 
-    // The disk-cache identity needs the running device + driver.
     cudaDeviceProp prop;
     cudaGetDeviceProperties( &prop, device_ );
     tool.device_name = prop.name;

@@ -1,10 +1,7 @@
-// C1 subplan 04 — MatrixRegistry construction from a SystemDocument.
-//
-// Host-only and backend-neutral. See include/system/definition/matrix_registry.hpp
-// for the model. The allocation gate here intentionally maps the legacy GP
-// guard names onto the pre-existing `use_*` booleans (the subplan-05 seam);
-// unknown guards default to active so a not-yet-understood declaration still
-// allocates rather than silently disappearing.
+// The allocation gate intentionally maps the GP guard names onto the
+// `use_*` booleans; unknown guards default to active so a
+// not-yet-understood declaration still allocates rather than silently
+// disappearing.
 
 #include "system/definition/matrix_registry.hpp"
 
@@ -25,19 +22,18 @@ bool endsWith( const std::string& s, const std::string& suffix ) {
     return s.size() >= suffix.size() && s.compare( s.size() - suffix.size(), suffix.size(), suffix ) == 0;
 }
 
-// C1 subplan 18: a 1-D buffer rather than an N_c x N_r grid matrix. The
-// temporal-amplitude pair (`<slot>_amp` / `<slot>_amp_next`, subplan 19) and the
-// noise field `dW` are the only such declared matrices; they are excluded from
-// the `all` token.
+// A 1-D buffer rather than an N_c x N_r grid matrix. The temporal-amplitude pair
+// (`<slot>_amp` / `<slot>_amp_next`) and the noise field `dW` are the only such
+// declared matrices; they are excluded from the `all` token.
 bool isVectorBuffer( const std::string& name ) {
     return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" )
         || name == "dW" || name == "random_number";
 }
 
-// Group count for a declared matrix. C1 subplan 19: an `& envelope` matrix
-// takes its group count from the envelope registry's resolved envelope size
-// (absent => 0 groups, so an unpopulated envelope allocates nothing). Any other
-// matrix falls back to the declared `count` / the legacy name heuristic.
+// Group count for a declared matrix. An `& envelope` matrix takes its group
+// count from the envelope registry's resolved envelope size (absent => 0 groups,
+// so an unpopulated envelope allocates nothing). Any other matrix falls back to
+// the declared `count` / the name heuristic.
 int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
     if ( d.envelope ) {
         const auto it = opts.envelope_groups.find( d.name );
@@ -62,14 +58,14 @@ bool MatrixRegistry::evaluateGate( const MatrixSlot& slot, const MatrixBuildOpti
 
     const std::string& g = *slot.only_when;
 
-    // C1 subplan 05: a real evaluated guard wins when present. `evaluateGuards`
-    // always emits every declared guard, so a guard-gated slot is decided by the
-    // boolean expression rather than by name matching.
+    // A real evaluated guard wins when present. `evaluateGuards` always emits
+    // every declared guard, so a guard-gated slot is decided by the boolean
+    // expression rather than by name matching.
     if ( const auto it = opts.guards.find( g ); it != opts.guards.end() )
         return it->second != 0;
 
-    // Legacy boolean mapping (subplan-04 seam): keeps the registry unit test and
-    // any caller that has not yet evaluated the guards working.
+    // Boolean mapping: keeps the registry unit test and any caller that has not
+    // yet evaluated the guards working.
     if ( g == "PHOENIX_USE_TETM" )       return opts.use_twin_mode;
     if ( g == "PHOENIX_USE_RESERVOIR" )  return opts.use_reservoir;
     if ( g == "PHOENIX_USE_STOCHASTIC" ) return opts.use_stochastic;
@@ -116,10 +112,9 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slots_.push_back( std::move( slot ) );
     }
 
-    // C1 subplan 19: no envelope init layers are synthesized — an `& envelope`
-    // matrix is populated by `--envelope` directly, and a state that wants it as
-    // an initial condition declares `& init envelope <slot>` / `& init copy
-    // <slot>` itself.
+    // No envelope init layers are synthesized — an `& envelope` matrix is
+    // populated by `--envelope` directly, and a state that wants it as an initial
+    // condition declares `& init envelope <slot>` / `& init copy <slot>` itself.
 }
 
 std::vector<int> MatrixRegistry::stateComponents() const {
@@ -137,10 +132,6 @@ std::vector<int> MatrixRegistry::stateComponentsInGroup( const std::string& grou
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Declarative output selection (C1 subplan 12, extended by subplan 18).
-// ---------------------------------------------------------------------------
-
 bool isOutputKeyword( const std::string& key ) {
     return key == "mat" || key == "scalar" || key == "all" || key == "max" || key == "initial";
 }
@@ -150,7 +141,6 @@ bool isGlobPattern( const std::string& pattern ) {
 }
 
 std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys ) {
-    // Flatten whitespace and/or comma separation, then resolve a `not` prefix.
     std::vector<std::string> raw;
     for ( const std::string& key : keys ) {
         std::string token;
@@ -188,8 +178,8 @@ bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern ) 
 
 namespace {
 
-// Does `token` add/remove `slot`? The keyword meaning differs between the
-// runtime and startup passes, so the caller supplies the keyword match.
+// The keyword meaning differs between the runtime and startup passes, so the
+// caller supplies the keyword match.
 bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initial_pass ) {
     const std::string& p = token.pattern;
     if ( p == "all" ) return slot.grid;

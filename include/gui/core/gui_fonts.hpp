@@ -2,6 +2,11 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file gui_fonts.hpp
+ * @brief System-font loading with the extra glyph coverage the UI uses.
+ */
+
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -12,7 +17,7 @@
 
 namespace PHOENIX::Gui {
 
-// Returns the first existing path from the candidate list, or an empty string.
+/** @brief Returns the first existing path from the candidate list, or an empty string. */
 inline std::string findExistingFont( const char* const* candidates, size_t n ) {
     for ( size_t i = 0; i < n; i++ ) {
         if ( std::filesystem::exists( candidates[i] ) )
@@ -21,13 +26,15 @@ inline std::string findExistingFont( const char* const* candidates, size_t n ) {
     return {};
 }
 
-// Loads a system TTF font with the extra glyph ranges the UI uses (✓, ✗, γ,
-// ≥, ¹, ², µ, …). The ImGui built-in default font covers only basic Latin,
-// so special characters would render as '?'. A symbol font is MERGED on top so
-// glyphs missing from the primary font (e.g. ✓/✗) are filled in. Falls back to
-// the default font (no-op) when no suitable system font is found.
-//
-// Must be called AFTER ImGui::SFML::Init() and BEFORE the first frame.
+/**
+ * @brief Loads a system TTF font with the extra glyph ranges the UI uses (✓, ✗, γ,
+ * ≥, ¹, ², µ, …). The ImGui built-in default font covers only basic Latin,
+ * so special characters would render as '?'. A symbol font is MERGED on top so
+ * glyphs missing from the primary font (e.g. ✓/✗) are filled in. Falls back to
+ * the default font (no-op) when no suitable system font is found.
+ *
+ * Must be called AFTER ImGui::SFML::Init() and BEFORE the first frame.
+ */
 inline void loadUiFont() {
     static const char* candidates[] = {
         "C:/Windows/Fonts/segoeui.ttf", // Segoe UI (Windows 10+)
@@ -40,7 +47,7 @@ inline void loadUiFont() {
 
     if ( path.empty() ) {
         PHOENIX::print::warn( "No system font found - falling back to the ImGui default font (special characters may render as '?')" );
-        return; // no system font -> keep ImGui default
+        return;
     }
 
     ImGuiIO& io    = ImGui::GetIO();

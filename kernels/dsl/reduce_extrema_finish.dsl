@@ -1,10 +1,10 @@
 # PHOENIX DSL kernel -- reduce_extrema_finish (pass 2: reduce {min, max} pairs)
 #
-# Op-for-op mirror of `reduce_extrema_finish`. One block
+# One block
 # (256 threads) folds the per-block {lo, hi} pairs (stored as consecutive reals)
 # with a strided loop, then the fixed binary-tree reduce per channel. The
 # sentinel lo/hi initials are baked by the JIT from the host's real limits
-# (lo_init = max, hi_init = lowest) so the result matches the AOT bit for bit.
+# (lo_init = max, hi_init = lowest).
 # Linear skeleton geometry {num_partials, 1, 0, 0, num_partials}; `row_stride`
 # is num_partials.
 

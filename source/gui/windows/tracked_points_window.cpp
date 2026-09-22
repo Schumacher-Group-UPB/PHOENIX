@@ -30,7 +30,7 @@ namespace {
 // input only).
 constexpr unsigned kTsMaskAll = CompAbs | CompAbs2 | CompRe | CompIm | CompArg;
 
-// Δf / f_max / sample-count readout for the buffer row (plan 04, Task 2).
+// Δf / f_max / sample-count readout for the buffer row.
 // Δt = mean sample spacing of the first enabled point; Δf = 1/(N·Δt);
 // f_max = 1/(2·Δt) (Nyquist). Guards n < 2 and a zero span. Also reports the
 // total footprint of every stored array (time series, peak tracks and scatter
@@ -114,7 +114,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     renderControlsRow( ctx );
 
-    // ---- Buffer row: Window | Max | ×2 / ÷2 ----
     int& max_hist = ctx.tracked_points.max_hist;
     {
         HistoryWindowControl h{ hist_window_, max_hist };
@@ -143,7 +142,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    // Collect active (enabled + has data) indices
     std::vector<int> active;
     for ( int i = 0; i < (int)points.size(); ++i )
         if ( points[i].enabled && !points[i].values_abs.empty() )
@@ -155,13 +153,11 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    // Abs^2 computed on-the-fly
     auto sliceAbs2 = [&]( const TrackedPoint& tp ) {
         auto v = lastN( tp.values_abs, hist_window_ );
         for ( auto& x : v ) x *= x;
         return v;
     };
-    // Short legend name
     auto shortName = [&]( const TrackedPoint& tp ) -> std::string {
         const std::string& mat = ctx.matrices.validIndex( tp.matrix_idx )
                                      ? ctx.matrices[tp.matrix_idx].label
@@ -322,7 +318,6 @@ bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    // ---- List header row: Overlay | Clear All | Clear history | Expand all ----
     ImGui::Checkbox( "Overlay##tev_ovl", &overlay_mode_ );
     attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
     ImGui::SameLine();
@@ -362,8 +357,8 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
     }
 
-    // ---- Scrollable card list: grows with content up to 40% of the window,
-    // so the time-series plot below always keeps at least ~60%.
+    // Scrollable card list: grows with content up to 40% of the window, so the
+    // time-series plot below always keeps at least ~60%.
     const float avail_y = ImGui::GetContentRegionAvail().y;
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 6.f, 2.f ) );
     const float row_h = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
@@ -379,8 +374,8 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         auto& tp = points[i];
         ImGui::PushID( i );
 
-        // "Jump To" from a matrix-view crosshair (subplan 02, Task 7): expand
-        // the card, scroll it to the middle of the list and flash its border.
+        // "Jump To" from a matrix-view crosshair: expand the card, scroll it to
+        // the middle of the list and flash its border.
         if ( ctx.tracked_points.focus_point_request == i ) {
             tp.expanded     = true;
             tp.flash_frames = 30;
@@ -399,7 +394,6 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 rmin, ImVec2( rmin.x + card_w, rmin.y + row_h ),
                 ImGui::ColorConvertFloat4ToU32( ImVec4( 1.f, 0.9f, 0.25f, 0.9f ) ), 0.f, 0, 2.f );
 
-        // ---- Header line: caret | [✓] | ■ | label ... (compact toggles) × ----
         if ( ImGui::ArrowButton( "##tev_caret", tp.expanded ? ImGuiDir_Down : ImGuiDir_Right ) )
             tp.expanded = !tp.expanded;
         ImGui::SameLine();
@@ -447,7 +441,6 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                                tp.label.c_str(), (double)tp.x_phys, (double)tp.y_phys,
                                tp.col, tp.row, tp.is_complex ? "complex matrix" : "real matrix" );
 
-        // Right-click context menu
         if ( ImGui::BeginPopupContextItem( "##tp_ctx" ) ) {
             if ( ImGui::MenuItem( "Rename..." ) ) {
                 rename_idx_ = i;
@@ -496,7 +489,6 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         ImGui::SameLine();
         if ( ImGui::SmallButton( "x##tev_del" ) ) to_delete = i;
 
-        // ---- Expanded card body ----
         if ( tp.expanded ) {
             ImGui::Indent( 22.f );
             (void)componentToggleRow( "##tc_full", tp.ts_mask, kTsMaskAll, "Series:" );

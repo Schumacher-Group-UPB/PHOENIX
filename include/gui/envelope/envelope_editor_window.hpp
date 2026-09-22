@@ -2,6 +2,11 @@
 
 #ifdef SFML_RENDER
 
+/**
+ * @file envelope_editor_window.hpp
+ * @brief Owns all Envelope Editor panels.
+ */
+
 #include <vector>
 #include "gui/envelope/envelope_edit_state.hpp"
 
@@ -9,46 +14,59 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// Owns all Envelope Editor panels. Each panel edits one target matrix:
-// spatial components with per-component temporal/noise settings, a live
-// CPU preview, apply-to-GPU and a revision history.
-//
-// Implementation is split across three files:
-//   envelope_editor_window.cu - window frame + left column (target, list,
-//                               component editor, apply, revisions)
-//   envelope_preview.cu       - right column (spatial drag canvas, temporal plot)
-//   envelope_apply.cpp         - preview rebuild + apply-to-matrix
+/**
+ * @brief Owns all Envelope Editor panels. Each panel edits one target matrix:
+ * spatial components with per-component temporal/noise settings, a live
+ * CPU preview, apply-to-GPU and a revision history.
+ *
+ * Implementation is split across three files:
+ *   envelope_editor_window.cpp - window frame + left column (target, list,
+ *                                component editor, apply, revisions)
+ *   envelope_preview.cpp       - right column (spatial drag canvas, temporal plot)
+ *   envelope_apply.cpp         - preview rebuild + apply-to-matrix
+ */
 class EnvelopeEditorManager {
    public:
-    std::vector<EnvelopeEditorPanel> panels;
+    std::vector<EnvelopeEditorPanel> panels; ///< the open editor panels.
 
-    // Open a new editor panel docked into the default node.
+    /** @brief Open a new editor panel docked into the default node. */
     void add( GuiContext& ctx );
 
-    // Drop panels the user closed via the × button.
+    /** @brief Drop panels the user closed via the × button. */
     void removeClosed();
 
-    // Render one panel. Public because the window dispatch table addresses
-    // panels individually (each can be popped out into its own OS window).
+    /**
+     * @brief Render one panel. Public because the window dispatch table addresses
+     * panels individually (each can be popped out into its own OS window).
+     */
     void renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p );
 
    private:
-    int next_id_ = 1;
+    int next_id_ = 1; ///< next panel id to hand out.
 
+    /** @brief Render the left column: target, component list and editor, apply, revisions. */
     void renderLeftColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
+    /** @brief Render the selected component's editor form. */
     void renderComponentEditor( GuiContext& ctx, EnvelopeEditorPanel& p );
 
-    // Load revision `idx`'s components into the panel and rebuild the preview
-    // (shared by the "Preview" and "Restore (Apply)" revision buttons).
+    /**
+     * @brief Load revision `idx`'s components into the panel and rebuild the preview
+     * (shared by the "Preview" and "Restore (Apply)" revision buttons).
+     */
     void applyRevision( EnvelopeEditorPanel& p, int idx );
 
-    // envelope_preview.cu
+    // envelope_preview.cpp
+    /** @brief Render the right column: spatial canvas and temporal plot. */
     void renderPreviewColumn( GuiContext& ctx, EnvelopeEditorPanel& p );
+    /** @brief Render the interactive spatial drag canvas. */
     void renderSpatialCanvas( GuiContext& ctx, EnvelopeEditorPanel& p );
+    /** @brief Render the temporal preview plot. */
     void renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p );
 
     // envelope_apply.cpp
+    /** @brief Rebuild the CPU preview image from the panel's components. */
     void rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p );
+    /** @brief Apply the panel's envelope (and noise) to its target matrix. */
     void applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision = true );
 };
 

@@ -123,7 +123,7 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
                 break;
             }
         }
-    } else { // Export
+    } else {
         // Optional path: the next token, unless it is a keyword, a dash flag, or
         // the line separator. Then optional `profile <config-only|config+state|full>`.
         if ( i < argv.size() && argv[i] != " " && argv[i][0] != '-' && argv[i] != "profile" ) {
@@ -169,10 +169,10 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         std::string runstring;
         if ( !PhoenixProject::readConfigRunstring( directive.file, runstring, err ) ) return false;
 
-        // C1 subplan 14: register the project's embedded system definition under
-        // the `--system` token so the SystemParameters built below reproduces the
-        // exact system, even when its external file is absent on this machine.
-        // A pre-C1 project has no embed; resolution falls back to name/file.
+        // Register the project's embedded system definition under the `--system`
+        // token so the SystemParameters built below reproduces the exact system,
+        // even when its external file is absent on this machine. A project
+        // without an embed falls back to name/file resolution.
         std::string sys_name, sys_text;
         if ( !PhoenixProject::readSystemDefinition( directive.file, sys_name, sys_text, err ) ) return false;
         if ( !sys_text.empty() ) {
@@ -185,9 +185,9 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
         }
 
         // Strip --path (and its value) and --config so an absolute output path
-        // never survives into a ported run (D-A2-10). The CLI supplies the
-        // output location. stripRunstringPaths preserves the line structure the
-        // keyword blocks rely on (tokenizeRunstring re-adds the " " sentinels).
+        // never survives into a ported run; the CLI supplies the output location.
+        // stripRunstringPaths preserves the line structure the keyword blocks
+        // rely on (tokenizeRunstring re-adds the " " sentinels).
         for ( const auto& t : tokenizeRunstring( stripRunstringPaths( runstring ) ) )
             result.push_back( t );
     }

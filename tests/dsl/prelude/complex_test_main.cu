@@ -34,9 +34,7 @@ struct SlangBuffer {
     size_t count;
 };
 
-// ============================================================================
 // Slang-emitted kernel declarations (extern "C" __global__, original names)
-// ============================================================================
 
 extern "C" __global__ void prelude_op_add_f32(SlangBuffer a, SlangBuffer b, SlangBuffer out);
 extern "C" __global__ void prelude_op_add_f64(SlangBuffer a, SlangBuffer b, SlangBuffer out);
@@ -73,9 +71,7 @@ extern "C" __global__ void prelude_op_exp_f64(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_sqrt_f32(SlangBuffer a, SlangBuffer out);
 extern "C" __global__ void prelude_op_sqrt_f64(SlangBuffer a, SlangBuffer out);
 
-// ============================================================================
 // thrust::complex reference kernels (the current Type::complex semantics)
-// ============================================================================
 
 template <typename R>
 __global__ void ref_add(const thrust::complex<R>* a, const thrust::complex<R>* b, thrust::complex<R>* out) {
@@ -163,9 +159,7 @@ __global__ void ref_sqrt(const thrust::complex<R>* a, thrust::complex<R>* out) {
     out[i] = thrust::sqrt(a[i]);
 }
 
-// ============================================================================
 // ulp helpers
-// ============================================================================
 
 static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static uint64_t d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
@@ -191,9 +185,7 @@ static double ulp_dist_f64(double x, double y) {
     return (double)std::abs(ux - uy);
 }
 
-// ============================================================================
 // op table + runner
-// ============================================================================
 
 enum Kind { KBinaryCC, KUnaryCC, KUnaryCR, KScalarCC };
 

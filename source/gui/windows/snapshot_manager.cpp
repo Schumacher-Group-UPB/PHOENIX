@@ -213,9 +213,9 @@ void SnapshotManager::take( Solver& solver ) {
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
 
-    // D-A2-15 configurable cap: drop the oldest snapshot(s) when the cap is
-    // exceeded and notify. The freshly taken snapshot is always the newest, so
-    // it can never be the one trimmed.
+    // Configurable cap: drop the oldest snapshot(s) when the cap is exceeded and
+    // notify. The freshly taken snapshot is always the newest, so it can never
+    // be the one trimmed.
     if ( max_snapshots < 1 ) max_snapshots = 1;
     if ( (int)snapshots.size() > max_snapshots ) {
         while ( (int)snapshots.size() > max_snapshots ) {
@@ -280,7 +280,7 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     // for the grid they were taken on. Restoring across a size change could only
     // be done by resizing or truncating, and either would silently hand back a
     // state that is not the one that was captured — so refuse instead. A
-    // snapshot from before this field existed has N_c == 0 and is not checked.
+    // snapshot with N_c == 0 (unknown grid) is not checked.
     if ( s.N_c != 0 && ( s.N_c != sys.p.N_c || s.N_r != sys.p.N_r ) ) {
         PHOENIX::print::error( "Cannot restore snapshot '" + s.label + "': it was taken on a " +
                              std::to_string( s.N_c ) + "x" + std::to_string( s.N_r ) +
@@ -342,7 +342,7 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     const bool do_params    = reset_flags & PHOENIX::SystemParameters::ResetParams;
     const bool do_envelopes = reset_flags & PHOENIX::SystemParameters::ResetEnvelopes;
 
-    if ( !do_matrices && !do_params && !do_envelopes ) return; // nothing selected
+    if ( !do_matrices && !do_params && !do_envelopes ) return;
 
     // 1. Parameters and envelope DEFINITIONS first: a rebuild must use the
     //    restored values, not the ones the user has been editing at runtime.
@@ -360,12 +360,11 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
         auto zero = []( auto& m ) { m.zeroDevice(); };
         // Zero SCRATCH matrices and transient buffers first. After an inf/NaN
         // blow-up, stale values in the RK stage matrices, the error matrix, the
-        // FFT working buffers and the RNG buffer re-infect the first step; wiping
-        // them is the correct reason the old code zeroed "every device matrix".
+        // FFT working buffers and the RNG buffer re-infect the first step.
         // Deliberately NOT the envelope fields: pump/pulse/potential/fft_mask are
-        // INPUTS to the step, not state, and zeroing them (as the old code did)
-        // deleted the pump the run needs. zeroDevice() covers halo padding and is
-        // a no-op on matrices never constructed (feature flag off).
+        // INPUTS to the step, not state, and zeroing them would delete the pump
+        // the run needs. zeroDevice() covers halo padding and is a no-op on
+        // matrices never constructed (feature flag off).
         zero( mat.k_wavefunction_plus );
         zero( mat.rk_error );
         if ( sys.use_reservoir )

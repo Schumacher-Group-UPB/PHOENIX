@@ -35,8 +35,8 @@ void ColormapStore::build() {
         e.palette.initColors();
         entries_.push_back( std::move( e ) );
     };
-    add( "vik",       Misc::Resources::cmap_vik );       // index 0 - default amplitude
-    add( "viko",      Misc::Resources::cmap_viko );      // index 1 - default phase
+    add( "vik",       Misc::Resources::cmap_vik );
+    add( "viko",      Misc::Resources::cmap_viko );
     add( "viridis",   Misc::Resources::cmap_viridis );
     add( "plasma",    Misc::Resources::cmap_plasma );
     add( "inferno",   Misc::Resources::cmap_inferno );
@@ -56,7 +56,7 @@ void ColormapStore::registerWithPlotLibs() {
         for ( const auto& e : entries_ ) {
             cols.clear();
             const int n = (int)e.palette.output_colors.size();
-            if ( n < 1 ) continue; // skip a malformed/empty palette
+            if ( n < 1 ) continue;
             for ( int k = 0; k < kSamples; k++ ) {
                 const int idx = std::clamp(
                     (int)std::round( (double)k / ( kSamples - 1 ) * ( n - 1 ) ),

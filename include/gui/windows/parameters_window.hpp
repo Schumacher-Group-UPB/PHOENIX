@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file parameters_window.hpp
+ * @brief "Parameters" window: registry-driven live editing of runtime parameters.
+ */
+
 #ifdef SFML_RENDER
 
 #include <map>
@@ -12,58 +17,71 @@ namespace PHOENIX::Gui {
 
 struct GuiContext;
 
-// "Parameters" window: live editing of all runtime-updatable parameters, driven
-// entirely by the ParameterRegistry (typed getters/setters) for layout,
-// validation, and apply. Every applied edit pauses the solver and marks the
-// kernel parameters dirty so the solver picks the changes up safely.
+/**
+ * @brief "Parameters" window: live editing of all runtime-updatable parameters.
+ *
+ * Driven entirely by the ParameterRegistry (typed getters/setters) for layout,
+ * validation, and apply. Every applied edit pauses the solver and marks the
+ * kernel parameters dirty so the solver picks the changes up safely.
+ */
 class ParametersWindow {
    public:
-    bool open = false;
+    bool open = false; ///< whether the window is open
 
+    /** @brief Render the Parameters window body. */
     void render( GuiContext& ctx );
 
-    // Capture the current values as the "Revert to Default" baseline. Called at
-    // startup (GuiApp) with the resolved startup parameters; render() also
-    // captures lazily if this was never called.
+    /**
+     * @brief Capture the current values as the "Revert to Default" baseline. Called at
+     *        startup (GuiApp) with the resolved startup parameters; render() also
+     *        captures lazily if this was never called.
+     */
     void initDefaults( SystemParameters& sys ) { captureDefaults( sys ); }
 
    private:
-    // Snapshot of every runtime-updatable value at startup (the CLI defaults,
-    // since defaults are baked in). In-memory only.
+    /**
+     * @brief Snapshot of every runtime-updatable value at startup (the CLI defaults,
+     *        since defaults are baked in). In-memory only.
+     */
     void captureDefaults( SystemParameters& sys );
-    std::map<std::string, ParamValue> saved_defaults_;
+    std::map<std::string, ParamValue> saved_defaults_; ///< captured default values
 
-    // Label column for one parameter row (caller draws the editor on the same line).
+    /** @brief Label column for one parameter row (caller draws the editor on the same line). */
     void renderParamLabel( const ParameterDescriptor& d );
 
-    // Iterator combo populated from the solver factory (restart-required).
+    /** @brief Iterator combo populated from the solver factory (restart-required). */
     void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    // Backend combo populated from BackendRegistry::all() (restart-required).
+    /** @brief Backend combo populated from BackendRegistry::all() (restart-required). */
     void renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    // RNG engine combo (philox/curand), applied live under ScopedSolverPause.
+    /** @brief RNG engine combo (philox/curand), applied live under ScopedSolverPause. */
     void renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    // Stochastic noise type combo (gauss/random/perlin), applied live.
+    /** @brief Stochastic noise type combo (gauss/random/perlin), applied live. */
     void renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    // CUDA device combo populated from Compute::Device (restart-required).
+    /** @brief CUDA device combo populated from Compute::Device (restart-required). */
     void renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    // dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause.
+    /** @brief dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause. */
     void renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d );
-    std::vector<std::pair<Type::real, Type::real>> schedule_edit_;
-    bool schedule_synced_ = false;
+    std::vector<std::pair<Type::real, Type::real>> schedule_edit_; ///< dt_schedule edit buffer
+    bool schedule_synced_ = false; ///< whether the edit buffer was seeded
 
-    // A restart-required descriptor's new value: applied directly in Setup edit
-    // context (nothing to restart before there is a run) and turned into the
-    // "requires restart" prompt while a solver is running.
+    /**
+     * @brief A restart-required descriptor's new value.
+     *
+     * Applied directly in Setup edit context (nothing to restart before there is
+     * a run) and turned into the "requires restart" prompt while a solver is
+     * running.
+     */
     void applyRestartParam( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v );
 
-    // Restart-required change pending user acknowledgement.
+    /** @brief Restart-required change pending user acknowledgement. */
     std::optional<std::pair<std::string, std::string>> pending_restart_;
-    std::string restart_msg_;
+    std::string restart_msg_; ///< message shown in the restart popup
+    /** @brief Render the restart-required acknowledgement popup. */
     void renderRestartPopup();
 };
 

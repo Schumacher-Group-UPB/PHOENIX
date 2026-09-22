@@ -21,17 +21,12 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
 
     if ( ImGui::BeginMainMenuBar() ) {
         if ( ImGui::BeginMenu( "Views" ) ) {
-            // The window-opening verbs that used to sit in the Control window's
-            // "Views" section. They duplicated this menu, so the section is gone
-            // and the verbs live here only. The keyboard shortcuts are unchanged
-            // — they are raised in core/shortcuts.cu and executed by GuiApp, and
-            // never went through the Control window at all.
             if ( ImGui::MenuItem( "New View", "N" ) )
                 ctx.panels.add( ctx, 0 );
             if ( ImGui::MenuItem( "Tile Views", "T" ) )
                 ctx.dock.tileViews( ctx.panels.openTitles() );
             ImGui::Separator();
-            // Per-panel visibility, the list the Control window used to show.
+            // Per-panel visibility.
             if ( ctx.panels.panels.empty() )
                 ImGui::TextDisabled( "No views open" );
             for ( auto& p : ctx.panels.panels ) {
@@ -61,8 +56,6 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             }
             ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
             ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
-            // History is one tabbed panel now (Record + Browse, subplan 06);
-            // the separate "History Viewer" entry is gone.
             ImGui::MenuItem( "History",        nullptr, &w.history_matrix.open );
             ImGui::Separator();
             if ( ImGui::BeginMenu( "Pop out" ) ) {

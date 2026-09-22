@@ -1,7 +1,6 @@
 # PHOENIX DSL kernel -- reduce_finish_real (pass 2: reduce real partials)
 #
-# Op-for-op mirror of `reduce_sum_finish<Acc>` for a real
-# accumulator. One block (256 threads) sums the per-block partials with a
+# One block (256 threads) sums the per-block partials with a
 # strided loop, then the same fixed binary-tree groupshared reduce. Linear
 # skeleton geometry {num_partials, 1, 0, 0, num_partials}; `row_stride` is
 # num_partials.

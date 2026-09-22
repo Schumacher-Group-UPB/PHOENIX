@@ -17,19 +17,6 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// The history keys the Parameters window skips; this window owns them all.
-bool isHistoryKey( const char* cli_key ) {
-    static const char* kKeys[] = {
-        "--historyMatrix", "--historyStartTime", "--historyEndTime", "--historyInterval",
-        "--historyEvery", "--historySubsample", "--historyStartX", "--historyStartY",
-        "--historyEndX", "--historyEndY", "--historyTime",
-    };
-    if ( !cli_key ) return false;
-    for ( const char* k : kKeys )
-        if ( std::strcmp( cli_key, k ) == 0 ) return true;
-    return false;
-}
-
 void renderHistoryLabel( const ParameterDescriptor& d ) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted( d.display_name );
@@ -49,8 +36,7 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
 
     // The container window keeps the id "History Matrix##histmat" unchanged
     // (users' imgui.ini dock layouts reference it); the tabs make the content
-    // obvious. The former "History Viewer" window is gone — its content is the
-    // Browse tab below.
+    // obvious.
     if ( ImGui::BeginTabBar( "##histtabs" ) ) {
         if ( ImGui::BeginTabItem( "Record" ) ) {
             if ( ImGui::IsItemClicked() ) active_tab_ = 0;

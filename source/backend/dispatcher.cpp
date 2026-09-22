@@ -1,11 +1,6 @@
 // Backend-neutral Dispatcher implementation: the solverSequence template method
-// and the named-parameter verbs.
-//
-// Host-compiled (the twin/reservoir halo-sync block reaches into MatrixContainer,
-// which is host-safe). There is nothing CUDA-specific in the LOGIC — every
-// backend-specific step goes through the plan primitives (beginPlanRecord /
-// endPlanRecord / replayPlan / teardownPlan / planStream), so a Vulkan
-// dispatcher reuses this file as-is.
+// and the named-parameter verbs. Host-compiled; every backend-specific step goes
+// through the plan primitives, so a Vulkan dispatcher reuses this file as-is.
 
 #include <algorithm>
 #include <chrono>
@@ -20,10 +15,9 @@
 
 namespace PHOENIX {
 
-// ---- Batched kernel timing (see backend/kernel_timing.hpp) ------------- //
 // Lives here, next to solverSequence, because it drives the same protected plan
 // verbs and for the same reason: this is the second consumer of the recording
-// protocol, not a backend concern. Nothing below is CUDA-specific.
+// protocol, not a backend concern.
 
 KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHandle )>& record,
                                               const KernelTiming::Options& options ) {
@@ -112,11 +106,8 @@ KernelTiming::Sample Dispatcher::timeBatched( const std::function<void( StreamHa
 
 void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content ) {
     auto& system = solver_.system;
-    // Benchmarking no longer forces the graph off. The timestamps are recorded
-    // INTO the plan (Dispatcher::recordTimestamp on planStream()), so a captured
-    // graph re-timestamps itself on every replay. Bypassing the graph used to
-    // cost ~13x and, worse, starved the GPU so the event windows measured idle
-    // time rather than kernel time.
+    // The timestamps are recorded INTO the plan (Dispatcher::recordTimestamp on
+    // planStream()), so a captured graph re-timestamps itself on every replay.
     const bool eff_with_graph = with_graph;
 
     // Install any finished async compiles and (via the dirty flag set there)
@@ -124,8 +115,6 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
     // stream capture — so the arglist purge it performs is safe.
     kernels_->installReadyKernels();
 
-    // Record when: first call, benchmarking bypass (run kernels directly), or
-    // runtime parameter changes. Otherwise replay the recorded plan.
     if ( not planRecorded() or not eff_with_graph or solver_.parameters_are_dirty.load() ) {
         if ( planRecorded() and solver_.parameters_are_dirty.load() )
             teardownPlan();
@@ -181,11 +170,9 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
     }
 }
 
-// ---- Named-parameter verbs --------------------------------------------- //
-// Backend-neutral (DeviceArguments is Buffer-based); the param Buffers are
-// created through the backend's getBuffer (PersistentDevice). Created lazily on
-// first use (e.g. Solver::updateKernelTime) — never inside a recorded CUDA-graph
-// capture (cudaMalloc is illegal there).
+// The param Buffers are created lazily on first use (e.g.
+// Solver::updateKernelTime) — never inside a recorded CUDA-graph capture
+// (cudaMalloc is illegal there).
 
 DeviceArguments& Dispatcher::parameters() {
     if ( !params_ )
@@ -228,11 +215,8 @@ void Dispatcher::launchHaloGridTransfer( KernelRuntime::Family family, void* ful
                       family == KernelRuntime::Family::HaloToFull ? "halo_to_full" : "full_to_halo", 0, stream );
 }
 
-// ---- Reduction verbs --------------------------------------------------- //
 // The whole reduction — plan, both launches and the host readback — is
-// backend-neutral: the two-pass structure and kernel families come from
-// Reduce::makePlan, the partials live in a Buffer from getBuffer(), and the
-// readback is Buffer::copyOut. There is nothing left for a backend to override.
+// backend-neutral, so there is nothing left for a backend to override.
 
 void Dispatcher::ensureReduceScratch( size_t bytes ) {
     if ( reduce_scratch_ && reduce_scratch_bytes_ >= bytes ) return;
@@ -252,8 +236,7 @@ void Dispatcher::runReducePasses( const Reduce::Plan& plan, void* base, Type::ui
     mb.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
     kernels_->launch( plan.blocks, mb, 0, plan.pass1, "reduce", 0, nullptr );
 
-    // Pass 2: single block folds the partials in place (out aliases partials,
-    // exactly like the retired AOT `reduce_sum_finish`).
+    // Pass 2: single block folds the partials in place (out aliases partials).
     KernelRuntime::MatrixBindings fm;
     fm.emplace( "partials", DSL::SlangBuffer{ partials, plan.partial_count } );
     fm.emplace( "out", DSL::SlangBuffer{ partials, plan.partial_count } );
