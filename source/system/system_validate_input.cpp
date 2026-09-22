@@ -52,13 +52,16 @@ void PHOENIX::SystemParameters::validateInputs() {
         PHOENIX::print::warn( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " is very large! Is this intended?" );
     }
 
-    // C1 subplan 12: `--output` selects declared matrices by name (or their
-    // declared on-disk name) plus the general keywords. An unknown token is a
-    // clear error rather than a silently ignored output.
+    // C1 subplan 12/18: `--output` selects declared matrices by name, on-disk
+    // name or glob plus the general keywords; `not <pattern>` excludes. An
+    // unknown literal token is a clear error rather than a silently ignored
+    // output (a glob is a valid pattern even when it matches nothing).
     {
         const System::SystemDocument& doc = System::activeDocument();
-        for ( const std::string& key : output_keys ) {
+        for ( const System::OutputToken& token : System::parseOutputTokens( output_keys ) ) {
+            const std::string& key = token.pattern;
             if ( System::isOutputKeyword( key ) ) continue;
+            if ( System::isGlobPattern( key ) ) continue;
             bool known = doc.findMatrix( key ) >= 0;
             if ( !known ) {
                 for ( const System::MatrixDecl& m : doc.matrices ) {

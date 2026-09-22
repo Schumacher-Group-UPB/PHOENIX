@@ -201,6 +201,31 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
 
+    // C1 subplan 18: `--output` takes a whitespace- and/or comma-separated token
+    // list (matrix names, globs, `not <pattern>`). The generic pass above reads
+    // only the first token, so gather the whole block here and re-tokenize it; a
+    // config-file line separator is skipped. Absent --output keeps the default.
+    {
+        const int oi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, 0, "--" );
+        if ( oi != -1 ) {
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
+            std::vector<std::string> tokens;
+            for ( int i = oi + 1; i < block_end; ++i ) {
+                if ( isBlockSeparator( argv[i] ) ) continue;
+                std::string cur;
+                for ( const char c : std::string( argv[i] ) ) {
+                    if ( c == ',' || std::isspace( (unsigned char)c ) ) {
+                        if ( !cur.empty() ) { tokens.push_back( cur ); cur.clear(); }
+                    } else {
+                        cur.push_back( c );
+                    }
+                }
+                if ( !cur.empty() ) tokens.push_back( cur );
+            }
+            if ( !tokens.empty() ) output_keys = std::move( tokens );
+        }
+    }
+
     // Capability-based precision refusal: a backend without fp64 support cannot
     // run at an fp64 device ceiling (D-5/D-39). Runtime decision: the ceiling
     // is --precision; an explicit fp64 request on such a backend is refused,

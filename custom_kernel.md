@@ -18,10 +18,12 @@ carries its own kernel blocks:
 - `-- Summation Hook --` — an optional fragment injected into the single generated summation kernel
   (stochastic / non-RK terms).
 
-The two built-ins are plain text:
+The built-ins are plain text:
 
 - [`systems/gpscalar.system`](systems/gpscalar.system)
 - [`systems/gptetm.system`](systems/gptetm.system)
+- [`systems/nlse2d.system`](systems/nlse2d.system) — a plain 2D nonlinear Schrödinger equation
+  (`i ∂ψ/∂t = -(1/2m)∇²ψ + g|ψ|²ψ`), the C1 acceptance demo and the smallest complete example.
 
 [`kernels/dsl/`](kernels/dsl/) still holds the **equation-agnostic helper kernels** (FFT
 mask/shift, halo exchange, reductions, RNG/noise, bandwidth probe) and the authored reference copies

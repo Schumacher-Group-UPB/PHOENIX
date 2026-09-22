@@ -86,6 +86,11 @@ struct MatrixSlot {
 
     bool complex_family = true; // element family, from the declared type union
     bool active = true;         // allocation gate result
+    // C1 subplan 18: a grid matrix owns an N_c x N_r buffer (state/input/aux
+    // matrices and the FFT scratch/mask). The temporal-amplitude buffers
+    // (`<slot>_amp` / `<slot>_amp_next`) and the noise field `dW` are 1-D, so
+    // they are excluded from the `all` output token.
+    bool grid = true;
     int line = 0;
 };
 
@@ -130,20 +135,42 @@ class MatrixRegistry {
 };
 
 // ---------------------------------------------------------------------------
-// Declarative output selection (C1 subplan 12).
+// Declarative output selection (C1 subplan 12, extended by subplan 18).
 //
-// `--output` carries a comma-separated token list (`SystemParameters::
-// output_keys`). A token is either a declared matrix name, a matrix's declared
-// on-disk `output_name`, or one of the keywords below. The two selection
-// predicates differ only in which keywords apply:
+// `--output` carries a token list (`SystemParameters::output_keys`). Tokens are
+// separated by whitespace and/or commas. A token is one of:
 //
-//   * runtime (per output step): `mat`/`all` select the `& output`-flagged
-//     matrices;
-//   * initial (startup dump): `mat`/`all`/`initial` select every matrix with an
-//     initial source (the caller filters to state/input matrices).
+//   * `all`  — every active, guard-allowed *grid* matrix (1-D amplitude/noise
+//              buffers are excluded; the caller filters active + guard);
+//   * `mat`  — the `& output`-flagged set (the default runtime set);
+//   * a declared matrix name, its on-disk `output_name`, or a glob (`*`/`?`)
+//     matching either — an explicit match always selects, even when the matrix
+//     is not `& output`-flagged;
+//   * `not <pattern>` — removes the matrices matching `<pattern>` from the set;
+//   * `scalar` / `max` — accepted, select no matrix;
+//   * `initial` — selects the startup dump (grid matrices).
 //
-// An explicit name/output-name token always selects that matrix, regardless of
-// the `& output` flag (the plan's `--output <names…>` override).
+// Tokens are evaluated in order, so the last matching operation wins:
+// `all not fft*` writes everything but the FFT buffers, while `not fft* all`
+// re-adds them. The two predicates differ only in which keywords apply (the
+// runtime pass ignores `initial`; the startup pass treats `mat`/`all`/`initial`
+// alike). The caller filters inactive and guard-off slots before calling them.
+struct OutputToken {
+    std::string pattern;
+    bool exclude = false; // `not <pattern>`
+};
+
+// Split the raw `--output` key list into tokens (whitespace and/or comma
+// separated) and resolve the `not` prefix.
+std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys );
+
+// True when `pattern` contains a glob metacharacter (`*` or `?`).
+bool isGlobPattern( const std::string& pattern );
+
+// True when `pattern` matches the slot's declared name or on-disk output name.
+// Literal patterns compare exactly; globs use the CLI glob matcher.
+bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern );
+
 bool isOutputKeyword( const std::string& key );
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
 bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );

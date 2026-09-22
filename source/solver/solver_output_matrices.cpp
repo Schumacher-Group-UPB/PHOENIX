@@ -16,11 +16,14 @@
 // parallelized, each worker needs its own staging buffer (a toFullCopy()-style
 // method) before doing so.
 
-// C1 subplan 12: output is driven by the declared matrix registry instead of the
-// hard-coded `fileoutputkeys` list. A slot is written under its declared
-// `output_name` (the matrix name unless the declaration overrides it) when the
-// `--output` token list selects it (`System::selectedForRuntimeOutput` /
-// `selectedForInitialOutput`). No GP matrix names remain in this file.
+// C1 subplan 12 (extended by 18): output is driven by the declared matrix
+// registry instead of the hard-coded `fileoutputkeys` list. A slot is written
+// under its declared `output_name` (the matrix name unless the declaration
+// overrides it) when the `--output` token list selects it
+// (`System::selectedForRuntimeOutput` / `selectedForInitialOutput`) — by name,
+// on-disk alias, glob, `all`, or the `& output` flag, with `not <pattern>`
+// exclusions. Every allocated group of a multi-group matrix is written
+// (`KEY`, `KEY_1`, ...). No GP matrix names remain in this file.
 
 namespace {
 
@@ -81,7 +84,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         if ( !guardAllows( system, slot ) ) continue;
         if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
 
-        const std::string name = prefix + outputName( slot ) + suffix;
+        const std::string base = prefix + outputName( slot ) + suffix;
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
 
@@ -94,21 +97,32 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHost( buffer.data() );
-                filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, name );
+                filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHost( buffer.data() );
-                filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, name );
+                filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             }
             continue;
         }
 
+        // C1 subplan 18: write every allocated group. Group 0 is the plain
+        // `<output_name>`; group k>0 gets a `_k` suffix before the caller's
+        // suffix (`KEY`, `KEY_1`, ...), matching the initial dump.
         if ( h.complex_mat ) {
-            Type::host_vector<Type::complex> buffer = h.complex_mat->getFullMatrix( true );
-            filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+            const Type::uint32 groups = h.complex_mat->matrixCount();
+            for ( Type::uint32 g = 0; g < groups; ++g ) {
+                const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
+                Type::host_vector<Type::complex> buffer = h.complex_mat->getFullMatrix( true, g );
+                filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+            }
         } else if ( h.real_mat ) {
-            Type::host_vector<Type::real> buffer = h.real_mat->getFullMatrix( true );
-            filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+            const Type::uint32 groups = h.real_mat->matrixCount();
+            for ( Type::uint32 g = 0; g < groups; ++g ) {
+                const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
+                Type::host_vector<Type::real> buffer = h.real_mat->getFullMatrix( true, g );
+                filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+            }
         }
     }
 }

@@ -9,6 +9,9 @@
 #include "system/definition/matrix_registry.hpp"
 
 #include <algorithm>
+#include <cctype>
+
+#include "misc/commandline_io.hpp"
 
 namespace PHOENIX::System {
 
@@ -16,6 +19,19 @@ namespace {
 
 bool isComplexType( DSL::VectorType t ) {
     return t == DSL::VectorType::Complex32 || t == DSL::VectorType::Complex64;
+}
+
+bool endsWith( const std::string& s, const std::string& suffix ) {
+    return s.size() >= suffix.size() && s.compare( s.size() - suffix.size(), suffix.size(), suffix ) == 0;
+}
+
+// C1 subplan 18: a 1-D buffer rather than an N_c x N_r grid matrix. The
+// temporal-amplitude pair (`<slot>_amp` / `<slot>_amp_next`, subplan 19) and the
+// noise field `dW` are the only such declared matrices; they are excluded from
+// the `all` token.
+bool isVectorBuffer( const std::string& name ) {
+    return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" )
+        || name == "dW" || name == "random_number";
 }
 
 bool hasEnvelopeLayer( const std::vector<InitLayer>& layers ) {
@@ -87,6 +103,7 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slot.group = d.group;
         slot.init = d.init;
         slot.line = d.line;
+        slot.grid = !isVectorBuffer( d.name );
 
         slot.complex_family = false;
         for ( DSL::VectorType t : d.types )
@@ -136,35 +153,82 @@ std::vector<int> MatrixRegistry::stateComponentsInGroup( const std::string& grou
 }
 
 // ---------------------------------------------------------------------------
-// Declarative output selection (C1 subplan 12).
+// Declarative output selection (C1 subplan 12, extended by subplan 18).
 // ---------------------------------------------------------------------------
 
 bool isOutputKeyword( const std::string& key ) {
     return key == "mat" || key == "scalar" || key == "all" || key == "max" || key == "initial";
 }
 
+bool isGlobPattern( const std::string& pattern ) {
+    return pattern.find( '*' ) != std::string::npos || pattern.find( '?' ) != std::string::npos;
+}
+
+std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys ) {
+    // Flatten whitespace and/or comma separation, then resolve a `not` prefix.
+    std::vector<std::string> raw;
+    for ( const std::string& key : keys ) {
+        std::string token;
+        for ( const char c : key ) {
+            if ( c == ',' || std::isspace( (unsigned char)c ) ) {
+                if ( !token.empty() ) { raw.push_back( token ); token.clear(); }
+            } else {
+                token.push_back( c );
+            }
+        }
+        if ( !token.empty() ) raw.push_back( token );
+    }
+
+    std::vector<OutputToken> out;
+    bool exclude = false;
+    for ( const std::string& t : raw ) {
+        if ( t == "not" ) { exclude = true; continue; }
+        OutputToken tok;
+        tok.pattern = t;
+        tok.exclude = exclude;
+        exclude = false;
+        out.push_back( std::move( tok ) );
+    }
+    return out;
+}
+
+bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern ) {
+    const bool glob = isGlobPattern( pattern );
+    const auto match = [&]( const std::string& name ) {
+        if ( name.empty() ) return false;
+        return glob ? PHOENIX::CLIO::globMatch( pattern, name ) : pattern == name;
+    };
+    return match( slot.name ) || match( slot.output_name );
+}
+
 namespace {
 
-bool namesMatrix( const MatrixSlot& slot, const std::string& key ) {
-    return key == slot.name || key == slot.output_name;
+// Does `token` add/remove `slot`? The keyword meaning differs between the
+// runtime and startup passes, so the caller supplies the keyword match.
+bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initial_pass ) {
+    const std::string& p = token.pattern;
+    if ( p == "all" ) return slot.grid;
+    if ( p == "mat" ) return initial_pass ? slot.grid : slot.output;
+    if ( p == "initial" ) return initial_pass ? slot.grid : false;
+    if ( p == "scalar" || p == "max" ) return false;
+    return outputPatternMatches( slot, p );
+}
+
+bool select( const MatrixSlot& slot, const std::vector<std::string>& keys, bool initial_pass ) {
+    bool selected = false;
+    for ( const OutputToken& token : parseOutputTokens( keys ) )
+        if ( tokenMatches( slot, token, initial_pass ) ) selected = !token.exclude;
+    return selected;
 }
 
 } // namespace
 
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
-    for ( const std::string& k : keys ) {
-        if ( namesMatrix( slot, k ) ) return true;
-        if ( ( k == "mat" || k == "all" ) && slot.output ) return true;
-    }
-    return false;
+    return select( slot, keys, /*initial_pass=*/false );
 }
 
 bool selectedForInitialOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
-    for ( const std::string& k : keys ) {
-        if ( namesMatrix( slot, k ) ) return true;
-        if ( k == "mat" || k == "all" || k == "initial" ) return true;
-    }
-    return false;
+    return select( slot, keys, /*initial_pass=*/true );
 }
 
 } // namespace PHOENIX::System

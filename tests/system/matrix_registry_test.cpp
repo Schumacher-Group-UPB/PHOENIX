@@ -218,6 +218,64 @@ static void testOutputSelection() {
     CHECK( isOutputKeyword( "mat" ) && isOutputKeyword( "scalar" ) && isOutputKeyword( "initial" ),
            "output keywords recognized" );
     CHECK( !isOutputKeyword( "psi" ), "a matrix name is not a keyword" );
+
+    // --- C1 subplan 18: `all`, globs, `not`, multi-group selection ---
+
+    // `all` selects every active grid matrix; 1-D amplitude buffers are excluded.
+    const std::vector<std::string> all_out = selected( gp, { "all" }, /*initial=*/false );
+    CHECK( all_out.size() == 8, "`all` selects eight grid matrices" );
+    CHECK( has( all_out, "wavefunction_plus" ) && has( all_out, "reservoir_plus" ) && has( all_out, "pump_plus" )
+               && has( all_out, "pulse_plus" ) && has( all_out, "potential_plus" ) && has( all_out, "fft_plus" )
+               && has( all_out, "fft_mask_plus" ) && has( all_out, "rk_error" ),
+           "`all` selects every grid matrix" );
+    CHECK( !has( all_out, "pump_amp" ) && !has( all_out, "pump_amp_next" ) && !has( all_out, "dW" ),
+           "`all` excludes the 1-D amplitude/noise buffers" );
+    CHECK( !gp.slot( "pump_amp" )->grid && !gp.slot( "dW" )->grid, "amplitude/noise slots are non-grid" );
+
+    // `not <pattern>` subtracts from the current set (globs included).
+    const std::vector<std::string> all_but_fft = selected( gp, { "all", "not", "fft*" }, /*initial=*/false );
+    CHECK( all_but_fft.size() == 6, "`all not fft*` drops the two FFT buffers" );
+    CHECK( !has( all_but_fft, "fft_plus" ) && !has( all_but_fft, "fft_mask_plus" ), "`not fft*` excludes both fft buffers" );
+    CHECK( has( all_but_fft, "wavefunction_plus" ), "`not fft*` keeps the other matrices" );
+
+    // Whitespace/comma/`not` tokenization is equivalent.
+    const auto names = []( const std::vector<std::string>& v ) {
+        std::string s;
+        for ( const std::string& n : v ) { if ( !s.empty() ) s += ','; s += n; }
+        return s;
+    };
+    CHECK( names( selected( gp, { "all", "not", "pulse*" }, false ) )
+               == names( selected( gp, { "all not pulse*" }, false ) ),
+           "whitespace-separated tokens parse like separate tokens" );
+    CHECK( names( selected( gp, { "all,not,fft*" }, false ) ) == names( all_but_fft ),
+           "comma-separated tokens parse like separate tokens" );
+
+    // `not` alone (nothing added) selects nothing; last match wins.
+    CHECK( selected( gp, { "not", "pulse*" }, false ).empty(), "`not pulse*` with an empty start selects nothing" );
+    CHECK( has( selected( gp, { "not", "fft*", "all" }, false ), "fft_plus" ),
+           "a later `all` re-adds what an earlier `not` removed" );
+
+    // Globs match the declared name and the on-disk alias.
+    const std::vector<std::string> amp_only = selected( gp, { "*_amp" }, false );
+    CHECK( amp_only.size() == 3 && has( amp_only, "pump_amp" ) && has( amp_only, "pulse_amp" ) && has( amp_only, "potential_amp" ),
+           "glob `*_amp` matches the amplitude matrices" );
+    CHECK( has( selected( gp, { "wave*" }, false ), "wavefunction_plus" ), "glob matches the on-disk alias" );
+    CHECK( isGlobPattern( "fft*" ) && isGlobPattern( "p?mp" ) && !isGlobPattern( "psi" ), "glob detection" );
+
+    // Multi-group: `all` still selects the matrix once; the writer iterates groups.
+    selectActiveSystem( "gpscalar" );
+    MatrixBuildOptions multi = gpscalarOptions( /*reservoir=*/true );
+    multi.groups_plus = 3;
+    MatrixRegistry gp_multi;
+    gp_multi.build( activeDocument(), multi );
+    CHECK( gp_multi.slot( "pump" ) && gp_multi.slot( "pump" )->group_count == 3, "pump carries three groups" );
+    CHECK( has( selected( gp_multi, { "all" }, false ), "pump_plus" ), "`all` selects a multi-group matrix once" );
+
+    // Token parser resolves `not` and the `all`-only keyword set.
+    const std::vector<OutputToken> toks = parseOutputTokens( { "all", "not", "fft*" } );
+    CHECK( toks.size() == 2 && toks[0].pattern == "all" && !toks[0].exclude
+               && toks[1].pattern == "fft*" && toks[1].exclude,
+           "parseOutputTokens resolves the not prefix" );
 }
 
 int main() {
