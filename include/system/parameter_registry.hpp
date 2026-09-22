@@ -549,9 +549,26 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--e 1 (sets the electron charge to 1)" },
 
         // Solver
+        // --solver carries two tokens (`<scheme> [sequential|fused]`), so the
+        // descriptor documents it and the dedicated parser in init() consumes it;
+        // multi_value makes applyParametersFromArgv skip it rather than mistaking
+        // the scheme for a single value.
+        { .cli_key = "--solver",
+          .display_name = "Solver",
+          .tooltip = "Time-stepping scheme + execution mode: --solver <scheme> <sequential|fused>",
+          .category = ParamCategory::Solver,
+          .type = ParamType::String,
+          .runtime_updatable = true,
+          .requires_restart = true,
+          .multi_value = true,
+          .arg_signature = "<scheme> [sequential|fused]",
+          .details = "Selects the time-stepping scheme and how its stage sequence is executed. 'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid. A change requires a restart. --iterator <scheme> remains as a deprecated alias for --solver <scheme> sequential.",
+          .examples = "--solver RK4 sequential\n--solver RK4 fused",
+          .default_fn = []( S& s ) { return s.iterator + " " + executionModeName( s.execution_mode ); } },
+
         { .cli_key = "--iterator",
           .display_name = "Iterator",
-          .tooltip = "Time-stepping solver (change requires restart)",
+          .tooltip = "Time-stepping solver (deprecated alias for --solver <scheme> sequential; change requires restart)",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -559,8 +576,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = setSt( &S::iterator ),
           .requires_restart = true,
           .arg_signature = "<string>",
-          .details = "Time-stepping solver. The available iterators are listed below; a change requires a restart.",
-          .examples = "--iterator RK4 (sets the iterator to RK4)\n--iterator SSFM (sets the iterator to SSFM)" },
+          .details = "Deprecated alias for --solver <scheme> sequential. Time-stepping solver. The available iterators are listed below; a change requires a restart.",
+          .examples = "--iterator RK4 (deprecated: use --solver RK4 sequential)\n--iterator SSFM (deprecated)" },
 
         { .cli_key = "-adaptive",
           .display_name = "Adaptive timestep",

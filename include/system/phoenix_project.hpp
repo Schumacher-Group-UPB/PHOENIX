@@ -78,6 +78,11 @@ struct PhoenixManifest {
     std::vector<double>       L;                  ///< System size.
     std::vector<std::string>  boundary;           ///< Boundary conditions.
     std::string               iterator, rng_engine; ///< Iterator and RNG engine.
+    /**
+     * @brief Execution strategy recorded with the save ("sequential" | "fused").
+     * Absent in files saved before D1 → treated as "sequential".
+     */
+    std::string               execution_mode;
     std::uint32_t             rng_seed = 0, rng_step = 0; ///< RNG stream position.
     std::vector<std::string>  matrices, snapshots; ///< Member names present.
     bool                      has_layout = false, has_timeline = false, has_provenance = false; ///< Optional-member flags.
@@ -102,6 +107,8 @@ struct PhoenixSaveData {
     /** @brief Provenance / manifest metadata. */
     std::string   version, git_commit, hostname, backend, device, precision;
     std::string   iterator, rng_engine;
+    /** @brief Execution strategy ("sequential" | "fused"); provenance only, the runstring is authoritative. */
+    std::string   execution_mode;
     std::uint32_t rng_seed = 0, rng_step = 0;
     std::vector<int> N, subgrids;
     std::vector<double> L;

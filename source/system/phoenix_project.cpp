@@ -205,6 +205,7 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     j["precision"]       = m.precision;
     j["grid"]            = { { "N", m.N }, { "L", m.L }, { "subgrids", m.subgrids }, { "boundary", m.boundary } };
     j["iterator"]        = m.iterator;
+    j["execution_mode"]  = m.execution_mode.empty() ? std::string( "sequential" ) : m.execution_mode;
     j["rng"]             = { { "engine", m.rng_engine }, { "seed", m.rng_seed }, { "step", m.rng_step } };
     j["members"]         = {
         { "config_runstring", "present" },
@@ -236,6 +237,7 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
     m.device         = j.value( "device", std::string() );
     m.precision      = j.value( "precision", std::string() );
     m.iterator       = j.value( "iterator", std::string() );
+    m.execution_mode = j.value( "execution_mode", std::string( "sequential" ) );
     if ( j.contains( "grid" ) ) {
         const auto& g = j["grid"];
         m.N         = g.value( "N", std::vector<int>{} );
@@ -283,6 +285,7 @@ std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m
     j["precision"]       = in.precision;
     j["grid"]            = { { "N", in.N }, { "L", in.L } };
     j["iterator"]        = in.iterator;
+    j["execution_mode"]  = in.execution_mode.empty() ? std::string( "sequential" ) : in.execution_mode;
     j["rng"]             = { { "engine", in.rng_engine }, { "seed", in.rng_seed } };
     return j.dump( 2 );
 }
@@ -406,6 +409,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.device         = in.device;
     m.precision      = in.precision;
     m.iterator       = in.iterator;
+    m.execution_mode = in.execution_mode;
     m.rng_engine     = in.rng_engine;
     m.rng_seed       = in.rng_seed;
     m.rng_step       = in.rng_step;

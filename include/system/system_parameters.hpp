@@ -28,6 +28,30 @@
 namespace PHOENIX {
 
 /**
+ * @brief How a scheme's generated stage sequence is executed (D-D1-2).
+ *
+ * `Sequential` is the historical global-intermediate path: every RK stage is
+ * written to its own device grid and the next stage reads it back. `Fused` keeps
+ * the dependent stages local to a subgrid and writes only the final state.
+ */
+enum class ExecutionMode { Sequential, Fused };
+
+/** @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused"). */
+inline const char* executionModeName( ExecutionMode m ) {
+    return m == ExecutionMode::Fused ? "fused" : "sequential";
+}
+
+/**
+ * @brief Parse a `--solver` mode token / project-JSON value into @p out.
+ * Returns false for an unrecognized token, leaving @p out untouched.
+ */
+inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
+    if ( s == "sequential" || s == "seq" ) { out = ExecutionMode::Sequential; return true; }
+    if ( s == "fused" )                    { out = ExecutionMode::Fused; return true; }
+    return false;
+}
+
+/**
  * @brief Lightweight System Class containing all of the required system variables.
  * The System class reads the inputs from the commandline and saves them. The system class
  * also contains envelope wrappers for the different system variables and provides a few
@@ -109,6 +133,14 @@ class SystemParameters {
     bool randomly_initialize_system; ///< Randomly initialize the system.
 
     std::string iterator;         ///< Selected time-stepping iterator.
+    /**
+     * @brief Execution strategy for the selected scheme (D-D1-3).
+     *
+     * Selected with `--solver <scheme> <sequential|fused>`; `--iterator <scheme>`
+     * is the deprecated alias and always means sequential. Defaults to
+     * sequential, so every legacy runstring/project is unaffected.
+     */
+    ExecutionMode execution_mode = ExecutionMode::Sequential;
     bool use_adaptive_timestep;   ///< True when adaptive timestepping is requested.
 
     Type::uint32 random_seed; ///< Seed for the random number generator.

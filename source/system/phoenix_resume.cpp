@@ -149,6 +149,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.subgrids    = { (int)system.p.subgrids_columns, (int)system.p.subgrids_rows };
     data.L           = { system.p.L_x, system.p.L_y };
     data.iterator    = system.iterator;
+    data.execution_mode = executionModeName( system.execution_mode );
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
 

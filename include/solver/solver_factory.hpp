@@ -83,6 +83,14 @@ class SolverFactory {
      *         unavailable for the active system.
      */
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
+        // The fused execution strategy is subplan 06/07/08 work. Reject the mode
+        // here with a clear message rather than silently running sequential.
+        if ( system.execution_mode == ExecutionMode::Fused ) {
+            throw std::invalid_argument(
+                "Fused execution ('--solver " + system.iterator + " fused') is not yet available; "
+                "use '--solver " + system.iterator + " sequential'." );
+        }
+
         const auto& key = system.iterator;
         if ( key == "SSFM" && !System::activeDocument().hasSsfm() ) {
             std::string available;
