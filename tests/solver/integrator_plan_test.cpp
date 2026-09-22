@@ -1,0 +1,277 @@
+// integrator_plan_test.cpp — host-only unit tests for the generated stage
+// sequences (include/solver/iterator/step_plan.hpp).
+//
+// The hard correctness gate for D1 Step 1: for each representative scheme the
+// generated fixed/adaptive StepPlan must equal the pre-D1 hand-unrolled
+// sequence. The expected sequences below are transcribed from the legacy
+// source/solver/iterator/*.cpp bodies, so this test pins functional equivalence
+// independently of the generated code.
+//
+// No CUDA, no Vulkan, no device: the generator is host-only by construction.
+
+#include <cstdio>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "solver/iterator/step_plan.hpp"
+
+using namespace PHOENIX;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK( cond, msg )                                              \
+    do {                                                                \
+        ++g_checks;                                                     \
+        if ( !( cond ) ) {                                              \
+            ++g_failures;                                               \
+            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg ); \
+        }                                                               \
+    } while ( 0 )
+
+static std::string fmt( double v ) {
+    std::ostringstream os;
+    os << std::setprecision( 17 ) << v;
+    return os.str();
+}
+
+static std::string fmtVec( const std::vector<double>& w ) {
+    std::string s = "[";
+    for ( std::size_t i = 0; i < w.size(); ++i ) {
+        if ( i ) s += ",";
+        s += fmt( w[i] );
+    }
+    s += "]";
+    return s;
+}
+
+static std::string describe( const StepPlan& p ) {
+    std::ostringstream os;
+    for ( std::size_t i = 0; i < p.actions.size(); ++i ) {
+        if ( i ) os << ";";
+        const StageAction& a = p.actions[i];
+        switch ( a.verb ) {
+            case StageVerb::CalculateK:
+                os << "K" << a.index << "(" << fmt( a.w ) << "," << ( a.role == BufferRole::Current ? "C" : "B" ) << ")";
+                break;
+            case StageVerb::IntermediateSum:
+                os << "I" << a.index << fmtVec( a.weights );
+                break;
+            case StageVerb::FinalSum:
+                os << "F" << a.index << fmtVec( a.weights );
+                break;
+            case StageVerb::Error:
+                os << "E" << fmtVec( a.weights );
+                break;
+        }
+    }
+    return os.str();
+}
+
+// --- scheme fixtures (coefficients transcribed from the legacy iterators) ---
+
+static SchemeSpec rk4Spec() {
+    SchemeSpec s;
+    s.tableau.order = 4;
+    s.tableau.c = { 0.0, 0.5, 0.5, 1.0 };
+    s.tableau.a = { {}, {}, { 0.5 }, { 0.0, 0.5 }, { 0.0, 0.0, 1.0 } };
+    s.tableau.b = { 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+    s.shape = EmbeddedShape::None;
+    s.adaptive = false;
+    return s;
+}
+
+static SchemeSpec heun2Spec() {
+    SchemeSpec s;
+    s.tableau.order = 2;
+    s.tableau.c = { 0.0, 1.0 };
+    s.tableau.a = { {}, {}, { 1.0 } };
+    s.tableau.b = { 0.5, 0.5 };
+    s.shape = EmbeddedShape::None;
+    s.adaptive = false;
+    return s;
+}
+
+static SchemeSpec newtonSpec() {
+    SchemeSpec s;
+    s.tableau.order = 1;
+    s.tableau.c = { 0.0 };
+    s.tableau.a = { {}, {} };
+    s.tableau.b = { 1.0 };
+    s.shape = EmbeddedShape::None;
+    s.adaptive = false;
+    return s;
+}
+
+static SchemeSpec cashKarpSpec() {
+    SchemeSpec s;
+    s.tableau.order = 5;
+    s.tableau.embedded_order = 4;
+    s.tableau.c = { 0.0, 1.0 / 5.0, 3.0 / 10.0, 3.0 / 5.0, 1.0, 7.0 / 8.0 };
+    s.tableau.a = {
+        {}, {}, { 1.0 / 5.0 }, { 3.0 / 40.0, 9.0 / 40.0 }, { 3.0, -9.0 / 10.0, 6.0 / 5.0 },
+        { -11.0 / 54.0, 5.0 / 2.0, -70.0 / 27.0, 35.0 / 27.0 },
+        { 1631.0 / 55296.0, 175.0 / 512.0, 575.0 / 13824.0, 44275.0 / 110592.0, 253.0 / 4096.0 },
+    };
+    s.tableau.b = { 37.0 / 378.0, 0.0, 250.0 / 621.0, 125.0 / 594.0, 0.0, 512.0 / 1771.0 };
+    s.tableau.b_hat = { 2825.0 / 27648.0, 0.0, 18575.0 / 48384.0, 13525.0 / 55296.0, 2187.0 / 6784.0, 1.0 / 4.0 };
+    s.shape = EmbeddedShape::NoExtraStage;
+    s.adaptive = true;
+    s.adaptive_power = 1.0 / 4.0;
+    return s;
+}
+
+static SchemeSpec dp45Spec() {
+    SchemeSpec s;
+    s.tableau.order = 5;
+    s.tableau.embedded_order = 4;
+    s.tableau.c = { 0.0, 1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0 };
+    s.tableau.a = {
+        {}, {},
+        { 1.0 / 5.0 },
+        { 3.0 / 40.0, 9.0 / 40.0 },
+        { 44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0 },
+        { 19372.0 / 6561.0, -25360.0 / 2187.0, 64448.0 / 6561.0, -212.0 / 729.0 },
+        { 9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0, -5103.0 / 18656.0 },
+        { 35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0 },
+    };
+    s.tableau.b = { 35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0, 0.0 };
+    s.tableau.b_hat = { 5179.0 / 57600.0, 0.0, 7571.0 / 16695.0, 393.0 / 640.0, 92097.0 / 339200.0, 187.0 / 2100.0, 1.0 / 40.0 };
+    s.shape = EmbeddedShape::ExtraStage;
+    s.adaptive = true;
+    s.adaptive_power = 1.0 / 4.0;
+    return s;
+}
+
+static SchemeSpec bogackiSpec() {
+    SchemeSpec s;
+    s.tableau.order = 3;
+    s.tableau.embedded_order = 2;
+    s.tableau.c = { 0.0, 1.0 / 2.0, 3.0 / 4.0, 1.0 };
+    s.tableau.a = { {}, {}, { 1.0 / 2.0 }, { 0.0, 3.0 / 9.0 }, { 2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0 } };
+    s.tableau.b = { 2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0, 0.0 };
+    s.tableau.b_hat = { 7.0 / 24.0, 1.0 / 4.0, 1.0 / 3.0, 1.0 / 8.0 };
+    s.shape = EmbeddedShape::ExtraStage;
+    s.adaptive = true;
+    s.adaptive_power = 1.0 / 3.0;
+    return s;
+}
+
+// --- expected-sequence builders (independent of buildPlan) ---
+
+static std::string prefix( const SchemeSpec& s, int up_to ) {
+    const RKTableau& t = s.tableau;
+    std::ostringstream os;
+    bool first = true;
+    const auto sep = [&] { if ( !first ) os << ";"; first = false; };
+    for ( int i = 1; i <= up_to - 1; ++i ) {
+        sep(); os << "K" << i << "(" << fmt( t.c[i - 1] ) << "," << ( i == 1 ? "C" : "B" ) << ")";
+        sep(); os << "I" << i << fmtVec( t.a[std::size_t( i ) + 1] );
+    }
+    sep(); os << "K" << up_to << "(" << fmt( t.c[up_to - 1] ) << "," << ( up_to == 1 ? "C" : "B" ) << ")";
+    return os.str();
+}
+
+// --- tests ---
+
+static void testFixedSequences() {
+    std::printf( "-- unit: fixed-step generated sequences --\n" );
+
+    const SchemeSpec rk4 = rk4Spec();
+    const std::string rk4_expected = prefix( rk4, 4 ) + ";F4" + fmtVec( rk4.tableau.b );
+    CHECK( describe( buildPlan( rk4, false ) ) == rk4_expected, "RK4 fixed sequence" );
+
+    const SchemeSpec heun = heun2Spec();
+    const std::string heun_expected = prefix( heun, 2 ) + ";F2" + fmtVec( heun.tableau.b );
+    CHECK( describe( buildPlan( heun, false ) ) == heun_expected, "Heun2 fixed sequence" );
+
+    // Single-stage edge: the lone CalculateK reads Current, not Buffer.
+    const SchemeSpec newton = newtonSpec();
+    const std::string newton_expected = "K1(" + fmt( 0.0 ) + ",C);F1" + fmtVec( newton.tableau.b );
+    CHECK( describe( buildPlan( newton, false ) ) == newton_expected, "Newton single-stage role" );
+
+    // Fixed run of an embedded pair uses the truncated solution row.
+    const SchemeSpec dp = dp45Spec();
+    const std::string dp_expected = prefix( dp, 6 ) + ";F6" + fmtVec( RKTableau::firstN( dp.tableau.b, 6 ) );
+    CHECK( describe( buildPlan( dp, false ) ) == dp_expected, "DP45 fixed sequence (firstN(b,6))" );
+
+    const SchemeSpec bs = bogackiSpec();
+    const std::string bs_expected = prefix( bs, 3 ) + ";F3" + fmtVec( RKTableau::firstN( bs.tableau.b, 3 ) );
+    CHECK( describe( buildPlan( bs, false ) ) == bs_expected, "Bogacki fixed sequence (firstN(b,3))" );
+}
+
+static void testAdaptiveNoExtraStage() {
+    std::printf( "-- unit: adaptive no-extra-stage sequences --\n" );
+
+    const SchemeSpec ck = cashKarpSpec();
+    const std::string expected = prefix( ck, 6 ) + ";I6" + fmtVec( ck.tableau.b ) + ";E" + fmtVec( ck.tableau.errorRow() );
+    CHECK( describe( buildPlan( ck, true ) ) == expected, "CashKarp adaptive sequence" );
+    CHECK( buildPlan( ck, true ).adaptive, "CashKarp adaptive flag" );
+}
+
+static void testAdaptiveExtraStage() {
+    std::printf( "-- unit: adaptive extra-stage sequences --\n" );
+
+    const SchemeSpec dp = dp45Spec();
+    const std::vector<double> w6 = RKTableau::firstN( dp.tableau.b, 6 );
+    const std::string expected = prefix( dp, 6 )
+                               + ";I6" + fmtVec( w6 )
+                               + ";K7(" + fmt( dp.tableau.c[6] ) + ",B)"
+                               + ";E" + fmtVec( dp.tableau.errorRow() )
+                               + ";I6" + fmtVec( w6 );
+    CHECK( describe( buildPlan( dp, true ) ) == expected, "DP45 adaptive sequence (re-sum preserved)" );
+
+    const SchemeSpec bs = bogackiSpec();
+    const std::vector<double> w3 = RKTableau::firstN( bs.tableau.b, 3 );
+    const std::string expected_bs = prefix( bs, 3 )
+                                  + ";I3" + fmtVec( w3 )
+                                  + ";K4(" + fmt( bs.tableau.c[3] ) + ",B)"
+                                  + ";E" + fmtVec( bs.tableau.errorRow() )
+                                  + ";I3" + fmtVec( w3 );
+    CHECK( describe( buildPlan( bs, true ) ) == expected_bs, "Bogacki adaptive sequence (re-sum preserved)" );
+}
+
+static void testStageBound() {
+    std::printf( "-- unit: stage-count bound --\n" );
+
+    // NSRK78 is the widest real scheme (13 stages); it must fit the bound.
+    SchemeSpec nsrk;
+    nsrk.tableau.order = 8;
+    nsrk.tableau.embedded_order = 7;
+    nsrk.tableau.c.assign( 13, 0.0 );
+    nsrk.tableau.b.assign( 13, 1.0 / 13.0 );
+    nsrk.tableau.b_hat = std::vector<double>( 13, 0.0 );
+    nsrk.tableau.a.assign( 14, std::vector<double>{} );
+    nsrk.shape = EmbeddedShape::NoExtraStage;
+    nsrk.adaptive = true;
+    const StepPlan p = buildPlan( nsrk, true );
+    CHECK( nsrk.maxStage() == 13, "NSRK78 max stage is 13" );
+    CHECK( p.actions.size() == 13 + 12 + 2, "13 CalculateK + 12 IntermediateSum + tail I13 + E" );
+    CHECK( p.actions.back().verb == StageVerb::Error, "adaptive tail is the error stage" );
+
+    // One past the bound must throw, not silently truncate.
+    SchemeSpec too_wide = nsrk;
+    too_wide.tableau.c.assign( 17, 0.0 );
+    too_wide.tableau.b.assign( 17, 1.0 / 17.0 );
+    too_wide.tableau.b_hat = std::vector<double>( 17, 0.0 );
+    too_wide.tableau.a.assign( 18, std::vector<double>{} );
+    bool threw = false;
+    try {
+        (void)buildPlan( too_wide, true );
+    } catch ( const std::invalid_argument& ) {
+        threw = true;
+    }
+    CHECK( threw, "17-stage scheme throws at buildPlan" );
+}
+
+int main() {
+    std::printf( "PHOENIX integrator plan test\n" );
+    testFixedSequences();
+    testAdaptiveNoExtraStage();
+    testAdaptiveExtraStage();
+    testStageBound();
+    std::printf( "%d/%d checks passed\n", g_checks - g_failures, g_checks );
+    return g_failures == 0 ? 0 : 1;
+}
