@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "backend/step_dispatch.hpp"
 #include "solver/iterator/step_plan.hpp"
 
 using namespace PHOENIX;
@@ -68,6 +69,47 @@ static std::string describe( const StepPlan& p ) {
         }
     }
     return os.str();
+}
+
+// A dispatch target that records the verb call order in the same textual format
+// as describe(), so dispatching a plan can be compared against the legacy
+// sequence directly. The member templates mirror Dispatcher's step verbs.
+struct FakeDispatch {
+    std::string trace;
+    bool first = true;
+
+    void append( const std::string& s ) {
+        if ( !first ) trace += ";";
+        first = false;
+        trace += s;
+    }
+
+    template <int Index>
+    void calculateK( double w, BufferRole role ) {
+        append( "K" + std::to_string( Index ) + "(" + fmt( w ) + "," + ( role == BufferRole::Current ? "C" : "B" ) + ")" );
+    }
+
+    template <int Index>
+    void intermediateSumK( const std::vector<double>& weights ) {
+        append( "I" + std::to_string( Index ) + fmtVec( weights ) );
+    }
+
+    template <int Index>
+    void finalSumK( const std::vector<double>& weights ) {
+        append( "F" + std::to_string( Index ) + fmtVec( weights ) );
+    }
+
+    void errorK( const std::vector<double>& weights ) {
+        append( "E" + fmtVec( weights ) );
+    }
+};
+
+// Dispatch a generated plan through the runtime-index bridge and return the
+// recorded verb call order.
+static std::string dispatchTrace( const StepPlan& plan ) {
+    FakeDispatch target;
+    dispatchPlan( target, plan );
+    return target.trace;
 }
 
 // --- scheme fixtures (coefficients transcribed from the legacy iterators) ---
@@ -182,24 +224,29 @@ static void testFixedSequences() {
     const SchemeSpec rk4 = rk4Spec();
     const std::string rk4_expected = prefix( rk4, 4 ) + ";F4" + fmtVec( rk4.tableau.b );
     CHECK( describe( buildPlan( rk4, false ) ) == rk4_expected, "RK4 fixed sequence" );
+    CHECK( dispatchTrace( buildPlan( rk4, false ) ) == rk4_expected, "RK4 fixed dispatch order" );
 
     const SchemeSpec heun = heun2Spec();
     const std::string heun_expected = prefix( heun, 2 ) + ";F2" + fmtVec( heun.tableau.b );
     CHECK( describe( buildPlan( heun, false ) ) == heun_expected, "Heun2 fixed sequence" );
+    CHECK( dispatchTrace( buildPlan( heun, false ) ) == heun_expected, "Heun2 fixed dispatch order" );
 
     // Single-stage edge: the lone CalculateK reads Current, not Buffer.
     const SchemeSpec newton = newtonSpec();
     const std::string newton_expected = "K1(" + fmt( 0.0 ) + ",C);F1" + fmtVec( newton.tableau.b );
     CHECK( describe( buildPlan( newton, false ) ) == newton_expected, "Newton single-stage role" );
+    CHECK( dispatchTrace( buildPlan( newton, false ) ) == newton_expected, "Newton single-stage dispatch order" );
 
     // Fixed run of an embedded pair uses the truncated solution row.
     const SchemeSpec dp = dp45Spec();
     const std::string dp_expected = prefix( dp, 6 ) + ";F6" + fmtVec( RKTableau::firstN( dp.tableau.b, 6 ) );
     CHECK( describe( buildPlan( dp, false ) ) == dp_expected, "DP45 fixed sequence (firstN(b,6))" );
+    CHECK( dispatchTrace( buildPlan( dp, false ) ) == dp_expected, "DP45 fixed dispatch order" );
 
     const SchemeSpec bs = bogackiSpec();
     const std::string bs_expected = prefix( bs, 3 ) + ";F3" + fmtVec( RKTableau::firstN( bs.tableau.b, 3 ) );
     CHECK( describe( buildPlan( bs, false ) ) == bs_expected, "Bogacki fixed sequence (firstN(b,3))" );
+    CHECK( dispatchTrace( buildPlan( bs, false ) ) == bs_expected, "Bogacki fixed dispatch order" );
 }
 
 static void testAdaptiveNoExtraStage() {
@@ -208,6 +255,7 @@ static void testAdaptiveNoExtraStage() {
     const SchemeSpec ck = cashKarpSpec();
     const std::string expected = prefix( ck, 6 ) + ";I6" + fmtVec( ck.tableau.b ) + ";E" + fmtVec( ck.tableau.errorRow() );
     CHECK( describe( buildPlan( ck, true ) ) == expected, "CashKarp adaptive sequence" );
+    CHECK( dispatchTrace( buildPlan( ck, true ) ) == expected, "CashKarp adaptive dispatch order" );
     CHECK( buildPlan( ck, true ).adaptive, "CashKarp adaptive flag" );
 }
 
@@ -222,6 +270,7 @@ static void testAdaptiveExtraStage() {
                                + ";E" + fmtVec( dp.tableau.errorRow() )
                                + ";I6" + fmtVec( w6 );
     CHECK( describe( buildPlan( dp, true ) ) == expected, "DP45 adaptive sequence (re-sum preserved)" );
+    CHECK( dispatchTrace( buildPlan( dp, true ) ) == expected, "DP45 adaptive dispatch order" );
 
     const SchemeSpec bs = bogackiSpec();
     const std::vector<double> w3 = RKTableau::firstN( bs.tableau.b, 3 );
@@ -231,6 +280,7 @@ static void testAdaptiveExtraStage() {
                                   + ";E" + fmtVec( bs.tableau.errorRow() )
                                   + ";I3" + fmtVec( w3 );
     CHECK( describe( buildPlan( bs, true ) ) == expected_bs, "Bogacki adaptive sequence (re-sum preserved)" );
+    CHECK( dispatchTrace( buildPlan( bs, true ) ) == expected_bs, "Bogacki adaptive dispatch order" );
 }
 
 static void testStageBound() {
@@ -250,6 +300,8 @@ static void testStageBound() {
     CHECK( nsrk.maxStage() == 13, "NSRK78 max stage is 13" );
     CHECK( p.actions.size() == 13 + 12 + 2, "13 CalculateK + 12 IntermediateSum + tail I13 + E" );
     CHECK( p.actions.back().verb == StageVerb::Error, "adaptive tail is the error stage" );
+    CHECK( dispatchTrace( p ) == describe( p ), "NSRK78 dispatch order matches the plan" );
+    CHECK( dispatchTrace( p ).find( "K13(" ) != std::string::npos, "NSRK78 dispatch reaches stage 13" );
 
     // One past the bound must throw, not silently truncate.
     SchemeSpec too_wide = nsrk;
@@ -264,6 +316,21 @@ static void testStageBound() {
         threw = true;
     }
     CHECK( threw, "17-stage scheme throws at buildPlan" );
+
+    // A hand-built over-index action must also fail loudly at dispatch, not
+    // silently no-op.
+    StageAction bad;
+    bad.verb = StageVerb::CalculateK;
+    bad.index = kMaxStagesSupported + 1;
+    bool dispatch_threw = false;
+    FakeDispatch target;
+    try {
+        dispatchStage( target, bad );
+    } catch ( const std::runtime_error& ) {
+        dispatch_threw = true;
+    }
+    CHECK( dispatch_threw, "over-index dispatch throws" );
+    CHECK( target.trace.empty(), "over-index dispatch records nothing" );
 }
 
 int main() {
