@@ -22,13 +22,13 @@ extern const char* const kTemporalNames[4];     // constant, gauss, iexp, cos
 // "gauss+ring+..." string from the component's type flags.
 std::string envTypeString( const SpatialComponentEdit& c );
 
-// Append one spatial component (with its temporal group) to an Envelope.
+// Append one spatial component (with its temporal component list) to an Envelope.
 // Shared by buildEnvelopeFromPanel and the matrix apply write-back so the
 // component→Envelope mapping can never drift between the two paths.
-// `temporal` may differ from comp.temporal when the caller collapses all
+// `temporals` may differ from comp.temporals when the caller collapses all
 // components into a single fallback group (see applyToMatrix).
 void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
-                                const TemporalComponentEdit& temporal );
+                                const std::vector<TemporalComponentEdit>& temporals );
 
 // Builds an Envelope from all non-noise-layer spatial components.
 // Noise layers are excluded; they are applied separately on preview/apply.

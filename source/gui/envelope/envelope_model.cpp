@@ -21,7 +21,7 @@ std::string envTypeString( const SpatialComponentEdit& c ) {
 }
 
 void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
-                                const TemporalComponentEdit& temporal ) {
+                                const std::vector<TemporalComponentEdit>& temporals ) {
     env.addSpacial(
         comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
         envTypeString( comp ),
@@ -32,17 +32,26 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
         static_cast<Envelope::AdsMode>( comp.ads_idx ),
         (Type::real)comp.ads_value
     );
-    // Each component carries its own temporal settings
-    env.addTemporal( temporal.t0, temporal.sigma, temporal.freq,
-                     kTemporalNames[temporal.type_idx] );
+    // C1 subplan 20: each layer carries a list of temporal components; they are
+    // summed on the host. An empty list means a constant layer.
+    if ( temporals.empty() ) {
+        env.addTemporal( 0, 0, 0, "constant" );
+    } else {
+        for ( const TemporalComponentEdit& temporal : temporals )
+            env.addTemporal( temporal.t0, temporal.sigma, temporal.freq,
+                             kTemporalNames[temporal.type_idx] );
+    }
 }
 
 Envelope buildEnvelopeFromPanel( const EnvelopeEditorPanel& p ) {
     Envelope tmp;
     for ( const auto& comp : p.components ) {
         if ( comp.is_noise_layer || !comp.enabled ) continue; // noise layers and disabled handled separately
-        appendComponentToEnvelope( tmp, comp, comp.temporal );
+        appendComponentToEnvelope( tmp, comp, comp.temporals );
     }
+    // Compute the minimal buffer set (merges identical spatial/temporal terms).
+    // Silent: preview rebuilds are frequent and must not spam the console.
+    tmp.finalizeLayers( std::string(), /*log=*/false );
     // Manually initialise cache vector with null pointers so calculate() doesn't go out-of-bounds
     tmp.cache.resize( tmp.amp.size() );
     return tmp;
@@ -91,19 +100,22 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
                 default:                       c.ads_idx = 0; c.ads_value = 0.f; break;
             }
         }
-        // Temporal: each component maps to a temporal group via group_identifier
-        if ( i < (int)env->group_identifier.size() ) {
-            int g = env->group_identifier[i];
-            if ( g >= 0 && g < env->groupSize() ) {
-                c.temporal.t0    = (float)env->t0[g];
-                c.temporal.sigma = (float)env->sigma[g];
-                c.temporal.freq  = (float)env->freq[g];
-                if      ( env->temporal[g] & Envelope::Temporal::Gauss ) c.temporal.type_idx = 1;
-                else if ( env->temporal[g] & Envelope::Temporal::IExp  ) c.temporal.type_idx = 2;
-                else if ( env->temporal[g] & Envelope::Temporal::Cos   ) c.temporal.type_idx = 3;
-                else                                                     c.temporal.type_idx = 0;
-            }
+        // C1 subplan 20: every temporal component attached to this term (spatial i).
+        for ( int j = 0; j < (int)env->temporal.size(); j++ ) {
+            if ( ( j < (int)env->temporal_term.size() ? env->temporal_term[(std::size_t)j] : 0 ) != i )
+                continue;
+            TemporalComponentEdit t;
+            t.t0    = (float)env->t0[(std::size_t)j];
+            t.sigma = (float)env->sigma[(std::size_t)j];
+            t.freq  = (float)env->freq[(std::size_t)j];
+            if      ( env->temporal[(std::size_t)j] & Envelope::Temporal::Gauss ) t.type_idx = 1;
+            else if ( env->temporal[(std::size_t)j] & Envelope::Temporal::IExp  ) t.type_idx = 2;
+            else if ( env->temporal[(std::size_t)j] & Envelope::Temporal::Cos   ) t.type_idx = 3;
+            else                                                                   t.type_idx = 0;
+            c.temporals.push_back( t );
         }
+        // A layer always has at least one temporal component in the editor.
+        if ( c.temporals.empty() ) c.temporals.push_back( TemporalComponentEdit{} );
         p.components.push_back( c );
     }
     p.selected_component = p.components.empty() ? -1 : 0;

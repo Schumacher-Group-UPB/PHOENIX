@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -150,11 +151,122 @@ static void testBuiltins() {
     }
 }
 
+// C1 subplan 20 — a layer may carry several temporal components (host-summed).
+// Identical spatial profiles collapse to one buffer; the amp is their sum.
+static void testSameSpatialDifferentTime() {
+    std::printf( "-- unit: same spatial / different time --\n" );
+    Envelope e;
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
+    e.finalizeLayers( "test" );
+
+    CHECK( e.groupSize() == 1, "identical spatial profiles collapse to one buffer" );
+    CHECK( e.size() == 1, "the spatial profile is kept once" );
+    CHECK( e.temporal.size() == 2, "both temporal components are kept" );
+
+    e.temporal_envelope.assign( 1, Type::complex( 0.0, 0.0 ) );
+    e.updateTemporal( 0.0 );
+    const Type::real expected = gaussian_envelope( 0.0, 0.0, 1.0, 0.0 ) + gaussian_envelope( 0.0, 2.0, 1.0, 0.0 );
+    CHECK( std::fabs( Math::real( e.temporal_envelope[0] ) - expected ) < 1e-12,
+           "layer amp is the host sum of its temporal components" );
+}
+
+// Different spatial profiles with an identical temporal profile collapse to one
+// buffer whose spatial contents are summed.
+static void testDifferentSpatialSameTime() {
+    std::printf( "-- unit: different spatial / same time --\n" );
+    Envelope e;
+    e.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
+    e.addSpacial( 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
+    e.finalizeLayers( "test" );
+
+    CHECK( e.groupSize() == 1, "identical temporal profiles collapse to one buffer" );
+    CHECK( e.size() == 2, "both spatial profiles are kept" );
+
+    e.cache.resize( e.size() );
+    std::vector<Type::complex> buf( 25, Type::complex( 0.0, 0.0 ) );
+    e.calculate( buf.data(), 0, Envelope::Polarization::Both, dim5() );
+    CHECK( std::fabs( buf[2 * 5 + 2].real() - 5.0 ) < 1e-9, "the two spatial profiles sum in the merged buffer" );
+}
+
+// Different spatial AND different temporal stay separate buffers.
+static void testBothDifferent() {
+    std::printf( "-- unit: different spatial / different time --\n" );
+    Envelope e;
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
+    e.finalizeLayers( "test" );
+    // Same spatial / different time collapses (see testSameSpatialDifferentTime).
+    CHECK( e.groupSize() == 1, "same spatial / different time -> one buffer" );
+
+    Envelope d;
+    d.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    d.addTemporal( 0.0, 1.0, 0.0, "gauss" );
+    d.addSpacial( 2.0, 2.0, 2.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    d.addTemporal( 2.0, 1.0, 0.0, "gauss" );
+    d.finalizeLayers( "test" );
+    CHECK( d.groupSize() == 2, "different spatial / different time -> two buffers" );
+}
+
+static std::vector<std::string> tokensOf( const std::string& s ) {
+    std::istringstream iss( s );
+    std::vector<std::string> out;
+    std::string w;
+    while ( iss >> w ) out.push_back( w );
+    return out;
+}
+
+static Envelope reparse( const std::string& slot, const std::string& runstring ) {
+    std::vector<std::string> body = tokensOf( runstring );
+    std::vector<std::string> translated;
+    for ( std::size_t i = 0; i < body.size(); ) {
+        if ( i + 1 < body.size() && body[i] == "--envelope" && body[i + 1] == slot ) {
+            translated.push_back( "--" + slot );
+            i += 2;
+        } else {
+            translated.push_back( body[i] );
+            i += 1;
+        }
+    }
+    std::vector<std::string> storage;
+    storage.push_back( "phoenix" );
+    for ( auto& t : translated ) storage.push_back( t );
+    std::vector<char*> ptrs;
+    for ( auto& s : storage ) ptrs.push_back( s.data() );
+    return Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, true );
+}
+
+// The per-term `time` lists round-trip through the runstring grammar.
+static void testRunstringRoundtrip() {
+    std::printf( "-- unit: per-layer runstring round-trip --\n" );
+    const std::string src =
+        "--pulse 1 add width 1 1 pos 0 0 type gauss+noDivide time gauss 0 1 0 time gauss 2 1 0\n"
+        "--pulse 3 add width 1 1 pos 0 0 type gauss+noDivide time gauss 0 1 0 time gauss 2 1 0\n";
+    Envelope a = reparse( "pulse", src );
+    CHECK( a.groupSize() == 1, "layers sharing a temporal list merge into one buffer" );
+    CHECK( a.size() == 2, "both spatial profiles are kept" );
+
+    const std::string r1 = a.toRunstring( "pulse", /*envelope_grammar=*/true );
+    Envelope b = reparse( "pulse", r1 );
+    const std::string r2 = b.toRunstring( "pulse", /*envelope_grammar=*/true );
+    CHECK( r1 == r2, "toRunstring -> parse -> toRunstring is a fixed point" );
+}
+
 int main() {
     testPerMatrixSlots();
     testEvaluation();
     testStateEnvelopeRejected();
     testBuiltins();
+    testSameSpatialDifferentTime();
+    testDifferentSpatialSameTime();
+    testBothDifferent();
+    testRunstringRoundtrip();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL ENVELOPE REGISTRY CHECKS PASSED\n" );

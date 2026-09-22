@@ -251,6 +251,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         }
         if ( ImGui::SmallButton( "+ Add" ) ) {
             p.components.emplace_back();
+            p.components.back().temporals.push_back( TemporalComponentEdit{} );
             p.selected_component = (int)p.components.size() - 1;
             p.preview_dirty = true;
         }
@@ -492,19 +493,36 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         }
     } );
 
-    // ---- Temporal (per component, common) ----
-    guiSection( p.sec_temporal, "Temporal##ctmp", [&] {
-        auto& t = c.temporal;
-        if ( beginComponentTable( "##env_temporal" ) ) {
-            if ( tableRadioRow( "Type", "##envttype", kTemporalNames, 4, t.type_idx ) ) markDirty();
-            const bool is_const = ( t.type_idx == 0 );
-            if ( is_const ) ImGui::BeginDisabled();
-            if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
-            if ( tableFloatRow( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
-            if ( tableFloatRow( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
-            if ( is_const ) ImGui::EndDisabled();
-            ImGui::EndTable();
+    // ---- Temporal components (per layer, host-summed) ----
+    guiSection( p.sec_temporal, "Temporal components", [&] {
+        int remove_idx = -1;
+        for ( int ti = 0; ti < (int)c.temporals.size(); ti++ ) {
+            auto& t = c.temporals[ti];
+            ImGui::PushID( ti );
+            if ( beginComponentTable( "##env_temporal" ) ) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::Text( "Component %d", ti );
+                ImGui::TableSetColumnIndex( 1 );
+                if ( c.temporals.size() > 1 && ImGui::SmallButton( "Remove##envtdel" ) )
+                    remove_idx = ti;
+                if ( tableRadioRow( "Type", "##envttype", kTemporalNames, 4, t.type_idx ) ) markDirty();
+                const bool is_const = ( t.type_idx == 0 );
+                if ( is_const ) ImGui::BeginDisabled();
+                if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
+                if ( tableFloatRow( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
+                if ( tableFloatRow( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
+                if ( is_const ) ImGui::EndDisabled();
+                ImGui::EndTable();
+            }
+            ImGui::PopID();
         }
+        if ( remove_idx >= 0 )
+            c.temporals.erase( c.temporals.begin() + remove_idx );
+        if ( ImGui::Button( "Add temporal component##envtadd" ) )
+            c.temporals.push_back( TemporalComponentEdit{} );
+        attachTooltip( "Several temporal components on one layer are summed on the host\n"
+                       "into that layer's single amplitude (D-C1-50)." );
     } );
 
     if ( c.locked ) ImGui::EndDisabled();

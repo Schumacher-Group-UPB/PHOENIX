@@ -52,17 +52,31 @@ class Envelope {
     std::vector<std::string> load_path, load_path_temporal;
     // Either way, all of these vectors should have the same length
 
-    // Identifier for temporal grouping
-    // Same length as amp, width, ... and maps the spatial envelope to the temporal envelopes
+    // C1 subplan 20 — per-layer temporal components (D-C1-50).
+    //
+    // A `layer` is one spatial buffer: `groupSize()` layers == `groupSize()`
+    // buffers, and the kernel reads `NAME_amp[g] * NAME[i + g*stage_stride]`.
+    //
+    //   * `group_identifier[i]` — the layer spatial component i is summed into
+    //     (same length as amp/width/…). Several spatial components may share a
+    //     layer (different spatial profiles that collapse because they share a
+    //     temporal profile).
+    //   * `temporal_layer[j]` — the layer temporal component j is summed into
+    //     (same length as t0/sigma/freq/…). Several temporal components may share
+    //     a layer; `updateTemporal(g)` sums them all.
+    //   * `temporal_term[j]` — the spatial term (index into amp/…) that temporal
+    //     component j was attached to, i.e. the `add` it followed. Used by
+    //     `finalizeLayers()` to compute the minimal buffer set and by
+    //     `toRunstring()` to round-trip the per-term `time` lists.
     std::vector<int> group_identifier;
-    // Helper map to map the temporal group identifier to an index in group_identifier
-    std::map<std::string, int> str_to_group_identifier;
+    std::vector<int> temporal_layer;
+    std::vector<int> temporal_term;
     // Helper to load cache matrices from paths
     std::vector<std::unique_ptr<PHOENIX::Type::complex[]>> cache;
-    // Temporal Envelope. This will be recalculated every timestep
+    // Temporal Envelope — one entry per layer, recalculated every timestep.
     PHOENIX::Type::host_vector<PHOENIX::Type::complex> temporal_envelope;
-    // Points for interpolation
-    std::vector<std::vector<std::vector<Type::real>>> temporal_time_points; // TODO: Read Points and interpolate between them
+    // Points for interpolation (one entry per temporal component)
+    std::vector<std::vector<std::vector<Type::real>>> temporal_time_points;
 
     enum class EnvType : Type::uint32 {
         Gauss = 1,              // Gaussian Envelope
@@ -130,6 +144,20 @@ class Envelope {
     int groupSize() const;
     int sizeOfGroup( int g ) const;
 
+    // C1 subplan 20 — compute the minimal layer (buffer) assignment from the
+    // added terms and log every collapse (D-C1-50):
+    //
+    //   1. additive terms sharing an identical spatial profile collapse into one
+    //      layer (spatial written once, temporal lists concatenated);
+    //   2. additive layers sharing an identical temporal multiset merge (spatial
+    //      profiles summed, temporals kept once).
+    //
+    // Non-additive (`multiply`/`replace`/…) terms never merge — each keeps its
+    // own layer. Call once after the last addSpacial/addTemporal. `name` is the
+    // envelope slot for the transparency log (may be empty); `log` suppresses it
+    // for high-frequency GUI preview rebuilds.
+    void finalizeLayers( const std::string& name = std::string(), bool log = true );
+
     struct Dimensions {
         Type::uint32 N_c, N_r;
         PHOENIX::Type::real L_x, L_y, dx, dy;
@@ -191,6 +219,11 @@ class Envelope {
     // internal `--<slot> ...` form; the latter is only used where a runstring is
     // fed straight back into Envelope::fromCommandlineArguments (reset/snapshot).
     std::string toRunstring( const std::string& key, bool envelope_grammar = false ) const;
+
+   private:
+    // C1 subplan 20: number of layers (buffers). Maintained by addSpacial (one
+    // new layer per term until finalizeLayers() merges) and by finalizeLayers.
+    int layer_count_ = 0;
 };
 
 // Overload the bitwise OR (|) operator

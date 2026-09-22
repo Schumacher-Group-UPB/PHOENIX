@@ -1062,24 +1062,34 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
         using Temporal = PHOENIX::Envelope::Temporal;
         for ( int i = 0; i < env.size(); i++ ) {
             if ( env.ads_mode[i] == AdsMode::None ) continue;
-            int g = env.group_identifier[i];
-            PHOENIX::Type::real ads_dt;
-            if ( env.ads_mode[i] == AdsMode::Auto ) {
-                if ( ( env.temporal[g] & Temporal::Constant ) || env.sigma[g] <= 0 ) {
-                    PHOENIX::print::warn( "ads=auto: skipping component with Constant or zero-sigma temporal" );
-                    continue;
+            // C1 subplan 20: the temporal components attached to this term (`add`).
+            bool any = false;
+            for ( int j = 0; j < (int)env.temporal.size(); j++ ) {
+                if ( ( j < (int)env.temporal_term.size() ? env.temporal_term[j] : 0 ) != i ) continue;
+                any = true;
+                PHOENIX::Type::real ads_dt;
+                if ( env.ads_mode[i] == AdsMode::Auto ) {
+                    if ( ( env.temporal[j] & Temporal::Constant ) || env.sigma[j] <= 0 ) {
+                        PHOENIX::print::warn( "ads=auto: skipping component with Constant or zero-sigma temporal" );
+                        continue;
+                    }
+                    ads_dt = env.sigma[j] / 10.0;
+                } else {
+                    ads_dt = env.ads_value[i];
                 }
-                ads_dt = env.sigma[g] / 10.0;
-            } else {
-                ads_dt = env.ads_value[i];
+                if ( env.temporal[j] & Temporal::Constant ) {
+                    dt_schedule.emplace_back( 0.0, ads_dt );
+                } else {
+                    PHOENIX::Type::real t_start = std::max<PHOENIX::Type::real>( 0.0, env.t0[j] - 5.0 * env.sigma[j] );
+                    PHOENIX::Type::real t_end   = env.t0[j] + 5.0 * env.sigma[j];
+                    dt_schedule.emplace_back( t_start, ads_dt );
+                    dt_schedule.emplace_back( t_end, base_dt );
+                }
             }
-            if ( env.temporal[g] & Temporal::Constant ) {
+            if ( !any ) {
+                // Defensive: a term with no temporal behaves like a constant window.
+                PHOENIX::Type::real ads_dt = env.ads_mode[i] == AdsMode::Auto ? 0.0 : env.ads_value[i];
                 dt_schedule.emplace_back( 0.0, ads_dt );
-            } else {
-                PHOENIX::Type::real t_start = std::max<PHOENIX::Type::real>( 0.0, env.t0[g] - 5.0 * env.sigma[g] );
-                PHOENIX::Type::real t_end   = env.t0[g] + 5.0 * env.sigma[g];
-                dt_schedule.emplace_back( t_start, ads_dt );
-                dt_schedule.emplace_back( t_end, base_dt );
             }
         }
     };

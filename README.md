@@ -35,7 +35,7 @@ profiles are configured per declared envelope slot with `--envelope`:
 
 ```bash
 ./bin/PHOENIX --system gpscalar gamma_c 0.15 \
-  --envelope initialState 0.1 add width 70 70 type gauss+noDivide \
+  --envelope initial_state 0.1 add width 70 70 type gauss+noDivide \
   --envelope pump 100 add width 4.5 4.5 pol both type gauss+noDivide+ring \
   --N 400 400 --L 40 40 --boundary zero zero --tmax 1000 --outEvery 5 --path output
 ```

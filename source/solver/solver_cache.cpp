@@ -13,17 +13,30 @@ void PHOENIX::Solver::cacheValues() {
     cache_map_scalar["min_plus"].emplace_back( Math::abs( min_plus ) );
     cache_map_scalar["max_plus"].emplace_back( Math::abs( max_plus ) );
 
-    // Output every declared envelope's non-constant temporal components to
-    // cache_map_scalar (C1 subplan 19: one series per declared `& envelope`
-    // matrix; `<slot>_<g>_real` / `_imag`).
+    // Output every declared envelope's non-constant temporal buffers to
+    // cache_map_scalar (C1 subplan 20: one series per layer/buffer, named
+    // `<slot>_time_<g>_real` / `_imag`; the per-layer amp is the host sum of the
+    // layer's temporal components).
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         if ( !s.envelope ) continue;
-        for ( int g = 0; g < s.envelope->groupSize(); g++ ) {
-            if ( s.envelope->temporal[g] & PHOENIX::Envelope::Temporal::Constant )
+        const Envelope& env = *s.envelope;
+        for ( int g = 0; g < env.groupSize(); g++ ) {
+            bool constant_only = true;
+            for ( int j = 0; j < (int)env.temporal.size(); j++ ) {
+                if ( ( j < (int)env.temporal_layer.size() ? env.temporal_layer[(std::size_t)j] : 0 ) != g )
+                    continue;
+                if ( !( env.temporal[(std::size_t)j] & PHOENIX::Envelope::Temporal::Constant ) ) {
+                    constant_only = false;
+                    break;
+                }
+            }
+            if ( constant_only )
                 continue;
-            const Type::complex v = s.envelope->temporal_envelope[g];
-            cache_map_scalar[s.name + "_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( v ) );
-            cache_map_scalar[s.name + "_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( v ) );
+            const Type::complex v = ( g < (int)env.temporal_envelope.size() )
+                                        ? env.temporal_envelope[(std::size_t)g]
+                                        : Type::complex( 0.0, 0.0 );
+            cache_map_scalar[s.name + "_time_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( v ) );
+            cache_map_scalar[s.name + "_time_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( v ) );
         }
     }
 

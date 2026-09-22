@@ -12,7 +12,9 @@
 
 namespace PHOENIX::Gui {
 
-// Single temporal group editing state (embedded per-component).
+// Single temporal component editing state. A spatial layer (component) may
+// carry several of these; they are summed on the host into the layer's amp
+// (C1 subplan 20 / D-C1-50).
 struct TemporalComponentEdit {
     int   type_idx = 0; // 0=constant, 1=gauss, 2=iexp, 3=cos
     float t0 = 0.f, sigma = 1.f, freq = 0.f;
@@ -49,8 +51,10 @@ struct SpatialComponentEdit {
     // Pseudo-adaptive timestep: 0=none, 1=auto, 2=value
     int   ads_idx   = 0;
     float ads_value = 0.0f;
-    // Per-component temporal settings
-    TemporalComponentEdit temporal;
+    // Per-component temporal components (summed on the host into the layer amp).
+    // Always at least one entry; a layer with several `time` clauses keeps them
+    // all here (C1 subplan 20).
+    std::vector<TemporalComponentEdit> temporals;
     // Lock: prevent editing and dragging this component via the UI
     bool locked = false;
     // Enable: toggling off skips this component in preview and apply (without deleting)

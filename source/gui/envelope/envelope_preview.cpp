@@ -136,6 +136,13 @@ Type::complex temporalValueAt( const TemporalComponentEdit& t, float tk ) {
     }
 }
 
+// C1 subplan 20: a layer's amplitude is the host sum of its temporal components.
+Type::complex componentTemporalValueAt( const SpatialComponentEdit& comp, float tk ) {
+    Type::complex acc{ 0.0, 0.0 };
+    for ( const auto& t : comp.temporals ) acc += temporalValueAt( t, tk );
+    return acc;
+}
+
 } // namespace
 
 void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorPanel& p ) {
@@ -155,12 +162,14 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
         bool any = false;
         for ( int ci : visible ) {
             const auto& comp = p.components[ci];
-            if ( comp.temporal.type_idx == 0 ) continue; // constant has no extent
-            const float abs_s = std::abs( comp.temporal.sigma ) < 1e-9f ? 1.f : std::abs( comp.temporal.sigma );
-            const float lo = comp.temporal.t0 - 4.f * abs_s;
-            const float hi = comp.temporal.t0 + 4.f * abs_s;
-            if ( !any ) { t_lo = lo; t_hi = hi; any = true; }
-            else { t_lo = std::min( t_lo, lo ); t_hi = std::max( t_hi, hi ); }
+            for ( const auto& t : comp.temporals ) {
+                if ( t.type_idx == 0 ) continue; // constant has no extent
+                const float abs_s = std::abs( t.sigma ) < 1e-9f ? 1.f : std::abs( t.sigma );
+                const float lo = t.t0 - 4.f * abs_s;
+                const float hi = t.t0 + 4.f * abs_s;
+                if ( !any ) { t_lo = lo; t_hi = hi; any = true; }
+                else { t_lo = std::min( t_lo, lo ); t_hi = std::max( t_hi, hi ); }
+            }
         }
         if ( !any ) { t_lo = 0.f; t_hi = 10.f; }
         if ( t_hi - t_lo < 1e-6f ) t_hi = t_lo + 1.f;
@@ -190,7 +199,7 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
             const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
             xs[k] = tk;
             Type::complex acc{ 0.0, 0.0 };
-            for ( int ci : visible ) acc += temporalValueAt( p.components[ci].temporal, tk );
+            for ( int ci : visible ) acc += componentTemporalValueAt( p.components[ci], tk );
             s_re[k]  = (float)Math::real( acc );
             s_im[k]  = (float)Math::imag( acc );
             s_abs[k] = (float)Math::sqrt( Math::abs2( acc ) );
@@ -198,11 +207,12 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
 
         for ( int ci : visible ) {
             auto& comp = p.components[ci];
-            auto& t    = comp.temporal;
+            const bool has_imag = std::any_of( comp.temporals.begin(), comp.temporals.end(),
+                                               []( const TemporalComponentEdit& t ) { return t.type_idx == 2; } );
             std::vector<float> yre( N_plot ), yim( N_plot ), yabs( N_plot );
             for ( int k = 0; k < N_plot; k++ ) {
                 const float tk = t_lo + ( t_hi - t_lo ) * k / float( N_plot - 1 );
-                const Type::complex v = temporalValueAt( t, tk );
+                const Type::complex v = componentTemporalValueAt( comp, tk );
                 yre[k]  = (float)Math::real( v );
                 yim[k]  = (float)Math::imag( v );
                 yabs[k] = (float)Math::sqrt( Math::abs2( v ) );
@@ -220,15 +230,17 @@ void EnvelopeEditorManager::renderTemporalPlot( GuiContext& ctx, EnvelopeEditorP
                 ImPlotSpec _s; _s.LineColor = col; _s.LineWeight = 1.5f;
                 ImPlot::PlotLine( lbl, xs.data(), yre.data(), N_plot, _s );
             }
-            if ( p.temporal_show_im && t.type_idx == 2 ) {
+            if ( p.temporal_show_im && has_imag ) {
                 snprintf( lbl, sizeof( lbl ), "[%d] Im", ci );
                 ImPlotSpec _s; _s.LineColor = ImVec4( col.x * 0.6f, col.y + 0.3f * ( 1.f - col.y ), col.z * 0.6f, 0.85f ); _s.LineWeight = 1.2f;
                 ImPlot::PlotLine( lbl, xs.data(), yim.data(), N_plot, _s );
             }
 
             // ---- Interactive drag handles ----
-            // Only draw drag handles when this component is selected
-            if ( ci == p.selected_component && !comp.locked ) {
+            // Only draw drag handles when this component is selected. They edit
+            // the layer's first temporal component (the primary one).
+            if ( ci == p.selected_component && !comp.locked && !comp.temporals.empty() ) {
+                auto& t         = comp.temporals.front();
                 double t0_d     = (double)t.t0;
                 double sigma_lo = (double)( t.t0 - std::abs( t.sigma ) );
                 double sigma_hi = (double)( t.t0 + std::abs( t.sigma ) );
@@ -422,6 +434,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
             auto [phx, phy] = screenToPhys( mouse );
             SpatialComponentEdit nc;
             nc.x = phx; nc.y = phy;
+            nc.temporals.push_back( TemporalComponentEdit{} );
             p.components.push_back( nc );
             p.selected_component = (int)p.components.size() - 1;
             p.preview_dirty = true;

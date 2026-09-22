@@ -1,6 +1,8 @@
 #include <iostream>
 #include <sstream>
 #include <limits>
+#include <algorithm>
+#include <unordered_map>
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -61,6 +63,10 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->load_path.push_back( "" );
     this->ads_mode.push_back( p_ads_mode );
     this->ads_value.push_back( p_ads_value );
+    // C1 subplan 20: every addSpacial opens a new term/layer. finalizeLayers()
+    // may later collapse it with an identical spatial profile.
+    this->group_identifier.push_back( this->layer_count_ );
+    this->layer_count_++;
 }
 
 void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour, const std::string& s_pol ) {
@@ -84,57 +90,52 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     load_path.push_back( path );
     this->ads_mode.push_back( AdsMode::None );
     this->ads_value.push_back( 0.0 );
+    // C1 subplan 20: a file-loaded spatial component opens a new term/layer.
+    this->group_identifier.push_back( this->layer_count_ );
+    this->layer_count_++;
 }
 
 void PHOENIX::Envelope::addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp ) {
-    // Create the temporal grouping identifier
-    std::string group_identifier = std::to_string( t0 ) + std::to_string( sigma ) + std::to_string( freq ) + s_temp;
+    // C1 subplan 20: temporal components are no longer de-duplicated by signature;
+    // each is attached to the term opened by the preceding addSpacial. Several
+    // temporal components may share a layer and are summed in updateTemporal().
+    this->t0.push_back( t0 );
+    this->sigma.push_back( sigma );
+    this->freq.push_back( freq );
+    this->s_temp.push_back( s_temp );
+    auto temp = _cast_string_list_to_enum<Temporal>( s_temp, "+", TemporalFromString );
+    temporal.push_back( temp );
+    // Add Dummy to path
+    load_path_temporal.push_back( "" );
 
-    // If the group identifier is not present in the map, add it and the temporal components
-    if ( not str_to_group_identifier.count( group_identifier ) ) {
-        str_to_group_identifier[group_identifier] = str_to_group_identifier.size();
-        this->t0.push_back( t0 );
-        this->sigma.push_back( sigma );
-        this->freq.push_back( freq );
-        this->s_temp.push_back( s_temp );
-        auto temp = _cast_string_list_to_enum<Temporal>( s_temp, "+", TemporalFromString );
-        temporal.push_back( temp );
-        // Add Dummy to path
-        load_path_temporal.push_back( "" );
-    }
-
-    // Add the group identifier to the group_identifier vector
-    this->group_identifier.push_back( str_to_group_identifier[group_identifier] );
+    const int term = (int)amp.size() - 1;
+    this->temporal_term.push_back( term >= 0 ? term : 0 );
+    this->temporal_layer.push_back( term >= 0 && term < (int)group_identifier.size() ? group_identifier[(size_t)term] : 0 );
 }
 
 void PHOENIX::Envelope::addTemporal( const std::string& path ) {
-    // Create the temporal grouping identifier
-    std::string group_identifier = path;
+    // C1 subplan 20: loaded temporal component, attached to the preceding term.
+    t0.push_back( 0 );
+    sigma.push_back( 0 );
+    freq.push_back( 0 );
+    s_temp.push_back( "loaded" );
+    temporal.push_back( Temporal::Loaded );
+    load_path_temporal.push_back( path );
 
-    // If the group identifier is not present in the map, add it and the temporal components
-    if ( not str_to_group_identifier.count( group_identifier ) ) {
-        str_to_group_identifier[group_identifier] = str_to_group_identifier.size();
-        t0.push_back( 0 );
-        sigma.push_back( 0 );
-        freq.push_back( 0 );
-        s_temp.push_back( "loaded" );
-        temporal.push_back( Temporal::Loaded );
-        load_path_temporal.push_back( path );
-    }
-
-    // Add the group identifier to the group_identifier vector
-    this->group_identifier.push_back( str_to_group_identifier[group_identifier] );
+    const int term = (int)amp.size() - 1;
+    this->temporal_term.push_back( term >= 0 ? term : 0 );
+    this->temporal_layer.push_back( term >= 0 && term < (int)group_identifier.size() ? group_identifier[(size_t)term] : 0 );
 }
 
 int PHOENIX::Envelope::size() const {
     return amp.size();
 }
 
-// Returns the group size, which is the number of unique temporal components
-// that are present in the envelope. The return value is at least 1 to ensure at
-// least one matrix is generated. Maybe this will change later.
+// C1 subplan 20: the number of layers == the number of spatial buffers. Each
+// layer carries a (possibly summed) temporal amplitude, so the kernel reads one
+// `NAME_amp[g]` per layer.
 int PHOENIX::Envelope::groupSize() const {
-    return Math::max<int>( 0, str_to_group_identifier.size() );
+    return layer_count_;
 }
 
 // Returns the size of a specific group. This is the number of spacial components
@@ -146,6 +147,239 @@ int PHOENIX::Envelope::sizeOfGroup( int g ) const {
             count++;
     }
     return count;
+}
+
+// C1 subplan 20 — minimal-buffer merge (D-C1-50). See the header for the rule.
+void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
+    const int n_terms = (int)amp.size();
+    const std::string label = name.empty() ? std::string( "<envelope>" ) : ( "'" + name + "'" );
+
+    if ( n_terms == 0 ) {
+        layer_count_ = 0;
+        group_identifier.clear();
+        temporal_layer.assign( temporal.size(), 0 );
+        temporal_envelope.assign( 0, PHOENIX::Type::complex( 1.0, 0.0 ) );
+        return;
+    }
+
+    // Temporal components attached to each term (the `add` they followed).
+    std::vector<std::vector<int>> term_temporals( (size_t)n_terms );
+    for ( int j = 0; j < (int)temporal.size(); j++ ) {
+        int t = ( j < (int)temporal_term.size() ) ? temporal_term[(size_t)j] : 0;
+        if ( t < 0 || t >= n_terms ) t = n_terms - 1;
+        term_temporals[(size_t)t].push_back( j );
+    }
+
+    const int prec = std::numeric_limits<PHOENIX::Type::real>::max_digits10;
+    auto spatial_sig = [&]( int i ) {
+        std::ostringstream o;
+        o << std::setprecision( prec ) << amp[i] << '|' << width_x[i] << '|' << width_y[i] << '|' << x[i] << '|' << y[i]
+          << '|' << exponent[i] << '|' << k0_x[i] << '|' << k0_y[i] << '|' << m[i] << '|' << s_type[i] << '|'
+          << s_pol[i] << '|' << s_behavior[i] << '|' << load_path[i] << '|' << (int)ads_mode[i] << '|' << ads_value[i];
+        return o.str();
+    };
+    auto temporal_sig = [&]( int j ) {
+        std::ostringstream o;
+        o << std::setprecision( prec ) << s_temp[j] << '|' << t0[j] << '|' << sigma[j] << '|' << freq[j] << '|'
+          << load_path_temporal[j];
+        return o.str();
+    };
+    auto is_pure_add = [&]( int i ) { return behavior[i] == Behavior::Add; };
+
+    struct Layer {
+        std::vector<int> terms;      // kept spatial/term indices (spatial summed)
+        std::vector<int> temporals;  // temporal component indices (temporals summed)
+        std::vector<int> origin;     // every original term that fed this layer (logging)
+        bool is_add = false;
+        int  order = 0;
+    };
+
+    std::vector<Layer> layers;
+
+    // Pass 1 (additive): terms sharing an identical spatial profile collapse into
+    // one layer — the spatial profile is written once, the temporal lists are
+    // concatenated.
+    std::unordered_map<std::string, int> sig_to_layer;
+    std::vector<int> rep( (size_t)n_terms );
+    for ( int i = 0; i < n_terms; i++ ) {
+        rep[(size_t)i] = i;
+        if ( !is_pure_add( i ) ) continue;
+        const std::string sig = spatial_sig( i );
+        auto it = sig_to_layer.find( sig );
+        int li;
+        if ( it == sig_to_layer.end() ) {
+            Layer L;
+            L.is_add = true;
+            L.order = i;
+            L.terms.push_back( i );
+            li = (int)layers.size();
+            sig_to_layer.emplace( sig, li );
+            layers.push_back( std::move( L ) );
+        } else {
+            li = it->second;
+            rep[(size_t)i] = layers[(size_t)li].terms.front();
+        }
+        auto& L = layers[(size_t)li];
+        L.temporals.insert( L.temporals.end(), term_temporals[(size_t)i].begin(), term_temporals[(size_t)i].end() );
+        L.origin.push_back( i );
+    }
+
+    // Non-additive terms never merge: each keeps its own layer.
+    for ( int i = 0; i < n_terms; i++ ) {
+        if ( is_pure_add( i ) ) continue;
+        Layer L;
+        L.is_add = false;
+        L.order = i;
+        L.terms.push_back( i );
+        L.temporals = term_temporals[(size_t)i];
+        L.origin.push_back( i );
+        layers.push_back( std::move( L ) );
+    }
+
+    // Pass 2: additive layers sharing an identical temporal multiset merge —
+    // their spatial profiles are summed into one buffer, the temporals kept once.
+    std::vector<Layer> merged;
+    std::unordered_map<std::string, int> key_to_layer;
+    for ( auto& L : layers ) {
+        if ( !L.is_add ) {
+            merged.push_back( std::move( L ) );
+            continue;
+        }
+        std::vector<std::string> keys;
+        keys.reserve( L.temporals.size() );
+        for ( int j : L.temporals ) keys.push_back( temporal_sig( j ) );
+        std::sort( keys.begin(), keys.end() );
+        std::string key;
+        for ( const auto& k : keys ) {
+            key += k;
+            key.push_back( '\x1f' );
+        }
+        auto it = key_to_layer.find( key );
+        if ( it == key_to_layer.end() ) {
+            key_to_layer.emplace( key, (int)merged.size() );
+            merged.push_back( std::move( L ) );
+        } else {
+            Layer& M = merged[(size_t)it->second];
+            if ( log ) {
+                std::string temps;
+                for ( int j : L.temporals ) temps += ( temps.empty() ? "" : "+" ) + s_temp[(size_t)j];
+                PHOENIX::print::info( "Envelope " + label + ": merging a layer sharing temporal ["
+                                      + ( temps.empty() ? std::string( "none" ) : temps ) + "] (spatial profiles summed)" );
+            }
+            M.terms.insert( M.terms.end(), L.terms.begin(), L.terms.end() );
+            M.origin.insert( M.origin.end(), L.origin.begin(), L.origin.end() );
+            M.order = std::min( M.order, L.order );
+        }
+    }
+    layers = std::move( merged );
+    std::sort( layers.begin(), layers.end(), []( const Layer& a, const Layer& b ) { return a.order < b.order; } );
+
+    // Final layer index for every kept term; old-term -> new-term remap.
+    std::vector<int> old_to_new( (size_t)n_terms, -1 );
+    std::vector<int> term_layer( (size_t)n_terms, -1 );
+    int next = 0;
+    for ( int g = 0; g < (int)layers.size(); g++ )
+        for ( int t : layers[(size_t)g].terms ) {
+            old_to_new[(size_t)t] = next++;
+            term_layer[(size_t)t] = g;
+        }
+    // Dropped terms (pass-1 collapse) map onto their layer's kept term.
+    for ( int i = 0; i < n_terms; i++ )
+        if ( old_to_new[(size_t)i] < 0 ) old_to_new[(size_t)i] = old_to_new[(size_t)rep[(size_t)i]];
+
+    // Rebuild the spatial vectors, keeping one entry per layer term.
+    std::vector<int> kept;
+    for ( const auto& L : layers )
+        for ( int t : L.terms ) kept.push_back( t );
+
+    std::vector<PHOENIX::Type::real> n_amp, n_wx, n_wy, n_x, n_y, n_exp, n_k0x, n_k0y;
+    std::vector<int> n_m, n_gid;
+    std::vector<std::string> n_stype, n_spol, n_sbeh, n_lpath;
+    std::vector<AdsMode> n_ads_mode;
+    std::vector<PHOENIX::Type::real> n_ads_value;
+    for ( int t : kept ) {
+        n_amp.push_back( amp[t] );
+        n_wx.push_back( width_x[t] );
+        n_wy.push_back( width_y[t] );
+        n_x.push_back( x[t] );
+        n_y.push_back( y[t] );
+        n_exp.push_back( exponent[t] );
+        n_k0x.push_back( k0_x[t] );
+        n_k0y.push_back( k0_y[t] );
+        n_m.push_back( m[t] );
+        n_stype.push_back( s_type[t] );
+        n_spol.push_back( s_pol[t] );
+        n_sbeh.push_back( s_behavior[t] );
+        n_lpath.push_back( load_path[t] );
+        n_ads_mode.push_back( ads_mode[t] );
+        n_ads_value.push_back( ads_value[t] );
+        n_gid.push_back( term_layer[(size_t)t] );
+    }
+    amp.swap( n_amp );
+    width_x.swap( n_wx );
+    width_y.swap( n_wy );
+    x.swap( n_x );
+    y.swap( n_y );
+    exponent.swap( n_exp );
+    k0_x.swap( n_k0x );
+    k0_y.swap( n_k0y );
+    m.swap( n_m );
+    s_type.swap( n_stype );
+    s_pol.swap( n_spol );
+    s_behavior.swap( n_sbeh );
+    load_path.swap( n_lpath );
+    ads_mode.swap( n_ads_mode );
+    ads_value.swap( n_ads_value );
+    group_identifier.swap( n_gid );
+    // `type`, `pol` and `behavior` bitmasks follow the same keep order.
+    {
+        std::vector<EnvType> nt;
+        std::vector<Polarization> np;
+        std::vector<Behavior> nb;
+        for ( int t : kept ) {
+            nt.push_back( type[t] );
+            np.push_back( pol[t] );
+            nb.push_back( behavior[t] );
+        }
+        type.swap( nt );
+        pol.swap( np );
+        behavior.swap( nb );
+    }
+    cache.clear();
+
+    // Temporal arrays keep every component; only the layer map changes.
+    temporal_layer.assign( temporal.size(), 0 );
+    for ( int j = 0; j < (int)temporal.size(); j++ ) {
+        int t = ( j < (int)temporal_term.size() ) ? temporal_term[(size_t)j] : 0;
+        if ( t < 0 || t >= n_terms ) t = n_terms - 1;
+        const int new_term = old_to_new[(size_t)t];
+        temporal_term[(size_t)j] = new_term;
+        temporal_layer[(size_t)j] = term_layer[(size_t)new_term];
+    }
+
+    layer_count_ = (int)layers.size();
+    temporal_envelope.assign( (std::size_t)layer_count_, PHOENIX::Type::complex( 1.0, 0.0 ) );
+
+    // ---- Transparency log (owner request): what collapsed into what and how
+    // many buffers were used. ----
+    if ( log ) {
+        const std::size_t n_before = (std::size_t)n_terms;
+        PHOENIX::print::info( "Envelope " + label + ": " + std::to_string( n_before ) + " term(s) -> "
+                              + std::to_string( layer_count_ ) + " spatial buffer(s)" );
+        for ( int g = 0; g < (int)layers.size(); g++ ) {
+            const Layer& L = layers[(size_t)g];
+            std::string temps;
+            for ( int j : L.temporals ) temps += ( temps.empty() ? "" : "+" ) + s_temp[(size_t)j];
+            std::string origins;
+            for ( std::size_t k = 0; k < L.origin.size(); k++ )
+                origins += ( k == 0 ? "" : "," ) + std::to_string( L.origin[k] );
+            PHOENIX::print::info( "  buffer " + std::to_string( g ) + ": " + std::to_string( L.terms.size() )
+                                  + " spatial profile(s), " + std::to_string( L.temporals.size() ) + " temporal component(s) ["
+                                  + ( temps.empty() ? std::string( "none" ) : temps ) + "]" );
+            if ( L.origin.size() > L.terms.size() || L.terms.size() > 1 )
+                PHOENIX::print::info( "    <- terms {" + origins + "} collapsed into this buffer" );
+        }
+    }
 }
 
 PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** argv, const std::string& key, const bool time ) {
@@ -199,10 +433,14 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 stype = "gauss+noDivide";
                 k0_x_val = 0.0; k0_y_val = 0.0;
 
-                bool temporal_handled = false;
-                std::string t_type = "constant";
-                PHOENIX::Type::real t_t0 = 0, t_sigma = 0, t_freq = 0;
-                std::string t_load_path = "";
+                // C1 subplan 20: a spatial `add` may be followed by zero or more
+                // `time` clauses; all attach to this term/layer.
+                struct TemporalSpec {
+                    std::string type;
+                    PHOENIX::Type::real t0 = 0, sigma = 0, freq = 0;
+                    std::string load_path;
+                };
+                std::vector<TemporalSpec> temporals;
                 AdsMode t_ads_mode = AdsMode::None;
                 PHOENIX::Type::real t_ads_value = 0.0;
 
@@ -225,17 +463,18 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         k0_x_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_x", index );
                         k0_y_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_y", index );
                     } else if ( kw == "time" ) {
-                        temporal_handled = true;
                         auto t_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_peek", index );
+                        TemporalSpec ts;
                         if ( t_peek == "load" ) {
-                            t_load_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_path", index );
-                            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + t_load_path + "'", PHOENIX::print::Style::Secondary );
+                            ts.load_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_path", index );
+                            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
                         } else {
-                            t_type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
-                            t_t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
-                            t_sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
-                            t_freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
+                            ts.type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
+                            ts.t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
+                            ts.sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
+                            ts.freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
                         }
+                        temporals.push_back( std::move( ts ) );
                     } else if ( kw == "ads" ) {
                         auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
                         // Strip trailing "ps" suffix if present
@@ -265,15 +504,17 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
                 PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
-                if ( temporal_handled ) {
-                    if ( t_load_path != "" ) {
-                        ret.addTemporal( t_load_path );
-                    } else {
-                        ret.addTemporal( t_t0, t_sigma, t_freq, t_type );
-                        PHOENIX::print::success( "Added Temporal Component '" + t_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
-                    }
-                } else {
+                if ( temporals.empty() ) {
                     ret.addTemporal( 0, 0, 0, "constant" );
+                } else {
+                    for ( const TemporalSpec& ts : temporals ) {
+                        if ( !ts.load_path.empty() ) {
+                            ret.addTemporal( ts.load_path );
+                        } else {
+                            ret.addTemporal( ts.t0, ts.sigma, ts.freq, ts.type );
+                            PHOENIX::print::success( "Added Temporal Component '" + ts.type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                        }
+                    }
                 }
                 continue; // Temporal already handled; skip the outer temporal block
 
@@ -320,33 +561,38 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
 
         PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
-        // If the next argument is "time", then we read the temporal component if time is not false
-        auto next = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_next", index );
-
-        if ( not time or next != "time" ) {
+        // If the next argument is "time", read one or more temporal components
+        // (C1 subplan 20: several `time` clauses attach to the same `add`).
+        bool temporal_seen = false;
+        while ( true ) {
+            auto next = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_next", index );
+            if ( not time or next != "time" ) {
+                index--;
+                break;
+            }
+            temporal_seen = true;
+            if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", index ) == "load" ) {
+                auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
+                PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
+                ret.addTemporal( path );
+            } else {
+                index--;
+                // Temporal Component
+                PHOENIX::Type::real t0, sigma, freq;
+                auto s_type = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
+                t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
+                sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
+                freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
+                ret.addTemporal( t0, sigma, freq, s_type );
+                PHOENIX::print::success( "Added Temporal Component '" + s_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+            }
+        }
+        if ( !temporal_seen )
             ret.addTemporal( 0, 0, 0, "constant" );
-            index--;
-            continue;
-        }
-        if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", index ) == "load" ) {
-            auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
-            ret.addTemporal( path );
-        } else {
-            index--;
-            // Temporal Component
-            PHOENIX::Type::real t0, sigma, freq;
-            auto s_type = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
-            t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
-            sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
-            freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
-            ret.addTemporal( t0, sigma, freq, s_type );
-            PHOENIX::print::success( "Added Temporal Component '" + s_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
-        }
     }
 
-    // Finally, initialize the temporal envelope vector using the group size.
-    ret.temporal_envelope.resize( ret.groupSize(), 1.0 );
+    // C1 subplan 20: compute the minimal buffer set and log the collapses.
+    ret.finalizeLayers( key );
 
     return ret;
 }
@@ -455,27 +701,29 @@ std::string PHOENIX::Envelope::toString() const {
     auto gs = groupSize();
     std::string b = "";
     if ( gs > 1 ) {
-        os << " Temporal Groups: " << gs << std::endl;
+        os << " Spatial Buffers (layers): " << gs << std::endl;
         b = "  ";
     }
-    for ( int g = 0; g < groupSize(); g++ ) {
+    for ( int g = 0; g < gs; g++ ) {
         if ( gs > 1 ) {
-            os << "  Temporal Group: " << g << " - contains " << sizeOfGroup( g );
-            if ( sizeOfGroup( g ) == 1 )
-                os << " Spatial Envelope." << std::endl;
-            else
-                os << " Spatial Envelopes." << std::endl;
+            os << "  Buffer " << g << " - contains " << sizeOfGroup( g );
+            os << ( sizeOfGroup( g ) == 1 ? " Spatial Envelope." : " Spatial Envelopes." ) << std::endl;
         }
-        if ( temporal[g] & PHOENIX::Envelope::Temporal::Constant )
-            os << b << "  Constant Temporal Envelope" << std::endl;
-        else if ( temporal[g] & PHOENIX::Envelope::Temporal::Loaded )
-            os << b << "  Loaded Temporal Envelope from '" << load_path_temporal[g] << "'" << std::endl;
-        else if ( temporal[g] & PHOENIX::Envelope::Temporal::IExp )
-            os << b << "  Temporal Envelope: IExp with t0 = " << t0[g] << ", sigma = " << sigma[g] << ", freq = " << freq[g] << std::endl;
-        else if ( temporal[g] & PHOENIX::Envelope::Temporal::Cos )
-            os << b << "  Temporal Envelope: Cos with t0 = " << t0[g] << ", sigma = " << sigma[g] << ", freq = " << freq[g] << std::endl;
-        else if ( temporal[g] & PHOENIX::Envelope::Temporal::Gauss )
-            os << b << "  Temporal Envelope: Gauss with t0 = " << t0[g] << ", sigma = " << sigma[g] << ", power = " << freq[g] << std::endl;
+        // C1 subplan 20: list every temporal component summed into this layer.
+        for ( int j = 0; j < (int)temporal.size(); j++ ) {
+            if ( ( j < (int)temporal_layer.size() ? temporal_layer[(size_t)j] : 0 ) != g )
+                continue;
+            if ( temporal[j] & PHOENIX::Envelope::Temporal::Constant )
+                os << b << "  Constant Temporal Envelope" << std::endl;
+            else if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
+                os << b << "  Loaded Temporal Envelope from '" << load_path_temporal[j] << "'" << std::endl;
+            else if ( temporal[j] & PHOENIX::Envelope::Temporal::IExp )
+                os << b << "  Temporal Envelope: IExp with t0 = " << t0[j] << ", sigma = " << sigma[j] << ", freq = " << freq[j] << std::endl;
+            else if ( temporal[j] & PHOENIX::Envelope::Temporal::Cos )
+                os << b << "  Temporal Envelope: Cos with t0 = " << t0[j] << ", sigma = " << sigma[j] << ", freq = " << freq[j] << std::endl;
+            else if ( temporal[j] & PHOENIX::Envelope::Temporal::Gauss )
+                os << b << "  Temporal Envelope: Gauss with t0 = " << t0[j] << ", sigma = " << sigma[j] << ", power = " << freq[j] << std::endl;
+        }
         for ( int i = 0; i < size(); i++ ) {
             if ( group_identifier[i] != g )
                 continue;
@@ -503,38 +751,47 @@ std::string PHOENIX::Envelope::toString() const {
 }
 
 void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
-    // Iterate only over the group size, as the temporal envelope is the same for all envelopes in the group.
-    for ( int g = 0; g < groupSize(); g++ ) {
-        temporal_envelope[g] = 1.0;
-        // If the envelope is constant, skip
-        if ( temporal[g] & PHOENIX::Envelope::Temporal::Constant )
+    // C1 subplan 20: one entry per layer. Each layer sums the temporal
+    // components assigned to it; a constant component contributes 1.0.
+    if ( (int)temporal_envelope.size() != layer_count_ )
+        temporal_envelope.assign( (std::size_t)layer_count_, PHOENIX::Type::complex( 0.0, 0.0 ) );
+    else
+        for ( auto& v : temporal_envelope ) v = PHOENIX::Type::complex( 0.0, 0.0 );
+
+    for ( int j = 0; j < (int)temporal.size(); j++ ) {
+        const int g = ( j < (int)temporal_layer.size() ) ? temporal_layer[(std::size_t)j] : 0;
+        if ( g < 0 || g >= layer_count_ )
             continue;
-        // If the envelope is loaded, interpolate between cached points
-        if ( temporal[g] & PHOENIX::Envelope::Temporal::Loaded ) {
-            // If index is equal to the last element, we use the last element as the envelope
-            if ( t > temporal_time_points[g][0].back() ) {
-                temporal_envelope[g] = PHOENIX::Type::complex( temporal_time_points[g][1].back(), temporal_time_points[g][2].back() );
-                continue;
+
+        PHOENIX::Type::complex value( 1.0, 0.0 ); // constant default
+        if ( temporal[j] & PHOENIX::Envelope::Temporal::Constant ) {
+            value = PHOENIX::Type::complex( 1.0, 0.0 );
+        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded ) {
+            // Interpolate between the cached points (indexed by temporal component).
+            if ( j < (int)temporal_time_points.size() && temporal_time_points[(std::size_t)j].size() == 3 ) {
+                const auto& pts = temporal_time_points[(std::size_t)j];
+                if ( !pts[0].empty() ) {
+                    if ( t > pts[0].back() ) {
+                        value = PHOENIX::Type::complex( pts[1].back(), pts[2].back() );
+                    } else {
+                        auto it = std::lower_bound( pts[0].begin(), pts[0].end(), t );
+                        size_t index = std::min<size_t>( std::max<size_t>( 1, std::distance( pts[0].begin(), it ) ), pts[0].size() - 1 );
+                        const auto t1 = pts[0][index - 1];
+                        const auto t2 = pts[0][index];
+                        const auto v1 = PHOENIX::Type::complex( pts[1][index - 1], pts[2][index - 1] );
+                        const auto v2 = PHOENIX::Type::complex( pts[1][index], pts[2][index] );
+                        value = v1 + ( v2 - v1 ) * ( t - t1 ) / ( t2 - t1 );
+                    }
+                }
             }
-            // Find the closest time points to t using std::lower_bound
-            auto it = std::lower_bound( temporal_time_points[g][0].begin(), temporal_time_points[g][0].end(), t );
-            // We use points[t]-points[t-1] to interpolate, hence we limit the index to 1:points.size()-1
-            size_t index = std::min<size_t>( std::max<size_t>( 1, std::distance( temporal_time_points[g][0].begin(), it ) ), temporal_time_points[g][0].size() - 1 );
-            // Interpolate between the two closest points
-            const auto t1 = temporal_time_points[g][0][index - 1];
-            const auto t2 = temporal_time_points[g][0][index];
-            const auto v1 = PHOENIX::Type::complex( temporal_time_points[g][1][index - 1], temporal_time_points[g][2][index - 1] );
-            const auto v2 = PHOENIX::Type::complex( temporal_time_points[g][1][index], temporal_time_points[g][2][index] );
-            temporal_envelope[g] = v1 + ( v2 - v1 ) * ( t - t1 ) / ( t2 - t1 );
+        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::IExp ) {
+            value = gaussian_complex_oscillator( t, t0[j], sigma[j], freq[j] );
+        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Cos ) {
+            value = gaussian_oscillator( t, t0[j], sigma[j], freq[j] );
+        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Gauss ) {
+            value = gaussian_envelope( t, t0[j], sigma[j], freq[j] );
         }
-        // Else, calculate iexp, cos or gaussian envelope
-        if ( temporal[g] & PHOENIX::Envelope::Temporal::IExp ) {
-            temporal_envelope[g] = gaussian_complex_oscillator( t, t0[g], sigma[g], freq[g] );
-        } else if ( temporal[g] & PHOENIX::Envelope::Temporal::Cos ) {
-            temporal_envelope[g] = gaussian_oscillator( t, t0[g], sigma[g], freq[g] );
-        } else if ( temporal[g] & PHOENIX::Envelope::Temporal::Gauss ) {
-            temporal_envelope[g] = gaussian_envelope( t, t0[g], sigma[g], freq[g] );
-        }
+        temporal_envelope[(std::size_t)g] += value;
     }
 }
 
@@ -550,8 +807,6 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
     const std::string flag = envelope_grammar ? "--envelope " + key : "--" + key;
 
     for ( int i = 0; i < size(); i++ ) {
-        int g = group_identifier[i];
-
         if ( load_path[i] != "" ) {
             // File-loaded spatial component
             ss << flag << " load " << load_path[i]
@@ -577,14 +832,16 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             }
         }
 
-        // Temporal component for this group
-        if ( g < (int)temporal.size() ) {
-            if ( temporal[g] & PHOENIX::Envelope::Temporal::Loaded ) {
-                ss << " time load " << load_path_temporal[g];
-            } else if ( !( temporal[g] & PHOENIX::Envelope::Temporal::Constant ) ) {
-                ss << " time " << s_temp[g] << " " << t0[g] << " " << sigma[g] << " " << freq[g];
-            }
-            // Constant temporal: omit — parser adds it as default when "time" keyword absent
+        // C1 subplan 20: every temporal component attached to this term (the
+        // per-layer `time` list). Constants are emitted explicitly so a term
+        // carrying both a constant and a shaped component round-trips.
+        for ( int j = 0; j < (int)temporal.size(); j++ ) {
+            if ( ( j < (int)temporal_term.size() ? temporal_term[(std::size_t)j] : 0 ) != i )
+                continue;
+            if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
+                ss << " time load " << load_path_temporal[j];
+            else
+                ss << " time " << s_temp[j] << " " << t0[j] << " " << sigma[j] << " " << freq[j];
         }
 
         ss << "\n";

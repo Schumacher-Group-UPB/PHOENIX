@@ -183,7 +183,7 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
         if ( target->size() > 0 )
             PHOENIX::print::info( "ChangeTimeline: applied envelope " + e.key
                                   + " (" + std::to_string( target->size() ) + " spatial, "
-                                  + std::to_string( target->groupSize() ) + " temporal groups)" );
+                                  + std::to_string( target->groupSize() ) + " buffer(s))" );
         else
             PHOENIX::print::info( "ChangeTimeline: cleared envelope " + e.key );
         return;

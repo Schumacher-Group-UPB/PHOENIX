@@ -256,22 +256,26 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     if ( desc.source_env ) {
         *desc.source_env = Envelope{}; // clears all fields
 
-        // When there are more distinct temporal groups than available matrix slots, all components
-        // must share a single group (using the first component's temporal settings) so that
+        // When there are more distinct buffers than available matrix slots, all components
+        // must share a single group (using the first component's first temporal settings) so that
         // groupSize() == 1 <= num_slots and the kernel loop stays in bounds.
-        float fb_t0 = 0.f, fb_sigma = 1.f, fb_freq = 0.f; int fb_type = 0;
+        TemporalComponentEdit fb{};
         for ( const auto& comp : p.components )
-            if ( !comp.is_noise_layer && comp.enabled ) { fb_t0 = comp.temporal.t0; fb_sigma = comp.temporal.sigma;
-                                          fb_freq = comp.temporal.freq; fb_type = comp.temporal.type_idx; break; }
+            if ( !comp.is_noise_layer && comp.enabled ) {
+                if ( !comp.temporals.empty() ) fb = comp.temporals.front();
+                break;
+            }
 
         for ( const auto& comp : p.components ) {
             if ( comp.is_noise_layer || !comp.enabled ) continue;
             if ( use_per_group )
-                // Collapse all components into a single group; addTemporal() deduplicates by key.
-                appendComponentToEnvelope( *desc.source_env, comp, comp.temporal );
+                // Keep each component's temporal list; finalizeLayers() computes the buffers.
+                appendComponentToEnvelope( *desc.source_env, comp, comp.temporals );
             else
-                appendComponentToEnvelope( *desc.source_env, comp, TemporalComponentEdit{ fb_type, fb_t0, fb_sigma, fb_freq } );
+                appendComponentToEnvelope( *desc.source_env, comp, std::vector<TemporalComponentEdit>{ fb } );
         }
+        // C1 subplan 20: recompute the minimal buffer set on the written-back envelope.
+        desc.source_env->finalizeLayers( std::string(), /*log=*/false );
         // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
         // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.
         const int ng = desc.source_env->groupSize();
