@@ -54,6 +54,22 @@ class DispatcherVulkan final : public Dispatcher {
      * @brief Create the Vulkan autotuner (device workgroup limit).
      */
     std::unique_ptr<Autotuner> makeAutotuner() override;
+
+    /**
+     * @brief The device's `maxComputeSharedMemorySize`, in bytes.
+     *
+     * The per-workgroup shared-memory budget the fused-RK tile fit check runs
+     * against; falls back to the conservative 48 KiB when the probe returned 0.
+     */
+    long long fusedSharedMemoryBudget() const override;
+
+    /**
+     * @brief Vulkan does not expose a streaming-multiprocessor count: 0 means
+     *        "no occupancy constraint" to the fused tile probe.
+     */
+    int deviceMultiprocessorCount() const override {
+        return 0;
+    }
     /**
      * @brief Create the Vulkan RNG backend of the device-RNG abstraction.
      */

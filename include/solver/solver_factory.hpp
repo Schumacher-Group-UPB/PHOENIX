@@ -89,14 +89,17 @@ class SolverFactory {
         // Fused execution (D1 subplan 08) is fixed-step only. SSFM has no fused
         // variant at all, and an embedded-pair scheme only falls back when the
         // run actually uses adaptive stepping; a fixed-step run of an adaptive
-        // tableau still gets the fused path (D-D1-4). The FusedTiledStrategy
-        // also gates this at runtime for a directly constructed solver.
-        if ( system.execution_mode == ExecutionMode::Fused ) {
+        // tableau still gets the fused path (D-D1-4). `auto` (D-D1-9) is only
+        // meaningful where fused is possible, so here it also collapses to
+        // sequential. The FusedTiledStrategy also gates this at runtime for a
+        // directly constructed solver.
+        if ( system.execution_mode == ExecutionMode::Fused || system.execution_mode == ExecutionMode::Auto ) {
             const auto info = registry_.find( key );
             const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
             if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) ) {
-                PHOENIX::print::warn( "Fused execution is fixed-step only; running '" + key
-                                      + "' on the sequential path." );
+                if ( system.execution_mode == ExecutionMode::Fused )
+                    PHOENIX::print::warn( "Fused execution is fixed-step only; running '" + key
+                                          + "' on the sequential path." );
                 system.execution_mode = ExecutionMode::Sequential;
             }
         }

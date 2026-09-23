@@ -555,15 +555,15 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // the scheme for a single value.
         { .cli_key = "--solver",
           .display_name = "Solver",
-          .tooltip = "Time-stepping scheme + execution mode: --solver <scheme> [sequential|fused] [adaptive]",
+          .tooltip = "Time-stepping scheme + execution mode: --solver <scheme> [sequential|fused|auto] [adaptive]",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
           .requires_restart = true,
           .multi_value = true,
-          .arg_signature = "<scheme> [sequential|fused] [adaptive]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and whether error-controlled adaptive stepping is used. Keywords after the scheme may appear in any order: 'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers). A change requires a restart.",
-          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver DP45 adaptive sequential\n--solver DP45 fused adaptive",
+          .arg_signature = "<scheme> [sequential|fused|auto] [adaptive]",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and whether error-controlled adaptive stepping is used. Keywords after the scheme may appear in any order: 'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers). A change requires a restart.",
+          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto\n--solver DP45 adaptive sequential\n--solver DP45 fused adaptive",
           .default_fn = []( S& s ) { return s.iterator + " " + executionModeName( s.execution_mode ) + ( s.use_adaptive_timestep ? " adaptive" : "" ); } },
 
         { .cli_key = "--seed",
@@ -1119,6 +1119,22 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Subgrid dimensions (columns rows). Both must integer-divide Nx and Ny. Determined automatically by default. Subgrids split the wavefunction into tiles: fewer, larger tiles minimize halo overhead, more tiles reduce peak memory.",
           .examples = "--subgrids 2 2 (results in 2*2 = 4 subgrids)\n--subgrids 1 5 (results in 1*5 = 5 subgrids)",
           .default_fn = []( S& s ) { return std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows ); } },
+
+        { .cli_key = "--fusedTile",
+          .display_name = "Fused tile",
+          .tooltip = "Interior tile (cells) for --solver fused/auto",
+          .category = ParamCategory::Numerics,
+          .type = ParamType::Real,
+          .requires_restart = true,
+          .structural = true,
+          .gpu_only = true,
+          .aliases = "fusedtile",
+          .arg_signature = "<int> <int>",
+          .details = "Freezes the fused-RK interior tile (columns rows) used by --solver <scheme> fused (and the fused branch of 'auto'). By default the tile is chosen by the shared-memory fit probe, or measured by --autotune. A tile that exceeds the device shared-memory budget is refused with a notice and the fit probe is used instead.",
+          .examples = "--fusedTile 32 32\n--fusedTile 64 16",
+          .default_fn = []( S& s ) {
+              return s.fused_tile_explicit ? ( std::to_string( s.fused_tile_c ) + " " + std::to_string( s.fused_tile_r ) ) : std::string( "auto" );
+          } },
 
         { .cli_key = "--boundary",
           .display_name = "Boundary conditions",

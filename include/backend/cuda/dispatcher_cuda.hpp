@@ -64,6 +64,21 @@ class DispatcherCUDA final : public Dispatcher {
     std::unique_ptr<Autotuner> makeAutotuner() override;
 
     /**
+     * @brief The device's static shared-memory-per-block limit, in bytes.
+     *
+     * Deliberately `cudaDevAttrMaxSharedMemoryPerBlock`, not the `...Optin`
+     * attribute: the fused-RK emitter requests STATIC `groupshared`, which the
+     * larger opt-in budget does not cover without a cudaFuncSetAttribute call.
+     * Falls back to the conservative 48 KiB when the query fails.
+     */
+    long long fusedSharedMemoryBudget() const override;
+
+    /**
+     * @brief The device's streaming-multiprocessor count (fused occupancy probe).
+     */
+    int deviceMultiprocessorCount() const override;
+
+    /**
      * @brief Create the CUDA RNG backend of the device-RNG abstraction; engine
      * selection follows system.rng_engine (philox default, curand opt-in).
      */

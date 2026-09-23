@@ -24,6 +24,10 @@ void GlobalIntermediateStrategy::executeStep( const StepPlan& plan, bool /*varia
 std::unique_ptr<ExecutionStrategy> makeExecutionStrategy( ExecutionMode mode, Dispatcher& dispatcher ) {
     switch ( mode ) {
         case ExecutionMode::Sequential:
+        case ExecutionMode::Auto:
+            // `auto` (D-D1-9) starts on the sequential path; the launch-shape
+            // autotuner may re-install a fused strategy from Solver::initialize
+            // once it has measured both (no `--autotune` keeps sequential).
             return std::make_unique<GlobalIntermediateStrategy>( dispatcher );
         case ExecutionMode::Fused:
             // The fused strategy falls back to the sequential path itself when

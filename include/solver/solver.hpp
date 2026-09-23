@@ -590,6 +590,10 @@ class Solver : public PHOENIX::Bench::Sink {
     uint32_t halo_size() const {
         return halo_size_;
     }
+    /** @return the generated fixed-step plan; the launch-shape tuner times it. */
+    const StepPlan& fixedStepPlan() const {
+        return fixed_plan_;
+    }
 
    protected:
     /** If true, the solver .iterate() function provides adaptive time stepping. */

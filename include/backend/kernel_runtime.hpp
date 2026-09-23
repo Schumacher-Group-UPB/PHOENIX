@@ -284,14 +284,43 @@ class KernelRuntime {
     void kernelSync( const Key& key );
 
     /**
-     * @brief Choose the largest fused-RK tile that fits the static shared-memory
-     *        budget for `key` (a FusedRK key whose `fused_tile_c`/`fused_tile_r`
-     *        are ignored).
+     * @brief Every fused-RK tile that fits this backend's static shared-memory
+     *        budget for `key`, largest first (D1 subplan 09).
      *
-     * Runs at plan-record time (once per run; the caller caches the result). The
-     * probe emits the variant for a descending list of square tile candidates and
-     * returns the first that fits. Returns `{0,0}` when even the smallest tile
-     * does not fit — the caller must then fall back to the sequential path.
+     * Emit-only (no compile): each candidate is emitted and rejected when the
+     * `groupshared` budget is exceeded, so the returned list is exactly the tiles
+     * `emitKernel` would accept. Shared by the fit probe and the autotuner's
+     * measured sweep, so both agree on the candidate space.
+     *
+     * @param key  the fused codegen identity WITHOUT a tile (plan/geometry/flags
+     *             set; tile fields ignored).
+     * @return     fitting `{tile_c, tile_r}` interiors, largest first; empty when
+     *             even the smallest tile does not fit.
+     */
+    std::vector<std::pair<int, int>> fusedTileCandidates( const Key& key );
+
+    /**
+     * @brief True when a specific fused-RK tile fits this backend's static
+     *        shared-memory budget for `key`.
+     *
+     * Emit-only, no compile: the small validation step behind `--fusedTile`.
+     *
+     * @param key     the fused codegen identity WITHOUT a tile.
+     * @param tile_c  interior tile width to test.
+     * @param tile_r  interior tile height to test.
+     */
+    bool fusedTileFits( const Key& key, int tile_c, int tile_r );
+
+    /**
+     * @brief Choose the fused-RK tile to use when the launch-shape tuner did not
+     *        pick one (a FusedRK key whose `fused_tile_c`/`fused_tile_r` ignored).
+     *
+     * Runs at plan-record time (once per run; the caller caches the result).
+     * Prefers the largest fitting tile that still yields at least as many blocks
+     * as the device has streaming multiprocessors (so a small subgrid does not
+     * leave the device idle); otherwise the largest fit. Returns `{0,0}` when even
+     * the smallest tile does not fit — the caller must then fall back to the
+     * sequential path.
      *
      * @param key  the fused codegen identity WITHOUT a tile (plan/geometry/flags
      *             set; tile fields ignored).

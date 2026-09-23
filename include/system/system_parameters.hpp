@@ -33,12 +33,19 @@ namespace PHOENIX {
  * `Sequential` is the historical global-intermediate path: every RK stage is
  * written to its own device grid and the next stage reads it back. `Fused` keeps
  * the dependent stages local to a subgrid and writes only the final state.
+ * `Auto` (D-D1-9) lets the launch-shape autotuner measure both and pick one;
+ * without `--autotune` it resolves to `Sequential`.
  */
-enum class ExecutionMode { Sequential, Fused };
+enum class ExecutionMode { Sequential, Fused, Auto };
 
-/** @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused"). */
+/** @brief Lowercase CLI/JSON spelling of an execution mode ("sequential" | "fused" | "auto"). */
 inline const char* executionModeName( ExecutionMode m ) {
-    return m == ExecutionMode::Fused ? "fused" : "sequential";
+    switch ( m ) {
+        case ExecutionMode::Fused: return "fused";
+        case ExecutionMode::Auto:  return "auto";
+        case ExecutionMode::Sequential: break;
+    }
+    return "sequential";
 }
 
 /**
@@ -48,6 +55,7 @@ inline const char* executionModeName( ExecutionMode m ) {
 inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
     if ( s == "sequential" || s == "seq" ) { out = ExecutionMode::Sequential; return true; }
     if ( s == "fused" )                    { out = ExecutionMode::Fused; return true; }
+    if ( s == "auto" )                     { out = ExecutionMode::Auto; return true; }
     return false;
 }
 
@@ -288,6 +296,16 @@ class SystemParameters {
      */
     bool block_size_explicit = false;
     bool subgrids_explicit = false;
+
+    /**
+     * @brief `--fusedTile <c> <r>`: force the fused-RK interior tile (D-D1-10).
+     *
+     * Freezes the fused tile axis: the execution-mode tuner sweeps only this
+     * tile (if it fits) instead of its candidate set. 0/0 with the flag absent.
+     */
+    Type::uint32 fused_tile_c = 0;
+    Type::uint32 fused_tile_r = 0;
+    bool fused_tile_explicit = false;
 
     /** @brief --harness — see HarnessConfig in system/config/harness_config.hpp. */
     HarnessConfig harness;

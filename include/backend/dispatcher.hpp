@@ -207,6 +207,34 @@ class Dispatcher {
     virtual std::unique_ptr<Autotuner> makeAutotuner() = 0;
 
     /**
+     * @brief Static `groupshared` bytes one fused-RK block may request on this
+     *        backend (D1 subplan 09).
+     *
+     * A backend's static shared-memory-per-block limit is device-specific
+     * (CUDA's `cudaDevAttrMaxSharedMemoryPerBlock`, Vulkan's
+     * `maxComputeSharedMemorySize`), so the fused tile fit check must be per
+     * backend rather than the emitter's built-in 48 KiB default. The default is
+     * that conservative 48 KiB, which is also the CUDA static limit without the
+     * dynamic-shared-memory opt-in.
+     */
+    virtual long long fusedSharedMemoryBudget() const {
+        return 48ll * 1024;
+    }
+
+    /**
+     * @brief Streaming-multiprocessor count of the running device, or 0 when
+     *        unknown.
+     *
+     * Used by the fused tile probe to prefer a tile that yields enough blocks to
+     * keep the device busy (a very large tile can leave most SMs idle). 0 means
+     * "no occupancy constraint" and is a valid answer for a backend that cannot
+     * report it.
+     */
+    virtual int deviceMultiprocessorCount() const {
+        return 0;
+    }
+
+    /**
      * @brief Create a backend device-RNG handle for the stochastic noise.
      *
      * The default engine is counter-based Philox, which is a pure DSL kernel and
@@ -467,6 +495,28 @@ class Dispatcher {
      *              caller must fall back to the sequential path.
      */
     bool launchFusedRK( const StepPlan& plan );
+
+    /**
+     * @brief Record the fused-RK interior tile the launch-shape tuner chose
+     *        (D1 subplan 09).
+     *
+     * Pre-seeds `fused_tile_c_/r_`, so launchFusedRK() skips its own fit probe
+     * and uses the measured winner directly. A non-positive tile clears the
+     * choice (the probe runs again).
+     */
+    void setFusedTile( int tile_c, int tile_r ) {
+        fused_tile_c_ = tile_c;
+        fused_tile_r_ = tile_r;
+        if ( tile_c >= 1 && tile_r >= 1 ) fused_unavailable_ = false;
+    }
+    /** @return the current fused-RK interior tile width (`-1` = not probed, `0` = none fits). */
+    int fusedTileC() const {
+        return fused_tile_c_;
+    }
+    /** @return the current fused-RK interior tile height (`-1` = not probed, `0` = none fits). */
+    int fusedTileR() const {
+        return fused_tile_r_;
+    }
     /** @} */
 
     /**

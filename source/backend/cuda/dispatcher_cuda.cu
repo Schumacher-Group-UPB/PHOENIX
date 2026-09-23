@@ -118,6 +118,21 @@ std::unique_ptr<Autotuner> DispatcherCUDA::makeAutotuner() {
     return std::make_unique<AutotunerCUDA>( solver_ );
 }
 
+long long DispatcherCUDA::fusedSharedMemoryBudget() const {
+    // Static per-block shared memory (see the header): the opt-in budget needs a
+    // cudaFuncSetAttribute the fused emitter never issues.
+    int bytes = 48 * 1024;
+    if ( cudaDeviceGetAttribute( &bytes, cudaDevAttrMaxSharedMemoryPerBlock, solver_.system.cuda_device ) != cudaSuccess )
+        bytes = 48 * 1024;
+    return bytes;
+}
+
+int DispatcherCUDA::deviceMultiprocessorCount() const {
+    int count = 0;
+    cudaDeviceGetAttribute( &count, cudaDevAttrMultiProcessorCount, solver_.system.cuda_device );
+    return count;
+}
+
 std::unique_ptr<Compute::Device::FFT> DispatcherCUDA::getFFT() {
     return std::make_unique<FFTCUDA>( solver_.system.precision );
 }

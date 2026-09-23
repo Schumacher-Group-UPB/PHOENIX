@@ -21,6 +21,11 @@ namespace PHOENIX {
 void Solver::initialize() {
     PHOENIX::print::info( "Creating Solver..." );
 
+    // The mode the constructor installed the execution strategy from. The fused
+    // execution tuner below may resolve `auto` to fused/sequential and update
+    // system.execution_mode; the strategy is re-installed when it does.
+    const ExecutionMode mode_before = system.execution_mode;
+
     // One amplitude buffer pair per declared temporal envelope slot. Built here
     // so the binding layer and the count scalars see them before the first step.
     initializeTemporalAmplitudes();
@@ -77,6 +82,18 @@ void Solver::initialize() {
     }
 
     deriveSubgridGeometry( system.p );
+
+    // Fused execution tuning (D1 subplan 09): after the geometry is final, time
+    // the fitting fused tiles and (in `auto` mode) compare against the
+    // sequential step. It uses scratch buffers only, so it needs no matrices.
+    if ( system.execution_mode == ExecutionMode::Fused || system.execution_mode == ExecutionMode::Auto ) {
+        std::unique_ptr<Autotuner> fused_tuner = dispatcher_->makeAutotuner();
+        if ( fused_tuner ) fused_tuner->applyExecutionMode();
+        // `auto` may have resolved to fused; swap the strategy the constructor
+        // installed (the sequential default) for the fused one.
+        if ( system.execution_mode != mode_before )
+            execution_strategy_ = makeExecutionStrategy( system.execution_mode, *dispatcher_ );
+    }
 
     PHOENIX::print::info( "Building Solver '" + name_ + ": " + description_ + "'" );
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );

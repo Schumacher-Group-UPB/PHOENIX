@@ -458,6 +458,10 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             fo.tile_r = key.fused_tile_r;
             fo.complex_dt = key.complex_dt;
             fo.ceiling = ceiling();
+            // The static groupshared ceiling is device-specific (CUDA's static
+            // per-block limit vs Vulkan's maxComputeSharedMemorySize), so the fit
+            // check must be per backend, not the emitter's 48 KiB default.
+            fo.max_shared_bytes = dispatcher_.fusedSharedMemoryBudget();
             for ( int mi : doc.stateMatrices() ) {
                 const System::MatrixDecl& m = doc.matrices[(std::size_t)mi];
                 DSL::FusedComponent comp;
@@ -934,31 +938,70 @@ void KernelRuntime::kernelSync( const Key& key ) {
     compileInline( key, std::move( em ) );
 }
 
-std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
+std::vector<std::pair<int, int>> KernelRuntime::fusedTileCandidates( const Key& key ) {
     const auto& system = solverSystem( solver_ );
     const int sub_c = int( system.p.subgrid_N_c );
     const int sub_r = int( system.p.subgrid_N_r );
 
     // Descending square candidates: the shared budget is linear in
     // (tile + 2*halo)^2 * components * (stages + 2), so a larger tile amortises
-    // the halo read better and the first fit wins. Subplan 09 replaces this with
-    // an autotuned sweep; the static 48 KiB budget is the default here.
+    // the halo read better. Probed emit-only (no compile); the result is reused
+    // for every subgrid and by the autotuner's measured sweep, so the candidate
+    // space cannot drift between the fit probe and the tuner.
     static const int kCandidates[] = { 64, 48, 32, 24, 16, 12, 8, 6, 4, 2, 1 };
+    std::vector<std::pair<int, int>> out;
     for ( int t : kCandidates ) {
+        const int tc = std::min( t, sub_c );
+        const int tr = std::min( t, sub_r );
+        if ( tc < 1 || tr < 1 ) continue;
+        // A clamped tile (tile > subgrid) is the same as the next smaller one.
+        if ( !out.empty() && out.back() == std::make_pair( tc, tr ) ) continue;
         Key candidate = key;
-        candidate.fused_tile_c = std::min( t, sub_c );
-        candidate.fused_tile_r = std::min( t, sub_r );
-        if ( candidate.fused_tile_c < 1 || candidate.fused_tile_r < 1 ) continue;
-        // Probing is emit-only (no compile) and the first fit is reused for
-        // every subgrid of the run, so this runs once per configuration.
+        candidate.fused_tile_c = tc;
+        candidate.fused_tile_r = tr;
         try {
             (void)emitKernel( candidate, candidate.cacheKey() );
-            return { candidate.fused_tile_c, candidate.fused_tile_r };
+            out.emplace_back( tc, tr );
         } catch ( const std::exception& ) {
-            // Over budget (or otherwise unemittable): try the next smaller tile.
+            // Over budget (or otherwise unemittable): skip this tile.
         }
     }
-    return { 0, 0 };
+    return out;
+}
+
+bool KernelRuntime::fusedTileFits( const Key& key, int tile_c, int tile_r ) {
+    if ( tile_c < 1 || tile_r < 1 ) return false;
+    Key candidate = key;
+    candidate.fused_tile_c = tile_c;
+    candidate.fused_tile_r = tile_r;
+    try {
+        (void)emitKernel( candidate, candidate.cacheKey() );
+        return true;
+    } catch ( const std::exception& ) {
+        return false;
+    }
+}
+
+std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
+    const auto& system = solverSystem( solver_ );
+    const int sub_c = int( system.p.subgrid_N_c );
+    const int sub_r = int( system.p.subgrid_N_r );
+
+    const std::vector<std::pair<int, int>> tiles = fusedTileCandidates( key );
+    if ( tiles.empty() ) return { 0, 0 };
+
+    // Occupancy heuristic: a very large tile can leave most SMs idle on a small
+    // subgrid, so prefer the largest tile that still gives the device at least
+    // one block per SM. 0 SMs means "unknown" -> no constraint.
+    const int sm = dispatcher_.deviceMultiprocessorCount();
+    if ( sm > 0 ) {
+        for ( const auto& [tc, tr] : tiles ) {
+            const long long blocks_c = ( sub_c + tc - 1 ) / tc;
+            const long long blocks_r = ( sub_r + tr - 1 ) / tr;
+            if ( blocks_c * blocks_r >= sm ) return { tc, tr };
+        }
+    }
+    return tiles.front();
 }
 
 // A JIT worker: compiles queued variants one at a time on its own thread (on

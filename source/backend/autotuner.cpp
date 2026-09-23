@@ -144,7 +144,7 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
 //   t_step = t_nonlinear                                   (SSFM, full-grid)
 // `t_physics`/`t_sum` are per-subgrid; the proxy scales by the subgrid count
 // and the stage count, which is what a real step launches.
-double Autotuner::timeCandidate( const Candidate& c ) {
+Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     auto& sys = solver_.system;
     auto& jit = solver_.dispatcher().jit();
 
@@ -220,8 +220,13 @@ double Autotuner::timeCandidate( const Candidate& c ) {
         m.emplace( "dW", DSL::SlangBuffer{ address_of( cbuf ), full } );
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
-        return disp.timeBatched( [&]( StreamHandle s ) { jit.launch( key, m, 0, shape, "autotune", 0, s, &overrides ); },
-                                 tuningOptions( sys ) ).median_us;
+        StepTiming t;
+        t.physics_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( key, m, 0, shape, "autotune", 0, s, &overrides ); },
+                                         tuningOptions( sys ) ).median_us;
+        t.proxy_us = t.physics_us;
+        t.subgrids = int( S );
+        t.k_max = int( solver_.maximum_k_used() );
+        return t;
     }
 
     const Type::uint32 ch = halo > 0 ? halo - 1 : 0; // currentHaloFor(halo, 1)
@@ -362,7 +367,14 @@ double Autotuner::timeCandidate( const Candidate& c ) {
 
     // Full per-step proxy: halo sync once, then per subgrid k_max physics +
     // k_max summation launches (matches a real RK step's launch sequence).
-    return halo_us + double( S ) * double( solver_.maximum_k_used() ) * ( physics_us + sum_us );
+    StepTiming t;
+    t.physics_us = physics_us;
+    t.sum_us = sum_us;
+    t.halo_us = halo_us;
+    t.subgrids = int( S );
+    t.k_max = int( solver_.maximum_k_used() );
+    t.proxy_us = halo_us + double( S ) * double( t.k_max ) * ( physics_us + sum_us );
+    return t;
 }
 
 // Deterministic per-config identity: toolchain (device/driver/arch/genver) +
@@ -380,6 +392,9 @@ std::string Autotuner::cacheKey() const {
     s += "|" + std::to_string( sys.p.N_c ) + "x" + std::to_string( sys.p.N_r );
     s += "|halo" + std::to_string( sys.p.halo_size );
     s += "|it" + sys.iterator + "|k" + std::to_string( solver_.maximum_k_used() );
+    // The number of declared state matrices sizes the fused kernel's shared tiles,
+    // so a system with a different component count must not reuse this result.
+    s += "|nc" + std::to_string( System::activeDocument().stateMatrices().size() );
     s += "|f" + std::to_string( int( sys.use_twin_mode ) ) + std::to_string( int( sys.use_reservoir ) )
          + std::to_string( int( sys.use_pulses ) ) + std::to_string( int( sys.use_pumps ) )
          + std::to_string( int( sys.use_potentials ) ) + std::to_string( int( sys.use_stochastic ) );
@@ -556,7 +571,7 @@ void Autotuner::apply() {
         std::vector<Timing> rows;
         rows.reserve( cands.size() );
         for ( const auto& c : cands ) {
-            const double proxy = timeCandidate( c );
+            const double proxy = timeCandidate( c ).proxy_us;
             rows.push_back( { c, proxy } );
             PHOENIX::print::debug( "  autotune: block=" + std::to_string( c.block )
                                                 + "  subgrids=" + std::to_string( c.cols ) + "x" + std::to_string( c.rows )
@@ -582,6 +597,372 @@ void Autotuner::apply() {
         sys.block_size = block_before;
         sys.p.subgrids_columns = cols_before;
         sys.p.subgrids_rows = rows_before;
+        solver_.dispatcher().jit().invalidate();
+    }
+}
+
+// ============================================================================
+// Fused execution tuning (D1 subplan 09)
+// ============================================================================
+
+namespace {
+// Fused must beat sequential by this fraction before an `auto` run chooses it.
+// Below it the two are within measurement noise, and performance is priority #1,
+// so the historical sequential path wins.
+constexpr double kFusedMargin = 0.05;
+
+// The fused codegen identity without a tile: plan + feature flags + component
+// count. Shared by the tile sweep and the `--fusedTile` fit validation, so the
+// two can never disagree on what a tile is emitted against.
+KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
+    auto& sys = solver.system;
+    KernelRuntime::Key base;
+    base.family = KernelRuntime::Family::FusedRK;
+    base.tetm = sys.use_twin_mode;
+    base.reservoir = sys.use_reservoir;
+    base.pulse = sys.use_pulses;
+    base.pump = sys.use_pumps;
+    base.potential = sys.use_potentials;
+    base.stochastic = sys.use_stochastic;
+    base.components = int( System::activeDocument().stateMatrices().size() );
+    base.complex_dt = sys.use_imaginary_time && sys.imag_time_amplitude != 0.0;
+    base.fused_plan = solver.fixedStepPlan();
+    return base;
+}
+} // namespace
+
+std::string Autotuner::fusedCacheKey() const {
+    // Reuse the launch-shape key (device/driver/precision/grid/halo/k_max/
+    // features/overrides/components) and add the requested mode and the fixed
+    // plan's action count (the plan is baked into the fused variant).
+    const auto& sys = solver_.system;
+    std::string s = cacheKey() + "|fx" + executionModeName( sys.execution_mode )
+                    + "|pl" + std::to_string( solver_.fixedStepPlan().actions.size() );
+    // An explicit tile override must not reuse a result tuned under the sweep.
+    if ( sys.fused_tile_explicit )
+        s += "|ftv" + std::to_string( sys.fused_tile_c ) + "," + std::to_string( sys.fused_tile_r );
+    // JitCache uses the key verbatim as a file name, so it must be hex, not the
+    // human-readable string (the `|` separators are not legal in a Windows path).
+    return DSL::hex64( DSL::fnv1a64( s ) );
+}
+
+bool Autotuner::loadCachedFused( FusedResult& out ) const {
+    DSL::JitCache* cache = solver_.dispatcher().jit().cache();
+    if ( !cache ) return false;
+    std::string text;
+    if ( !cache->loadText( fusedCacheKey(), text ) ) return false;
+
+    std::istringstream iss( text );
+    std::string line;
+    int tile_c = 0, tile_r = 0, fused = 0;
+    while ( std::getline( iss, line ) ) {
+        const auto eq = line.find( '=' );
+        if ( eq == std::string::npos ) continue;
+        const std::string key = line.substr( 0, eq );
+        const int value = std::stoi( line.substr( eq + 1 ) );
+        if ( key == "tile_c" ) tile_c = value;
+        else if ( key == "tile_r" ) tile_r = value;
+        else if ( key == "fused" ) fused = value;
+    }
+    out.fused = fused != 0;
+    out.tile_c = tile_c;
+    out.tile_r = tile_r;
+    // A fused verdict must name a usable tile; anything else is a corrupt entry.
+    if ( out.fused && ( out.tile_c < 1 || out.tile_r < 1 ) ) return false;
+    return true;
+}
+
+void Autotuner::storeCachedFused( const FusedResult& r ) const {
+    DSL::JitCache* cache = solver_.dispatcher().jit().cache();
+    if ( !cache ) return;
+    const std::string text = "fused=" + std::to_string( r.fused ? 1 : 0 ) + "\n"
+                             + "tile_c=" + std::to_string( r.tile_c ) + "\n"
+                             + "tile_r=" + std::to_string( r.tile_r ) + "\n";
+    cache->storeText( fusedCacheKey(), text );
+}
+
+bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out,
+                                       std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us ) {
+    auto& sys = solver_.system;
+    auto& disp = solver_.dispatcher();
+    auto& jit = disp.jit();
+
+    const int sub_c = int( sys.p.subgrid_N_c );
+    const int sub_r = int( sys.p.subgrid_N_r );
+    const size_t stage_stride = sys.p.subgrid_N2_with_halo;
+
+    // Sequential reference step (one subgrid, all stages) measured exactly the
+    // way the launch-shape sweep measures a candidate, so the two are comparable.
+    // Only `auto` needs it; an explicit `fused` takes the fastest tile outright.
+    seq_step_us = 0.0;
+    if ( requested == ExecutionMode::Auto ) {
+        Candidate cur{ sys.block_size, sys.p.subgrids_columns, sys.p.subgrids_rows };
+        const StepTiming seq = timeCandidate( cur );
+        seq_step_us = double( seq.k_max ) * ( seq.physics_us + seq.sum_us );
+    }
+
+    const KernelRuntime::Key base = fusedBaseKeyFor( solver_ );
+
+    const std::vector<std::pair<int, int>> tiles = jit.fusedTileCandidates( base );
+    if ( tiles.empty() ) {
+        out.fused = false;
+        best_fused_us = 0.0;
+        return false;
+    }
+
+    // `--fusedTile` freezes the tile axis: sweep only the requested tile, and
+    // only when it fits. A stale override that no longer fits falls back to the
+    // full candidate set rather than failing the run.
+    std::vector<std::pair<int, int>> sweep;
+    if ( sys.fused_tile_explicit ) {
+        const std::pair<int, int> forced{ int( sys.fused_tile_c ), int( sys.fused_tile_r ) };
+        if ( std::find( tiles.begin(), tiles.end(), forced ) != tiles.end() ) {
+            sweep.push_back( forced );
+        } else {
+            PHOENIX::print::warn( "Fused execution: --fusedTile " + std::to_string( forced.first ) + "x"
+                                  + std::to_string( forced.second )
+                                  + " does not fit the shared-memory budget; using the fit probe." );
+        }
+    }
+    if ( sweep.empty() ) {
+        // Bound the sweep: each tile compiles a distinct fused variant. Keep the
+        // largest few (halo amortisation) plus the smallest (best occupancy),
+        // which is where the winner lives on a small subgrid.
+        for ( std::size_t i = 0; i < tiles.size() && sweep.size() < 5; ++i ) sweep.push_back( tiles[i] );
+        if ( tiles.size() > sweep.size() && tiles.back() != sweep.back() ) sweep.push_back( tiles.back() );
+    }
+
+    // Scratch buffers (the timing proxy never reads the data back): all complex
+    // names bind cbase, all real names rbase — same convention as timeCandidate.
+    std::map<std::string, KernelRuntime::ScalarValue> overrides;
+    size_t max_groups = 1;
+    for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
+        if ( !s.envelope ) continue;
+        const double g = double( s.envelope->groupSize() );
+        overrides["n_" + s.name] = KernelRuntime::ScalarValue( g, 0.0 );
+        max_groups = std::max<size_t>( max_groups, size_t( s.envelope->groupSize() ) );
+    }
+
+    const DSL::VectorType complex_elem = sys.precision == DSL::PrecisionCeiling::FP64
+                                             ? DSL::VectorType::Complex64
+                                             : DSL::VectorType::Complex32;
+    auto cbuf = disp.getBuffer( max_groups * stage_stride * DSL::vectorTypeSize( complex_elem ),
+                                BufferPersistence::PersistentDevice, "autotune_fused_c" );
+    auto rbuf = disp.getBuffer( max_groups * stage_stride * sizeof( double ),
+                                BufferPersistence::PersistentDevice, "autotune_fused_r" );
+    const auto address_of = []( const std::unique_ptr<Buffer>& b ) -> void* {
+        return reinterpret_cast<void*>( b->deviceAddress() );
+    };
+    const void* cbase = address_of( cbuf );
+    const void* rbase = address_of( rbuf );
+
+    // The snapshot copy the fused step records before its kernel: include it so
+    // the number is a real per-step cost, not just the fused launch.
+    KernelRuntime::Key copyk;
+    copyk.family = KernelRuntime::Family::BandwidthProbe;
+    copyk.elem = KernelRuntime::Elem::Complex;
+    copyk.n = int( stage_stride );
+    jit.kernelSync( copyk );
+    KernelRuntime::MatrixBindings copy_m;
+    copy_m.emplace( "in", DSL::SlangBuffer{ cbase, stage_stride } );
+    copy_m.emplace( "out", DSL::SlangBuffer{ cbase, stage_stride } );
+    const LaunchShape copy_shape = defaultLaunchShape( sys.block_size, Type::uint32( stage_stride ) );
+    const int copies = int( System::activeDocument().stateMatrices().size() );
+
+    double best = -1.0;
+    int best_c = 0, best_r = 0;
+    for ( const auto& [tc, tr] : sweep ) {
+        KernelRuntime::Key key = base;
+        key.fused_tile_c = tc;
+        key.fused_tile_r = tr;
+        // Compile the EXACT variant so the timing is its own, not an async
+        // fallback's (same reason timeCandidate() calls kernelSync).
+        jit.kernelSync( key );
+
+        KernelRuntime::MatrixBindings m;
+        for ( int ci : System::activeDocument().stateMatrices() ) {
+            const std::string& cn = System::activeDocument().matrices[(std::size_t)ci].name;
+            m.emplace( "in_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
+            m.emplace( "out_" + cn, DSL::SlangBuffer{ cbase, stage_stride } );
+        }
+        for ( const System::EnvelopeSlot& s : sys.envelope_registry.slots() ) {
+            const size_t g = s.envelope ? size_t( s.envelope->groupSize() ) : 1;
+            m.emplace( s.name, DSL::SlangBuffer{ s.is_complex ? cbase : rbase, g * stage_stride } );
+            m.emplace( s.name + "_amp", DSL::SlangBuffer{ cbase, g } );
+            m.emplace( s.name + "_amp_next", DSL::SlangBuffer{ cbase, g } );
+        }
+        m.emplace( "dW", DSL::SlangBuffer{ rbase, stage_stride } );
+
+        const int blocks_c = ( sub_c + tc - 1 ) / tc;
+        const int blocks_r = ( sub_r + tr - 1 ) / tr;
+        LaunchShape shape;
+        shape.bx = sys.block_size;
+        shape.gx = Type::uint32( blocks_c * blocks_r );
+
+        const double us = disp.timeBatched(
+            [&]( StreamHandle s ) {
+                for ( int i = 0; i < copies; ++i )
+                    jit.launch( copyk, copy_m, 0, copy_shape, "autotune fused copy", 0, s );
+                jit.launch( key, m, 0, shape, "autotune fused", 0, s, &overrides );
+            },
+            tuningOptions( sys ) ).median_us;
+
+        rows.push_back( { tc, tr, us } );
+        PHOENIX::print::debug( "  autotune fused: tile=" + std::to_string( tc ) + "x" + std::to_string( tr )
+                                                   + "  step=" + CLIO::to_str( us ) + " us", PHOENIX::print::Style::Secondary );
+        if ( best < 0.0 || us < best ) {
+            best = us;
+            best_c = tc;
+            best_r = tr;
+        }
+    }
+    best_fused_us = best;
+
+    out.fused = ( requested == ExecutionMode::Fused ) || ( best < seq_step_us * ( 1.0 - kFusedMargin ) );
+    out.tile_c = out.fused ? best_c : 0;
+    out.tile_r = out.fused ? best_r : 0;
+    return true;
+}
+
+void Autotuner::applyFusedResult( const FusedResult& r, ExecutionMode requested ) {
+    auto& sys = solver_.system;
+    if ( r.fused ) {
+        sys.execution_mode = ExecutionMode::Fused;
+        solver_.dispatcher().setFusedTile( r.tile_c, r.tile_r );
+        PHOENIX::print::info( "Autotuned: fused execution, tile " + std::to_string( r.tile_c )
+                                           + "x" + std::to_string( r.tile_r ) );
+    } else if ( requested == ExecutionMode::Auto ) {
+        sys.execution_mode = ExecutionMode::Sequential;
+        PHOENIX::print::info( "Autotuned: sequential execution (fused was not faster)." );
+    }
+    // Explicit Fused with no fitting tile: keep the mode and let the strategy's
+    // own no-fit probe print the note and fall back at plan-record time.
+}
+
+void Autotuner::writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
+                                  double seq_step_us, double best_fused_us, bool from_cache ) const {
+    const auto& sys = solver_.system;
+    const auto& tool = solver_.dispatcher().jit().toolchain();
+    const std::string dir = sys.autotune.path.empty() ? sys.filehandler.outputPath : sys.autotune.path;
+
+    try {
+        if ( !dir.empty() ) std::filesystem::create_directories( dir );
+        const std::string file = ( std::filesystem::path( dir ) / "autotune_fused.txt" ).string();
+        std::ofstream out( file );
+        if ( !out ) {
+            PHOENIX::print::warn( "Autotune: could not write the fused report to " + file );
+            return;
+        }
+
+        out << "PHOENIX fused-execution autotune report\n";
+        out << "=======================================\n\n";
+        out << "Conditions\n";
+        out << "  backend            : " << backendTag() << "\n";
+        out << "  device             : " << tool.device_name << "\n";
+        out << "  precision          : " << DSL::precisionCeilingName( sys.precision ) << "\n";
+        out << "  grid               : " << sys.p.N_c << " x " << sys.p.N_r << "  (halo " << sys.p.halo_size << ")\n";
+        out << "  iterator           : " << sys.iterator << "  (k_max " << solver_.maximum_k_used() << ")\n";
+        out << "  final mode         : " << executionModeName( sys.execution_mode ) << "\n";
+        out << "  cache key          : " << fusedCacheKey() << "\n\n";
+
+        out << "Result\n";
+        out << "  execution          : " << ( r.fused ? "fused" : "sequential" ) << "\n";
+        if ( r.fused )
+            out << "  tile               : " << r.tile_c << " x " << r.tile_r << "\n";
+        out << "  source             : " << ( from_cache ? "cached from an earlier run" : "measured by this run" ) << "\n\n";
+
+        if ( rows.empty() ) {
+            out << "No sweep was run - the configuration above came from the tuning cache.\n";
+            out << "Re-run with `--autotune force` to measure it again.\n";
+        } else {
+            out << "Sequential subgrid step : " << std::fixed << std::setprecision( 2 ) << seq_step_us << " us\n";
+            out << "Best fused subgrid step : " << std::fixed << std::setprecision( 2 ) << best_fused_us << " us\n\n";
+            out << "  tile       fused us/subgrid   vs best\n";
+            for ( const auto& t : rows ) {
+                const std::string tile = std::to_string( t.tile_c ) + "x" + std::to_string( t.tile_r );
+                out << "  " << std::setw( 8 ) << tile
+                    << "   " << std::setw( 16 ) << std::fixed << std::setprecision( 2 ) << t.us
+                    << "   " << std::setw( 7 ) << std::fixed << std::setprecision( 2 )
+                    << ( best_fused_us > 0.0 ? t.us / best_fused_us : 1.0 ) << "x"
+                    << ( r.fused && t.tile_c == r.tile_c && t.tile_r == r.tile_r ? "   <-- chosen" : "" ) << "\n";
+            }
+            out << "\n`auto` chooses fused only when the best fused step beats the sequential\n";
+            out << "step by more than " << int( kFusedMargin * 100.0 ) << "%; an explicit `--solver <scheme> fused` "
+                   "always keeps fused.\n";
+        }
+        out.close();
+        PHOENIX::print::info( "Fused autotune report written to " + file, PHOENIX::print::Style::Secondary );
+    } catch ( const std::exception& e ) {
+        PHOENIX::print::warn( std::string( "Autotune (fused): report not written (" ) + e.what() + ")" );
+    }
+}
+
+void Autotuner::applyExecutionMode() {
+    auto& sys = solver_.system;
+
+    if ( sys.execution_mode == ExecutionMode::Sequential ) return;
+
+    const bool forced_tile = sys.fused_tile_explicit && sys.execution_mode == ExecutionMode::Fused;
+
+    // `auto` without the autotuner has no measurement to act on.
+    if ( !sys.autotune.enabled && sys.execution_mode == ExecutionMode::Auto ) {
+        PHOENIX::print::info( "Auto execution without --autotune: using sequential.", PHOENIX::print::Style::Secondary );
+        sys.execution_mode = ExecutionMode::Sequential;
+        return;
+    }
+
+    // An explicit `--fusedTile` with tuning off freezes the tile without a
+    // timing sweep: validate it and select it. An over-budget value is refused
+    // and the plan-record fit probe decides instead.
+    if ( forced_tile && !sys.autotune.enabled ) {
+        auto& jit = solver_.dispatcher().jit();
+        const int tc = int( sys.fused_tile_c ), tr = int( sys.fused_tile_r );
+        if ( jit.fusedTileFits( fusedBaseKeyFor( solver_ ), tc, tr ) ) {
+            solver_.dispatcher().setFusedTile( tc, tr );
+            PHOENIX::print::info( "Fused execution: using --fusedTile " + std::to_string( tc ) + "x" + std::to_string( tr ) );
+        } else {
+            PHOENIX::print::warn( "Fused execution: --fusedTile " + std::to_string( tc ) + "x" + std::to_string( tr )
+                                  + " does not fit the shared-memory budget; using the fit probe." );
+        }
+        return;
+    }
+
+    if ( !sys.autotune.enabled ) return; // explicit fused; the fit probe decides
+
+    const ExecutionMode requested = sys.execution_mode; // Fused | Auto
+    // Tuning results are only cached when tuning is on; a forced tile run with
+    // --autotune off still validates/applies, it just leaves the cache alone.
+    DSL::JitCache* cache = sys.autotune.enabled ? solver_.dispatcher().jit().cache() : nullptr;
+
+    try {
+        FusedResult r;
+        std::vector<FusedTiming> rows;
+        double seq_step_us = 0.0, best_fused_us = 0.0;
+        bool from_cache = false;
+
+        if ( cache && !sys.autotune.force && loadCachedFused( r ) ) {
+            from_cache = true;
+            PHOENIX::print::info( "Autotune: using cached fused execution configuration", PHOENIX::print::Style::Secondary );
+        } else {
+            if ( !measureFusedExecution( requested, r, rows, seq_step_us, best_fused_us ) ) {
+                PHOENIX::print::info( "Autotune: no fused tile fits this configuration; keeping the sequential path.", PHOENIX::print::Style::Secondary );
+                if ( requested == ExecutionMode::Auto ) sys.execution_mode = ExecutionMode::Sequential;
+                solver_.dispatcher().jit().invalidate();
+                return;
+            }
+            if ( cache ) storeCachedFused( r );
+        }
+
+        applyFusedResult( r, requested );
+        // The sweep built scratch arglists that point at buffers freed above.
+        // Drop them (compiled kernels stay installed) before the first real plan.
+        solver_.dispatcher().jit().invalidate();
+        if ( sys.autotune.enabled )
+            writeFusedReport( r, rows, seq_step_us, best_fused_us, from_cache );
+    } catch ( const std::exception& e ) {
+        // Best-effort: a tuning failure must not break the run. Keep the mode the
+        // user asked for; the strategy's own fallback still protects it.
+        PHOENIX::print::warn( std::string( "Autotune (fused) skipped: " ) + e.what() );
         solver_.dispatcher().jit().invalidate();
     }
 }

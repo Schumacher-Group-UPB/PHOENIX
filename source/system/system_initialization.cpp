@@ -321,6 +321,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         subgrids_explicit = true; // manual override: the autotuner must not change the layout
     }
 
+    // --fusedTile <c> <r>: freeze the fused-RK interior tile (D-D1-10). Without
+    // it the fused tile is chosen by the fit probe / --autotune sweep.
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "fusedTile", "fusedtile" }, argc, argv, 0, "--" ) ) != -1 ) {
+        fused_tile_c = Type::uint32( (int)PHOENIX::CLIO::getNextInput( argv, argc, "fusedTile_c", ++index ) );
+        fused_tile_r = Type::uint32( (int)PHOENIX::CLIO::getNextInput( argv, argc, "fusedTile_r", index ) );
+        fused_tile_explicit = true;
+    }
+
     // We can also disable to SFML renderer by using the --nosfml flag.
     // -headless implies it (no window + linear console progress).
     disableRender = true;
@@ -1158,6 +1166,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // every relaunched runstring and freeze the autotuner's layout axis.
     if ( subgrids_explicit )
         ss << "--subgrids " << p.subgrids_columns << " " << p.subgrids_rows << "\n";
+
+    if ( fused_tile_explicit )
+        ss << "--fusedTile " << fused_tile_c << " " << fused_tile_r << "\n";
 
     ss << "--tmax " << t_max << "\n";
     if ( !do_overwrite_dt )

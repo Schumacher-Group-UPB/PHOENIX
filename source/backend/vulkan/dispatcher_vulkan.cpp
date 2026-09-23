@@ -150,6 +150,13 @@ std::unique_ptr<Autotuner> DispatcherVulkan::makeAutotuner() {
     return std::make_unique<AutotunerVulkan>( solver_, impl_->context );
 }
 
+long long DispatcherVulkan::fusedSharedMemoryBudget() const {
+    const unsigned int bytes = impl_->context.capabilities().max_compute_shared_memory_size;
+    // 0 means the probe did not fill it; the conservative static CUDA budget is
+    // the safe floor rather than a zero budget no tile could ever fit.
+    return bytes > 0 ? long long( bytes ) : 48ll * 1024;
+}
+
 std::unique_ptr<Compute::Device::FFT> DispatcherVulkan::getFFT() {
     // Same precision source as FFTCUDA: the run's device-precision ceiling.
     return std::make_unique<FFTVulkan>( impl_->context, solverSystem( solver_ ).precision );

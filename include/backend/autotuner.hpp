@@ -25,6 +25,7 @@
 
 #include "backend/launch_types.hpp"
 #include "core/types.hpp"
+#include "system/system_parameters.hpp"
 
 namespace PHOENIX {
 
@@ -81,6 +82,21 @@ class Autotuner {
      */
     void apply();
 
+    /**
+     * @brief Measure and cache the fused-RK launch shape, and (in `auto` mode)
+     *        decide fused vs sequential (D1 subplan 09).
+     *
+     * Runs AFTER `apply()` and after the geometry is derived, because it times the
+     * current configuration. With `--solver <scheme> fused` it sweeps fitting
+     * tiles and caches the fastest one; with `--solver <scheme> auto` it also
+     * compares the best fused step against the sequential step and selects
+     * sequential unless fused is meaningfully faster. Without `--autotune` an
+     * `auto` run resolves to sequential and an explicit `fused` run keeps the
+     * budget-aware fit probe. Best-effort: on any failure the requested mode is
+     * preserved and the strategy's own fallback applies.
+     */
+    void applyExecutionMode();
+
    protected:
     /**
      * @brief Largest launchable block size on the running device. Bounds the sweep:
@@ -118,10 +134,84 @@ class Autotuner {
     std::vector<Candidate> candidates() const;
 
     /**
-     * @brief Returns the full per-step proxy in µs: t_halo + S*k_max*(t_phys+t_sum)
-     * for RK, t_nonlinear for SSFM.
+     * @brief The measured fused execution choice (D1 subplan 09).
+     *
+     * `fused` is the verdict; `tile_c/tile_r` are the winning tile when it is
+     * true. In `auto` mode a false verdict means sequential won; for an explicit
+     * `fused` request a false verdict means no tile fits and the strategy's own
+     * fallback applies.
      */
-    double timeCandidate( const Candidate& c );
+    struct FusedResult {
+        int tile_c = 0;      ///< winning interior tile width (0 when not fused)
+        int tile_r = 0;      ///< winning interior tile height (0 when not fused)
+        bool fused = false;  ///< whether fused won
+    };
+
+    /** @brief One timed fused tile candidate. */
+    struct FusedTiming {
+        int tile_c = 0;   ///< interior tile width
+        int tile_r = 0;   ///< interior tile height
+        double us = 0.0;  ///< measured per-subgrid fused step in µs
+    };
+
+    /**
+     * @brief The decomposition of one timed candidate, in µs.
+     *
+     * `proxy_us` is what the sweep ranks on; the components let the fused `auto`
+     * decision compare a fused subgrid step against the sequential one on equal
+     * terms. For SSFM (no subgrids) only `physics_us` is meaningful.
+     */
+    struct StepTiming {
+        double proxy_us = 0.0;   ///< t_halo + subgrids * k_max * (t_physics + t_sum)
+        double physics_us = 0.0; ///< per-subgrid physics stage time
+        double sum_us = 0.0;     ///< per-subgrid summation stage time
+        double halo_us = 0.0;    ///< once-per-step halo sync
+        int subgrids = 0;        ///< S = cols * rows
+        int k_max = 0;           ///< stages per step
+    };
+
+    /**
+     * @brief Times the full per-step proxy for @p c and returns its decomposition.
+     */
+    StepTiming timeCandidate( const Candidate& c );
+
+    /**
+     * @brief The disk-cache key for the fused execution result: the launch-shape
+     *        key plus the requested mode (read from the solver) and plan identity.
+     */
+    std::string fusedCacheKey() const;
+    /**
+     * @brief Load a cached fused execution result; false on a miss.
+     */
+    bool loadCachedFused( FusedResult& out ) const;
+    /**
+     * @brief Persist a fused execution result.
+     */
+    void storeCachedFused( const FusedResult& r ) const;
+
+    /**
+     * @brief Sweep fitting fused tiles for the current configuration, time each,
+     *        and fill @p out with the winner and the `fused` verdict.
+     *
+     * @param requested       `Fused` (take the fastest tile) or `Auto` (take it
+     *                        only when meaningfully faster than sequential).
+     * @param out             the verdict + winning tile.
+     * @param rows            per-tile timings, for the report.
+     * @param seq_step_us     out: sequential subgrid step time (single subgrid).
+     * @param best_fused_us   out: fastest fused subgrid step time, 0 when none fit.
+     * @return false when no tile fits at all (the caller falls back).
+     */
+    bool measureFusedExecution( ExecutionMode requested, FusedResult& out,
+                                std::vector<FusedTiming>& rows, double& seq_step_us, double& best_fused_us );
+    /**
+     * @brief Apply a fused execution result to the solver: mode + dispatcher tile.
+     */
+    void applyFusedResult( const FusedResult& r, ExecutionMode requested );
+    /**
+     * @brief Write the fused section of the autotune report.
+     */
+    void writeFusedReport( const FusedResult& r, const std::vector<FusedTiming>& rows,
+                           double seq_step_us, double best_fused_us, bool from_cache ) const;
 
     /**
      * @brief The disk-cache key for this {device, driver, precision, grid, flags} run.

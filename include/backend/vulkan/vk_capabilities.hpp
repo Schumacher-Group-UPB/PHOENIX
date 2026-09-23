@@ -63,6 +63,15 @@ struct DeviceInfo {
     bool storage_16bit  = false; ///< whether 16-bit storage is available
 
     unsigned int max_workgroup_invocations = 0; ///< max invocations per workgroup
+
+    /**
+     * @brief `VkPhysicalDeviceLimits::maxComputeSharedMemorySize`, in bytes.
+     *
+     * The per-workgroup shared-memory budget the fused-RK tile fit check is run
+     * against (D1 subplan 09). Populated from the device properties during the
+     * same probe that fills the workgroup limit.
+     */
+    unsigned int max_compute_shared_memory_size = 0;
 };
 
 /**

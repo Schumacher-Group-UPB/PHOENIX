@@ -88,6 +88,7 @@ DeviceInfo probe( const vk::raii::PhysicalDevice& device, unsigned int index ) {
     caps.api_version                = versionString( properties.apiVersion );
     caps.driver_version             = versionString( properties.driverVersion );
     caps.max_workgroup_invocations  = properties.limits.maxComputeWorkGroupInvocations;
+    caps.max_compute_shared_memory_size = properties.limits.maxComputeSharedMemorySize;
 
     caps.shader_float64 = device.getFeatures().shaderFloat64 == VK_TRUE;
 
