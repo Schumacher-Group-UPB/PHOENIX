@@ -258,7 +258,11 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
 
     // Ordered params: input matrices (read), then output/inout (readwrite),
     // then the Arguments struct, then the thread-id system value. Pointer-array
-    // matrices are raw Ptr<Ptr<T>> params (8-byte pointer argument).
+    // matrices are raw Ptr<Ptr<T>> params (8-byte pointer argument). The
+    // Arguments struct is spelled `uniform` explicitly: Slang implicitly adds
+    // the modifier to a non-resource entry-point parameter and warns E38040
+    // ("treated as uniform") otherwise. The modifier is already what the
+    // compiler applies, so codegen/reflection/ABI are unchanged.
     for ( const Binding& m : bindings.matrices ) {
         ParamSpec p;
         p.name = m.name;
@@ -283,7 +287,7 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     args.is_arguments = true;
     if ( !bindings.used_vectors.empty() ) {
         out.params.push_back( std::move( args ) );
-        src += "    Arguments arguments,\n";
+        src += "    uniform Arguments arguments,\n";
     }
     src += "    uint3 tid : SV_DispatchThreadID)\n{\n";
 

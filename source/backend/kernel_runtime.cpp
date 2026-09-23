@@ -626,11 +626,28 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                     bakeReduceStride( cfg, key );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
-                default: // ReduceExtremaFinish
-                    cfg.bake_set["lo_init"] = literal( std::numeric_limits<Type::real>::max() );
-                    cfg.bake_set["hi_init"] = literal( std::numeric_limits<Type::real>::lowest() );
+                default: { // ReduceExtremaFinish
+                    // lo_init/hi_init are declared `float64 | float32`, so the
+                    // ceiling picks the element type. Bake that type's limit:
+                    // the emitted `#define` casts the literal to the resolved
+                    // type, and a double-wide DBL_MAX literal would overflow a
+                    // `float(...)` cast to inf (Slang E40009) under fp32. A
+                    // real value can never exceed max()/fall below lowest(), so
+                    // the sentinel never pollutes the true min/max.
+                    // The literal must match the element type too: Slang lexes
+                    // an unsuffixed decimal literal as `float`, so DBL_MAX would
+                    // overflow to inf (E40009) before the `double(...)` cast; the
+                    // `LF` suffix makes it a double literal.
+                    const bool wide = cfg.ceiling == DSL::PrecisionCeiling::FP64;
+                    const std::string lo = literal( wide ? std::numeric_limits<double>::max()
+                                                         : std::numeric_limits<float>::max() );
+                    const std::string hi = literal( wide ? std::numeric_limits<double>::lowest()
+                                                         : std::numeric_limits<float>::lowest() );
+                    cfg.bake_set["lo_init"] = wide ? lo + "LF" : lo;
+                    cfg.bake_set["hi_init"] = wide ? hi + "LF" : hi;
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_finish, cfg.kernel_name, cfg );
                     break;
+                }
             }
             break;
         }
@@ -1249,11 +1266,17 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
     }
 
     // Extrema-reduction sentinels: baked by kernel() into reduce_extrema_finish.dsl;
-    // also provided here so the -bake path and the explicit bake agree. A real
-    // value can never exceed max()/fall below
-    // lowest(), so the sentinel never pollutes the true min/max.
-    if ( name == "lo_init" ) return re( std::numeric_limits<Type::real>::max() );
-    if ( name == "hi_init" ) return re( std::numeric_limits<Type::real>::lowest() );
+    // also provided here so the -bake path and the explicit bake agree. Match
+    // the ceiling so an fp32 kernel bakes FLT_MAX, not a DBL_MAX that the
+    // emitted `float(...)` cast would overflow to inf. A real value can never
+    // exceed max()/fall below lowest(), so the sentinel never pollutes the true
+    // min/max.
+    if ( name == "lo_init" )
+        return re( ceiling() == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::max()
+                                                            : std::numeric_limits<float>::max() );
+    if ( name == "hi_init" )
+        return re( ceiling() == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::lowest()
+                                                            : std::numeric_limits<float>::lowest() );
 
     // A system-declared parameter that the fixed solver set does not carry
     // resolves from the generic system-value store, so a new system's own scalars

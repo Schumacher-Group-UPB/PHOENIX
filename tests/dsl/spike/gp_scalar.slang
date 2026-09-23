@@ -37,9 +37,9 @@ void spike_gp_scalar(
     StructuredBuffer<complex<float>> in_wf,
     RWStructuredBuffer<complex<float>> out_wf,
     StructuredBuffer<float> params,
-    int geom_N_c, int geom_N_r, int geom_halo, int geom_ch, int geom_row_offset,
-    float m_eff_scaled_param, float m2_over_dx2_p_dy2_param, float one_over_dy2_param,
-    float one_over_dx2_param, float one_over_h_bar_s_param, float g_c_param, float gamma_c_param,
+    uniform int geom_N_c, uniform int geom_N_r, uniform int geom_halo, uniform int geom_ch, uniform int geom_row_offset,
+    uniform float m_eff_scaled_param, uniform float m2_over_dx2_p_dy2_param, uniform float one_over_dy2_param,
+    uniform float one_over_dx2_param, uniform float one_over_h_bar_s_param, uniform float g_c_param, uniform float gamma_c_param,
     uint3 tid : SV_DispatchThreadID)
 {
     int N_c = SPIKE_N_C;

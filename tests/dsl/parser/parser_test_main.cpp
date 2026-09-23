@@ -357,6 +357,9 @@ static void unitSubstitution() {
     CHECK( k.source.find( "#include \"complex.slang\"" ) != std::string::npos, "prelude included" );
     CHECK( k.source.find( "PHOENIX_GEOM_ROW_OFFSET 10" ) != std::string::npos, "geometry baked" );
     CHECK( k.params.size() == 2 && k.params[0].name == "out" && k.params[1].is_arguments, "params order" );
+    // The Arguments struct param must carry the explicit `uniform` modifier:
+    // Slang otherwise warns E38040 (implicit uniform) for this struct.
+    CHECK( k.source.find( "uniform Arguments arguments," ) != std::string::npos, "Arguments param explicitly uniform" );
 
     // Baked scalars keep their name, consume no index, and add a define.
     EmitConfig cfg_baked = cfg;
