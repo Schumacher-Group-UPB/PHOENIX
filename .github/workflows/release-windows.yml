@@ -10,33 +10,61 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: cuda_vulkan, cuda: 'ON',  vulkan: 'ON'  }
+          - { name: cuda,        cuda: 'ON',  vulkan: 'OFF' }
+          - { name: vulkan,      cuda: 'OFF', vulkan: 'ON'  }
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
 
     - name: Install CUDA Toolkit
+      if: matrix.cuda == 'ON'
       uses: Jimver/cuda-toolkit@v0.2.35
       with:
         cuda: '12.8.0'
 
-    # ONE build, one artifact. There used to be an fp32 and an fp64 job, but
-    # the host is always fp64 and the device precision is the runtime
-    # --precision, so -DPRECISION no longer affects the build: the two produced
-    # byte-identical binaries under different names, and shipping both implied a
-    # build-time choice that no longer exists.
-    - name: Build
+    # One build per backend combination. `-T cuda=12.8` selects the MSVC CUDA
+    # toolset so a plain `cmake` invocation matches a local `cmakewin` build and
+    # the CI container needs no special generator.
+    - name: Configure
       shell: bash
       run: |
+        TOOLSET=""
+        if [ "${{ matrix.cuda }}" = "ON" ]; then TOOLSET="-T cuda=12.8"; fi
         cmake -B build -S . \
+          -G "Visual Studio 17 2022" $TOOLSET \
           -DBUILD_ARCH=gpu \
           -DSFML=ON -DSFML_STATIC=ON \
           -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF \
-          "-DARCH=86;89;90;100;120"
-        cmake --build build -j8 --config Release
+          -DPHOENIX_BACKEND_CUDA=${{ matrix.cuda }} \
+          -DPHOENIX_BACKEND_VULKAN=${{ matrix.vulkan }} \
+          -DPHOENIX_EXE_SUFFIX=_${{ matrix.name }} \
+          "-DARCH=86;89;90;100;120" \
+          -DCMAKE_POLICY_VERSION_MINIMUM="3.5" \
+          -DCMAKE_CONFIGURATION_TYPES="Release"
+
+    - name: Build
+      shell: bash
+      run: cmake --build build -j8 --config Release
+
+    # Stage the executable + the Slang toolchain it compiled against.
+    - name: Package
+      shell: bash
+      run: |
+        cmake --install build --config Release --prefix stage --component phoenix_bundle
+        (cd stage && 7z a "../PHOENIX_GUI_windows_${{ matrix.name }}.zip" .)
+
+    # The binary must at least start (delay-loaded CUDA, bundled Slang).
+    - name: Smoke test
+      shell: bash
+      run: ./stage/PHOENIX_GUI_${{ matrix.name }}.exe --help > /dev/null
 
     - name: Upload to release
       uses: softprops/action-gh-release@v2
       with:
-        files: |
-          bin/PHOENIX_GUI.exe
+        files: PHOENIX_GUI_windows_${{ matrix.name }}.zip

@@ -35,6 +35,10 @@ set(EXE_NAME "PHOENIX")
 if(SFML)
     string(APPEND EXE_NAME "_GUI")
 endif()
+# Release packaging builds one binary per backend combination; the suffix keeps
+# them distinct when extracted side by side (dev builds leave it empty).
+set(PHOENIX_EXE_SUFFIX "" CACHE STRING "Suffix appended to the executable name (release packaging)")
+string(APPEND EXE_NAME "${PHOENIX_EXE_SUFFIX}")
 
 include(cmake/summary.cmake)
 include(cmake/target_gpu.cmake)
@@ -53,3 +57,4 @@ include(cmake/target_integrator_plan_test.cmake)
 include(cmake/target_vulkan_test.cmake)
 include(cmake/target_vulkan_fft_test.cmake)
 include(cmake/target_vulkan_kernel_test.cmake)
+include(cmake/package.cmake)

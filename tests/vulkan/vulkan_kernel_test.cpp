@@ -57,7 +57,7 @@ std::string unquote( std::string s ) {
 PHOENIX::DSL::JitToolchain makeToolchain() {
     PHOENIX::DSL::JitToolchain t;
     t.slangc = unquote( PHOENIX_SLANGC );
-    t.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    // No prelude_dir: the prelude is baked into the emitted source (skeleton.cpp).
     t.work_dir = unquote( PHOENIX_TEST_DIR );
     t.quiet = true;
     std::filesystem::create_directories( t.work_dir );

@@ -149,7 +149,7 @@ struct Device {
 static PHOENIX::DSL::JitToolchain makeToolchain( const Device& dev ) {
     PHOENIX::DSL::JitToolchain t;
     t.slangc = unquote( PHOENIX_SLANGC );
-    t.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    // No prelude_dir: the prelude is baked into the emitted source (skeleton.cpp).
     t.work_dir = unquote( PHOENIX_TEST_DIR );
     t.arch_flag = dev.archFlag();
     t.cuda_include = unquote( PHOENIX_CUDA_INCLUDE );
@@ -354,7 +354,8 @@ static void unitSubstitution() {
     CHECK( k.source.find( "float v = arguments.float32[0] + arguments.float32[1];" ) != std::string::npos,
            "body rewritten with indices" );
     CHECK( k.source.find( "RWStructuredBuffer<complex<float>> out" ) != std::string::npos, "output matrix RW" );
-    CHECK( k.source.find( "#include \"complex.slang\"" ) != std::string::npos, "prelude included" );
+    CHECK( k.source.find( "#include \"complex.slang\"" ) == std::string::npos, "prelude not #included" );
+    CHECK( k.source.find( "cmi_conjugate" ) != std::string::npos, "prelude baked into source" );
     CHECK( k.source.find( "PHOENIX_GEOM_ROW_OFFSET 10" ) != std::string::npos, "geometry baked" );
     CHECK( k.params.size() == 2 && k.params[0].name == "out" && k.params[1].is_arguments, "params order" );
     // The Arguments struct param must carry the explicit `uniform` modifier:

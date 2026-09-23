@@ -51,8 +51,7 @@ KernelRuntime::CompileOutcome KernelRuntimeVulkan::compileProgram( const DSL::Ds
     // The disk cache stores the SPIR-V module and its reflection. The backend is
     // the first field of the toolchain tag, so a CUDA PTX entry for the same
     // emitted source can never be loaded here.
-    const std::string tag = DSL::jitToolchainTag( "spirv", tool.arch_flag, tool.device_name, tool.driver_version,
-                                                  tool.prelude_hash );
+    const std::string tag = DSL::jitToolchainTag( "spirv", tool.arch_flag, tool.device_name, tool.driver_version );
     const std::string key = DSL::JitCache::keyFor( meta.source, tag );
 
     std::string spirv_bytes;

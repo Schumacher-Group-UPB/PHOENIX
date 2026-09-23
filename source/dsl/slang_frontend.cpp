@@ -90,7 +90,11 @@ const char* slangTargetName( SlangTarget target ) {
 SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTarget target,
                       bool want_reflection ) {
     if ( tool.slangc.empty() )
-        throw std::runtime_error( "SlangFrontend: slangc path is empty (PHOENIX_SLANGC not defined?)" );
+        throw std::runtime_error(
+            "Slang compiler (slangc) was not found. PHOENIX compiles its physics kernels at runtime and "
+            "needs Slang: extract a Slang release (slangc + slang-compiler.dll beside it) next to the "
+            "PHOENIX executable, or put slangc on PATH, or set PHOENIX_SLANGC. "
+            "Downloads: https://github.com/shader-slang/slang/releases" );
 
     const std::string stem = tool.work_dir + "/" + kernel.entry_name;
     const std::string slang_path = stem + ".slang";
@@ -103,7 +107,9 @@ SlangOutput runSlang( const DslKernel& kernel, const JitToolchain& tool, SlangTa
     cmd += slangTargetName( target );
     // -line-directive-mode none keeps the emitted CUDA free of #line directives
     // pointing at the scratch file; harmless (and equally wanted) for SPIR-V.
-    cmd += " -line-directive-mode none -I " + tool.prelude_dir;
+    // No -I: the prelude is baked into kernel.source (see skeleton.cpp), so the
+    // emitted source is self-contained and no prelude directory ships.
+    cmd += " -line-directive-mode none";
     if ( want_reflection ) cmd += " -reflection-json \"" + refl_path + "\"";
     cmd += " -o \"" + out_path + "\" \"" + slang_path + "\"";
     if ( !tool.quiet ) PHOENIX::print::debug( "slangc: " + cmd );

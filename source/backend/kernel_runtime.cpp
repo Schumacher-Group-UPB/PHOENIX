@@ -8,6 +8,16 @@
 
 #include <cstdlib>
 
+#if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -45,6 +55,99 @@ std::string unquote( std::string s ) {
     if ( s.size() >= 2 && s.front() == '"' && s.back() == '"' ) s = s.substr( 1, s.size() - 2 );
     return s;
 }
+
+// Directory of the running executable, best-effort (empty on failure). This is
+// the first place the runtime looks for bundled assets (slangc).
+std::string executableDir() {
+#if defined(_WIN32)
+    wchar_t buf[4096];
+    const DWORD n = GetModuleFileNameW( nullptr, buf, 4096 );
+    if ( n == 0 || n >= 4096 ) return {};
+    return std::filesystem::path( std::wstring( buf, n ) ).parent_path().string();
+#else
+    std::error_code ec;
+    const std::filesystem::path p = std::filesystem::read_symlink( "/proc/self/exe", ec );
+    return ec ? std::string{} : p.parent_path().string();
+#endif
+}
+
+bool regularFile( const std::string& p ) {
+    if ( p.empty() ) return false;
+    std::error_code ec;
+    return std::filesystem::is_regular_file( p, ec );
+}
+
+// Resolve the `slangc` executable. Precedence (so an extracted bundle "just
+// works", and a system install is still honoured):
+//   1. beside the executable: <exe_dir>/slangc[.exe], <exe_dir>/bin/slangc[.exe]
+//   2. PHOENIX_SLANGC (a file, or a directory containing slangc)
+//   3. `slangc` on PATH
+//   4. the build-time baked path (in-tree dev fallback)
+// Returns an empty string when nothing is found; the caller reports it.
+// `bundled` (optional) is set true when the hit came from case 1.
+std::string resolveSlangc( bool* bundled = nullptr ) {
+    if ( bundled ) *bundled = false;
+#if defined(_WIN32)
+    const char* const exe = "slangc.exe";
+#else
+    const char* const exe = "slangc";
+#endif
+
+    struct Candidate {
+        std::string path;
+        bool bundled;
+    };
+    std::vector<Candidate> candidates;
+    const auto addDir = [&]( const std::string& d, bool is_bundled ) {
+        if ( d.empty() ) return;
+        candidates.push_back( { ( std::filesystem::path( d ) / exe ).string(), is_bundled } );
+    };
+
+    const std::string exe_dir = executableDir();
+    addDir( exe_dir, true );
+    addDir( ( std::filesystem::path( exe_dir ) / "bin" ).string(), true );
+
+    if ( const char* env = std::getenv( "PHOENIX_SLANGC" ); env && *env ) {
+        const std::string raw = unquote( env );
+        std::error_code ec;
+        if ( std::filesystem::is_directory( raw, ec ) )
+            addDir( raw, false );
+        else
+            candidates.push_back( { raw, false } );
+    }
+
+    if ( const char* path = std::getenv( "PATH" ); path && *path ) {
+        const std::string p( path );
+#if defined(_WIN32)
+        const char sep = ';';
+#else
+        const char sep = ':';
+#endif
+        std::size_t start = 0;
+        for ( ;; ) {
+            const std::size_t end = p.find( sep, start );
+            addDir( p.substr( start, end == std::string::npos ? std::string::npos : end - start ), false );
+            if ( end == std::string::npos ) break;
+            start = end + 1;
+        }
+    }
+
+    candidates.push_back( { unquote( PHOENIX_SLANGC ), false } ); // baked dev fallback
+
+    for ( const Candidate& c : candidates ) {
+        if ( regularFile( c.path ) ) {
+            if ( bundled ) *bundled = c.bundled;
+            return c.path;
+        }
+    }
+    return {};
+}
+
+// NOTE: there is deliberately no `slangc --version` probe here. The CLI does not
+// expose a stable version flag across Slang releases (v2026.14.1 rejects
+// `--version`), so a probe would be both fragile and noisy. Releases bundle the
+// tested Slang, which removes drift; an env/PATH-supplied Slang is the user's
+// responsibility.
 
 // Identity of one launch's buffer set. A compiled kernel is SHARED across buffer
 // sets (they have identical codegen), but its argument list is not: the arglist
@@ -248,8 +351,7 @@ std::string KernelRuntime::Key::cacheKey() const {
 
 KernelRuntime::KernelRuntime( Solver& solver, Dispatcher& dispatcher )
     : solver_( solver ), dispatcher_( dispatcher ) {
-    toolchain_.slangc = unquote( PHOENIX_SLANGC );
-    toolchain_.prelude_dir = unquote( PHOENIX_PRELUDE_DIR );
+    toolchain_.slangc = resolveSlangc();
     // Every compiler gets its own scratch directory under one run-unique base:
     // slangc's input file is named after the kernel ENTRY name, which does not
     // include the emitted-source hash, so two baked variants of the same key
@@ -272,10 +374,6 @@ void KernelRuntime::startWorkers() {
     // The disk-cache identity needs the running device + driver, and NVRTC may
     // need the toolkit include path — all backend-specific.
     probeToolchain( toolchain_ );
-
-    // The emitted source embeds `#include "complex.slang"` but not the prelude
-    // body, so fold the prelude content hash into the disk-cache identity too.
-    toolchain_.prelude_hash = DSL::jitPreludeHash( toolchain_.prelude_dir );
 
     // --jit cache/nocache/alwaysrecompile. A null cache_ is the "no disk cache"
     // state: JitCompiler::compile() falls straight through to compileSlow when

@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <sstream>
 
+#include "backend/cuda/cuda_availability.hpp"
+
 #include <cuda_runtime.h>
 
 namespace PHOENIX::Compute::Device::Backends {
@@ -44,12 +46,17 @@ double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 } // namespace
 
 int cudaCount() {
+    // Never touch the runtime when it could not be loaded: on a Windows binary
+    // with delay-loaded CUDA imports this keeps device enumeration from
+    // triggering a load-time failure.
+    if ( !CUDA::runtimeAvailable() ) return 0;
     int n = 0;
     if ( cudaGetDeviceCount( &n ) != cudaSuccess ) return 0;
     return n;
 }
 
 Info cudaInfo( int index ) {
+    if ( !CUDA::runtimeAvailable() ) return { "Unknown", "CUDA runtime not found", {} };
     cudaDeviceProp prop {};
     if ( index < 0 || cudaGetDeviceProperties( &prop, index ) != cudaSuccess )
         return { "Unknown", "", {} };
@@ -66,6 +73,7 @@ Info cudaInfo( int index ) {
 }
 
 int cudaSelected( int hint_index ) {
+    if ( !CUDA::runtimeAvailable() ) return -1;
     const int n = cudaCount();
     if ( n <= 0 ) return -1;
     // CUDA honours the requested index verbatim (there is no capability that
@@ -78,6 +86,7 @@ int cudaSelected( int hint_index ) {
 // Make `hint_index` the current device for the process. The --gpu validator
 // (system_initialization.cpp) has already clamped the index.
 void cudaSelect( int hint_index ) {
+    if ( !CUDA::runtimeAvailable() ) return;
     if ( hint_index >= 0 ) cudaSetDevice( hint_index );
 }
 

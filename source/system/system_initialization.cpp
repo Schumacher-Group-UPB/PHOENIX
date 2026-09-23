@@ -16,6 +16,9 @@
 #include "misc/escape_sequences.hpp"
 #include "system/envelope.hpp"
 #include "backend/backend.hpp"
+#ifdef PHOENIX_BACKEND_CUDA
+    #include "backend/cuda/cuda_availability.hpp"
+#endif
 #ifdef PHOENIX_BACKEND_VULKAN
     #include "backend/vulkan/vk_capabilities.hpp"
 #endif
@@ -1074,6 +1077,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     PHOENIX::print::debug( "Using Pulses: " + std::to_string( use_pulses ) );
     PHOENIX::print::debug( "Using Potentials: " + std::to_string( use_potentials ) );
     PHOENIX::print::debug( "Using Stochastic: " + std::to_string( use_stochastic ) );
+
+    // Backend preflight: an auto-selected CUDA backend falls back to Vulkan when
+    // the CUDA runtime is missing, so a single cuda+vulkan binary works on a
+    // machine that has only Vulkan. An explicit `--backend cuda` is left alone —
+    // makeDispatcher then reports the missing runtime cleanly.
+#if defined(PHOENIX_BACKEND_CUDA) && defined(PHOENIX_BACKEND_VULKAN)
+    if ( !backend_explicit && backend == "cuda" && !PHOENIX::CUDA::runtimeAvailable() ) {
+        PHOENIX::print::warn( "CUDA runtime not found; using the Vulkan backend." );
+        backend = "vulkan";
+    }
+#endif
 
     // Startup backend capability report: active backend, precision support,
     // compute devices, and available RNG engines.

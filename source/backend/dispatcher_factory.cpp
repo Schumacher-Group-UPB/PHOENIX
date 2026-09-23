@@ -10,8 +10,10 @@
 
 #include "backend/backend.hpp"
 #include "backend/dispatcher.hpp"
+#include "misc/print.hpp"
 
 #ifdef PHOENIX_BACKEND_CUDA
+    #include "backend/cuda/cuda_availability.hpp"
     #include "backend/cuda/dispatcher_cuda.hpp"
 #endif
 #ifdef PHOENIX_BACKEND_VULKAN
@@ -30,7 +32,27 @@ std::unique_ptr<Dispatcher> makeDispatcher( const std::string& backend, Solver& 
                                   "'. Available: " + BackendRegistry::availableNames() );
 
 #ifdef PHOENIX_BACKEND_CUDA
-    if ( name == "cuda" ) return std::make_unique<DispatcherCUDA>( solver );
+    if ( name == "cuda" ) {
+        // A missing CUDA runtime must be a clean error (or a Vulkan fallback for
+        // the multi-backend build), never a load-time crash: the CUDA imports are
+        // delay-loaded on Windows and this is the gate before any CUDA call.
+        if ( !CUDA::runtimeAvailable() ) {
+#ifdef PHOENIX_BACKEND_VULKAN
+            if ( backend.empty() ) {
+                PHOENIX::print::warn( "CUDA runtime not found; using the Vulkan backend." );
+                return std::make_unique<DispatcherVulkan>( solver );
+            }
+#endif
+            throw std::runtime_error(
+                "The CUDA runtime could not be loaded. Install a CUDA toolkit (12.x) and put its 'bin' "
+                "on PATH, or set PHOENIX_CUDA to the toolkit root"
+#ifdef PHOENIX_BACKEND_VULKAN
+                ", or select the Vulkan backend with --backend vulkan"
+#endif
+                "." );
+        }
+        return std::make_unique<DispatcherCUDA>( solver );
+    }
 #endif
 #ifdef PHOENIX_BACKEND_VULKAN
     if ( name == "vulkan" ) return std::make_unique<DispatcherVulkan>( solver );

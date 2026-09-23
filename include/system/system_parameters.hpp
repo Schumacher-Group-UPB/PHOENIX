@@ -125,6 +125,13 @@ class SystemParameters {
     std::string backend;
 
     /**
+     * @brief True when the user passed `--backend` explicitly. Lets the
+     * auto-selected default fall back to another compiled-in backend when the
+     * preferred one's runtime is missing, without overriding an explicit choice.
+     */
+    bool backend_explicit = false;
+
+    /**
      * @brief Device precision ceiling: the MAX element precision the run's DSL
      *        kernels and device matrices may use.
      *

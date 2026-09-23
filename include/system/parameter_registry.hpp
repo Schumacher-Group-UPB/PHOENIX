@@ -715,6 +715,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .get = getSt( &S::backend ),
           .set = []( S& s, const ParamValue& v ) {
               const std::string e = std::get<std::string>( v );
+              s.backend_explicit = true;
               if ( BackendRegistry::isAvailable( e ) ) {
                   s.backend = e;
               } else {

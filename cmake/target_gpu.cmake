@@ -63,11 +63,64 @@ target_compile_options(${EXE_NAME} PRIVATE
 
 if(PHOENIX_BACKEND_CUDA)
     find_package(CUDAToolkit REQUIRED)
-    target_link_libraries(${EXE_NAME} PRIVATE CUDA::cudart CUDA::cufft CUDA::curand)
+    # cudart is linked STATICALLY: nvcc's per-TU fat-binary registration
+    # (__cudaRegisterFatBinary) runs at static-init time, before main, so a
+    # delay-loaded cudart would abort the process before we could probe. Static
+    # cudart has no load-time DLL and keeps the CUDA toolkit optional.
+    target_link_libraries(${EXE_NAME} PRIVATE CUDA::cudart_static CUDA::cufft CUDA::curand)
     if(TARGET CUDA::cudadevrt)
         target_link_libraries(${EXE_NAME} PRIVATE CUDA::cudadevrt)
     endif()
     target_link_libraries(${EXE_NAME} PRIVATE CUDA::nvrtc CUDA::cuda_driver)
+
+    # Windows: make the CUDA runtime an optional, delay-loaded dependency so the
+    # binary STARTS on a machine without CUDA. The device seam and the dispatcher
+    # factory probe at runtime (see backend/cuda/cuda_availability.cpp) and either
+    # fall back to Vulkan or report a clean error instead of a load-time crash.
+    # The DLL names come from the linked CUDA::* targets, so they always match the
+    # toolkit the binary was built against.
+    if(WIN32)
+        # The imported targets expose the .lib, not the DLL, so resolve the real
+        # DLL names from the toolkit bin directory (cudart64_12.dll, ...).
+        function(phoenix_cuda_dll_name out_var pattern)
+            file(GLOB _hits "${CUDAToolkit_BIN_DIR}/${pattern}")
+            foreach(_hit IN LISTS _hits)
+                get_filename_component(_name "${_hit}" NAME)
+                # Skip the '.alt' variants (e.g. nvrtc64_120_0.alt.dll).
+                if(NOT _name MATCHES "\\.alt\\.")
+                    set(${out_var} "${_name}" PARENT_SCOPE)
+                    return()
+                endif()
+            endforeach()
+            set(${out_var} "" PARENT_SCOPE)
+        endfunction()
+
+        # cudart is static (above), so only the toolkit DLLs actually touched at
+        # runtime are delay-loaded. curand is device-header-only in PHOENIX (no
+        # host curand_* calls), so it is not an import either.
+        phoenix_cuda_dll_name(_cufft_dll "cufft64_*.dll")
+        phoenix_cuda_dll_name(_nvrtc_dll "nvrtc64_*.dll")
+
+        if(_cufft_dll AND _nvrtc_dll)
+            target_link_options(${EXE_NAME} PRIVATE
+                "/DELAYLOAD:${_cufft_dll}"
+                "/DELAYLOAD:${_nvrtc_dll}"
+                # The driver (nvcuda.dll) is delay-loaded too so the binary starts
+                # even on a machine with no NVIDIA driver at all.
+                "/DELAYLOAD:nvcuda.dll"
+            )
+            target_link_libraries(${EXE_NAME} PRIVATE delayimp)
+            target_compile_definitions(${EXE_NAME} PRIVATE
+                PHOENIX_CUDA_DLL_CUFFT="${_cufft_dll}"
+                PHOENIX_CUDA_DLL_NVRTC="${_nvrtc_dll}"
+                PHOENIX_CUDA_DLL_DRIVER="nvcuda.dll"
+            )
+            message(STATUS "PHOENIX: CUDA toolkit DLLs delay-loaded: ${_cufft_dll}, ${_nvrtc_dll}, nvcuda.dll")
+        else()
+            message(WARNING "PHOENIX: could not locate the CUDA toolkit DLLs under '${CUDAToolkit_BIN_DIR}'; "
+                            "the executable will link them as normal imports (load-time requirement).")
+        endif()
+    endif()
 endif()
 
 target_link_libraries(${EXE_NAME} PRIVATE PHOENIX::fftw PHOENIX::fftwf)
@@ -84,7 +137,6 @@ target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/dsl")
 target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_BINARY_DIR}/system")
 target_compile_definitions(${EXE_NAME} PRIVATE
     PHOENIX_SLANGC="$<TARGET_FILE:slangc>"
-    PHOENIX_PRELUDE_DIR="${PROJECT_SOURCE_DIR}/include/dsl/prelude"
 )
 
 if(PHOENIX_BACKEND_CUDA)
