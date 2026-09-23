@@ -151,9 +151,13 @@ void BenchmarkWindow::captureStoppedTimings( GuiContext& ctx ) {
     stopped_.stats = PHOENIX::BenchmarkExport::aggregateKernels( opts );
 
     stopped_.peak_gbs     = PHOENIX::KernelCostStore::peakBandwidthGBs();
-    stopped_.wall_s       = PHOENIX::TimeIt::totalRuntime();
+    stopped_.wall_s       = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed()
+                                                                 : PHOENIX::TimeIt::totalRuntime();
     stopped_.memory_bytes = PHOENIX::TimeIt::memoryBytes();
-    stopped_.iterations   = (size_t)sys.iteration;
+    // Steady-window iterations only: the first output step is preparation.
+    const size_t total_iters = (size_t)sys.iteration;
+    const size_t start_iter  = PHOENIX::TimeIt::wallStartIter();
+    stopped_.iterations   = total_iters > start_iter ? total_iters - start_iter : total_iters;
     stopped_.warmup       = sys.benchmark.warmup;
 
     // An empty store means the run never recorded anything; keeping valid=false
@@ -413,9 +417,14 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     // aggregate the table shows — so the header and the rows can never disagree.
     // Each of these three is a global read, so each has a frozen counterpart.
     const double peak_gbs = frozen_view ? stopped_.peak_gbs : PHOENIX::KernelCostStore::peakBandwidthGBs();
-    // Same definition the control window shows, so the two panels agree.
-    const double wall_s   = frozen_view ? stopped_.wall_s : PHOENIX::TimeIt::totalRuntime();
-    const size_t iters    = frozen_view ? stopped_.iterations : (size_t)sys.iteration;
+    // Same definition the control window shows, so the two panels agree: the
+    // steady-state wall window (the first output step's preparation is excluded).
+    const double live_wall = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed()
+                                                                 : PHOENIX::TimeIt::totalRuntime();
+    const double wall_s   = frozen_view ? stopped_.wall_s : live_wall;
+    const size_t total_it = (size_t)sys.iteration;
+    const size_t start_it = PHOENIX::TimeIt::wallStartIter();
+    const size_t iters    = frozen_view ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
     const double run_it_s = wall_s > 0.0 ? double( iters ) / wall_s : 0.0;
     const auto roofline = PHOENIX::BenchmarkExport::computeRoofline( stats, run_it_s );
 
@@ -1044,8 +1053,12 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
         // once this session has no solver the run's own wall time is the copy
         // taken at stop, not whatever the store holds by then.
         const bool   frozen_view = !ctx.hasSolver() && stopped_.valid;
-        const double wall_s = frozen_view ? stopped_.wall_s : PHOENIX::TimeIt::totalRuntime();
-        const size_t iters  = frozen_view ? stopped_.iterations : (size_t)sys.iteration;
+        const double live_wall = PHOENIX::TimeIt::wallElapsed() > 0.0 ? PHOENIX::TimeIt::wallElapsed()
+                                                                     : PHOENIX::TimeIt::totalRuntime();
+        const double wall_s = frozen_view ? stopped_.wall_s : live_wall;
+        const size_t total_it = (size_t)sys.iteration;
+        const size_t start_it = PHOENIX::TimeIt::wallStartIter();
+        const size_t iters  = frozen_view ? stopped_.iterations : ( total_it > start_it ? total_it - start_it : total_it );
         const double step_us = ( wall_s > 0.0 && iters > 0 ) ? wall_s * 1.0e6 / double( iters ) : 0.0;
         if ( step_us > 0.0 ) {
             const bool sane = hot < step_us;

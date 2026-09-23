@@ -118,7 +118,7 @@ struct Roofline {
  * timer this code can see is "Main-Loop", which wraps a whole OUTPUT INTERVAL
  * (hundreds of solver steps plus the display sync), so reading it as a step
  * time would understate the rate by two to three orders of magnitude. The rate the
- * user is shown is iterations / cumulative wall, and that is what belongs here.
+ * user is shown is steady iterations / steady wall, and that is what belongs here.
  *
  * @param stats          per-kernel aggregates.
  * @param measured_it_s  solver iterations per second as measured by the caller.
@@ -137,11 +137,16 @@ struct Metadata {
     int         N_c = 0;          ///< Grid width.
     int         N_r = 0;          ///< Grid height.
     /**
-     * @brief Solver iterations per second: iterations / cumulative wall, the same
-     * definition the control window and printCMD use. Carried here because the
-     * exporters have the metadata but not the SystemParameters.
+     * @brief Solver iterations per second over the steady-state window.
+     *
+     * iterations / steady wall elapsed (the first output step, i.e. first-use
+     * JIT compilation + warm-up, is excluded and reported separately as
+     * @ref preparation_s). Carried here because the exporters have the metadata
+     * but not the SystemParameters.
      */
     double      measured_it_s = 0.0;
+    /** @brief One-time preparation cost excluded from @ref measured_it_s, in seconds. */
+    double      preparation_s = 0.0;
 };
 
 /** @brief How to reduce the TimeIt instrumentation into stats. */

@@ -68,16 +68,22 @@ Metadata collectMetadata( const SystemParameters& system ) {
     m.phoenix_version  = PHOENIX_VERSION;
     m.N_c              = (int)system.p.N_c;
     m.N_r              = (int)system.p.N_r;
-    // The rate the user is shown (control window, printCMD): iterations over
-    // cumulative wall time.
+    m.preparation_s    = TimeIt::preparationSeconds();
+    // The rate the user is shown (control window, printCMD): iterations over the
+    // steady-state wall window. The first output step (first-use JIT compile +
+    // warm-up) is excluded and reported as preparation_s.
     //
-    // totalRuntime() sums EVERY recorded timing, not wall time. That works
-    // for a normal run only because the "Main-Loop" timer (harness.cpp) wraps the
-    // solver loop and dominates the sum. A driver that runs the solver without
-    // that timer -- the --harness config matrix -- gets the sum of kernel times
-    // instead and must override this field with its own measurement.
-    if ( const double wall = TimeIt::totalRuntime(); wall > 0.0 )
-        m.measured_it_s = double( system.iteration ) / wall;
+    // In a normal solver run TimeIt::wallElapsed() is published on every output
+    // step. A driver that runs the solver without the harness loop -- the
+    // --harness config matrix -- has no such timer, so it falls back to
+    // totalRuntime() and then overrides this field with its own per-step
+    // measurement (see bench_harness.cpp).
+    const double wall = TimeIt::wallElapsed() > 0.0 ? TimeIt::wallElapsed() : TimeIt::totalRuntime();
+    // Exclude the first output step's iterations: they are preparation, not part
+    // of the wall window the rate is measured over.
+    const double steady_iters = double( system.iteration ) - double( TimeIt::wallStartIter() );
+    if ( wall > 0.0 && steady_iters > 0.0 )
+        m.measured_it_s = steady_iters / wall;
 
     // The GPU name through the backend seam: the backend knows which device is
     // actually in use (the --gpu index may have been clamped) and how to
@@ -196,6 +202,8 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
     doc["metadata"]["gpu_name"]        = meta.gpu_name;
     doc["metadata"]["timestamp"]       = meta.timestamp;
     doc["metadata"]["phoenix_version"] = meta.phoenix_version;
+    doc["metadata"]["measured_it_s"]   = meta.measured_it_s;
+    doc["metadata"]["preparation_s"]   = meta.preparation_s;
 
     doc["kernels"] = nlohmann::json::array();
     for ( const auto& k : kernels ) {
@@ -225,7 +233,8 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
     double per_step = 0.0;
     for ( const auto& k : kernels ) per_step += k.mean_us;
     doc["totals"]["total_kernel_time_per_step_us"] = per_step;
-    doc["totals"]["total_wall_time_s"]             = TimeIt::totalRuntime();
+    doc["totals"]["total_wall_time_s"]             = TimeIt::wallElapsed() > 0.0 ? TimeIt::wallElapsed() : TimeIt::totalRuntime();
+    doc["totals"]["preparation_s"]                 = TimeIt::preparationSeconds();
 
     const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     doc["totals"]["roofline"] = {
@@ -348,7 +357,9 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
     for ( const auto& k : kernels ) per_step += k.mean_us;
     ss << std::string( 108, '-' ) << "\n";
     ss << "  total kernel time per step: " << std::fixed << std::setprecision( 3 ) << per_step << " us\n";
-    ss << "  total wall time           : " << TimeIt::totalRuntime() << " s\n";
+    ss << "  total wall time           : " << ( TimeIt::wallElapsed() > 0.0 ? TimeIt::wallElapsed() : TimeIt::totalRuntime() ) << " s\n";
+    if ( TimeIt::preparationSeconds() > 0.0 )
+        ss << "  preparation (first step)  : " << TimeIt::preparationSeconds() << " s\n";
 
     const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     if ( rl.bytes_per_step > 0 ) {

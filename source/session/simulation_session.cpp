@@ -1,6 +1,7 @@
 #include "session/simulation_session.hpp"
 
 #include <cctype>
+#include <chrono>
 #include <iostream>
 #include <type_traits>
 
@@ -204,6 +205,16 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     double complete_duration = 0.0;
     PHOENIX::Type::uint32 out_every_iterations = 1;
 
+    // Wall clock for the run. The first COMPLETED output step pays the first-use
+    // JIT compilation and warm-up; it is measured as PREPARATION and excluded
+    // from the steady-state clock the progress rate and ETA come from, so the
+    // reported speed no longer ramps as that one-time cost is amortised.
+    const auto run_start    = std::chrono::steady_clock::now();
+    auto       steady_start = run_start; ///< steady-state wall origin
+    double     steady_t_sim = 0.0;       ///< simulation time at that origin
+    size_t     steady_iter0 = 0;         ///< iteration count at that origin
+    bool       steady_started = false;
+
     try {
     while ( system.p.t < system.t_max && !st.stop.load() ) {
         {
@@ -214,10 +225,11 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         }
         if ( st.stop.load() ) break;
 
-        TimeThis(
+        const auto body_t0 = std::chrono::steady_clock::now();
+        bool interrupted_by_pause = false;
+        {
             auto start = system.p.t;
             bool force_fixed_time_step = false;
-            bool interrupted_by_pause = false;
 
             while ( ( !system.disableRender && system.p.t < start + system.output_every ) ||
                     (  system.disableRender  && system.p.t < out_every_iterations * system.output_every ) ) {
@@ -273,11 +285,32 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
                 st.display_t.store( system.p.t );
                 st.display_iteration.store( system.iteration );
-                complete_duration = PHOENIX::TimeIt::totalRuntime();
-                st.display_elapsed.store( complete_duration );
-                system.printCMD( complete_duration, system.iteration );
             }
-            , "Main-Loop" );
+        }
+        const auto body_t1 = std::chrono::steady_clock::now();
+        const double body_s = std::chrono::duration<double>( body_t1 - body_t0 ).count();
+        PHOENIX::TimeIt::addTime( "Main-Loop", body_s );
+
+        if ( !interrupted_by_pause ) {
+            if ( !steady_started ) {
+                const double prep_s = std::chrono::duration<double>( body_t1 - run_start ).count();
+                PHOENIX::TimeIt::setPreparation( prep_s );
+                PHOENIX::print::info( "Preparation (first output step, incl. JIT warm-up): "
+                                      + PHOENIX::CLIO::to_str( prep_s ) + " s" );
+                steady_start   = body_t1;
+                steady_t_sim   = system.p.t;
+                steady_iter0   = system.iteration;
+                steady_started = true;
+                PHOENIX::TimeIt::setWallStartSim( steady_t_sim );
+                PHOENIX::TimeIt::setWallStartIter( steady_iter0 );
+            }
+
+            complete_duration = std::chrono::duration<double>( body_t1 - steady_start ).count();
+            const size_t complete_iterations = system.iteration - steady_iter0;
+            PHOENIX::TimeIt::setWallElapsed( complete_duration );
+            st.display_elapsed.store( complete_duration );
+            system.printCMD( complete_duration, complete_iterations, steady_t_sim );
+        }
     }
     } catch ( const FatalError& ) {
         // PHOENIX::fatal() already printed the pretty message; only record the

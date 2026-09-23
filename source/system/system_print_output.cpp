@@ -438,8 +438,20 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     }
 
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Runtime Statistics ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
-    double total = PHOENIX::TimeIt::totalRuntime();
-    os << "Total Runtime: " << total << " s --> " << ( total / p.t * 1E3 ) << " ms/ps --> " << ( p.t / total ) << " ps/s --> " << ( total / iteration ) * 1e6 << " mus/it\n";
+    // The run's wall clock excludes the first output step (first-use JIT
+    // compilation + warm-up), which is reported separately as preparation. The
+    // steady rate is therefore derived from the steady window only.
+    const double total      = PHOENIX::TimeIt::wallElapsed();
+    const double prep       = PHOENIX::TimeIt::preparationSeconds();
+    const double steady_sim = p.t - PHOENIX::TimeIt::wallStartSim();
+    const double steady_iter = double( iteration ) - double( PHOENIX::TimeIt::wallStartIter() );
+    os << "Preparation: " << prep << " s\n";
+    os << "Total Runtime: " << total << " s";
+    if ( total > 0.0 && steady_sim > 0.0 )
+        os << " --> " << ( total / steady_sim * 1E3 ) << " ms/ps --> " << ( steady_sim / total ) << " ps/s";
+    if ( total > 0.0 && steady_iter > 0.0 )
+        os << " --> " << ( total / steady_iter ) * 1e6 << " mus/it";
+    os << "\n";
 
     os << EscapeSequence::BOLD << PHOENIX::print::centerString( " Infos ", content_width(), '-' ) << EscapeSequence::RESET << "\n";
     auto available_iterators = PHOENIX::IteratorInfoRegistry::registry();
@@ -482,18 +494,25 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     PHOENIX::print::print( os.str() );
 }
 
-void PHOENIX::SystemParameters::printCMD( double complete_duration, double complete_iterations ) {
+void PHOENIX::SystemParameters::printCMD( double complete_duration, double complete_iterations, double t_start ) {
     // The print module owns the terminal: it decides (from --cli and whether
     // stdout is a TTY) between the live 5-line block, 10% milestone text,
     // JSON/plain records or nothing, and throttles the redraw itself. This
     // call site only supplies the numbers.
+    //
+    // `complete_duration`/`complete_iterations` describe the steady-state window
+    // only: the first output step (first-use JIT compile + warm-up) is measured
+    // separately as preparation and excluded, so the rate does not ramp.
     print::Stats stats;
     stats.t            = p.t;
     stats.t_max        = t_max;
     stats.runtime_s    = complete_duration;
     stats.iterations   = complete_iterations;
     stats.dt           = p.dt;
-    stats.remaining_s  = p.t > 0.0 ? complete_duration * ( t_max - p.t ) / p.t : 0.0;
+    // Sim time actually covered by the steady window, so the ETA uses the
+    // steady rate rather than one measured from t = 0.
+    const double steady_sim_elapsed = p.t - t_start;
+    stats.remaining_s  = steady_sim_elapsed > 0.0 ? complete_duration * ( t_max - p.t ) / steady_sim_elapsed : 0.0;
     stats.it_per_s     = complete_duration > 0.0 ? complete_iterations / complete_duration : 0.0;
     stats.ms_per_iter  = complete_iterations > 0.0 ? complete_duration / complete_iterations * 1e3 : 0.0;
     stats.memory_mb    = (double)DeviceMatrixBase::global_total_device_mb_max;

@@ -535,8 +535,14 @@ class SystemParameters {
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
     /** @brief Print the backend capabilities. */
     void printCapabilities();
-    /** @brief Print the final command-line summary. */
-    void printCMD( double complete_duration, double complete_iterations );
+    /**
+     * @brief Print the final command-line summary.
+     *
+     * @p complete_duration is the steady-state wall elapsed time (excludes the
+     * first-step preparation); @p complete_iterations the iterations in that
+     * window; @p t_start the simulation time at the steady-state origin.
+     */
+    void printCMD( double complete_duration, double complete_iterations, double t_start );
     /** @brief Finalize the command-line output. */
     void finishCMD();
 };

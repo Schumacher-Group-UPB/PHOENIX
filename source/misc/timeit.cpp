@@ -7,6 +7,10 @@ namespace {
 std::map<std::string, std::vector<double>> times;
 std::map<std::string, double>              times_total;
 size_t                                    times_bytes = 0;
+double                                    wall_elapsed_s = 0.0;
+double                                    preparation_s  = 0.0;
+double                                    wall_start_sim = 0.0;
+std::size_t                               wall_start_iter = 0;
 std::mutex                                times_mutex;
 
 } // namespace
@@ -25,6 +29,46 @@ double PHOENIX::TimeIt::totalRuntime() {
         total += value;
     }
     return total;
+}
+
+void PHOENIX::TimeIt::setWallElapsed( double seconds ) {
+    std::lock_guard lock( times_mutex );
+    wall_elapsed_s = seconds;
+}
+
+double PHOENIX::TimeIt::wallElapsed() {
+    std::lock_guard lock( times_mutex );
+    return wall_elapsed_s;
+}
+
+void PHOENIX::TimeIt::setPreparation( double seconds ) {
+    std::lock_guard lock( times_mutex );
+    preparation_s = seconds;
+}
+
+double PHOENIX::TimeIt::preparationSeconds() {
+    std::lock_guard lock( times_mutex );
+    return preparation_s;
+}
+
+void PHOENIX::TimeIt::setWallStartSim( double sim_time ) {
+    std::lock_guard lock( times_mutex );
+    wall_start_sim = sim_time;
+}
+
+double PHOENIX::TimeIt::wallStartSim() {
+    std::lock_guard lock( times_mutex );
+    return wall_start_sim;
+}
+
+void PHOENIX::TimeIt::setWallStartIter( std::size_t iteration ) {
+    std::lock_guard lock( times_mutex );
+    wall_start_iter = iteration;
+}
+
+std::size_t PHOENIX::TimeIt::wallStartIter() {
+    std::lock_guard lock( times_mutex );
+    return wall_start_iter;
 }
 
 void PHOENIX::TimeIt::toFile( std::ofstream& file ) {
@@ -56,7 +100,11 @@ void PHOENIX::TimeIt::clear() {
     std::lock_guard lock( times_mutex );
     times.clear();
     times_total.clear();
-    times_bytes = 0;
+    times_bytes   = 0;
+    wall_elapsed_s = 0.0;
+    preparation_s  = 0.0;
+    wall_start_sim = 0.0;
+    wall_start_iter = 0;
 }
 
 size_t PHOENIX::TimeIt::memoryBytes() {
