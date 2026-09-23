@@ -276,6 +276,7 @@ ResolvedBindings resolveBindings( const DslSource& src, const EmitConfig& cfg ) 
         b.name = s.name;
         b.declared = s.types;
         b.is_shared = true;
+        b.shared_extent = s.extent;
         b.selected = resolveType( s.types, cfg.ceiling, s.name );
         b.index = -1;
         out.shared.push_back( std::move( b ) );

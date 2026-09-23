@@ -68,6 +68,7 @@
 #include "dsl/kernel_args.hpp"
 #include "misc/kernel_cost.hpp"
 #include "dsl/kernel_format.hpp"
+#include "solver/iterator/step_plan.hpp"
 
 namespace PHOENIX {
 
@@ -138,6 +139,7 @@ class KernelRuntime {
         NoiseConvolve,  ///< separable Gaussian convolution pass
         NoiseScale,     ///< in-place per-channel rescale
         BandwidthProbe, ///< STREAM-style copy; measures achievable bandwidth
+        FusedRK,        ///< whole fixed-step stage sequence in one tiled kernel
     };
 
     /**
@@ -199,6 +201,14 @@ class KernelRuntime {
         HaloTransferGeometry grid;  ///< halo scatter/gather: the MATRIX's own layout
                                     ///< (may differ from the solver's, e.g. the 1x1
                                     ///< halo-0 fft display matrices)
+        /**
+         * @brief FusedRK: the fixed-step plan to inline, and the interior tile
+         * size (cells per block). Both are part of the codegen identity — the
+         * emitted source bakes every stage's abscissa/weights and the tile shape.
+         */
+        StepPlan fused_plan;
+        int fused_tile_c = 0;
+        int fused_tile_r = 0;
 
         /**
          * @brief Deterministic, unique cache key (family + baked params + flags +

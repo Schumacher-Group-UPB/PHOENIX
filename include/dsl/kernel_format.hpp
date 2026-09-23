@@ -192,13 +192,20 @@ struct DeclaredMatrix {
  * @brief A `-- Shared --` declaration: a per-block `groupshared` array.
  *
  * Slang only allows `groupshared` at file scope, so the skeleton emits it ahead
- * of the entry, sized by the baked PHOENIX_BLOCK_SIZE define. No launch
- * argument, no scalar buffer — purely compile-time storage for block
- * reductions.
+ * of the entry, sized by `extent` (0 = the baked PHOENIX_BLOCK_SIZE define). No
+ * launch argument, no scalar buffer — purely compile-time storage for block
+ * reductions and the fused-RK per-stage tiles.
  */
 struct DeclaredShared {
     std::string name;              ///< declared name.
     std::vector<VectorType> types; ///< declared list, highest first
+    /**
+     * @brief Element count of the `groupshared` array; 0 = PHOENIX_BLOCK_SIZE.
+     *
+     * The fused-RK emitter requests explicit large tiles (tile area), which
+     * cannot be expressed through the block-size define.
+     */
+    int extent = 0;                ///< declared element count (0 = PHOENIX_BLOCK_SIZE)
 };
 
 /** @brief The parsed metadata model: declarations plus the verbatim body. */
@@ -253,10 +260,16 @@ struct GridGeometry {
  * block index) for block reductions. For full-grid and whole-grid kernels the
  * geometry is {count, 1, 0, 0, count}, which makes the Subgrid prologue
  * degenerate to `i = tid` over `count`.
+ *
+ * Fused is a tiled prologue of its own: a block covers a tile of the subgrid
+ * interior plus a halo, the body sees the tile's global padded index through
+ * `i` and the tile-local index through `phx_li`, and the per-stage state tiles
+ * live in `-- Shared --` storage sized by `DeclaredShared::extent`.
  */
 enum class SkeletonKind {
     Subgrid, ///< subgrid+halo addressing prologue.
     Linear,  ///< flat linear addressing prologue (exposes local_tid / group_id).
+    Fused,   ///< tiled fused-RK prologue (multi-tile blocks + groupshared tiles).
 };
 
 /**
@@ -324,6 +337,20 @@ struct EmitConfig {
     std::map<std::string, std::string> type_aliases; ///< "$T" -> "complex64 | complex32"
     int block_size = 256;      ///< threads per block.
     SkeletonKind kind = SkeletonKind::Subgrid; ///< addressing prologue shape
+    /**
+     * @brief Fused-RK tile geometry (only read when `kind == SkeletonKind::Fused`).
+     *
+     * The fused prologue computes the block's tile origin from the block index
+     * and the interior tile size; the emitted `PHOENIX_FUSED_*` defines carry
+     * these so the body and the host launch shape agree. `stages` is the number
+     * of RK stages the kernel executes (for the body's stage-count-dependent
+     * generated code, if any).
+     */
+    int fused_tile_c = 0;      ///< interior tile width (cells per block)
+    int fused_tile_r = 0;      ///< interior tile height (cells per block)
+    int fused_blocks_c = 0;    ///< tiles along the width
+    int fused_blocks_r = 0;    ///< tiles along the height
+    int fused_stages = 0;      ///< number of RK stages executed
     /** Elements each thread processes (1 = one element per thread, the classic
      *  shape). >1 selects the vectorized prologue: the kernel is launched over
      *  ceil(domain/ept) threads and the BODY is responsible for its own loop over
@@ -347,6 +374,7 @@ struct Binding {
     bool is_matrix = false;           ///< binds a device buffer.
     bool is_pointer_array = false;    ///< matrix binds the T** pointer array
     bool is_shared = false;           ///< -- Shared -- groupshared storage
+    int shared_extent = 0;            ///< shared only: element count (0 = PHOENIX_BLOCK_SIZE)
     bool readwrite = false;           ///< matrix emitted as RWStructuredBuffer
     int index = -1;                   ///< arguments vector index (-1 when baked/matrix)
     /**

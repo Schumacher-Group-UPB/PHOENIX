@@ -117,4 +117,15 @@ struct SummationSpec {
  */
 SummationSpec emitSummationSource( const SummationOptions& opts );
 
+/**
+ * @brief Select the summation-hook statements that assign `out(<target>)`,
+ *        preserving their `#if`/`#else`/`#endif` structure.
+ *
+ * Exposes the per-component slicing the summation emitter performs internally,
+ * so a generator that inlines the hook into another kernel (the fused RK
+ * emitter) reuses exactly the same selection rules. Returns an empty string
+ * when nothing assigns @p target.
+ */
+std::string sliceSummationHook( const std::string& body, const std::string& target );
+
 } // namespace PHOENIX::DSL

@@ -45,4 +45,18 @@ DslKernel emitKernel( const std::string& source_text, const std::string& name,
  */
 std::string debugReport( const DslKernel& kernel );
 
+/**
+ * @brief Whether a body references @p token once the baked `#if` blocks are
+ *        resolved against @p flags.
+ *
+ * The usage analysis emitKernel() runs internally, exposed for generators that
+ * must know which declarations a body really touches under the baked flags —
+ * notably the fused emitter, which decides from this which state components
+ * need groupshared tiles. Unknown flag symbols are false (C preprocessor
+ * semantics); the token match is whole-identifier (so `in_psi` does not match
+ * `in_psi_plus`).
+ */
+bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
+                   const std::string& token );
+
 } // namespace PHOENIX::DSL

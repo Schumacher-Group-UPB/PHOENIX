@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "dsl/emitter.hpp"
+#include "dsl/fused_emitter.hpp"
 #include "dsl/jit_cache.hpp"
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
@@ -52,6 +53,7 @@
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "backend/device_arguments.hpp"
+#include "solver/iterator/step_plan.hpp"
 #include "system/definition/system_document.hpp"
 #include "system/definition/kernel_binding.hpp"
 #include "systems_gen.hpp"
@@ -2411,6 +2413,138 @@ static void unitDocumentKernel() {
     }
 }
 
+// A synthetic explicit RK tableau with `s` stages: stage st is built from
+// K1..K(st-1) with equal coefficients, solution weights 1/s. Enough to drive
+// the fused emitter's codegen for any stage count (the physics is irrelevant
+// here; the emitted structure is what is checked).
+static PHOENIX::SchemeSpec syntheticFixedScheme( int s ) {
+    using namespace PHOENIX;
+    SchemeSpec spec;
+    spec.tableau.order = 1;
+    spec.tableau.c.assign( std::size_t( s ), 0.0 );
+    spec.tableau.a.assign( std::size_t( s ) + 1, {} );
+    for ( int i = 0; i < s; ++i ) spec.tableau.c[std::size_t( i )] = double( i ) / double( s );
+    for ( int st = 2; st <= s; ++st )
+        spec.tableau.a[std::size_t( st )].assign( std::size_t( st - 1 ), 1.0 / double( st - 1 ) );
+    spec.tableau.b.assign( std::size_t( s ), 1.0 / double( s ) );
+    return spec;
+}
+
+// Host-only: the fused emitter produces a body with the expected shared tiles,
+// tile-local index model and fused geometry for every built-in system and a
+// range of stage counts, and rejects adaptive plans.
+static void unitFusedEmitter() {
+    std::printf( "-- unit: fused RK emitter --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+    const ScalarCatalog& cat = solverScalarCatalog();
+
+    struct Sys { const char* name; const char* text; };
+    const Sys systems[] = {
+        { "gpscalar", kSystemSource_gpscalar },
+        { "gptetm", kSystemSource_gptetm },
+        { "nlse2d", kSystemSource_nlse2d },
+    };
+    const std::map<std::string, std::string> flags = {
+        { "PHOENIX_USE_TETM", "1" }, { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" },
+        { "PHOENIX_USE_PULSE", "1" }, { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+    const std::map<std::string, int> guards = {
+        { "PHOENIX_USE_TETM", 1 }, { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_PUMP", 1 },
+        { "PHOENIX_USE_PULSE", 1 }, { "PHOENIX_USE_POTENTIAL", 1 }, { "PHOENIX_USE_STOCHASTIC", 1 } };
+    const int stage_counts[] = { 2, 3, 4, 6, 13 };
+
+    for ( const Sys& sys : systems ) {
+        const SystemParseResult r = parseSystemSource( sys.text, sys.name );
+        CHECK( r.ok(), ( std::string( sys.name ) + " parses for the fused emitter" ).c_str() );
+        if ( !r.ok() ) continue;
+        const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+        CHECK( block != nullptr, ( std::string( sys.name ) + " has a compute block" ).c_str() );
+        if ( !block ) continue;
+        const DSL::DslSource physics = dslSourceFromKernelBlock( r.document, *block, cat );
+
+        for ( int s : stage_counts ) {
+            const SchemeSpec spec = syntheticFixedScheme( s );
+            const int halo = spec.maxStage();
+
+            DSL::FusedOptions o;
+            o.physics = physics;
+            o.plan = buildPlan( spec, false );
+            o.flags = flags;
+            o.subgrid_N_c = 32;
+            o.subgrid_N_r = 32;
+            o.halo = halo;
+            o.row_offset = 32 + 2 * halo;
+            o.tile_c = 2;
+            o.tile_r = 2;
+            o.ceiling = DSL::PrecisionCeiling::FP32;
+            for ( int mi : r.document.stateMatrices() ) {
+                const MatrixDecl& m = r.document.matrices[std::size_t( mi )];
+                DSL::FusedComponent c;
+                c.name = m.name;
+                c.types = m.types;
+                applySummationHook( r.document, cat, guards, m.name, c.hook );
+                o.components.push_back( std::move( c ) );
+            }
+
+            const std::string label = std::string( sys.name ) + " S" + std::to_string( s );
+            try {
+                const DSL::FusedSpec f = DSL::emitFusedSource( o );
+                CHECK( !f.source.body.empty(), ( label + " emits a body" ).c_str() );
+                CHECK( f.geometry.stages == s, ( label + " stage count" ).c_str() );
+                CHECK( f.geometry.tw == 2 + 2 * halo && f.geometry.th == 2 + 2 * halo,
+                       ( label + " tile extent" ).c_str() );
+                CHECK( f.source.body.find( "cur_" ) != std::string::npos, ( label + " has cur tiles" ).c_str() );
+                CHECK( f.source.body.find( "phx_li" ) != std::string::npos, ( label + " uses the tile-local index" ).c_str() );
+                CHECK( f.source.body.find( "k1_" ) != std::string::npos, ( label + " has K tiles" ).c_str() );
+
+                // Through the real emitter: the fused skeleton defines and the
+                // groupshared tiles must appear, and the arguments struct must
+                // carry `dt` (the fused update step).
+                DSL::EmitConfig cfg;
+                cfg.kernel_name = "fused_" + std::string( sys.name ) + "_" + std::to_string( s );
+                cfg.ceiling = DSL::PrecisionCeiling::FP32;
+                cfg.geometry = { 32, 32, halo, 0, 32 + 2 * halo };
+                cfg.kind = DSL::SkeletonKind::Fused;
+                cfg.fused_tile_c = f.geometry.tile_c;
+                cfg.fused_tile_r = f.geometry.tile_r;
+                cfg.fused_blocks_c = f.geometry.blocks_c;
+                cfg.fused_blocks_r = f.geometry.blocks_r;
+                cfg.fused_stages = f.geometry.stages;
+                cfg.flag_defines = flags;
+                const DSL::DslKernel k = DSL::emitKernel( f.source, cfg );
+                CHECK( k.source.find( "PHOENIX_FUSED_TW " ) != std::string::npos,
+                       ( label + " emits PHOENIX_FUSED_TW" ).c_str() );
+                CHECK( k.source.find( "groupshared complex<float> cur_" ) != std::string::npos,
+                       ( label + " emits groupshared cur tiles" ).c_str() );
+                CHECK( k.source.find( "arguments.float32" ) != std::string::npos,
+                       ( label + " vector-loads dt" ).c_str() );
+            } catch ( const std::exception& e ) {
+                CHECK( false, ( label + ": " + e.what() ).c_str() );
+            }
+        }
+
+        // Adaptive plans are rejected by the fused emitter (fixed-step only).
+        {
+            SchemeSpec a = syntheticFixedScheme( 4 );
+            a.adaptive = true;
+            a.shape = EmbeddedShape::NoExtraStage;
+            a.tableau.b_hat = a.tableau.b;
+            DSL::FusedOptions o;
+            o.physics = physics;
+            o.plan = buildPlan( a, true );
+            o.flags = flags;
+            o.subgrid_N_c = 32;
+            o.subgrid_N_r = 32;
+            o.halo = a.maxStage();
+            o.row_offset = 32 + 2 * o.halo;
+            o.tile_c = 2;
+            o.tile_r = 2;
+            CHECK_THROWS( DSL::emitFusedSource( o ),
+                          ( std::string( sys.name ) + " adaptive fused plan rejected" ).c_str() );
+        }
+    }
+}
+
 #ifdef PHOENIX_BACKEND_CUDA
 // Emit + compile (slangc -> NVRTC) every document kernel family for both
 // built-in systems. This is the per-family compile gate: a body
@@ -2502,6 +2636,101 @@ static void compileDocumentKernels( const Device& dev ) {
         }
     }
 }
+// Emit + compile (slangc -> NVRTC) the fused-RK kernel for every state count a
+// fixed-step scheme can produce (2..6 stages) on every built-in system, and
+// verify that an oversized scheme (NSRK78, 13 stages) reports the shared-memory
+// fallback instead of emitting an unbuildable kernel.
+static void compileFusedKernels( const Device& dev ) {
+    std::printf( "-- device: fused-RK kernel emit + compile --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+    const ScalarCatalog& cat = solverScalarCatalog();
+
+    struct Sys { const char* name; const char* text; };
+    const Sys systems[] = {
+        { "gpscalar", kSystemSource_gpscalar },
+        { "gptetm", kSystemSource_gptetm },
+        { "nlse2d", kSystemSource_nlse2d },
+    };
+    const std::map<std::string, std::string> flags = {
+        { "PHOENIX_USE_TETM", "1" }, { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" },
+        { "PHOENIX_USE_PULSE", "1" }, { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+    const std::map<std::string, int> guards = {
+        { "PHOENIX_USE_TETM", 1 }, { "PHOENIX_USE_RESERVOIR", 1 }, { "PHOENIX_USE_PUMP", 1 },
+        { "PHOENIX_USE_PULSE", 1 }, { "PHOENIX_USE_POTENTIAL", 1 }, { "PHOENIX_USE_STOCHASTIC", 1 } };
+
+    for ( const Sys& sys : systems ) {
+        const SystemParseResult r = parseSystemSource( sys.text, sys.name );
+        if ( !r.ok() ) { CHECK( false, ( std::string( sys.name ) + " parses" ).c_str() ); continue; }
+        const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+        if ( !block ) { CHECK( false, ( std::string( sys.name ) + " compute block" ).c_str() ); continue; }
+        const DSL::DslSource physics = dslSourceFromKernelBlock( r.document, *block, cat );
+
+        const auto buildOpts = [&]( int s, int tile, DSL::FusedOptions& o ) {
+            const SchemeSpec spec = syntheticFixedScheme( s );
+            o.physics = physics;
+            o.plan = buildPlan( spec, false );
+            o.flags = flags;
+            o.subgrid_N_c = 32;
+            o.subgrid_N_r = 32;
+            o.halo = spec.maxStage();
+            o.row_offset = 32 + 2 * o.halo;
+            o.tile_c = tile;
+            o.tile_r = tile;
+            o.ceiling = DSL::PrecisionCeiling::FP32;
+            for ( int mi : r.document.stateMatrices() ) {
+                const MatrixDecl& m = r.document.matrices[std::size_t( mi )];
+                DSL::FusedComponent c;
+                c.name = m.name;
+                c.types = m.types;
+                applySummationHook( r.document, cat, guards, m.name, c.hook );
+                o.components.push_back( std::move( c ) );
+            }
+        };
+
+        for ( int s : { 2, 3, 4, 6 } ) {
+            DSL::FusedOptions o;
+            buildOpts( s, 1, o );
+            const std::string label = std::string( "fused " ) + sys.name + " S" + std::to_string( s );
+            try {
+                const DSL::FusedSpec f = DSL::emitFusedSource( o );
+                CHECK( f.geometry.fits, ( label + " fits the shared budget" ).c_str() );
+                DSL::EmitConfig cfg;
+                cfg.kernel_name = "fused_" + std::string( sys.name ) + "_" + std::to_string( s );
+                cfg.ceiling = DSL::PrecisionCeiling::FP32;
+                cfg.geometry = { 32, 32, o.halo, 0, 32 + 2 * o.halo };
+                cfg.kind = DSL::SkeletonKind::Fused;
+                cfg.fused_tile_c = f.geometry.tile_c;
+                cfg.fused_tile_r = f.geometry.tile_r;
+                cfg.fused_blocks_c = f.geometry.blocks_c;
+                cfg.fused_blocks_r = f.geometry.blocks_r;
+                cfg.fused_stages = f.geometry.stages;
+                cfg.flag_defines = flags;
+                const DSL::DslKernel k = DSL::emitKernel( f.source, cfg );
+                (void)compileKernel( dev, k, cfg.kernel_name );
+                CHECK( true, ( label + " emits + compiles" ).c_str() );
+            } catch ( const std::exception& e ) {
+                CHECK( false, ( label + ": " + e.what() ).c_str() );
+            }
+        }
+
+        // NSRK78 (13 stages) cannot fit the static groupshared budget; the
+        // emitter must report that (the host then falls back to sequential)
+        // rather than hand the compiler an unbuildable kernel.
+        {
+            DSL::FusedOptions o;
+            buildOpts( 13, 2, o );
+            try {
+                const DSL::FusedSpec f = DSL::emitFusedSource( o );
+                CHECK( !f.geometry.fits, ( std::string( "fused " ) + sys.name
+                                          + " S13 reports the fallback" ).c_str() );
+            } catch ( const std::exception& e ) {
+                CHECK( false, ( std::string( "fused " ) + sys.name + " S13: " + e.what() ).c_str() );
+            }
+        }
+    }
+}
+
 #endif // PHOENIX_BACKEND_CUDA
 
 int main( int argc, char** argv ) {
@@ -2522,6 +2751,7 @@ int main( int argc, char** argv ) {
     unitDeviceArguments();
     unitJitCache();
     unitDocumentKernel();
+    unitFusedEmitter();
 
 #ifdef PHOENIX_BACKEND_CUDA
     try {
@@ -2556,6 +2786,7 @@ int main( int argc, char** argv ) {
         roundTripDeviceArguments( dev );
         emitCompileUtilityKernels( dev );
         compileDocumentKernels( dev );
+        compileFusedKernels( dev );
         roundTripStridedReduce( dev );
         unitHaloMapSpans();
         roundTripHalo( dev );

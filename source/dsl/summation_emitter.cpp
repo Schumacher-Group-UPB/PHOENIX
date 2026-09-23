@@ -354,6 +354,10 @@ std::string buildBody( const SummationOptions& o ) {
 
 } // namespace
 
+std::string sliceSummationHook( const std::string& body, const std::string& target ) {
+    return sliceHookBody( body, target );
+}
+
 SummationSpec emitSummationSource( const SummationOptions& opts ) {
     if ( opts.weights.empty() )
         throw std::runtime_error( "emitSummationSource: no Butcher weights" );

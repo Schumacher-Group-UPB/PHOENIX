@@ -172,6 +172,11 @@ void markUsedBindings( const std::string& body, const std::map<std::string, std:
 
 } // namespace
 
+bool bodyMentions( const std::string& body, const std::map<std::string, std::string>& flags,
+                   const std::string& token ) {
+    return containsToken( resolveFlagBlocks( body, flags ), token );
+}
+
 DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBackend backend ) {
     if ( src.empty() )
         throw std::runtime_error( "emitKernel: empty DSL source" );

@@ -90,7 +90,34 @@ const char* kVectorPrologue = R"SLANG(
     const int stage_stride = phx_row_offset * (phx_N_r + 2 * phx_halo);
 )SLANG";
 
+// Fused prologue (SkeletonKind::Fused): a block covers one tile of the subgrid
+// interior plus the fused halo. Unlike the other prologues it does NOT declare
+// `i` or early-return: the generated body loops over the tile's cells, deriving
+// both the tile-local index `phx_li` and the global padded index `i` per cell
+// (the aux envelope matrices are indexed by the GLOBAL index, the groupshared
+// state tiles by `phx_li`). `row_stride` / `stage_stride` keep the GLOBAL values
+// the aux matrices were laid out with.
+const char* kFusedPrologue = R"SLANG(
+    const int phx_row = PHOENIX_GEOM_ROW_OFFSET;
+    const int phx_P_r = PHOENIX_GEOM_N_R + 2 * PHOENIX_GEOM_HALO;
+    const int phx_P_c = PHOENIX_GEOM_N_C + 2 * PHOENIX_GEOM_HALO;
+    const int phx_TW = PHOENIX_FUSED_TW;
+    const int phx_TH = PHOENIX_FUSED_TH;
+    const int phx_elems = phx_TW * phx_TH;
+
+    const int phx_tid = int(tid.x) % PHOENIX_BLOCK_SIZE;
+    const int phx_block = int(tid.x) / PHOENIX_BLOCK_SIZE;
+    const int phx_bx = phx_block % PHOENIX_FUSED_BC;
+    const int phx_by = phx_block / PHOENIX_FUSED_BC;
+    const int phx_r0 = phx_by * PHOENIX_FUSED_TILE_R;
+    const int phx_c0 = phx_bx * PHOENIX_FUSED_TILE_C;
+
+    const int row_stride = phx_row;
+    const int stage_stride = phx_row * phx_P_r;
+)SLANG";
+
 const char* prologueFor( SkeletonKind kind, int elements_per_thread ) {
+    if ( kind == SkeletonKind::Fused ) return kFusedPrologue;
     if ( kind == SkeletonKind::Linear ) return kLinearPrologue;
     return elements_per_thread > 1 ? kVectorPrologue : kCudaPrologue;
 }
@@ -136,6 +163,19 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     // Block size (numthreads); the Linear prologue and the -- Shared -- arrays
     // size off the same baked define so the two always agree.
     out.defines["PHOENIX_BLOCK_SIZE"] = std::to_string( cfg.block_size );
+
+    // Fused tiling geometry: the tile interior, its halo-inclusive extent and the
+    // block grid. Only emitted for the fused prologue, so every existing kernel
+    // keeps byte-identical source (the parser test pins it).
+    if ( cfg.kind == SkeletonKind::Fused ) {
+        out.defines["PHOENIX_FUSED_TILE_C"] = std::to_string( cfg.fused_tile_c );
+        out.defines["PHOENIX_FUSED_TILE_R"] = std::to_string( cfg.fused_tile_r );
+        out.defines["PHOENIX_FUSED_BC"] = std::to_string( cfg.fused_blocks_c );
+        out.defines["PHOENIX_FUSED_BR"] = std::to_string( cfg.fused_blocks_r );
+        out.defines["PHOENIX_FUSED_TW"] = std::to_string( cfg.fused_tile_c + 2 * cfg.geometry.halo );
+        out.defines["PHOENIX_FUSED_TH"] = std::to_string( cfg.fused_tile_r + 2 * cfg.geometry.halo );
+        out.defines["PHOENIX_FUSED_STAGES"] = std::to_string( cfg.fused_stages );
+    }
 
     // Elements per thread: only meaningful (and only emitted) when the
     // vectorized prologue is in effect; the body reads it as its loop bound.
@@ -203,7 +243,11 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
         src += slangElementType( b.selected );
         src += " ";
         src += b.name;
-        src += "[PHOENIX_BLOCK_SIZE];\n";
+        src += "[";
+        // An explicit extent (the fused-RK state/stage tiles) overrides the
+        // block-size-sized reduction storage.
+        src += b.shared_extent > 0 ? std::to_string( b.shared_extent ) : "PHOENIX_BLOCK_SIZE";
+        src += "];\n";
     }
 
     src += "\n[shader(\"compute\")]\n";

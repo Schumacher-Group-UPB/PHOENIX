@@ -24,6 +24,7 @@
 #include "backend/dispatcher.hpp"
 #include "backend/reduce_types.hpp"
 #include "dsl/emitter.hpp"
+#include "dsl/fused_emitter.hpp"
 #include "dsl/hash.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/summation_emitter.hpp"
@@ -98,6 +99,7 @@ const char* familyName( KernelRuntime::Family f ) {
         case KernelRuntime::Family::NoiseConvolve: return "noise_convolve";
         case KernelRuntime::Family::NoiseScale: return "noise_scale";
         case KernelRuntime::Family::BandwidthProbe: return "bandwidth_probe";
+        case KernelRuntime::Family::FusedRK: return "fused_rk";
     }
     return "kernel";
 }
@@ -224,6 +226,22 @@ std::string KernelRuntime::Key::cacheKey() const {
     // The summation hook is selected per state component, so the component is
     // part of the codegen identity (empty for every other family).
     if ( !hook_target.empty() ) s += "|h:" + hook_target;
+    // FusedRK: the inlined fixed-step plan and the tile shape are baked into the
+    // emitted source, so both belong to the codegen identity. Serialize the
+    // generated action list compactly (verb/index/abscissa/role/weights).
+    if ( family == Family::FusedRK ) {
+        s += "|ft" + std::to_string( fused_tile_c ) + "," + std::to_string( fused_tile_r );
+        s += "|fp:";
+        for ( const StageAction& a : fused_plan.actions ) {
+            s += std::to_string( static_cast<int>( a.verb ) ) + "/" + std::to_string( a.index ) + "/"
+                 + literal( a.w ) + "/" + std::to_string( static_cast<int>( a.role ) ) + "/";
+            for ( std::size_t i = 0; i < a.weights.size(); ++i ) {
+                if ( i ) s += ',';
+                s += literal( a.weights[i] );
+            }
+            s += ';';
+        }
+    }
     return s;
 }
 
@@ -409,6 +427,55 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             const DSL::SummationSpec spec = DSL::emitSummationSource( opts );
             cfg.bake_set = spec.baked_weights;
             meta = DSL::emitKernel( spec.source, cfg );
+            break;
+        }
+        case Family::FusedRK: {
+            // One tiled kernel computing the whole fixed-step stage sequence in
+            // groupshared memory. The physics body is inlined per stage; the
+            // system summation hook is selected per state component. The tile
+            // shape and the fixed plan ride on the Key (they are baked into the
+            // emitted source), so they are part of the codegen identity.
+            const System::SystemDocument& doc = System::activeDocument();
+            cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
+                             int( system.p.halo_size ), 0,
+                             int( system.p.subgrid_row_offset ) };
+            cfg.flag_defines = physicsFlags( key );
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
+
+            std::map<std::string, int> hook_guards = system.guard_defines;
+            hook_guards["PHOENIX_USE_RESERVOIR"] = key.reservoir ? 1 : 0;
+            hook_guards["PHOENIX_USE_STOCHASTIC"] = key.stochastic ? 1 : 0;
+
+            DSL::FusedOptions fo;
+            fo.physics = documentSource( System::KernelKind::Compute, "compute" );
+            fo.plan = key.fused_plan;
+            fo.flags = cfg.flag_defines;
+            fo.subgrid_N_c = int( system.p.subgrid_N_c );
+            fo.subgrid_N_r = int( system.p.subgrid_N_r );
+            fo.halo = int( system.p.halo_size );
+            fo.row_offset = int( system.p.subgrid_row_offset );
+            fo.tile_c = key.fused_tile_c;
+            fo.tile_r = key.fused_tile_r;
+            fo.complex_dt = key.complex_dt;
+            fo.ceiling = ceiling();
+            for ( int mi : doc.stateMatrices() ) {
+                const System::MatrixDecl& m = doc.matrices[(std::size_t)mi];
+                DSL::FusedComponent comp;
+                comp.name = m.name;
+                comp.types = m.types;
+                System::applySummationHook( doc, System::solverScalarCatalog(), hook_guards,
+                                            m.name, comp.hook );
+                fo.components.push_back( std::move( comp ) );
+            }
+            const DSL::FusedSpec fused = DSL::emitFusedSource( fo );
+            cfg.kind = DSL::SkeletonKind::Fused;
+            cfg.fused_tile_c = fused.geometry.tile_c;
+            cfg.fused_tile_r = fused.geometry.tile_r;
+            cfg.fused_blocks_c = fused.geometry.blocks_c;
+            cfg.fused_blocks_r = fused.geometry.blocks_r;
+            cfg.fused_stages = fused.geometry.stages;
+            bakeScalars( fused.source, cfg );
+            meta = DSL::emitKernel( fused.source, cfg );
             break;
         }
         case Family::LinearFourier: {
