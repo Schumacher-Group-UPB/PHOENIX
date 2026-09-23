@@ -28,7 +28,7 @@ bool usesHalf( const DslKernel& kernel ) {
 JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitToolchain& tool ) {
     if ( cache_ ) {
         const std::string key = JitCache::keyFor( kernel.source,
-            jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version ) );
+            jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version, tool.prelude_hash ) );
         std::string cached_ptx;
         if ( cache_->load( key, cached_ptx ) ) {
             Result res{ NVRTC::CudaModule( cached_ptx ), cached_ptx, "JIT disk cache hit" };

@@ -23,6 +23,24 @@ std::string defaultCacheDir() {
 
 } // namespace
 
+std::string jitPreludeHash( const std::string& prelude_dir ) {
+    if ( prelude_dir.empty() ) return {};
+    // The files every emitted kernel includes (skeleton.cpp). Kept explicit so a
+    // new prelude include is a deliberate addition here too.
+    static const char* const kPreludeFiles[] = { "complex.slang", "philox.slang" };
+    std::string joined;
+    for ( const char* name : kPreludeFiles ) {
+        std::ifstream f( std::filesystem::path( prelude_dir ) / name, std::ios::binary );
+        if ( !f ) return {}; // prelude unreadable: omit the field entirely
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        joined += name;
+        joined += '\n';
+        joined += ss.str();
+    }
+    return hex64( fnv1a64( joined ) );
+}
+
 JitCache::JitCache() : JitCache( defaultCacheDir() ) {}
 
 JitCache::JitCache( std::string dir ) : dir_( std::move( dir ) ) {}

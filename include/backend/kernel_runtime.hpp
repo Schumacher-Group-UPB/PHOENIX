@@ -164,8 +164,12 @@ class KernelRuntime {
         int ch = 0;                 ///< baked current halo (0 for full-grid kernels)
         double w = 0.0;             ///< baked RK stage abscissa (physics)
         /**
-         * @brief Baked feature flags: TE/TM twin mode, reservoir coupling, pulse, pump,
-         * potential and stochastic noise.
+         * @brief Legacy feature flags: TE/TM twin mode, reservoir coupling, pulse,
+         * pump, potential and stochastic noise. They still drive physicsFlags()
+         * (the PHOENIX_USE_* defines a GP body gates on), but they are NO LONGER
+         * part of cacheKey(): since C1 the feature identity is the evaluated
+         * guard define map, which emitKernel() bakes into the source and folds
+         * into the variant group as a define-map digest.
          */
         bool tetm = false, reservoir = false, pulse = false, pump = false,
              potential = false, stochastic = false;
@@ -211,10 +215,13 @@ class KernelRuntime {
         int fused_tile_r = 0;
 
         /**
-         * @brief Deterministic, unique cache key (family + baked params + flags +
-         * precision). Also keys the arglist storage. The full compiled kernel
-         * identity additionally folds in the baked geometry (see kernel()): the
-         * Key is the codegen input minus the geometry defines.
+         * @brief Deterministic codegen-selector key (family + stage + ch + w +
+         * element/map/axis/n + weights + hook target + fused plan + component
+         * count). The six legacy feature booleans are deliberately absent: the
+         * feature identity lives in the evaluated guard define map, which
+         * emitKernel() folds into the variant group. The full compiled kernel
+         * identity additionally folds in geometry, block size, system and the
+         * emitted-source hash (see kernel()).
          */
         std::string cacheKey() const;
     };
@@ -264,6 +271,32 @@ class KernelRuntime {
      * has nothing ready.
      */
     void installReadyKernels();
+
+    /**
+     * @brief Prefetch brackets: with `prefetch_` set, launch() only EMITS and
+     *        ENQUEUES the variant for a missing kernel and returns — it never
+     *        compiles inline and never touches scalars/arglists.
+     *
+     * The dispatcher runs one such sweep over the step sequence before its real
+     * prepare pass, then blocks in waitAllCompiles(). That turns the cold-start
+     * compile from a serial chain (every first-use kernel compiled inline on the
+     * solver thread) into a parallel batch across the --jit worker pool. The
+     * subsequent prepare sweep finds every kernel installed and only builds
+     * arglists. Must be used together with beginPrepare()/endPrepare() so the
+     * non-launch work in the sequence is gated exactly as in the real pass.
+     */
+    void beginPrefetch();
+    /**
+     * @brief End the prefetch bracket.
+     */
+    void endPrefetch();
+
+    /**
+     * @brief Block until the compile queue is empty and no worker is mid-compile.
+     *        Results stay staged in async_results_ until installReadyKernels().
+     *        Call outside any stream capture. No-op when nothing is in flight.
+     */
+    void waitAllCompiles();
 
     /**
      * @brief Eagerly compile the standard GPE variant (stage 1, the solver's feature
@@ -691,6 +724,14 @@ class KernelRuntime {
      */
     void purgeArgLists();
     /**
+     * @brief Emit `key` and, when no variant of it is installed/queued/failed,
+     *        enqueue a compile on the worker pool. The prefetch sweep's entry
+     *        point; never compiles inline. `--debug kernels` still dumps here so
+     *        a prefetched kernel is dumped exactly once, like any other miss.
+     */
+    void prefetchKernel( const Key& key );
+
+    /**
      * @brief Compile `em` for `key`, honouring the async-compile policy.
      */
     CompiledKernel& compileKernel( const Key& key, Emitted em );
@@ -774,6 +815,13 @@ class KernelRuntime {
     std::map<std::string, std::unique_ptr<ArgSlot>> arglists_; ///< cached arglists, keyed by kernel identity
     bool preparing_ = false; ///< true during the prepare pass (compile/fill without launching)
     bool capturing_ = false; ///< true during stream capture (skip scalar fills)
+    /**
+     * @brief true during the dispatcher's prefetch sweep (see beginPrefetch):
+     * launch() emits + enqueues a missing kernel and returns instead of
+     * compiling it inline, so the whole step's first-use variants compile in
+     * parallel on the worker pool.
+     */
+    bool prefetch_ = false;
 
     /**
      * @brief Non-null while a launch capture is armed; see beginLaunchCapture(). Not

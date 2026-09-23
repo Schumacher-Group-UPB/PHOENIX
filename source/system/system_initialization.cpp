@@ -7,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <limits>
+#include <thread>
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/filehandler.hpp"
@@ -48,6 +49,14 @@ size_t parseSizeBytes( const std::string& s ) {
     else if ( suf == "g" || suf == "gb" )     mult = 1024ull * 1024 * 1024;
     else if ( !suf.empty() && suf != "b" )    return 0; // unknown suffix
     return (size_t)( val * mult );
+}
+
+// Default host thread count (`--threads`) and, when `--jit workers` is left at
+// 0, the JIT compile-worker count. hardware_concurrency() - 1 leaves a core for
+// the solver/OS; a single-core (or unknown) machine falls back to 1, never 0.
+unsigned defaultOmpThreads() {
+    const unsigned hw = std::thread::hardware_concurrency();
+    return hw > 1 ? hw - 1 : 1u;
 }
 
 } // namespace
@@ -170,9 +179,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     imag_time_amplitude = 0.0;
     use_imaginary_time = false;
     random_seed = 0;
-    omp_max_threads = 4;
+    omp_max_threads = defaultOmpThreads();
 #ifdef _OPENMP
-    omp_set_num_threads( omp_max_threads );
+    omp_set_num_threads( (int)omp_max_threads );
 #endif
 
     if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 )
@@ -861,9 +870,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             // Bare `--jit` selects nothing; say so rather than silently doing nothing.
             if ( !saw_keyword )
                 PHOENIX::print::warn( "--jit given without a keyword — using the defaults" );
-            if ( jit.workers < 1 ) {
-                PHOENIX::print::warn( "--jit workers must be at least 1 — using 1" );
-                jit.workers = 1;
+            if ( jit.workers < 0 ) {
+                PHOENIX::print::warn( "--jit workers must not be negative — using the default (--threads)" );
+                jit.workers = 0;
             }
             if ( jit.no_cache && !jit.cache_dir.empty() )
                 PHOENIX::print::warn( "--jit nocache overrides cache '" + jit.cache_dir + "'" );
@@ -1211,7 +1220,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // Same reasoning as --subgrids above, which the parser treats identically.
     if ( block_size_explicit )
         ss << "--blocksize " << block_size << "\n";
-    if ( omp_max_threads != Type::uint32( 4 ) ) // init() default, not the ctor's omp_get_max_threads()
+    if ( omp_max_threads != defaultOmpThreads() ) // init() default, not the ctor's omp_get_max_threads()
         ss << "--threads " << omp_max_threads << "\n";
     if ( bake_parameters )
         ss << "-bake\n";

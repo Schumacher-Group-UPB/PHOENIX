@@ -387,7 +387,8 @@ std::string Autotuner::cacheKey() const {
     const auto& sys = solver_.system;
     const auto& tool = solver_.dispatcher().jit().toolchain();
 
-    std::string s = DSL::jitToolchainTag( backendTag(), tool.arch_flag, tool.device_name, tool.driver_version );
+    std::string s = DSL::jitToolchainTag( backendTag(), tool.arch_flag, tool.device_name, tool.driver_version,
+                                          tool.prelude_hash );
     s += "|" + std::string( DSL::precisionCeilingName( sys.precision ) );
     s += "|" + std::to_string( sys.p.N_c ) + "x" + std::to_string( sys.p.N_r );
     s += "|halo" + std::to_string( sys.p.halo_size );

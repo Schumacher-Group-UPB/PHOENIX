@@ -31,6 +31,14 @@ struct JitToolchain {
      */
     std::string device_name;
     std::string driver_version;
+    /**
+     * @brief Hash of the Slang prelude files the emitted kernels `#include`
+     * ("complex.slang", "philox.slang"). Part of the disk-cache identity: the
+     * emitted source text does NOT embed the prelude, so without this a prelude
+     * edit would be served stale PTX. Empty when the prelude dir is unreadable
+     * (test toolchains / deployed binaries), which only costs one cache miss.
+     */
+    std::string prelude_hash;
     bool quiet = true;         ///< suppress the slangc command echo
 };
 

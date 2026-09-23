@@ -129,6 +129,24 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
         // (adaptive/benchmarking) there is no recording, so the real run below
         // compiles on the fly.
         if ( eff_with_graph ) {
+            // Prefetch sweep: emit + enqueue every first-use variant, then block
+            // once so the --jit worker pool compiles them concurrently. Without
+            // this the prepare pass below compiles each miss INLINE on this
+            // thread, one after another — the cold-start cost was N × (slangc +
+            // NVRTC) serial. Results are staged by waitAllCompiles and installed
+            // lazily by the prepare pass (no dirty flag, so no extra re-record).
+            kernels_->beginPrepare();
+            kernels_->beginPrefetch();
+            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+                current_subgrid_ = subgrid;
+                content();
+            }
+            kernels_->endPrefetch();
+            kernels_->endPrepare();
+            kernels_->waitAllCompiles();
+
+            // Real prepare pass: every variant is now compiled or failed, so this
+            // only allocates scalar buffers and builds arglists outside the capture.
             kernels_->beginPrepare();
             for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
                 current_subgrid_ = subgrid;

@@ -196,12 +196,13 @@ std::string KernelRuntime::Key::cacheKey() const {
     s += "|s" + std::to_string( stage );
     s += "|ch" + std::to_string( ch );
     s += "|w" + literal( w );
-    s += "|t" + std::string( flagText( tetm ) );
-    s += "|r" + std::string( flagText( reservoir ) );
-    s += "|p" + std::string( flagText( pulse ) );
-    s += "|u" + std::string( flagText( pump ) );
-    s += "|o" + std::string( flagText( potential ) );
-    s += "|st" + std::string( flagText( stochastic ) );
+    // NOTE: the six legacy feature booleans (tetm/reservoir/pulse/pump/potential/
+    // stochastic) are deliberately NOT part of this key any more. Since C1 the
+    // authoritative feature selection is the system document's evaluated guard
+    // map, which emitKernel() bakes into the emitted source and folds into the
+    // variant group as a define-map hash (the `|fh` field below). Keeping the
+    // booleans here duplicated that identity and tied the cache key to a legacy
+    // spelling. They remain Key fields because physicsFlags() still injects them.
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
     // The declared state component count is part of the codegen identity (the
@@ -272,6 +273,10 @@ void KernelRuntime::startWorkers() {
     // need the toolkit include path — all backend-specific.
     probeToolchain( toolchain_ );
 
+    // The emitted source embeds `#include "complex.slang"` but not the prelude
+    // body, so fold the prelude content hash into the disk-cache identity too.
+    toolchain_.prelude_hash = DSL::jitPreludeHash( toolchain_.prelude_dir );
+
     // --jit cache/nocache/alwaysrecompile. A null cache_ is the "no disk cache"
     // state: JitCompiler::compile() falls straight through to compileSlow when
     // setCache got a nullptr.
@@ -283,7 +288,11 @@ void KernelRuntime::startWorkers() {
         cache_->setBypassLoad( jit_cfg.always_recompile );
     }
 
-    const int worker_count = std::max( 1, jit_cfg.workers );
+    // --jit workers <n>: 0 means "follow --threads" (the host thread count,
+    // whose default is hardware_concurrency() - 1). At least one worker always
+    // exists so the async fallback path is never starved.
+    const int worker_count = std::max(
+        1, jit_cfg.workers > 0 ? jit_cfg.workers : int( solverSystem( solver_ ).omp_max_threads ) );
     for ( int i = 0; i < worker_count; ++i ) {
         DSL::JitToolchain tool = toolchain_;
         tool.work_dir = ( std::filesystem::path( work_base_ ) / ( "w" + std::to_string( i ) ) ).string();
@@ -309,6 +318,15 @@ void KernelRuntime::stopWorkers() {
 
 KernelRuntime::~KernelRuntime() {
     stopWorkers();
+    // Remove this run's scratch tree (<temp>/phoenix_jit_<stamp>/). The workers
+    // are joined above, so nothing can be writing into it any more. Without this
+    // every run leaks a directory (and its slangc outputs) into %TEMP%. Pure
+    // cleanup: a failure to remove must never abort teardown.
+    if ( !work_base_.empty() ) {
+        std::error_code ec;
+        std::filesystem::remove_all( work_base_, ec );
+        (void)ec;
+    }
 }
 
 void KernelRuntime::invalidate() {
@@ -321,8 +339,20 @@ void KernelRuntime::invalidate() {
 
 void KernelRuntime::beginPrepare() { preparing_ = true; }
 void KernelRuntime::endPrepare()   { preparing_ = false; }
+void KernelRuntime::beginPrefetch() { prefetch_ = true; }
+void KernelRuntime::endPrefetch()   { prefetch_ = false; }
 void KernelRuntime::beginCapture() { capturing_ = true; }
 void KernelRuntime::endCapture()   { capturing_ = false; }
+
+void KernelRuntime::waitAllCompiles() {
+    std::unique_lock<std::mutex> lk( async_mutex_ );
+    // Workers erase from async_inflight_ on success AND on failure, so a compile
+    // error ends the wait instead of hanging it; it surfaces at the next
+    // kernel() call for that key.
+    async_cv_.wait( lk, [&] {
+        return async_stop_ || ( async_queue_.empty() && async_inflight_.empty() );
+    } );
+}
 
 DSL::PrecisionCeiling KernelRuntime::ceiling() const {
     // Runtime device-precision ceiling (--precision); the DSL kernels compile
@@ -649,10 +679,26 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     // Key emit genuinely different kernels and must never serve as each other's
     // async fallback.
     geo += "|sys" + System::activeDocument().name;
+    // The evaluated feature/guard define map (the legacy PHOENIX_USE_* names plus
+    // arbitrary guard names) is the post-C1 source of truth for which code paths
+    // the kernel carries — it replaced the six legacy Key booleans in
+    // cacheKey(). Baked into the source, it already separates full_key via the
+    // source hash; folding a hash of it into the variant GROUP is what keeps the
+    // async fallback honest: a live stochastic/reservoir toggle must never be
+    // served a kernel compiled without its inputs. std::map iteration is sorted,
+    // so the digest is deterministic.
+    {
+        std::string defs;
+        for ( const auto& [name, value] : cfg.flag_defines ) {
+            defs += name; defs += '='; defs += value; defs += ';';
+        }
+        geo += "|fh" + DSL::hex64( DSL::fnv1a64( defs ) );
+    }
 
     // The variant group ("family_geo") is the FULL codegen identity minus the
-    // baked immediates: kstr (every codegen selector — family, stage, w, flags,
-    // elem, map, axis, n, weights) plus the geometry and block size. Only
+    // baked immediates: kstr (every codegen selector — family, stage, w, elem,
+    // map, axis, n, weights, hook target, fused plan) plus the geometry, block
+    // size, active system and feature-define digest. Only
     // kernels that differ solely in their baked values may replace each other;
     // grouping any coarser (e.g. on the family name alone) lets genuinely
     // different kernels — the complex and real halo transfers, the reduce maps,
@@ -710,6 +756,34 @@ void KernelRuntime::purgeArgLists() {
         if ( kernels_.count( identity ) ) { ++it; continue; }
         it = arglists_.erase( it );
     }
+}
+
+// Enqueue a compile for `key` on the worker pool without ever compiling inline.
+// The prefetch sweep's purpose is to get every first-use variant onto the pool
+// at once so the workers compile them concurrently; the real prepare pass then
+// finds them installed. A key already installed/queued/failed is skipped: the
+// first two would be redundant, the last is surfaced by kernel() later.
+void KernelRuntime::prefetchKernel( const Key& key ) {
+    const std::string key_str = key.cacheKey();
+    Emitted em = emitKernel( key, key_str );
+    if ( kernels_.count( em.full_key ) ) return;
+
+    // Dump on the miss path (same as kernel()), so --debug kernels still sees a
+    // prefetched kernel exactly once even though the prepare pass hits.
+    dumpKernelSource( key, em.full_key, em.meta );
+
+    auto& system = solverSystem( solver_ );
+    std::unique_lock<std::mutex> lk( async_mutex_ );
+    if ( async_errors_.count( em.full_key ) || async_results_.count( em.full_key )
+         || async_inflight_.count( em.full_key ) )
+        return;
+    async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
+                                          system.bake_parameters,
+                                          system.debug.dump_kernels && system.debug.dump_cuda,
+                                          system.jit.verbose,
+                                          key, std::move( em.meta ) } );
+    async_inflight_[em.full_key] = system.p.t;
+    async_cv_.notify_one();
 }
 
 // Compile a missed variant. Paths, in order:
@@ -1347,6 +1421,13 @@ void KernelRuntime::recordLaunchCost( const std::string& name, CompiledKernel& c
 void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                             LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                             const std::map<std::string, ScalarValue>* overrides ) {
+    // Prefetch sweep: emit + enqueue a missing variant, never compile inline and
+    // never touch scalars/arglists (see beginPrefetch).
+    if ( prefetch_ ) {
+        prefetchKernel( key );
+        return;
+    }
+
     // One cacheKey() build per launch, shared by the kernel and arglist lookups.
     const std::string key_str = key.cacheKey();
     CompiledKernel& ck = kernel( key, key_str );

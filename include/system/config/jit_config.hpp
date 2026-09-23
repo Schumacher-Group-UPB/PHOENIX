@@ -41,7 +41,12 @@ struct JitConfig {
     bool        no_cache = false;         ///< No disk cache at all (no load, no store).
     std::string cache_dir;                ///< "" = PHOENIX_CACHE_DIR, else ~/.cache/phoenix.
     bool        prewarm = true;           ///< Eager stage-1 compile at solver init.
-    int         workers = 1;              ///< Compile worker threads.
+    /**
+     * Compile worker threads. 0 = follow `--threads` (the host thread count,
+     * which itself defaults to hardware_concurrency() - 1), so the JIT compiles
+     * on the same pool size the user asked the host to use unless overridden.
+     */
+    int         workers = 0;
     bool        verbose = false;          ///< Per-compile timings + stall reporting.
 };
 

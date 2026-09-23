@@ -29,7 +29,7 @@ namespace PHOENIX::DSL {
  * in a way that alters generated kernels, so a stale PTX produced by an older
  * generator is never served.
  */
-inline constexpr const char* kDslGeneratorVersion = "2026-09-16.2";
+inline constexpr const char* kDslGeneratorVersion = "2026-09-23.1";
 
 /**
  * @brief Build the toolchain half of the cache identity.
@@ -46,9 +46,26 @@ inline constexpr const char* kDslGeneratorVersion = "2026-09-16.2";
  * @param driver_version  the running driver version.
  */
 inline std::string jitToolchainTag( const std::string& backend, const std::string& arch_flag,
-                                    const std::string& device_name, const std::string& driver_version ) {
-    return backend + "|" + arch_flag + "|" + device_name + "|" + driver_version + "|" + kDslGeneratorVersion;
+                                    const std::string& device_name, const std::string& driver_version,
+                                    const std::string& prelude_hash = {} ) {
+    return backend + "|" + arch_flag + "|" + device_name + "|" + driver_version + "|" + kDslGeneratorVersion
+           + "|" + prelude_hash;
 }
+
+/**
+ * @brief Content hash of the Slang prelude files slangc `-I`s (complex.slang,
+ *        philox.slang), for the disk-cache identity.
+ *
+ * The emitted kernel source text contains `#include "complex.slang"` but not the
+ * prelude body, so the source hash alone cannot invalidate a cached PTX when the
+ * prelude changes. Folded into jitToolchainTag() instead. Reads through
+ * @p prelude_dir; returns an empty string when the directory/files are missing
+ * (the cache key then simply omits the field — one guaranteed miss, never a
+ * stale hit).
+ *
+ * @param prelude_dir  the `-I` directory handed to slangc (JitToolchain::prelude_dir).
+ */
+std::string jitPreludeHash( const std::string& prelude_dir );
 
 /**
  * @brief Thread-safe persistent cache of compiled artifacts and small text blobs.
