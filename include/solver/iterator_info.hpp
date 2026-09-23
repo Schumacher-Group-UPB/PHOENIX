@@ -31,7 +31,7 @@ inline std::map<std::string, IteratorInfo>& registry() {
 
 /**
  * @brief Register one iterator's metadata under @p key.
- * @param key          the --iterator key.
+ * @param key          the `--solver` scheme key.
  * @param description  human-readable scheme description.
  * @param is_adaptive  true for embedded adaptive schemes.
  */

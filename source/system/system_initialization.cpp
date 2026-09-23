@@ -255,19 +255,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 #endif
     }
 
-    // -ssfm is a convenience alias for --iterator SSFM; --iterator wins if both given.
-    if ( PHOENIX::CLIO::findInArgv( "-ssfm", argc, argv ) != -1 &&
-         PHOENIX::CLIO::findInArgv( "--iterator", argc, argv ) == -1 )
-        iterator = "SSFM";
-
-    // --solver <scheme> [sequential|fused] is the preferred selector (D-D1-3);
-    // --iterator <scheme> stays as a deprecated alias that always means
-    // sequential. --solver wins when both are given, mirroring the -ssfm rule
-    // above. Parsed here rather than through the registry because the value is a
-    // scheme token optionally followed by a mode token (two tokens).
+    // --solver <scheme> [sequential|fused] [adaptive] is the single selector
+    // (D-D1-3). Parsed here rather than through the registry because the value is
+    // a scheme token followed by any number of keyword tokens, in any order.
     {
-        const int solver_idx   = PHOENIX::CLIO::findInArgv( "--solver", argc, argv );
-        const int iterator_idx = PHOENIX::CLIO::findInArgv( "--iterator", argc, argv );
+        const int solver_idx = PHOENIX::CLIO::findInArgv( "--solver", argc, argv );
 
         // A bare " " line separator is not a value; neither is a dash-prefixed flag.
         const auto is_value_token = []( const char* t ) {
@@ -275,32 +267,31 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             return !s.empty() && s[0] != '-' && s.find_first_not_of( " \t" ) != std::string::npos;
         };
 
-        if ( iterator_idx != -1 ) {
-            // The registry pass already applied the scheme; the alias is always
-            // sequential. Only warn when --solver does not take precedence.
-            execution_mode = ExecutionMode::Sequential;
-            if ( solver_idx == -1 )
-                PHOENIX::print::warn( "--iterator is deprecated; use --solver <scheme> <sequential|fused> instead." );
-        }
-
         if ( solver_idx != -1 ) {
+            execution_mode       = ExecutionMode::Sequential;
+            use_adaptive_timestep = false;
+
             if ( solver_idx + 1 < argc && is_value_token( argv[solver_idx + 1] ) )
                 iterator = argv[solver_idx + 1];
             else
                 PHOENIX::print::warn( "--solver given without a scheme; keeping '" + iterator + "'." );
 
-            // Optional mode token, only if it sits immediately after the scheme
-            // (a line separator or the next flag ends the pair).
-            execution_mode = ExecutionMode::Sequential;
-            if ( solver_idx + 2 < argc && is_value_token( argv[solver_idx + 2] ) ) {
-                ExecutionMode mode;
-                if ( parseExecutionMode( argv[solver_idx + 2], mode ) )
-                    execution_mode = mode;
-                else
-                    PHOENIX::print::warn( "Unknown --solver execution mode '" + std::string( argv[solver_idx + 2] ) +
-                                          "'; using sequential." );
+            // Remaining value tokens are the mode/adaptive keywords, any order,
+            // up to the next dash-prefixed flag or line separator.
+            for ( int k = solver_idx + 2; k < argc && is_value_token( argv[k] ); ++k ) {
+                const std::string kw = argv[k];
+                if ( kw == "adaptive" ) {
+                    use_adaptive_timestep = true;
+                } else {
+                    ExecutionMode mode;
+                    if ( parseExecutionMode( kw, mode ) )
+                        execution_mode = mode;
+                    else
+                        PHOENIX::print::warn( "Unknown --solver keyword '" + kw + "'; ignored." );
+                }
             }
-            PHOENIX::print::info( "Solver: " + iterator + " (" + executionModeName( execution_mode ) + ")" );
+            PHOENIX::print::info( "Solver: " + iterator + " (" + executionModeName( execution_mode ) +
+                                  ( use_adaptive_timestep ? ", adaptive" : "" ) + ")" );
         }
     }
 
@@ -1175,7 +1166,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( use_fft_mask )
         ss << "--fftEvery " << fft_every << "\n";
     if ( use_adaptive_timestep ) {
-        ss << "-adaptive\n";
         ss << "--rkvdt " << dt_min << " " << dt_max << "\n";
         ss << "--tol " << tolerance << "\n";
     }
@@ -1185,11 +1175,16 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             ss << " " << t << " " << dt;
         ss << "\n";
     }
-    // Scheme + execution strategy. Emitted only when non-default, so an ordinary
-    // RK4/sequential run stays terse; --iterator is never emitted (it is the
-    // deprecated alias and would break the fixed point).
-    if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential )
-        ss << "--solver " << iterator << " " << executionModeName( execution_mode ) << "\n";
+    // Scheme + execution strategy + adaptive keyword. Emitted only when
+    // non-default, so an ordinary RK4/sequential run stays terse.
+    if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential || use_adaptive_timestep ) {
+        ss << "--solver " << iterator;
+        if ( execution_mode != ExecutionMode::Sequential )
+            ss << " " << executionModeName( execution_mode );
+        if ( use_adaptive_timestep )
+            ss << " adaptive";
+        ss << "\n";
+    }
     if ( backend != BackendRegistry::defaultBackend().name )
         ss << "--backend " << backend << "\n";
 

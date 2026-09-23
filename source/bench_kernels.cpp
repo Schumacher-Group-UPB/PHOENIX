@@ -317,7 +317,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
 
         // The sum kernel's cost grows with the number of K terms it folds, and that
         // is what an iterator's order buys or costs. Key::weights is a RUNTIME field,
-        // so orders the current --iterator never uses can still be synthesized from
+        // so orders the current --solver scheme never uses can still be synthesized from
         // a captured descriptor by varying it.
         std::vector<Row>& sweep_rows = out.sweep;
         const Captured* sum_template = nullptr;
@@ -343,7 +343,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 row.section = "sum";
                 row.name = "sum order " + std::to_string( n );
                 row.launches_per_step = 1;
-                if ( n == used_order ) row.note = "<- used by --iterator " + system.iterator;
+                if ( n == used_order ) row.note = "<- used by --solver " + system.iterator;
                 try {
                     row.cost_keys = { cost_key };
                     double baseline = 0.0;

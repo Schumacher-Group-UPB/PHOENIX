@@ -3,6 +3,7 @@
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
+#include "dsl/kernel_format.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
 #include "backend/dispatcher_steps.hpp"
@@ -70,6 +71,20 @@ void Solver::initializeTemporalAmplitudes() {
         ta.slot = s.name;
         ta.envelope = s.envelope; // resolved once; no per-step name lookup
         dev_temporal_amplitudes.push_back( std::move( ta ) );
+    }
+    // Tag every amplitude buffer with the run's complex ceiling up front. A
+    // temporal slot that is not configured stays empty (count 0, no
+    // allocation), but the emitted kernel still declares its `<slot>_amp`
+    // bindings, so the element size has to match the kernel's resolved type or
+    // the KernelArgList cross-check rejects the binding (fp64 runs with any
+    // unconfigured temporal slot: fp64 tag 8 vs complex64 16). A later
+    // updateKernelTime() re-allocates a non-empty slot with its real count.
+    const DSL::VectorType osc_type = system.precision == DSL::PrecisionCeiling::FP64
+                                         ? DSL::VectorType::Complex64
+                                         : DSL::VectorType::Complex32;
+    for ( auto& ta : dev_temporal_amplitudes ) {
+        ta.amp.setElementType( osc_type );
+        ta.amp_next.setElementType( osc_type );
     }
 }
 

@@ -136,12 +136,12 @@ class SystemParameters {
     /**
      * @brief Execution strategy for the selected scheme (D-D1-3).
      *
-     * Selected with `--solver <scheme> <sequential|fused>`; `--iterator <scheme>`
-     * is the deprecated alias and always means sequential. Defaults to
+     * Selected with `--solver <scheme> [sequential|fused] [adaptive]`; the mode
+     * and `adaptive` keywords may follow the scheme in any order. Defaults to
      * sequential, so every legacy runstring/project is unaffected.
      */
     ExecutionMode execution_mode = ExecutionMode::Sequential;
-    bool use_adaptive_timestep;   ///< True when adaptive timestepping is requested.
+    bool use_adaptive_timestep;   ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
     Type::uint32 random_seed; ///< Seed for the random number generator.
 

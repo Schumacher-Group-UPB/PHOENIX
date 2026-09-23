@@ -118,6 +118,10 @@ const std::unordered_map<std::string, std::string>& legacyFlagHints() {
         { "--initReservoir", "envelope initialReservoir" },
         { "--initialReservoir", "envelope initialReservoir" },
         { "--mask", "envelope mask" },
+        // Removed solver-selector flags -> the `--solver <scheme> [keywords]` grammar.
+        { "--iterator", "solver <scheme> [sequential|fused] [adaptive]" },
+        { "-adaptive", "solver <scheme> adaptive" },
+        { "-ssfm", "solver SSFM" },
     };
     return m;
 }
@@ -132,6 +136,8 @@ void rejectLegacySystemFlags( int argc, char** argv, const std::string& system )
         const std::string& target = it->second;
         if ( target.rfind( "envelope ", 0 ) == 0 )
             hint = "--envelope " + target.substr( 9 ) + " <envelope arguments>";
+        else if ( target.rfind( "solver ", 0 ) == 0 )
+            hint = "--solver " + target.substr( 7 );
         else
             hint = "--system " + system + " " + target + " <value>";
         throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid (clean-break CLI). Use: " + hint );

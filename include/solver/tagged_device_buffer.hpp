@@ -74,6 +74,21 @@ class TaggedDeviceBuffer {
     DSL::VectorType elem() const {
         return elem_;
     }
+
+    /**
+     * @brief Tag the device element type WITHOUT allocating.
+     *
+     * For a declared temporal-envelope slot that is empty at initialization: the
+     * emitted kernel still declares its `<slot>_amp` / `<slot>_amp_next`
+     * bindings, so their element size must match the run's complex ceiling even
+     * before the first upload. Without this the buffer keeps its default fp64
+     * tag (8 bytes) and the KernelArgList cross-check rejects a complex64
+     * binding (16 bytes) — an fp64 run with any unconfigured temporal slot.
+     * A later `ensure()` re-allocates with the real element type and count.
+     */
+    void setElementType( DSL::VectorType elem ) {
+        elem_ = elem;
+    }
     /** @return the number of elements. */
     size_t count() const {
         return count_;

@@ -36,7 +36,7 @@ namespace PHOENIX {
  * @brief GPU Solver class providing the interface for the GPU solver.
  *
  * Holds the matrices, the backend Dispatcher and the FFT/RNG facilities, and
- * drives whichever time-stepping scheme was selected with --iterator. The
+ * drives whichever time-stepping scheme was selected with --solver. The
  * schemes themselves live in source/solver/iterator/ and register themselves
  * via REGISTER_SOLVER: fixed-step and embedded adaptive Runge-Kutta variants, a
  * Newton stepper, and the Split-Step Fourier Method. The Solver itself contains
@@ -569,7 +569,7 @@ class Solver : public PHOENIX::Bench::Sink {
      */
     void regenerateRegenMatrices();
 
-    /** @return the iterator's registered name, i.e. the --iterator key. */
+    /** @return the iterator's registered name, i.e. the --solver scheme key. */
     std::string name() const {
         return name_;
     }
@@ -593,7 +593,7 @@ class Solver : public PHOENIX::Bench::Sink {
    protected:
     /** If true, the solver .iterate() function provides adaptive time stepping. */
     bool is_adaptive_{ false };
-    std::string name_;            ///< --iterator key, set by the concrete iterator's constructor
+    std::string name_;            ///< --solver scheme key, set by the concrete iterator's constructor
     std::string description_;     ///< human-readable scheme description
     std::string butcher_tableau_; ///< pre-rendered tableau for the startup banner
 

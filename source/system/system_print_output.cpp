@@ -302,9 +302,8 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
 
             // The iterator list is generated, not stored — it depends on which
             // solvers registered themselves. SSFM is hidden when the active
-            // system declares no SSFM kernel blocks. Shown for --solver and its
-            // deprecated --iterator alias.
-            if ( d->cli_key && ( std::string( d->cli_key ) == "--solver" || std::string( d->cli_key ) == "--iterator" ) ) {
+            // system declares no SSFM kernel blocks. Shown under --solver.
+            if ( d->cli_key && std::string( d->cli_key ) == "--solver" ) {
                 os << PHOENIX::print::unifyLength( "", "", "Available:", L1, L2, L3 ) << "\n";
                 const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
                 for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() ) {

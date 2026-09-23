@@ -43,7 +43,7 @@ namespace PHOENIX {
  * @brief Factory and registry for the concrete Solver subclasses.
  *
  * An iterator registers itself at static initialization time under its
- * `--iterator` key; create() instantiates the one the run selected.
+ * `--solver` scheme key; create() instantiates the one the run selected.
  */
 class SolverFactory {
    public:
@@ -74,7 +74,7 @@ class SolverFactory {
      *
      * SSFM is capability-gated by the active system document: it is only
      * available when the document declares all three SSFM kernel blocks. A
-     * system without them rejects `--iterator SSFM` with a clear error rather
+     * system without them rejects `--solver SSFM` with a clear error rather
      * than silently falling back to another iterator.
      *
      * @param system  the run's parameters.
