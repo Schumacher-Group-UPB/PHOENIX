@@ -1,6 +1,4 @@
 #include "core/types.hpp"
-#include "backend/dispatcher_steps.hpp"
-#include "backend/step_dispatch.hpp"
 #include "solver/solver.hpp"
 
 namespace PHOENIX {
@@ -15,15 +13,17 @@ void Solver::configureScheme( const SchemeSpec& spec ) {
 }
 
 // The generic Runge-Kutta step. Every scheme is data (a SchemeSpec); this body
-// is the one place the generated sequence is executed. The plan is dispatched
-// only while solverSequence RECORDS (once per re-record); on replay the recorded
-// graph/command buffer runs instead, so there is no per-iteration plan work.
+// is the one place the generated sequence is executed. The plan is handed to the
+// execution strategy inside the solverSequence content lambda, which runs only
+// while the plan RECORDS (once per re-record); on replay the recorded
+// graph/command buffer runs instead, so there is no per-iteration plan work and
+// no per-iteration strategy dispatch.
 void Solver::step( bool variable_time_step ) {
     const bool adaptive = variable_time_step && is_adaptive_;
 
     if ( !adaptive ) {
         dispatcher().solverSequence( true, [this] {
-            dispatchPlan( dispatcher(), fixed_plan_ );
+            execution_strategy_->executeStep( fixed_plan_, false );
         } );
         return;
     }
@@ -31,7 +31,7 @@ void Solver::step( bool variable_time_step ) {
     bool accept = false;
     do {
         dispatcher().solverSequence( false, [this] {
-            dispatchPlan( dispatcher(), adaptive_plan_ );
+            execution_strategy_->executeStep( adaptive_plan_, true );
         } );
 
         accept = adaptTimeStep( adaptive_power_, false );

@@ -29,6 +29,21 @@ Per config the harness:
 One **full runstring per line** (the same CLI grammar as a normal launch); blank
 lines and `#` comments are ignored. Example: [`matrix.sample.txt`](matrix.sample.txt).
 
+### D1 equivalence ratchet (subplan 05)
+
+Two D1-specific specs live here (both are plain harness specs, force-added because
+`baselines/` is gitignored for run outputs):
+
+- [`d1_step1_matrix.txt`](d1_step1_matrix.txt) — the Step 1 equivalence matrix
+  (RK4, DP45, BoSha, NSRK78, SSFM × gpscalar/gptetm × fp32/fp64), spelled with
+  `--solver <scheme>`. For the pre-D1 binary translate to `--iterator <scheme>`.
+- [`d1_step2_ab.txt`](d1_step2_ab.txt) — the Step 2 A/B matrix; each pair differs only in
+  `--solver <scheme> sequential|fused`.
+
+[`d1_equivalence.md`](d1_equivalence.md) documents the manual pre-D1 vs post-D1 output
+comparison (git worktree + build + diff) and the sequential-vs-fused A/B. Correctness there
+is owner-reviewed; **no numeric acceptance thresholds** (D-D1-7 / B234 D-16/D-23/D-51).
+
 ## Results
 
 Results land in the resolved results dir (default `<--path>/benchmarks/`, or the

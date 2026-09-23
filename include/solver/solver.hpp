@@ -29,6 +29,7 @@
 #include "misc/escape_sequences.hpp"
 #include "solver/iterator/butcher_tableau.hpp"
 #include "solver/iterator/step_plan.hpp"
+#include "solver/execution_strategy.hpp"
 
 namespace PHOENIX {
 
@@ -618,6 +619,17 @@ class Solver : public PHOENIX::Bench::Sink {
      */
     StepPlan fixed_plan_;
     StepPlan adaptive_plan_;
+
+    /**
+     * @brief How the generated plans are executed per subgrid.
+     *
+     * Installed once in the constructor from `system.execution_mode`: the
+     * sequential, global-intermediate strategy today (fused is rejected until
+     * subplan 08). `step()` hands the selected plan to it inside the
+     * `solverSequence` content lambda, so the strategy runs once per subgrid
+     * while the plan records and never on replay.
+     */
+    std::unique_ptr<ExecutionStrategy> execution_strategy_;
 
     /** The adaptive dt-scaling exponent (1/(order+1) per scheme); unused when fixed. */
     Type::real adaptive_power_{ 1.0 };

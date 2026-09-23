@@ -83,8 +83,10 @@ class SolverFactory {
      *         unavailable for the active system.
      */
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
-        // The fused execution strategy is subplan 06/07/08 work. Reject the mode
-        // here with a clear message rather than silently running sequential.
+        // `sequential` is installed by the Solver constructor from
+        // system.execution_mode (subplan 06). The fused strategy lands in
+        // subplan 08; reject the mode here first, with a scheme-aware message,
+        // rather than silently running sequential.
         if ( system.execution_mode == ExecutionMode::Fused ) {
             throw std::invalid_argument(
                 "Fused execution ('--solver " + system.iterator + " fused') is not yet available; "

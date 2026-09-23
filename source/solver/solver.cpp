@@ -45,6 +45,11 @@ void solverMarkParametersClean( Solver& solver ) {
 
 Solver::Solver( SystemParameters& system )
     : system( system ), filehandler( system.filehandler ), dispatcher_( makeDispatcher( system.backend, *this ) ), fft_( dispatcher_->getFFT() ), rng_( dispatcher_->getRNG() ) {
+    // Pick the per-subgrid execution strategy from the run's mode. `fused` is
+    // rejected here too (the factory gates it earlier with a scheme-aware
+    // message) so a directly constructed solver can never run a mode it cannot
+    // honour. Uses dispatcher_, which the initializer list has already built.
+    execution_strategy_ = makeExecutionStrategy( system.execution_mode, *dispatcher_ );
     rng_->reseed( system.random_seed );
 }
 
