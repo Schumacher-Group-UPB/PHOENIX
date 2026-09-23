@@ -448,6 +448,25 @@ class Dispatcher {
      *                  K1 like the other verbs.
      */
     void errorK( const std::vector<double>& weights );
+
+    /**
+     * @brief Execute a fixed-step plan as ONE fused tiled kernel for the current
+     *        subgrid (D1 subplan 08).
+     *
+     * Binds the component step buffers as the kernel's stable input snapshot and
+     * the current state as its output, first capturing a per-component copy of
+     * the state into those buffers (the emitted `in_<c>`/`out_<c>` pair must not
+     * alias: tiled blocks overlap by the halo and would race). Everything lands
+     * in the recorded plan in order, so replay stays correct.
+     *
+     * Fixed-step only: the fused emitter rejects an adaptive plan. The tile is
+     * chosen once by KernelRuntime::chooseFusedTile() and cached.
+     *
+     * @param plan  the generated FIXED-step sequence to inline.
+     * @return      false when no fused variant fits the shared-memory budget; the
+     *              caller must fall back to the sequential path.
+     */
+    bool launchFusedRK( const StepPlan& plan );
     /** @} */
 
     /**
@@ -733,6 +752,25 @@ class Dispatcher {
      * right per-subgrid argument list.
      */
     Type::uint32 current_subgrid_ = 0;
+
+    /**
+     * @brief The fused-RK interior tile chosen by the one-time fit probe.
+     *
+     * `-1` = not probed yet; `0` = no tile fits (fall back to sequential); `>0`
+     * = the cached winner. Fixed for the run (the plan and geometry are), so it
+     * is decided on the first launchFusedRK() and reused by every subgrid.
+     */
+    int fused_tile_c_ = -1;
+    int fused_tile_r_ = -1;
+
+    /**
+     * @brief Set once the fused path is ruled out for this run (adaptive plan or
+     * no tile fits). launchFusedRK() then returns false immediately, so the
+     * caller's fallback (and its note) happens exactly once.
+     */
+    bool fused_unavailable_ = false;
+    /** @brief Whether the no-fit note has been printed (guards the repeat). */
+    bool fused_no_fit_noted_ = false;
 
     /**
      * @brief The named-parameter store.

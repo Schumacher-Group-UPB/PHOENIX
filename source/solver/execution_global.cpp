@@ -26,9 +26,10 @@ std::unique_ptr<ExecutionStrategy> makeExecutionStrategy( ExecutionMode mode, Di
         case ExecutionMode::Sequential:
             return std::make_unique<GlobalIntermediateStrategy>( dispatcher );
         case ExecutionMode::Fused:
-            throw std::invalid_argument(
-                "Fused execution ('--solver <scheme> fused') is not yet available; "
-                "use '--solver <scheme> sequential'." );
+            // The fused strategy falls back to the sequential path itself when
+            // the scheme is adaptive or no tile fits (subplan 08), so selecting
+            // it is always safe.
+            return std::make_unique<FusedTiledStrategy>( dispatcher );
     }
     throw std::invalid_argument( "makeExecutionStrategy: unknown execution mode." );
 }

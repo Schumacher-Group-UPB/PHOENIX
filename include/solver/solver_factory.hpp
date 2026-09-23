@@ -12,6 +12,7 @@
 
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
+#include "misc/print.hpp"
 #include "solver/solver.hpp"
 #include "solver/iterator_info.hpp"
 
@@ -83,17 +84,23 @@ class SolverFactory {
      *         unavailable for the active system.
      */
     static std::unique_ptr<Solver> create( SystemParameters& system ) {
-        // `sequential` is installed by the Solver constructor from
-        // system.execution_mode (subplan 06). The fused strategy lands in
-        // subplan 08; reject the mode here first, with a scheme-aware message,
-        // rather than silently running sequential.
+        const auto& key = system.iterator;
+
+        // Fused execution (D1 subplan 08) is fixed-step only. SSFM has no fused
+        // variant at all, and an embedded-pair scheme only falls back when the
+        // run actually uses adaptive stepping; a fixed-step run of an adaptive
+        // tableau still gets the fused path (D-D1-4). The FusedTiledStrategy
+        // also gates this at runtime for a directly constructed solver.
         if ( system.execution_mode == ExecutionMode::Fused ) {
-            throw std::invalid_argument(
-                "Fused execution ('--solver " + system.iterator + " fused') is not yet available; "
-                "use '--solver " + system.iterator + " sequential'." );
+            const auto info = registry_.find( key );
+            const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
+            if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) ) {
+                PHOENIX::print::warn( "Fused execution is fixed-step only; running '" + key
+                                      + "' on the sequential path." );
+                system.execution_mode = ExecutionMode::Sequential;
+            }
         }
 
-        const auto& key = system.iterator;
         if ( key == "SSFM" && !System::activeDocument().hasSsfm() ) {
             std::string available;
             for ( const auto& [k, info] : available_solvers() ) {

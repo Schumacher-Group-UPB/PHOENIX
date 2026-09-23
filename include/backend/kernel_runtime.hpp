@@ -284,6 +284,22 @@ class KernelRuntime {
     void kernelSync( const Key& key );
 
     /**
+     * @brief Choose the largest fused-RK tile that fits the static shared-memory
+     *        budget for `key` (a FusedRK key whose `fused_tile_c`/`fused_tile_r`
+     *        are ignored).
+     *
+     * Runs at plan-record time (once per run; the caller caches the result). The
+     * probe emits the variant for a descending list of square tile candidates and
+     * returns the first that fits. Returns `{0,0}` when even the smallest tile
+     * does not fit — the caller must then fall back to the sequential path.
+     *
+     * @param key  the fused codegen identity WITHOUT a tile (plan/geometry/flags
+     *             set; tile fields ignored).
+     * @return     the chosen interior tile size in cells, or `{0,0}` for no fit.
+     */
+    std::pair<int, int> chooseFusedTile( const Key& key );
+
+    /**
      * @brief True when nothing is queued for compilation and no worker is
      *        currently inside a compile.
      *

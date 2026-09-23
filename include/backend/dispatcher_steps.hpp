@@ -23,6 +23,7 @@
 #include "backend/state_bindings.hpp"
 #include "core/types.hpp"
 #include "dsl/summation_emitter.hpp"
+#include "misc/print.hpp"
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
 
@@ -278,6 +279,107 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
         kernels_->launch( key, m, subgrid, shape, "Sum for Error", 0, planStream() );
         reset = false;
     }
+}
+
+inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
+    auto& system = solver_.system;
+    auto& matrix = solver_.matrix;
+
+    // Codegen identity of the fused variant. The tile is filled in by the
+    // one-time probe below; every other field (plan, feature flags, component
+    // count) is fixed for the run.
+    KernelRuntime::Key base;
+    base.family = KernelRuntime::Family::FusedRK;
+    base.tetm = system.use_twin_mode;
+    base.reservoir = system.use_reservoir;
+    base.pulse = system.use_pulses;
+    base.pump = system.use_pumps;
+    base.potential = system.use_potentials;
+    base.stochastic = system.use_stochastic;
+    base.components = int( matrix.declaredStateComponents().size() );
+    base.complex_dt = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
+    base.fused_plan = plan;
+
+    // Capability/space gate: fixed-step plans only, and only when some tile can
+    // be held in groupshared memory. Both are settled once and cached; the
+    // caller falls back to the global-intermediate plan when this returns false.
+    if ( fused_unavailable_ ) return false;
+    if ( plan.adaptive ) {
+        fused_unavailable_ = true;
+        return false;
+    }
+    if ( fused_tile_c_ < 0 ) {
+        const std::pair<int, int> tile = kernels_->chooseFusedTile( base );
+        fused_tile_c_ = tile.first;
+        fused_tile_r_ = tile.second;
+    }
+    if ( fused_tile_c_ < 1 ) {
+        fused_unavailable_ = true;
+        if ( !fused_no_fit_noted_ ) {
+            PHOENIX::print::warn( "Fused execution: no fused tile fits the shared-memory budget for this "
+                                  "configuration; using the sequential path." );
+            fused_no_fit_noted_ = true;
+        }
+        return false;
+    }
+
+    const Type::uint32 subgrid = current_subgrid_;
+    const size_t stage_stride = system.p.subgrid_N2_with_halo;
+
+    // 1. Snapshot the current state into the component step buffers, captured
+    //    into the plan BEFORE the fused launch. The fused kernel reads this
+    //    stable copy (`in_<c>`) while writing the current state (`out_<c>`);
+    //    binding both to the live state would race, because neighbouring tiles
+    //    overlap by the halo and a block may overwrite a cell another block has
+    //    not loaded yet.
+    {
+        KernelRuntime::Key copy;
+        copy.family = KernelRuntime::Family::BandwidthProbe; // a flat out[i] = in[i]
+        copy.elem = KernelRuntime::Elem::Complex;
+        copy.n = int( stage_stride );
+        const LaunchShape shape = defaultLaunchShape( system.block_size, Type::uint32( stage_stride ) );
+        for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+            DeviceMatrix<Type::complex>& cur = *c.current;
+            DeviceMatrix<Type::complex>& buf = *c.buffer;
+            KernelRuntime::MatrixBindings cm;
+            cm.emplace( "in", cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
+            cm.emplace( "out", buf.binding( buf.getDevicePtr( subgrid ), stage_stride ) );
+            kernels_->launch( copy, cm, subgrid, shape, "FusedRK snapshot", 0, planStream() );
+        }
+    }
+
+    // 2. The fused kernel itself: reads the snapshot, writes the new state.
+    KernelRuntime::Key key = base;
+    key.fused_tile_c = fused_tile_c_;
+    key.fused_tile_r = fused_tile_r_;
+
+    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
+    KernelRuntime::MatrixBindings m;
+    for ( const std::string& n : matrix.declaredStateComponents() ) {
+        const MatrixContainer::StateComponent* c = matrix.component( n );
+        if ( c ) {
+            DeviceMatrix<Type::complex>& cur = *c->current;
+            DeviceMatrix<Type::complex>& buf = *c->buffer;
+            m.emplace( StateBindings::in( n ), buf.binding( buf.getDevicePtr( subgrid ), stage_stride ) );
+            m.emplace( StateBindings::out( n ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
+        } else {
+            m.emplace( StateBindings::in( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
+            m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, stage_stride } );
+        }
+    }
+    // Envelope / temporal-amplitude / noise inputs the body and hook read.
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, dp.random_number, stage_stride );
+
+    // One block per tile, `block_size` threads per block: the fused prologue
+    // derives its tile from a linear thread id, so the launch must be EXACTLY
+    // blocks_c * blocks_r blocks — it has no out-of-range early return.
+    const int blocks_c = ( int( system.p.subgrid_N_c ) + fused_tile_c_ - 1 ) / fused_tile_c_;
+    const int blocks_r = ( int( system.p.subgrid_N_r ) + fused_tile_r_ - 1 ) / fused_tile_r_;
+    LaunchShape shape;
+    shape.bx = system.block_size;
+    shape.gx = Type::uint32( blocks_c * blocks_r );
+    kernels_->launch( key, m, subgrid, shape, "FusedRK", 0, planStream() );
+    return true;
 }
 
 inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, DSL::VectorType elem ) {

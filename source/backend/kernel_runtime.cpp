@@ -468,6 +468,14 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                 fo.components.push_back( std::move( comp ) );
             }
             const DSL::FusedSpec fused = DSL::emitFusedSource( fo );
+            // The all-stages-in-shared storage is budgeted; a variant over the
+            // static groupshared limit must never reach the compiler. The host
+            // probes chooseFusedTile() before it asks for a launch, so this is
+            // the loud backstop for a caller that skipped the probe.
+            if ( !fused.geometry.fits )
+                throw std::runtime_error( "KernelRuntime: fused_rk tile (" + std::to_string( key.fused_tile_c )
+                                          + "x" + std::to_string( key.fused_tile_r ) + ", " + std::to_string( fused.geometry.shared_bytes )
+                                          + " B) exceeds the static shared-memory budget." );
             cfg.kind = DSL::SkeletonKind::Fused;
             cfg.fused_tile_c = fused.geometry.tile_c;
             cfg.fused_tile_r = fused.geometry.tile_r;
@@ -924,6 +932,33 @@ void KernelRuntime::kernelSync( const Key& key ) {
     // dump BEFORE it reaches the compiler (same as the kernel() miss path).
     dumpKernelSource( key, em.full_key, em.meta );
     compileInline( key, std::move( em ) );
+}
+
+std::pair<int, int> KernelRuntime::chooseFusedTile( const Key& key ) {
+    const auto& system = solverSystem( solver_ );
+    const int sub_c = int( system.p.subgrid_N_c );
+    const int sub_r = int( system.p.subgrid_N_r );
+
+    // Descending square candidates: the shared budget is linear in
+    // (tile + 2*halo)^2 * components * (stages + 2), so a larger tile amortises
+    // the halo read better and the first fit wins. Subplan 09 replaces this with
+    // an autotuned sweep; the static 48 KiB budget is the default here.
+    static const int kCandidates[] = { 64, 48, 32, 24, 16, 12, 8, 6, 4, 2, 1 };
+    for ( int t : kCandidates ) {
+        Key candidate = key;
+        candidate.fused_tile_c = std::min( t, sub_c );
+        candidate.fused_tile_r = std::min( t, sub_r );
+        if ( candidate.fused_tile_c < 1 || candidate.fused_tile_r < 1 ) continue;
+        // Probing is emit-only (no compile) and the first fit is reused for
+        // every subgrid of the run, so this runs once per configuration.
+        try {
+            (void)emitKernel( candidate, candidate.cacheKey() );
+            return { candidate.fused_tile_c, candidate.fused_tile_r };
+        } catch ( const std::exception& ) {
+            // Over budget (or otherwise unemittable): try the next smaller tile.
+        }
+    }
+    return { 0, 0 };
 }
 
 // A JIT worker: compiles queued variants one at a time on its own thread (on

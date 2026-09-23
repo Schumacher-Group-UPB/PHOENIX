@@ -72,16 +72,37 @@ class GlobalIntermediateStrategy final : public ExecutionStrategy {
 };
 
 /**
+ * @brief The local/fused tiled strategy: one tiled kernel per subgrid.
+ *
+ * For a fixed-step plan it asks the dispatcher to run the whole stage sequence as
+ * one fused kernel (D1 subplan 08); it falls back to the identical
+ * `GlobalIntermediateStrategy` path — with a one-time note — when the plan is
+ * adaptive or when no fused variant fits the shared-memory budget. The
+ * capability/space decision is settled on the first executed plan and cached, so
+ * a run never mixes the two paths step to step.
+ */
+class FusedTiledStrategy final : public ExecutionStrategy {
+   public:
+    /** @param dispatcher  the backend dispatcher owning the fused launch verb. */
+    explicit FusedTiledStrategy( Dispatcher& dispatcher );
+
+    void executeStep( const StepPlan& plan, bool variable_time_step ) override;
+
+   private:
+    Dispatcher& dispatcher_; ///< the dispatcher the plan is dispatched against
+};
+
+/**
  * @brief Build the execution strategy selected by the run's execution mode.
  *
- * `Sequential` returns a `GlobalIntermediateStrategy`. `Fused` is rejected with
- * a clear message until the fused strategy lands (subplan 08); the fused mode is
- * also gated earlier in `SolverFactory::create`.
+ * `Sequential` returns a `GlobalIntermediateStrategy`; `Fused` returns a
+ * `FusedTiledStrategy`, which runs a fixed-step plan as one tiled kernel per
+ * subgrid and transparently falls back to the sequential plan when the scheme is
+ * adaptive or no tile fits shared memory.
  *
  * @param mode        the run's execution mode.
  * @param dispatcher  the dispatcher the strategy executes against.
  * @return            the constructed strategy.
- * @throws std::invalid_argument when @p mode is not yet available.
  */
 std::unique_ptr<ExecutionStrategy> makeExecutionStrategy( ExecutionMode mode, Dispatcher& dispatcher );
 
