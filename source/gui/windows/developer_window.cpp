@@ -65,7 +65,7 @@ void openInFileBrowser( const std::string& dir ) {
 // Where --debug kernels writes. Mirrors KernelRuntime::debugDumpDir(), which is
 // private; if that convention ever changes, this is the one place to follow it.
 std::string debugDumpDirFor( SystemParameters& sys ) {
-    return sys.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.debug.path;
+    return sys.jit.debug.path.empty() ? sys.filehandler.outputPath + "debug/kernels/" : sys.jit.debug.path;
 }
 
 } // namespace
@@ -394,7 +394,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
 
 void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     auto& sys = ctx.system();
-    auto& dbg = sys.debug;
+    auto& dbg = sys.jit.debug;
 
     if ( !debug_synced_ ) {
         std::strncpy( debug_filter_, dbg.filter.c_str(), sizeof( debug_filter_ ) - 1 );

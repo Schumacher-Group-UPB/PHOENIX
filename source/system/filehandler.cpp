@@ -83,11 +83,15 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     if ( outputFiletype == "matlab" ) {
         outputFiletype = "mat";
     }
-    if ( outputFiletype != "ash" && outputFiletype != "npy" && outputFiletype != "txt"  && outputFiletype != "mat" ) {
+    if ( outputFiletype.empty() ) {
+        // No --outputFileType given: silently take the default. Warning here
+        // used to fire on every ordinary run.
+        outputFiletype = "txt";
+    } else if ( outputFiletype != "ash" && outputFiletype != "npy" && outputFiletype != "txt"  && outputFiletype != "mat" ) {
         PHOENIX::print::warn( "Invalid output file type '" + outputFiletype + "'. Defaulting to 'txt'..." );
         outputFiletype = "txt";
     }
-    PHOENIX::print::info( "Output file type set to '" + outputFiletype + "'" );
+    PHOENIX::print::debug( "Output file type set to '" + outputFiletype + "'" );
 
     if ( PHOENIX::CLIO::findInArgv( "-verboseIO", argc, argv ) != -1 ) {
         outputLog = true;

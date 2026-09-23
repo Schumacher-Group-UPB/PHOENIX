@@ -264,14 +264,14 @@ class SystemParameters {
     /**
      * @brief Run-mode configuration structs, aliased from PHOENIX namespace scope.
      *
-     * The structs live in include/system/config/ (BenchmarkConfig, DebugConfig,
+     * The structs live in include/system/config/ (BenchmarkConfig, CliConfig,
      * JitConfig, AutotuneConfig, HarnessConfig), so a consumer can include just
      * the one it needs. These aliases keep the `SystemParameters::JitConfig`
-     * spelling of every existing call site valid.
+     * spelling of every existing call site valid. DebugConfig is nested inside
+     * JitConfig (`--jit debug ...`) and is reached as `SystemParameters::jit.debug`.
      */
     using BenchmarkConfig = PHOENIX::BenchmarkConfig;
     using CliConfig       = PHOENIX::CliConfig;
-    using DebugConfig     = PHOENIX::DebugConfig;
     using JitConfig       = PHOENIX::JitConfig;
     using AutotuneConfig  = PHOENIX::AutotuneConfig;
     using HarnessConfig   = PHOENIX::HarnessConfig;
@@ -285,10 +285,10 @@ class SystemParameters {
     /** @brief --cli — see CliConfig in system/config/cli_config.hpp. */
     CliConfig cli;
 
-    /** @brief --debug — see DebugConfig in system/config/debug_config.hpp. */
-    DebugConfig debug;
-
-    /** @brief --jit — see JitConfig in system/config/jit_config.hpp. */
+    /**
+     * @brief --jit — see JitConfig in system/config/jit_config.hpp.
+     *        Kernel-source dumping (`--jit debug ...`) lives in `jit.debug`.
+     */
     JitConfig jit;
 
     /** @brief --autotune — see AutotuneConfig in system/config/autotune_config.hpp. */

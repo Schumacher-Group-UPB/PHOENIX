@@ -251,7 +251,7 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
             if ( log ) {
                 std::string temps;
                 for ( int j : L.temporals ) temps += ( temps.empty() ? "" : "+" ) + s_temp[(size_t)j];
-                PHOENIX::print::info( "Envelope " + label + ": merging a layer sharing temporal ["
+                PHOENIX::print::debug( "Envelope " + label + ": merging a layer sharing temporal ["
                                       + ( temps.empty() ? std::string( "none" ) : temps ) + "] (spatial profiles summed)" );
             }
             M.terms.insert( M.terms.end(), L.terms.begin(), L.terms.end() );
@@ -379,11 +379,11 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
     const auto& key = all_keys.front();
 
     while ( ( index = PHOENIX::CLIO::findInArgv( all_keys, argc, argv, index, "--" ) ) != -1 ) {
-        PHOENIX::print::info( "Parsing envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::debug( "Parsing envelope '" + key + "'", PHOENIX::print::Style::Secondary );
         // If first argument is "load", save the next argument as the path to the file to load!
         if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", ++index ) == "load" ) {
             auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-            PHOENIX::print::info( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
+            PHOENIX::print::debug( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
             auto spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
@@ -447,7 +447,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         TemporalSpec ts;
                         if ( t_peek == "load" ) {
                             ts.load_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_path", index );
-                            PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
+                            PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
                         } else {
                             ts.type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
                             ts.t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
@@ -481,7 +481,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 }
 
                 ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
-                PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
                 if ( temporals.empty() ) {
                     ret.addTemporal( 0, 0, 0, "constant" );
@@ -491,7 +491,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                             ret.addTemporal( ts.load_path );
                         } else {
                             ret.addTemporal( ts.t0, ts.sigma, ts.freq, ts.type );
-                            PHOENIX::print::success( "Added Temporal Component '" + ts.type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                            PHOENIX::print::debug( "Added temporal component '" + ts.type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
                         }
                     }
                 }
@@ -536,7 +536,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, leg_ads_mode, leg_ads_value );
         }
 
-        PHOENIX::print::success( "Added Spacial Component to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
         // If the next argument is "time", read one or more temporal components
         // (several `time` clauses attach to the same `add`).
@@ -550,7 +550,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             temporal_seen = true;
             if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", index ) == "load" ) {
                 auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-                PHOENIX::print::info( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
+                PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
                 ret.addTemporal( path );
             } else {
                 index--;
@@ -560,7 +560,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
                 freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
                 ret.addTemporal( t0, sigma, freq, s_type );
-                PHOENIX::print::success( "Added Temporal Component '" + s_type + "' to Envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                PHOENIX::print::debug( "Added temporal component '" + s_type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
             }
         }
         if ( !temporal_seen )

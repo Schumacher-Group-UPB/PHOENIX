@@ -7,11 +7,6 @@
 
 namespace PHOENIX {
 
-/** @brief When true, matrix allocation is logged via print::debug. */
-static inline bool global_matrix_creation_log = false;
-/** @brief When true, matrix transfer is logged via print::debug. */
-static inline bool global_matrix_transfer_log = false;
-
 /**
  * @brief Base class for all device matrices. Mostly a gimmick to have a global
  * counter for the total amount of allocated device memory.

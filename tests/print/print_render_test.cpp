@@ -244,6 +244,25 @@ int main() {
         check( print::prefixWidth() >= 5, "prefixWidth covers sign + separator" );
     }
 
+    // ---- trace level + quiet scope ---------------------------------------
+    {
+        CliConfig cfg;
+        cfg.color    = CliConfig::Color::Never;
+        cfg.progress = CliConfig::Progress::Off;
+        print::configure( cfg );
+
+        const std::string tr = print::format( print::Level::Trace, "trace line" );
+        check( tr.find( "trace line" ) != std::string::npos, "trace keeps the message" );
+        check( tr.find( "  | " ) != std::string::npos, "trace keeps the gutter" );
+
+        check( !print::quietActive(), "quiet scope is inactive by default" );
+        {
+            print::QuietScope q;
+            check( print::quietActive(), "quiet scope is active inside the scope" );
+        }
+        check( !print::quietActive(), "quiet scope is inactive after leaving the scope" );
+    }
+
     std::cout << ( failures == 0 ? "ALL PASS" : "FAILURES" ) << ": " << failures << "\n";
     return failures == 0 ? 0 : 1;
 }

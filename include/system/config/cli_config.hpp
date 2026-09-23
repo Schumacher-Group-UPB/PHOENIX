@@ -16,12 +16,13 @@ namespace PHOENIX {
  *
  * Console presentation policy on two independent axes:
  *
- *   - verbosity — what gets logged (error < warn < info < debug);
+ *   - verbosity — what gets logged (error < warn < info < debug < trace);
  *   - progress  — how interim progress is rendered (live 5-line block, 10%
  *                 milestone text, JSON/plain records, or nothing).
  *
  * `verbose` / `less` / `mute` are shorthands that set both axes at once:
- *   - `verbose` = debug verbosity;
+ *   - `verbose` = debug verbosity (trace is only ever enabled by an explicit
+ *     `loglevel trace`; it is far too verbose to be a shorthand);
  *   - `less`    = info verbosity + milestone progress (linear, log-friendly);
  *   - `mute`    = error verbosity + no progress (only errors + the final result).
  *
@@ -32,7 +33,7 @@ namespace PHOENIX {
 struct CliConfig {
     enum class Progress { Auto, Live, Milestones, Json, Plain, Off }; ///< Interim-progress rendering style.
     enum class Color { Auto, Always, Never };                         ///< Colour policy for ANSI output.
-    enum class LogLevel { Error = 0, Warn = 1, Info = 2, Debug = 3 }; ///< Severity filter for log lines.
+    enum class LogLevel { Error = 0, Warn = 1, Info = 2, Debug = 3, Trace = 4 }; ///< Severity filter for log lines.
 
     /**
      * Glyph set for the live progress bar.

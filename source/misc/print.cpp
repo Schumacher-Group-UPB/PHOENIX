@@ -209,7 +209,13 @@ struct Controller {
     bool live   = false; // Live mode: buffer logs + own the 5-line block
 
     std::deque<BufferedLine>  recent; // last N, feeds the status lines
-    std::vector<BufferedLine> log;    // full session log, flushed at endcli
+    std::vector<BufferedLine> log;    // Live-mode replay buffer, flushed at endcli
+
+    std::ofstream logfile;            // streaming --cli logfile tee
+    std::string   logfile_path;       // path currently open in `logfile`
+
+    int    quiet_depth = 0;           // active QuietScope nesting
+    size_t quiet_suppressed = 0;      // Debug/Trace lines dropped while quiet
 
     int  lines_drawn = 0;
     int  last_decile = -1;
@@ -243,8 +249,8 @@ std::string signFor( Level level, bool color ) {
         case Level::Info:    return "[i]";
         case Level::Warning: return "[w]";
         case Level::Error:   return "[x]";
-        case Level::Success: return "[v]";
         case Level::Debug:   return "[o]";
+        case Level::Trace:   return "[t]";
         default:             return "";
     }
 #else
@@ -252,8 +258,8 @@ std::string signFor( Level level, bool color ) {
         case Level::Info:    return c( EscapeSequence::BLUE )   + utf8( u8"\u2139" ) + c( EscapeSequence::RESET );
         case Level::Warning: return c( EscapeSequence::YELLOW ) + utf8( u8"\u26A0" ) + c( EscapeSequence::RESET );
         case Level::Error:   return c( EscapeSequence::RED )    + utf8( u8"\u2612" ) + c( EscapeSequence::RESET );
-        case Level::Success: return c( EscapeSequence::GREEN )  + utf8( u8"\u2611" ) + c( EscapeSequence::RESET );
         case Level::Debug:   return c( EscapeSequence::GRAY )   + utf8( u8"\u2699" ) + c( EscapeSequence::RESET );
+        case Level::Trace:   return c( EscapeSequence::GRAY )   + utf8( u8"\u21B3" ) + c( EscapeSequence::RESET );
         default:             return "";
     }
 #endif
@@ -303,8 +309,8 @@ int levelRank( Level level ) {
         case Level::Error:   return 0;
         case Level::Warning: return 1;
         case Level::Info:    return 2;
-        case Level::Success: return 2;
         case Level::Debug:   return 3;
+        case Level::Trace:   return 4;
         case Level::Plain:   return -1;        // never filtered
         case Level::Presentation: return -1;   // never filtered (banner/summary)
     }
@@ -356,12 +362,22 @@ void eraseBlock( Controller& c ) {
     c.lines_drawn = 0;
 }
 
-void writeLogfile( const Controller& c ) {
+// Stream one accepted line to the --cli logfile. The file is opened on first
+// use and (re)opened when the configured path changes (a harness runstream
+// reconstructs SystemParameters, hence print::configure, per config). Kept open
+// for the life of the process and appended to; lines are flushed immediately so
+// a crash still leaves a usable log.
+void teeLogfile( Controller& c, const std::string& text ) {
     if ( c.config.logfile.empty() ) return;
-    std::ofstream out( c.config.logfile, std::ios::app );
-    if ( !out ) return;
-    for ( const auto& b : c.log )
-        out << stripAnsi( b.text ) << "\n";
+    if ( !c.logfile.is_open() || c.logfile_path != c.config.logfile ) {
+        c.logfile.close();
+        c.logfile.clear();
+        c.logfile.open( c.config.logfile, std::ios::app );
+        c.logfile_path = c.logfile ? c.config.logfile : std::string();
+        if ( !c.logfile ) return; // unwritable path: stay silent, like before
+    }
+    c.logfile << text << "\n";
+    c.logfile.flush();
 }
 
 std::string milestoneText( const Stats& s ) {
@@ -422,8 +438,8 @@ std::string format( Level level, const std::string& message, Style style ) {
                 case Level::Info:    open += EscapeSequence::BLUE; break;
                 case Level::Warning: open += EscapeSequence::YELLOW; break;
                 case Level::Error:   open += EscapeSequence::RED; break;
-                case Level::Success: open += EscapeSequence::GREEN; break;
                 case Level::Debug:   open += EscapeSequence::GRAY; break;
+                case Level::Trace:   open += EscapeSequence::GRAY; break;
                 default: break;
             }
         } else if ( has( style, Style::Secondary ) ) {
@@ -552,29 +568,55 @@ void endcli() {
     std::lock_guard<std::mutex> lk( c.mutex );
     if ( !c.active ) return;
 
+    // Only Live mode hid its lines; only Live mode replays them. The logfile has
+    // already received every line at emit time, so it is not written here.
     if ( c.live ) {
         eraseBlock( c );
         std::cout << EscapeSequence::SHOW_CURSOR << std::flush;
-    }
-
-    for ( const auto& b : c.log ) {
-        if ( b.is_err ) {
-            // Keep the relative order when stdout/stderr share a destination.
-            std::cout.flush();
-            std::cerr << b.text << "\n";
-        } else {
-            std::cout << b.text << "\n";
+        for ( const auto& b : c.log ) {
+            if ( b.is_err ) {
+                // Keep the relative order when stdout/stderr share a destination.
+                std::cout.flush();
+                std::cerr << b.text << "\n";
+            } else {
+                std::cout << b.text << "\n";
+            }
         }
+        std::cout.flush();
+        std::cerr.flush();
     }
-    std::cout.flush();
-    std::cerr.flush();
-    writeLogfile( c );
-    std::cout << std::flush;
 
     c.log.clear();
     c.recent.clear();
     c.active = false;
     c.live   = false;
+}
+
+bool quietActive() {
+    Controller& c = ctl();
+    std::lock_guard<std::mutex> lk( c.mutex );
+    return c.quiet_depth > 0;
+}
+
+QuietScope::QuietScope() {
+    Controller& c = ctl();
+    std::lock_guard<std::mutex> lk( c.mutex );
+    if ( c.quiet_depth == 0 ) c.quiet_suppressed = 0;
+    ++c.quiet_depth;
+}
+
+QuietScope::~QuietScope() {
+    size_t suppressed = 0;
+    {
+        Controller& c = ctl();
+        std::lock_guard<std::mutex> lk( c.mutex );
+        if ( c.quiet_depth > 0 ) --c.quiet_depth;
+        if ( c.quiet_depth == 0 ) suppressed = c.quiet_suppressed;
+    }
+    // One summary line when verbose output was actually dropped, so a debug/trace
+    // run can tell the integration loop was silencing per-step spam.
+    if ( suppressed > 0 )
+        debug( "Suppressed " + std::to_string( suppressed ) + " verbose log line(s) during integration" );
 }
 
 void line( Level level, const std::string& message, Style style ) {
@@ -584,23 +626,45 @@ void line( Level level, const std::string& message, Style style ) {
 
     if ( level != Level::Plain && levelRank( level ) > (int)c.config.loglevel ) return;
 
+    const bool verbose = ( level == Level::Debug || level == Level::Trace );
+    const bool hot     = c.quiet_depth > 0 && verbose; // inside the integration loop
+    const bool in_box  = c.active && c.live;           // the live status block owns output
+
+    // A hot-loop verbose line outside the live box (milestone/JSON/plain/off
+    // stdout) would flood the log: drop it and count it for the summary. Inside
+    // the box it is welcome — the box is transient and bounded by log_ttl/logs.
+    if ( hot && !in_box ) {
+        ++c.quiet_suppressed;
+        return;
+    }
+
     std::string text = format( level, message, style );
     // Any ANSI embedded in the message must also obey --cli nocolor.
     if ( !c.color ) text = stripAnsi( text );
     const bool is_err = ( level == Level::Error || level == Level::Warning );
 
-    // While a CLI session is active the full log is retained (for the logfile
-    // tee and, in live mode, the two status lines). Live mode additionally
-    // hides the lines until endcli; the other modes print them immediately.
-    if ( c.active ) {
+    // Live mode hides lines until endcli (they feed the status block and are
+    // replayed on exit). Every other mode prints them immediately — once.
+    if ( in_box ) {
         const auto now = std::chrono::steady_clock::now();
-        c.log.push_back( { text, message, level, is_err, now } );
-        if ( c.live ) {
-            c.recent.push_back( { text, message, level, is_err, now } );
+        if ( hot ) {
+            // Hot-loop verbose feeds the "Last Logs" area only: never retained
+            // for the endcli replay and never tee'd per iteration, so a verbose
+            // run neither floods the terminal on teardown nor bloats the file.
+            c.recent.push_back( { std::string(), message, level, is_err, now } );
             if ( c.recent.size() > 64 ) c.recent.pop_front();
             return;
         }
+        if ( !c.config.logfile.empty() ) teeLogfile( c, stripAnsi( text ) );
+        c.log.push_back( { text, message, level, is_err, now } );
+        c.recent.push_back( { text, message, level, is_err, now } );
+        if ( c.recent.size() > 64 ) c.recent.pop_front();
+        return;
     }
+
+    // Every accepted line is tee'd to the logfile exactly once, whether or not a
+    // CLI session is active (so initialization lines are captured too).
+    if ( !c.config.logfile.empty() ) teeLogfile( c, stripAnsi( text ) );
 
     std::ostream& os = is_err ? std::cerr : std::cout;
     os << text << "\n";

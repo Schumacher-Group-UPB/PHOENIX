@@ -20,6 +20,8 @@ namespace PHOENIX {
 
 void Solver::initialize() {
     PHOENIX::print::info( "Creating Solver..." );
+    PHOENIX::print::trace( "Solver::initialize begin (precision='" + std::string( DSL::precisionCeilingName( system.precision ) ) +
+                           "', grid=" + std::to_string( system.p.N_c ) + "x" + std::to_string( system.p.N_r ) + ")" );
 
     // The mode the constructor installed the execution strategy from. The fused
     // execution tuner below may resolve `auto` to fused/sequential and update
@@ -108,6 +110,8 @@ void Solver::initialize() {
     // Disabled by --jit noprewarm.
     if ( system.jit.prewarm )
         dispatcher().jit().prewarm();
+
+    PHOENIX::print::trace( "Solver::initialize complete" );
 }
 
 void Solver::initializeMatricesFromSystem() {
@@ -275,7 +279,7 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
             // A filter matrix whose `fft filter_by` names this slot has no mask.
             for ( const System::MatrixSlot& ms : solver.matrix.registry().slots() )
                 if ( ms.fft_filter_by && *ms.fft_filter_by == slot.name )
-                    PHOENIX::print::warn( "No fft mask provided.", PHOENIX::print::Style::Secondary );
+                    PHOENIX::print::debug( "No fft mask provided for '" + slot.name + "' — filter skipped.", PHOENIX::print::Style::Secondary );
             continue;
         }
         uploadEnvelopeSlot( solver, slot, cleared );

@@ -894,7 +894,7 @@ void KernelRuntime::prefetchKernel( const Key& key ) {
         return;
     async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                           system.bake_parameters,
-                                          system.debug.dump_kernels && system.debug.dump_cuda,
+                                          system.jit.debug.dump_kernels && system.jit.debug.dump_cuda,
                                           system.jit.verbose,
                                           key, std::move( em.meta ) } );
     async_inflight_[em.full_key] = system.p.t;
@@ -942,7 +942,7 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emi
         if ( CompiledKernel* fb = currentVariant( em.family_geo ) ) {
             async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                                   system.bake_parameters,
-                                                  system.debug.dump_kernels && system.debug.dump_cuda,
+                                                  system.jit.debug.dump_kernels && system.jit.debug.dump_cuda,
                                                   system.jit.verbose,
                                                   key, std::move( em.meta ) } );
             // The enqueue time is simulation time, not wall clock: that is what
@@ -966,7 +966,7 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emi
     printNote( compileNote( key, system.bake_parameters )
                + ( res.from_cache ? " [loaded from cache]" : "" )
                + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
-    if ( system.debug.dump_kernels && system.debug.dump_cuda && !res.from_cache )
+    if ( system.jit.debug.dump_kernels && system.jit.debug.dump_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.aux_source );
     auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), res.cost );
     install( em.full_key, em.family_geo, std::move( ck ) );
@@ -1107,7 +1107,7 @@ void KernelRuntime::prewarm() {
         if ( kernels_.count( em.full_key ) || async_inflight_.count( em.full_key ) ) return;
         async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                               sys.bake_parameters,
-                                              sys.debug.dump_kernels && sys.debug.dump_cuda,
+                                              sys.jit.debug.dump_kernels && sys.jit.debug.dump_cuda,
                                               sys.jit.verbose,
                                               key, std::move( em.meta ) } );
         async_inflight_[em.full_key] = sys.p.t;
@@ -1253,7 +1253,7 @@ std::string KernelRuntime::compileNote( const Key& key, bool baked ) const {
 // off the run's data directory).
 std::string KernelRuntime::debugDumpDir() const {
     auto& system = solverSystem( solver_ );
-    const auto& dbg = system.debug;
+    const auto& dbg = system.jit.debug;
     return dbg.path.empty() ? system.filehandler.outputPath + "debug/kernels/" : dbg.path;
 }
 
@@ -1262,7 +1262,7 @@ std::string KernelRuntime::debugDumpDir() const {
 // family is what makes `--debug kernels sum*` behave the way it reads, since the
 // entry name carries a content hash the user cannot predict.
 bool KernelRuntime::debugSelects( const Key& key, const DSL::DslKernel& meta ) const {
-    const auto& dbg = solverSystem( solver_ ).debug;
+    const auto& dbg = solverSystem( solver_ ).jit.debug;
     if ( !dbg.dump_kernels ) return false;
     if ( dbg.filter.empty() ) return true;
     return CLIO::globMatch( dbg.filter, familyName( key.family ) ) || CLIO::globMatch( dbg.filter, meta.entry_name );
@@ -1297,7 +1297,7 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
         if ( idx ) idx << stem << ".slang\t" << key_str << "\n";
     }
 
-    if ( solverSystem( solver_ ).debug.to_stdout )
+    if ( solverSystem( solver_ ).jit.debug.to_stdout )
         PHOENIX::print::plain( "\n// ===== " + stem + " =====\n" + meta.source );
 
     PHOENIX::print::debug( "Dumped kernel " + stem + ".slang", PHOENIX::print::Style::Secondary );

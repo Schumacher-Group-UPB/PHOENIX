@@ -29,9 +29,9 @@ namespace {
 // readConfigFromFile() flattens a config file into argv and appends a bare " "
 // token after every line, as a line separator. That token is not dash-prefixed,
 // so keywordBlockEnd() does not stop at it: a keyword block written on its own
-// config line (--jit / --autotune / --debug, as emitted by toRunstring()) always
+// config line (--jit / --autotune, as emitted by toRunstring()) always
 // ends with one. The keyword loops skip it instead of reporting it as an unknown
-// keyword — and, for --debug, instead of mistaking it for the `kernels` filter.
+// keyword — and, for --jit debug, instead of mistaking it for the glob filter.
 bool isBlockSeparator( const char* token ) {
     const std::string t( token ? token : "" );
     return t.find_first_not_of( " \t" ) == std::string::npos;
@@ -111,7 +111,8 @@ void PHOENIX::parseCliPolicy( int argc, char** argv, CliConfig& cli ) {
                 else if ( sval == "warn" || sval == "warning" )     cli.loglevel = CliConfig::LogLevel::Warn;
                 else if ( sval == "info" )                          cli.loglevel = CliConfig::LogLevel::Info;
                 else if ( sval == "debug" )                         cli.loglevel = CliConfig::LogLevel::Debug;
-                else PHOENIX::print::warn( "Unknown --cli loglevel '" + sval + "' (expected error|warn|info|debug); ignored" );
+                else if ( sval == "trace" )                         cli.loglevel = CliConfig::LogLevel::Trace;
+                else PHOENIX::print::warn( "Unknown --cli loglevel '" + sval + "' (expected error|warn|info|debug|trace); ignored" );
                 loglevel_explicit = true;
                 continue;
             }
@@ -759,57 +760,20 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // the --help branch and this call, so the banner and --help obey it. It is
     // not re-parsed here (that would double the "Read input" log lines).
 
-    // --debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]
-    // Developer inspection of the JIT pipeline. Keyword grammar matches the
-    // --benchmark block: keywords run until the next dash-prefixed flag. The
-    // token directly after `kernels`, if it is not itself a keyword, is the
-    // name filter, so `--debug kernels sum*` reads the way it looks.
-    {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-debug", "--debug" }, argc, argv );
-        if ( flag_idx != -1 ) {
-            // The config-file line separator counts as a keyword here so that a
-            // trailing "--debug kernels" line does not swallow it as the filter.
-            const auto is_keyword = []( const std::string& t ) {
-                return t == "kernels" || t == "path" || t == "stdout" || t == "cuda" || isBlockSeparator( t.c_str() );
-            };
-            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
-            bool saw_topic = false;
-            for ( int i = flag_idx + 1; i < block_end; ) {
-                const int before = i;
-                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "kernels", debug.dump_kernels ) ) {
-                    saw_topic = true;
-                    // The token right after the topic is its filter, unless it is
-                    // another keyword. Not a keyword+value pair, so matchKeyword
-                    // cannot express it.
-                    if ( i < block_end && !is_keyword( argv[i] ) ) debug.filter = argv[i++];
-                    continue;
-                }
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", debug.path, "debug" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stdout", debug.to_stdout ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "cuda", debug.dump_cuda ) ) continue;
-                if ( i == before ) {
-                    PHOENIX::print::warn( "Unknown --debug keyword '" + std::string( argv[i] ) + "' ignored" );
-                    i++;
-                }
-            }
-            // Bare `--debug` is almost certainly a typo for a topic, not a request
-            // to do nothing quietly.
-            if ( !saw_topic ) {
-                debug.dump_kernels = true;
-                PHOENIX::print::warn( "--debug given without a topic — assuming 'kernels'" );
-            }
-            if ( debug.dump_kernels )
-                PHOENIX::print::info( "Kernel dumping enabled" + ( debug.filter.empty() ? "" : "  filter='" + debug.filter + "'" ) +
-                                                         ( debug.path.empty() ? "" : "  path='" + debug.path + "'" ) +
-                                                         ( debug.dump_cuda ? "  +cuda" : "" ) + ( debug.to_stdout ? "  +stdout" : "" ) );
-        }
-    }
+    // The standalone --debug flag was folded into --jit (it inspects the JIT
+    // pipeline, so it belongs with the compile policy). Reject it with a
+    // migration hint rather than silently ignoring a now-meaningless flag.
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-debug", "--debug" }, argc, argv ) != -1 )
+        throw std::runtime_error(
+            "Flag '--debug' has moved: use '--jit debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]'." );
 
     // --jit [nostall | stall | stallfor <ps>] [alwaysrecompile] [cache <dir> | nocache]
     //       [noprewarm] [workers <n>] [verbose]
-    // JIT compile policy. Keyword grammar matches the --benchmark block; keywords
-    // stop at the next dash-prefixed flag.
+    //       [debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]]
+    // JIT compile policy and kernel-source dumping. Keyword grammar matches the
+    // --benchmark block; keywords stop at the next dash-prefixed flag. The token
+    // directly after the `debug`/`kernels` topic, if not itself a keyword, is the
+    // name filter, so `--jit debug kernels sum*` reads the way it looks.
     {
         int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-jit", "--jit" }, argc, argv );
         if ( flag_idx != -1 ) {
@@ -818,6 +782,16 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             // the branch itself (matchKeyword needs a bool& it can set).
             bool kw = false;
             bool saw_keyword = false;
+            // Keywords that terminate a `debug`/`kernels` glob filter. Kept in
+            // sync with the matchKeyword calls below (and the line separator, so
+            // a config-file `--jit debug kernels` line does not swallow it).
+            const auto is_jit_keyword = []( const std::string& t ) {
+                return t == "nostall" || t == "stall" || t == "stallfor" ||
+                       t == "alwaysrecompile" || t == "cache" || t == "nocache" ||
+                       t == "noprewarm" || t == "workers" || t == "verbose" ||
+                       t == "debug" || t == "kernels" || t == "path" ||
+                       t == "stdout" || t == "cuda" || isBlockSeparator( t.c_str() );
+            };
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
                 if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
@@ -865,6 +839,28 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     continue;
                 }
+                // Kernel-source dumping (formerly the standalone --debug flag).
+                // `debug` and `kernels` are synonyms for the topic; an optional
+                // glob may follow, then the path/stdout/cuda modifiers.
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "debug", kw ) ||
+                     PHOENIX::CLIO::matchKeyword( argv, block_end, i, "kernels", kw ) ) {
+                    jit.debug.dump_kernels = true;
+                    saw_keyword = true;
+                    if ( i < block_end && !is_jit_keyword( argv[i] ) ) jit.debug.filter = argv[i++];
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", jit.debug.path, "jit" ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stdout", jit.debug.to_stdout ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "cuda", jit.debug.dump_cuda ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
                 if ( i == before ) {
                     PHOENIX::print::warn( "Unknown --jit keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
@@ -890,6 +886,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                  ( jit.prewarm ? "" : "  noprewarm" ) +
                                  ( jit.workers > 1 ? "  workers=" + std::to_string( jit.workers ) : "" ) +
                                  ( jit.verbose ? "  verbose" : "" ) );
+
+            if ( jit.debug.dump_kernels )
+                PHOENIX::print::info( "Kernel dumping enabled" +
+                                      ( jit.debug.filter.empty() ? "" : "  filter='" + jit.debug.filter + "'" ) +
+                                      ( jit.debug.path.empty() ? "" : "  path='" + jit.debug.path + "'" ) +
+                                      ( jit.debug.dump_cuda ? "  +cuda" : "" ) +
+                                      ( jit.debug.to_stdout ? "  +stdout" : "" ) );
         }
     }
 
@@ -1411,6 +1414,15 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         if ( !jit.prewarm ) kw << " noprewarm";
         if ( jit.workers != def.workers ) kw << " workers " << jit.workers;
         if ( jit.verbose ) kw << " verbose";
+        // Kernel dumping goes LAST: the `debug` topic swallows the token after
+        // it as its glob filter, so no keyword may follow the topic.
+        if ( jit.debug.dump_kernels ) {
+            kw << " debug";
+            if ( !jit.debug.filter.empty() ) kw << " " << jit.debug.filter;
+            if ( jit.debug.to_stdout ) kw << " stdout";
+            if ( jit.debug.dump_cuda ) kw << " cuda";
+            if ( !jit.debug.path.empty() ) kw << " path " << jit.debug.path;
+        }
         if ( !kw.str().empty() )
             ss << "--jit" << kw.str() << "\n";
     }
@@ -1438,18 +1450,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             }
             ss << "--autotune" << kw.str() << "\n";
         }
-    }
-
-    // Only `kernels` is emitted as a topic: a --debug block without it makes the
-    // parser assume `kernels` anyway, and DebugConfig::any() gates on it, so a
-    // cuda/stdout-only config is inert and has no faithful CLI spelling.
-    if ( debug.dump_kernels ) {
-        ss << "--debug kernels";
-        if ( !debug.filter.empty() ) ss << " " << debug.filter;
-        if ( debug.to_stdout ) ss << " stdout";
-        if ( debug.dump_cuda ) ss << " cuda";
-        if ( !debug.path.empty() ) ss << " path " << debug.path;
-        ss << "\n";
     }
 
     if ( !timeline_filepath.empty() )

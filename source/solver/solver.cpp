@@ -51,6 +51,7 @@ Solver::Solver( SystemParameters& system )
     // honour. Uses dispatcher_, which the initializer list has already built.
     execution_strategy_ = makeExecutionStrategy( system.execution_mode, *dispatcher_ );
     rng_->reseed( system.random_seed );
+    PHOENIX::print::trace( "Solver constructed (backend='" + system.backend + "', iterator='" + system.iterator + "')" );
 }
 
 Solver::~Solver() {
@@ -59,6 +60,7 @@ Solver::~Solver() {
     // runs, and dispatcher_ is declared first precisely so it is destroyed last
     // (see solver.hpp) — but the static staging cache belongs to no member at
     // all, so it has to be released explicitly here.
+    PHOENIX::print::trace( "Solver destroying; releasing shared staging buffers" );
     DeviceMatrix<Type::complex>::releaseSharedStaging();
     DeviceMatrix<Type::real>::releaseSharedStaging();
 }

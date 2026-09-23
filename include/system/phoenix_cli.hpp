@@ -73,7 +73,7 @@ inline bool projectExcludes( const ProjectDirective& d, const std::string& selec
  * @brief Remove the output-location directives from a config.runstring.
  *
  * Drops `--path` and its value and every `--config`; line structure is preserved
- * so keyword blocks (`--jit`/`--autotune`/`--debug`) still terminate correctly.
+ * so keyword blocks (`--jit`/`--autotune`) still terminate correctly.
  * This keeps an absolute output path from surviving into a ported/cluster run.
  * Used by the CLI's `--project import` prepend (applyProjectDirective) and by the
  * GUI when it rebuilds a session from a loaded project.

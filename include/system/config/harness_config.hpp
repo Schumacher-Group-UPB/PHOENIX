@@ -23,7 +23,7 @@ struct HarnessConfig {
     /**
      * Results dir: empty = `<--path>/benchmarks/`; a given value is used as an
      * absolute path (not resolved relative to the data folder). Named `path` to
-     * match `--debug path` and `--autotune path`.
+     * match `--jit debug path` and `--autotune path`.
      */
     std::string path;
 

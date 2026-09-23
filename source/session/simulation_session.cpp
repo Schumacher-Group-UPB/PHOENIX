@@ -216,6 +216,11 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     bool       steady_started = false;
 
     try {
+    // The integration loop owns the CPU: silence Debug/Trace for its whole
+    // duration so verbose logging can never spam the per-iteration path.
+    // Info/Warn/Error still flow (output milestones, the live block). One
+    // summary line reports how many verbose lines were dropped when it exits.
+    PHOENIX::print::QuietScope quiet;
     while ( system.p.t < system.t_max && !st.stop.load() ) {
         {
             std::unique_lock<std::mutex> lk( st.pause_mutex );
@@ -373,6 +378,7 @@ void SimulationSession::halt() {
 }
 
 void SimulationSession::stop() {
+    PHOENIX::print::trace( "SimulationSession::stop: halting and releasing the solver" );
     halt();
 
     // Join BEFORE destroying: the worker holds raw references to the solver and
@@ -407,6 +413,7 @@ void SimulationSession::setProjectExportExtras( std::function<void( PhoenixSaveD
 
 void SimulationSession::finish() {
     if ( !solver_ ) return;
+    PHOENIX::print::trace( "SimulationSession::finish begin" );
 
     // Auto-dump benchmark results at simulation end. Covers both
     // headless --benchmark runs and GUI runs that reach t_max. Output goes to the
@@ -471,6 +478,7 @@ void SimulationSession::finish() {
             PHOENIX::print::error( "Project save (state gather) failed: " + err );
         }
     }
+    PHOENIX::print::trace( "SimulationSession::finish complete" );
 }
 
 } // namespace PHOENIX

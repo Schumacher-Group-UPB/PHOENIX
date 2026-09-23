@@ -285,8 +285,7 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( it == device_data_full.end() ) {
             if ( not dispatcher_ )
                 throw std::runtime_error( "DeviceMatrix::fullGridBuffer: matrix not constructed" );
-            if ( global_matrix_creation_log )
-                PHOENIX::print::debug( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::print::Style::Secondary );
+            PHOENIX::print::trace( "Full grid buffer for size " + std::to_string( total_size_host ) + " not found, creating new buffer.", PHOENIX::print::Style::Secondary );
             auto buf = std::make_unique<TaggedDeviceBuffer>();
             buf->construct( *dispatcher_, device_elem_, total_size_host, name + "_fullgrid", BufferPersistence::PersistentDevice );
             it = device_data_full.emplace( key, std::move( buf ) ).first;
@@ -548,9 +547,7 @@ class DeviceMatrix : DeviceMatrixBase {
         // The host data has been updated, so the host is now ahead.
         host_is_ahead = true;
         markHostAllocated();
-        if ( global_matrix_transfer_log ) {
-            PHOENIX::print::debug( "Copied " + std::to_string( data.size() ) + " elements to '" + getName() + "'.", PHOENIX::print::Style::Secondary );
-        }
+        PHOENIX::print::trace( "Copied " + std::to_string( data.size() ) + " elements to '" + getName() + "'.", PHOENIX::print::Style::Secondary );
         return *this;
     }
 
@@ -563,9 +560,7 @@ class DeviceMatrix : DeviceMatrixBase {
         // The host data has been updated, so the host is now ahead.
         host_is_ahead = true;
         markHostAllocated();
-        if ( global_matrix_transfer_log ) {
-            PHOENIX::print::debug( "Copied '" + other.getName() + "' to '" + getName() + "'", PHOENIX::print::Style::Secondary );
-        }
+        PHOENIX::print::trace( "Copied '" + other.getName() + "' to '" + getName() + "'", PHOENIX::print::Style::Secondary );
         return *this;
     }
 
@@ -589,8 +584,7 @@ class DeviceMatrix : DeviceMatrixBase {
     ~DeviceMatrix() {
         if ( device_allocated_ ) global_total_device_mb -= size_in_mb_device * num_matrices;
         if ( host_allocated_ )   global_total_host_mb -= size_in_mb_host * num_matrices;
-        if ( global_matrix_creation_log )
-            PHOENIX::print::debug( "Freeing " + std::to_string( num_matrices ) + "x" + std::to_string( rows ) + "x" + std::to_string( rows ) + " matrix '" + name + "'. Total allocated space: " + std::to_string( global_total_host_mb ) + "MB (host), " + std::to_string( global_total_device_mb ) + "MB (device)", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Freeing " + std::to_string( num_matrices ) + "x" + std::to_string( rows ) + "x" + std::to_string( rows ) + " matrix '" + name + "'. Total allocated space: " + std::to_string( global_total_host_mb ) + "MB (host), " + std::to_string( global_total_device_mb ) + "MB (device)", PHOENIX::print::Style::Secondary );
         host_data.clear();
         device_buffer_.reset();
         device_data_full.clear();
@@ -650,8 +644,7 @@ class DeviceMatrix : DeviceMatrixBase {
         // the device side must exist before the first solver use, otherwise the
         // lazy allocation would run inside CUDA graph capture.
         is_constructed = true;
-        if ( global_matrix_creation_log )
-            PHOENIX::print::debug( "Allocating " + std::to_string( size_in_mb_device ) + " MB for " + std::to_string( num_matrices ) + "x(" + std::to_string( rows ) + "+" + std::to_string( 2 * halo_size ) + ")x(" + std::to_string( cols ) + "+" + std::to_string( 2 * halo_size ) + ")" + " device matrix '" + name + "' with halo " + std::to_string( halo_size ) + " and " + std::to_string( total_num_subgrids ) +
+            PHOENIX::print::trace( "Allocating " + std::to_string( size_in_mb_device ) + " MB for " + std::to_string( num_matrices ) + "x(" + std::to_string( rows ) + "+" + std::to_string( 2 * halo_size ) + ")x(" + std::to_string( cols ) + "+" + std::to_string( 2 * halo_size ) + ")" + " device matrix '" + name + "' with halo " + std::to_string( halo_size ) + " and " + std::to_string( total_num_subgrids ) +
                                                          " total subgrids, persistence " + std::to_string( (int)persistence_ ) + ".", PHOENIX::print::Style::Secondary );
         // One Buffer for all subgrids (see device_buffer_): subgrid blocks are
         // consecutive, each `subgrid_size_with_halo * num_matrices` elements.
@@ -707,8 +700,7 @@ class DeviceMatrix : DeviceMatrixBase {
     DeviceMatrix<T>& hostToDeviceSync( PHOENIX::Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ").", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ").", PHOENIX::print::Style::Secondary );
         syncHostToDevice( matrix );
         if ( not persistentHost() ) freeHost();
         return *this;
@@ -722,8 +714,7 @@ class DeviceMatrix : DeviceMatrixBase {
     DeviceMatrix<T>& hostToDeviceSync( PHOENIX::Type::uint32 matrix, bool keep_host ) {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ", keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Host to Device Sync for matrix '" + name + "' (" + std::to_string( matrix ) + ", keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
         syncHostToDevice( matrix );
         if ( not keep_host ) freeHost();
         return *this;
@@ -739,8 +730,7 @@ class DeviceMatrix : DeviceMatrixBase {
     DeviceMatrix<T>& deviceToHostSync( PHOENIX::Type::uint32 matrix = 0 ) {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Device to Host Sync for matrix '" + name + "'.", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Device to Host Sync for matrix '" + name + "'.", PHOENIX::print::Style::Secondary );
         syncDeviceToHost( matrix );
         if ( not persistentHost() ) freeHost();
         return *this;
@@ -754,8 +744,7 @@ class DeviceMatrix : DeviceMatrixBase {
     DeviceMatrix<T>& deviceToHostSync( PHOENIX::Type::uint32 matrix, bool keep_host ) {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Device to Host Sync for matrix '" + name + "' (keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Device to Host Sync for matrix '" + name + "' (keep_host=" + std::to_string( keep_host ) + ").", PHOENIX::print::Style::Secondary );
         syncDeviceToHost( matrix );
         if ( not keep_host ) freeHost();
         return *this;
@@ -889,8 +878,7 @@ class DeviceMatrix : DeviceMatrixBase {
             return *this;
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Copying " + std::to_string( subgrids_columns ) + "x" + std::to_string( subgrids_rows ) + " subgrids to full grid buffer for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
         dispatcher_->haloToFullGrid( out, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }
@@ -923,8 +911,7 @@ class DeviceMatrix : DeviceMatrixBase {
             return *this;
         ensureDevice();
         auto dev_ptrs = getSubgridDevicePtrs( matrix );
-        if ( global_matrix_transfer_log )
-            PHOENIX::print::debug( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
+        PHOENIX::print::trace( "Copying full grid buffer to subgrids for matrix '" + name + "' (" + std::to_string( matrix ) + ")", PHOENIX::print::Style::Secondary );
         dispatcher_->fullGridToHalos( in, dev_ptrs, device_elem_, haloTransferGeometry(), stream );
         return *this;
     }

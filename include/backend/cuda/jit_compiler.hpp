@@ -47,7 +47,7 @@ class JitCompiler {
         /**
          * @brief slangc's CUDA C++ translation of the Slang source. Populated by
          * compile(); empty for the compileCu() path, whose caller already has
-         * it. Kept so `--debug kernels cuda` can show what NVRTC actually sees.
+         * it. Kept so `--jit debug cuda` can show what NVRTC actually sees.
          */
         std::string cuda;
         /**

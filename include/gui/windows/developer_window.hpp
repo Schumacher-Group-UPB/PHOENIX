@@ -18,7 +18,7 @@ struct GuiContext;
 /**
  * @brief "Developer" window: the GUI surface for the three run-mode configs —
  *        JitConfig (--jit), AutotuneConfig (--autotune) and DebugConfig
- *        (--debug kernels) — plus a read-only view of the six STRUCTURAL
+ *        (--jit debug kernels) — plus a read-only view of the six STRUCTURAL
  *        parameters (--N --L --subgrids --boundary -tetm -dense), which the
  *        Parameters window filters out because they cannot be applied to a
  *        running solver at all.
@@ -63,7 +63,7 @@ class DeveloperWindow {
 
     /**
      * @brief Debug tab: edit buffers, seeded once from the live config. They are the
-     *        GUI's own copies; the commit into sys.debug.* happens only while the
+     *        GUI's own copies; the commit into sys.jit.debug.* happens only while the
      *        compile queue is idle (see the class comment).
      */
     char debug_filter_[128] = {};   ///< kernel filter glob edit buffer

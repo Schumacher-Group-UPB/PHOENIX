@@ -3,17 +3,23 @@
 #include <string>
 
 #include "core/types.hpp"
+#include "system/config/debug_config.hpp"
 
 namespace PHOENIX {
 
 /**
  * @file jit_config.hpp
- * @brief `--jit` compile-scheduling and caching policy.
+ * @brief `--jit` compile-scheduling, caching and kernel-dump policy.
  */
 
 /**
  * @brief `--jit [nostall | stall | stallfor <ps>] [alwaysrecompile]
- *        [cache <dir> | nocache] [noprewarm] [workers <n>] [verbose]`.
+ *        [cache <dir> | nocache] [noprewarm] [workers <n>] [verbose]
+ *        [debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]]`.
+ *
+ * The `debug` keyword (and its `kernels` synonym) enables the developer
+ * kernel-source dump that used to live under the standalone `--debug` flag: it
+ * belongs here because it inspects the JIT pipeline, not the run.
  *
  * How the JIT schedules its compiles. Only `-bake` produces recompiles during a
  * run (a baked value edit changes the emitted source, so the kernel it was baked
@@ -48,6 +54,9 @@ struct JitConfig {
      */
     int         workers = 0;
     bool        verbose = false;          ///< Per-compile timings + stall reporting.
+
+    /** @brief `--jit debug ...` kernel-source dumping — see DebugConfig. */
+    DebugConfig debug;
 };
 
 } // namespace PHOENIX

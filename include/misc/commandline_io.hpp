@@ -40,7 +40,7 @@ int findInArgv( const std::vector<std::string>& toFind, int argc, char** argv, i
 
 /**
  * @brief Case-insensitive shell-style glob match supporting '*' and '?'.
- * Backs the CLI's name filters (`--benchmark filter <glob>`, `--debug kernels
+ * Backs the CLI's name filters (`--benchmark filter <glob>`, `--jit debug kernels
  * <glob>`). Iterative backtracking, so a pathological pattern cannot blow the
  * stack.
  * @param pattern The glob pattern.
@@ -51,7 +51,7 @@ bool globMatch( const std::string& pattern, const std::string& text );
 /**
  * @brief End index of a keyword block. Several flags take a trailing block of
  * keywords rather than a fixed argument list (`--benchmark from 10 filter K*
- * verbose`, `--harness spec reps 50`, `--debug kernels sum*`). The block runs
+ * verbose`, `--harness spec reps 50`, `--jit debug kernels sum*`). The block runs
  * from just after the flag up to the next dash-prefixed argument.
  * @param argc The number of commandline arguments.
  * @param argv The commandline arguments.

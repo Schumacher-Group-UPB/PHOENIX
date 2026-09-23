@@ -20,14 +20,31 @@ namespace PHOENIX::print {
 /**
  * @brief Severity of a log line.
  *
+ * The filter ladder is `Error < Warning < Info < Debug < Trace`: a configured
+ * loglevel emits every level at or below it. `Success` is deliberately NOT a
+ * level — a "success" is an Info event; callers that want the visual emphasis
+ * use success(), which renders at Info severity.
+ *
  * `Plain` is raw output (help text, summaries) and is never filtered or
  * decorated — it exists so a caller can emit a line through the same buffered
  * path without a sign/colour prefix. `Presentation` is the in-between: it keeps
  * the log gutter (so the text aligns with every other line) but leaves the sign
  * blank, for banner / summary / table blocks that are deliberate output rather
  * than an event.
+ *
+ * Severity rubric (keep this consistent across the codebase):
+ *   - Error   — an operation failed / the run cannot continue. `fatal()` uses this.
+ *   - Warning — the user should know: unexpected but recoverable, deprecated, or
+ *               something that can affect the result. NOT for normal defaults.
+ *   - Info    — lifecycle milestones and user-facing facts (run start, output
+ *               written, summary, resolved configuration).
+ *   - Debug   — developer-relevant flow: how a decision was reached, file/IO,
+ *               backend/device selection, JIT scheduling.
+ *   - Trace   — exhaustive init/teardown detail: per matrix, per envelope
+ *               component, per kernel, per allocation. Very high volume; only
+ *               emitted when explicitly requested with `--cli loglevel trace`.
  */
-enum class Level { Error, Warning, Info, Success, Debug, Plain, Presentation };
+enum class Level { Error, Warning, Info, Debug, Trace, Plain, Presentation };
 
 /** @brief Formatting modifiers, combinable with operator| and queried with has(). */
 enum class Style : unsigned {
@@ -103,12 +120,55 @@ inline void info( const std::string& m, Style s = Style::None )    { line( Level
 inline void warn( const std::string& m, Style s = Style::None )    { line( Level::Warning, m, s ); }
 /** @brief Emit an error-severity line. */
 inline void error( const std::string& m, Style s = Style::None )   { line( Level::Error, m, s ); }
-/** @brief Emit a success-severity line. */
-inline void success( const std::string& m, Style s = Style::None ) { line( Level::Success, m, s ); }
-/** @brief Emit a debug-severity line. */
+/**
+ * @brief Emit a success line at Info severity.
+ *
+ * `Success` is not a filter level: this is a convenience for the common
+ * "operation completed" Info event, so call sites read intent-first.
+ */
+inline void success( const std::string& m, Style s = Style::None ) { line( Level::Info, m, s ); }
+/** @brief Emit a debug-severity line (developer flow). */
 inline void debug( const std::string& m, Style s = Style::None )   { line( Level::Debug, m, s ); }
+/**
+ * @brief Emit a trace-severity line (exhaustive init/teardown detail).
+ *
+ * Only emitted when the loglevel was explicitly raised to Trace. Suppressed
+ * while a QuietScope is active, so it is safe to place inside loops that run
+ * during the integration hot path.
+ */
+inline void trace( const std::string& m, Style s = Style::None )   { line( Level::Trace, m, s ); }
 /** @brief Emit an undecorated plain line. */
 inline void plain( const std::string& m )                          { line( Level::Plain, m, Style::None ); }
+
+// ---- hot-loop / verbose suppression --------------------------------------
+
+/**
+ * @brief RAII: suppress Debug and Trace lines while alive.
+ *
+ * The integration loop wraps its stepping in a QuietScope. Info/Warning/Error
+ * always flow. Debug/Trace are still shown in the live status block (the box is
+ * transient and bounded by log_ttl/logs), but outside it — milestone/JSON/plain
+ * stdout — they are dropped, so enabling verbose logging never floods a linear
+ * log per iteration. On destruction, if any verbose lines were dropped, a single
+ * Debug line reports the count.
+ *
+ * Scopes nest: an inner scope's exit does not re-enable verbose output while an
+ * outer scope is still active.
+ */
+class QuietScope {
+   public:
+    /** @brief Enters a quiet scope. */
+    QuietScope();
+    /** @brief Leaves the quiet scope (reports the suppressed count at depth 0). */
+    ~QuietScope();
+    /** @brief Deleted copy constructor. */
+    QuietScope( const QuietScope& ) = delete;
+    /** @brief Deleted copy assignment. */
+    QuietScope& operator=( const QuietScope& ) = delete;
+};
+
+/** @brief True while at least one QuietScope is active. */
+bool quietActive();
 
 /**
  * @brief Write pre-formatted text verbatim.

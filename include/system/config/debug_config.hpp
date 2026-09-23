@@ -6,11 +6,11 @@ namespace PHOENIX {
 
 /**
  * @file debug_config.hpp
- * @brief `--debug` JIT-pipeline inspection configuration.
+ * @brief `--jit debug` JIT-pipeline inspection configuration.
  */
 
 /**
- * @brief `--debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]`.
+ * @brief `--jit debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]`.
  *
  * Developer inspection of the JIT pipeline. `kernels` dumps every DSL kernel
  * exactly as it is handed to the JIT compiler — the emitted Slang source, with
@@ -23,7 +23,7 @@ namespace PHOENIX {
  * per launch, so it costs nothing after the first step.
  */
 struct DebugConfig {
-    bool        dump_kernels = false;  ///< `--debug kernels`.
+    bool        dump_kernels = false;  ///< `--jit debug kernels`.
     bool        dump_cuda    = false;  ///< Also write slangc's CUDA output.
     bool        to_stdout    = false;  ///< Also print the source to the console.
     std::string filter;                ///< Glob on family/entry name ("" = all).

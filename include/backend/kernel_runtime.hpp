@@ -534,7 +534,7 @@ class KernelRuntime {
      * @brief What a backend compile produces.
      *
      * `aux_source` is the intermediate the toolchain went through (slangc's
-     * CUDA C++ on CUDA) — kept only so `--debug kernels cuda` can show what the
+     * CUDA C++ on CUDA) — kept only so `--jit debug cuda` can show what the
      * low-level compiler saw; empty on a disk-cache hit and for backends that
      * have no such stage. `from_cache` reports a disk-cache hit (it suppresses
      * the dump and annotates the note).
@@ -644,7 +644,7 @@ class KernelRuntime {
         std::string full_key; ///< identity of the requested compiled kernel
         std::string family_geo; ///< family+geometry key the request installs into
         bool baked = false; ///< whether -bake is in effect for this compile
-        bool dump_cuda = false; ///< whether --debug kernels cuda was requested
+        bool dump_cuda = false; ///< whether --jit debug cuda was requested
         bool verbose = false; ///< --jit verbose: append the compile time to the note
         Key key; ///< the codegen key of the requested kernel
         DSL::DslKernel meta; ///< the emitted DSL kernel to compile
@@ -726,7 +726,7 @@ class KernelRuntime {
     /**
      * @brief Emit `key` and, when no variant of it is installed/queued/failed,
      *        enqueue a compile on the worker pool. The prefetch sweep's entry
-     *        point; never compiles inline. `--debug kernels` still dumps here so
+     *        point; never compiles inline. `--jit debug` still dumps here so
      *        a prefetched kernel is dumped exactly once, like any other miss.
      */
     void prefetchKernel( const Key& key );
@@ -778,13 +778,13 @@ class KernelRuntime {
     DSL::PrecisionCeiling ceiling() const;
 
     /**
-     * @brief --debug kernels (SystemParameters::DebugConfig): dump each generated
+     * @brief --jit debug (JitConfig::debug): dump each generated
      * kernel as it is handed to the JIT compiler. Called on the compile path
      * only, so at most once per distinct kernel.
      */
     std::string debugDumpDir() const;
     /**
-     * @brief Whether this kernel matches the --debug kernels glob filter.
+     * @brief Whether this kernel matches the --jit debug glob filter.
      */
     bool debugSelects( const Key& key, const DSL::DslKernel& meta ) const;
     /**

@@ -1,6 +1,29 @@
 ### Prebuilt Binaries
 We provide prebuilt binaries with every release on the [releases page](https://github.com/Schumacher-Group-UPB/PHOENIX/releases).
 
+#### Release bundles
+
+Each release provides one self-contained archive per platform and backend
+combination. Extract an archive into a single folder — it contains the
+executable and the Slang compiler PHOENIX uses to JIT-compile its kernels at
+runtime.
+
+| Archive (`PHOENIX_GUI_<os>_<backends>.{zip,tar.gz}`) | Requires |
+|---|---|
+| `..._cuda_vulkan` | NVIDIA driver + CUDA toolkit 12.x; falls back to Vulkan when CUDA is absent |
+| `..._cuda` | NVIDIA driver + CUDA toolkit 12.x |
+| `..._vulkan` | any Vulkan-capable driver (no CUDA needed) |
+
+Additional prerequisites:
+* Windows: the Microsoft Visual C++ runtime (as with any MSVC-built program).
+* CUDA is located through `PHOENIX_CUDA` (defaults to `%CUDA_PATH%` on Windows)
+  or `PATH`.
+* The bundled `slangc` is found next to the executable; override the location
+  with `PHOENIX_SLANGC`.
+
+`REQUIREMENTS.md` inside each bundle repeats this. The rest of this document
+describes the source/Python workflow.
+
 #### Prerequisites
 * For NVIDIA GPUs: a working NVIDIA GPU driver and NVIDIA CUDA
 * Python:
