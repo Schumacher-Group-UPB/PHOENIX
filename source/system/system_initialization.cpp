@@ -470,7 +470,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     //                   [time <start> <every>] [end <endT>] [intervalPs <ps>]
     // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
     // Presence of the flag alone enables history output.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM", "hm" }, argc, argv, 0, "--" ) ) != -1 ) {
         do_output_history_matrix = true;
         if ( ++index < argc ) {
             const std::string first = argv[index];
@@ -530,10 +530,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     p.t = 0.0;
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--t0", argc, argv ) ) != -1 ) {
-        p.t = PHOENIX::CLIO::getNextInput( argv, argc, "t0", ++index );
-        PHOENIX::print::warn( "Overwritten (initial) t to " + PHOENIX::CLIO::to_str( p.t ) );
-    }
 
     // Even though one probably shouldn't do this, here we read the electron charge, hbar and electron mass from the commandline
     if ( ( index = PHOENIX::CLIO::findInArgv( "--hbar", argc, argv ) ) != -1 ) {
@@ -544,10 +540,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
     if ( ( index = PHOENIX::CLIO::findInArgv( { "me", "m_e", "electron_mass" }, argc, argv, 0, "--" ) ) != -1 ) {
         p.m_e = PHOENIX::CLIO::getNextInput( argv, argc, "me", ++index );
-    }
-    // We can also directly set h_bar_scaled, which will result in hbar, e and me to be ignored
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "hbarscaled", "hbar_scaled", "hbars" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.h_bar_s = PHOENIX::CLIO::getNextInput( argv, argc, "hbars", ++index );
     }
 
     // Declared envelope slots: the registry resolves each `& envelope` matrix
@@ -575,11 +567,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         if ( !m.fft_filter_by ) continue;
         if ( envNonempty( *m.fft_filter_by ) ) { use_fft_mask = true; break; }
     }
-    if ( ( index = PHOENIX::CLIO::findInArgv( "-noReservoir", argc, argv ) ) != -1 ) {
-        use_reservoir = false;
-        no_reservoir  = true;
-    }
-
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
     // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
@@ -1307,11 +1294,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( use_dense )
         ss << "-dense\n";
 
-    // SI scalings, only when overridden. --hbarscaled and --meff above already
-    // pin what they would otherwise be used to derive, but calculateAuto() also
-    // builds the magic timestep from m_e/e_e, so dropping these would change dt
-    // on any run that did not pin --tstep. Defaults are the ones the default
-    // constructor writes (source/system/system.cpp).
+    // SI scalings, only when overridden. calculateAuto() builds the magic
+    // timestep from m_e/e_e, so dropping these would change dt on any run that
+    // did not pin --tstep. Defaults are the ones the default constructor writes
+    // (source/system/system.cpp).
     if ( p.h_bar != 1.0545718E-34 )
         ss << "--hbar " << p.h_bar << "\n";
     if ( p.e_e != 1.60217662E-19 )
@@ -1391,16 +1377,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--seed " << random_seed << "\n";
     if ( randomly_initialize_system )
         ss << "--initRandom " << random_system_amplitude << " " << random_seed << "\n";
-
-    // Reservoir suppression. -noReservoir is only distinguishable from the
-    // automatic suppression when something would otherwise have enabled the
-    // reservoir — a pump OR an initial reservoir envelope.
-    {
-        const Envelope* init_res = envelopeSlot( "initial_reservoir" );
-        const bool would_enable = use_pumps || ( init_res && init_res->size() > 0 );
-        if ( !use_reservoir && would_enable )
-            ss << "-noReservoir\n";
-    }
 
     // Envelopes: every declared `& envelope` slot serialises under its own name
     // via the namespaced `--envelope <slot> ...` grammar.

@@ -60,6 +60,19 @@ inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
 }
 
 /**
+ * @brief Arguments for `SystemParameters::printHelp`.
+ *
+ * `verbose` selects long descriptions + examples; `markdown` selects the Markdown
+ * table; `filters` are the optional `--help <topic>` keywords (empty = every
+ * section).
+ */
+struct HelpOptions {
+    bool verbose = false;
+    bool markdown = false;
+    std::vector<std::string> filters;
+};
+
+/**
  * @brief Lightweight System Class containing all of the required system variables.
  * The System class reads the inputs from the commandline and saves them. The system class
  * also contains envelope wrappers for the different system variables and provides a few
@@ -201,10 +214,10 @@ class SystemParameters {
      */
     Type::real noise_correlation_length = 1.0;
 
-    Type::uint32 history_matrix_start_x, history_matrix_start_y, history_matrix_end_x, history_matrix_end_y, history_matrix_output_increment; ///< History-matrix region and subsampling.
-    bool do_output_history_matrix;                    ///< True when history matrices are written.
-    Type::uint32 output_history_matrix_every;         ///< Scales outEvery for the history matrices with this value.
-    Type::real output_history_start_time;             ///< Only output history matrices after this time.
+    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0, history_matrix_output_increment = 1; ///< History-matrix region and subsampling.
+    bool do_output_history_matrix = false;            ///< True when history matrices are written.
+    Type::uint32 output_history_matrix_every = 1;     ///< Scales outEvery for the history matrices with this value.
+    Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     /**
      * @brief Stop outputting history matrices after this time (0 = until simulation end).
      *
@@ -227,7 +240,7 @@ class SystemParameters {
     std::vector<std::pair<Type::real, Type::real>> dt_schedule;
     Type::real base_dt = 0.0; ///< dt after calculateAuto(); used as restore target by envelope ads.
 
-    Type::real imag_time_amplitude; ///< Amplitude of the imaginary-time propagation.
+    Type::real imag_time_amplitude = 0.0; ///< Amplitude of the imaginary-time propagation.
     /**
      * @brief Whether imaginary-time propagation is active at all.
      *
@@ -241,11 +254,6 @@ class SystemParameters {
     /** @brief Flags for the different system branches. These are set after the input is read. */
     bool use_reservoir, use_pulses, use_pumps, use_potentials, use_stochastic, use_twin_mode, use_fft_mask;
     bool use_dense = false; ///< When true, all matrices are allocated regardless of envelope presence.
-    /**
-     * @brief `-noReservoir` override, re-applied after guard evaluation so an explicit
-     * user request still wins over the PHOENIX_USE_RESERVOIR guard.
-     */
-    bool no_reservoir = false;
     bool started_without_args = false; ///< True when the program was launched with no CLI arguments.
 
     /**
@@ -537,8 +545,8 @@ class SystemParameters {
      */
     static Type::real KernelParameters::* kernelScalarMember( const std::string& name );
 
-    /** @brief Print the parameter help. */
-    void printHelp( bool verbose, bool markdown );
+    /** @brief Print the parameter help (filtered by HelpOptions::filters). */
+    void printHelp( const HelpOptions& options );
     /** @brief Print the timing summary. */
     void printSummary( std::map<std::string, std::vector<double>> timeit_times, std::map<std::string, double> timeit_times_total );
     /** @brief Print the backend capabilities. */

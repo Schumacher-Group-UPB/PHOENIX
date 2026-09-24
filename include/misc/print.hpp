@@ -270,6 +270,16 @@ size_t displayWidth( const std::string& s );
 std::string fillLine( size_t size, char fill = ' ' );
 
 /**
+ * @brief Word-wrap @p text to @p width visible columns, honouring explicit
+ *        newlines (each paragraph is wrapped independently).
+ *
+ * Every returned line is prefixed with @p indent; explicit blank lines become an
+ * indent-only line. ANSI escape sequences count as zero columns, so coloured
+ * text wraps like its plain counterpart (see displayWidth()).
+ */
+std::vector<std::string> wrapText( const std::string& text, size_t width, const std::string& indent = "" );
+
+/**
  * @brief Three columns padded to L1/L2/L3 visible columns.
  *
  * Wrapped at those widths and joined with @p separator. Multi-line cells are

@@ -75,6 +75,84 @@ inline const char* categoryTitle( ParamCategory c ) {
     return "Misc";
 }
 
+/**
+ * @brief Help-only section grouping.
+ *
+ * Deliberately separate from ParamCategory: the GUI parameter editor groups its
+ * widgets by ParamCategory (and categoryTitle), so --help can be regrouped
+ * without disturbing the GUI. `helpSection*` below are the single source of
+ * truth for the --help table's sections and their order.
+ */
+enum class HelpSection {
+    Help,      ///< --help / --helpVerbose / --markdown and usage.
+    System,    ///< The active system definition and its declared parameters.
+    Grid,      ///< Grid, domain size, boundaries, structural allocation.
+    Time,      ///< Time integration and output cadence.
+    Solver,    ///< Time-stepping scheme, execution mode, kernels.
+    Hardware,  ///< Backend, device, precision, host threads.
+    Random,    ///< RNG, noise and initial-state randomization.
+    Envelope,  ///< Envelope grammar and slots.
+    Output,    ///< Output selection, file formats and paths.
+    Analysis,  ///< Headless tracking / statistics tooling.
+    Benchmark, ///< Benchmarking and harness run modes.
+    Runtime,   ///< Console policy, JIT, autotune, I/O pool, launch directives.
+    Project,   ///< .phoenix project persistence.
+    Constants, ///< SI scaling constants.
+};
+
+/** @brief Human-readable help-section header. */
+inline const char* helpSectionTitle( HelpSection s ) {
+    switch ( s ) {
+        case HelpSection::Help:      return "Help & Usage";
+        case HelpSection::System:    return "System";
+        case HelpSection::Grid:      return "Grid & Geometry";
+        case HelpSection::Time:      return "Time Integration";
+        case HelpSection::Solver:    return "Solver & Execution";
+        case HelpSection::Hardware:  return "Hardware & Precision";
+        case HelpSection::Random:    return "Randomness & Initial State";
+        case HelpSection::Envelope:  return "Envelopes";
+        case HelpSection::Output:    return "Output & I/O";
+        case HelpSection::Analysis:  return "Analysis";
+        case HelpSection::Benchmark: return "Benchmarking";
+        case HelpSection::Runtime:   return "Runtime & Modes";
+        case HelpSection::Project:   return "Projects";
+        case HelpSection::Constants: return "Physical Constants";
+    }
+    return "Other";
+}
+
+/** @brief Short, dash-free section keyword accepted by `--help <topic>`. */
+inline const char* helpSectionKey( HelpSection s ) {
+    switch ( s ) {
+        case HelpSection::Help:      return "help";
+        case HelpSection::System:    return "system";
+        case HelpSection::Grid:      return "grid";
+        case HelpSection::Time:      return "time";
+        case HelpSection::Solver:    return "solver";
+        case HelpSection::Hardware:  return "hardware";
+        case HelpSection::Random:    return "random";
+        case HelpSection::Envelope:  return "envelope";
+        case HelpSection::Output:    return "output";
+        case HelpSection::Analysis:  return "analysis";
+        case HelpSection::Benchmark: return "benchmark";
+        case HelpSection::Runtime:   return "runtime";
+        case HelpSection::Project:   return "project";
+        case HelpSection::Constants: return "constants";
+    }
+    return "other";
+}
+
+/** @brief Help sections in print order. */
+inline const std::vector<HelpSection>& helpSectionOrder() {
+    static const std::vector<HelpSection> order = {
+        HelpSection::Help,    HelpSection::System,   HelpSection::Grid,     HelpSection::Time,
+        HelpSection::Solver,  HelpSection::Hardware, HelpSection::Random,   HelpSection::Envelope,
+        HelpSection::Output,  HelpSection::Analysis, HelpSection::Benchmark, HelpSection::Runtime,
+        HelpSection::Project, HelpSection::Constants,
+    };
+    return order;
+}
+
 /** @brief Human-readable type label (used in --help output). */
 inline const char* paramTypeName( ParamType t ) {
     switch ( t ) {
@@ -168,7 +246,7 @@ struct ParameterDescriptor {
     const char* cli_key = nullptr;        ///< Canonical CLI key, e.g. "--tmax".
     const char* display_name = nullptr;   ///< Human-readable label.
     const char* tooltip = nullptr;        ///< Optional hover tooltip (nullptr = none).
-    ParamCategory category = ParamCategory::Misc; ///< --help/editor section.
+    ParamCategory category = ParamCategory::Misc; ///< GUI editor section (categoryTitle).
     ParamType type = ParamType::Real;     ///< Value kind.
     bool runtime_updatable = false;       ///< Can change during a running simulation?
 
@@ -283,6 +361,41 @@ struct ParameterDescriptor {
     std::function<std::string( SystemParameters& )> default_fn;
 };
 
+/**
+ * @brief The `--help` section a descriptor belongs to.
+ *
+ * Explicit and cli_key-keyed because the GUI-facing ParamCategory is too coarse
+ * for the help table (it lumps e.g. RNG and launch flags into one "Solver"
+ * bucket). Anything not listed falls through to Runtime.
+ */
+inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
+    const std::string k = d.cli_key ? d.cli_key : "";
+    if ( d.system_scoped || k == "--system" ) return HelpSection::System;
+    if ( k == "--help" || k == "--helpVerbose" || k == "--markdown" ) return HelpSection::Help;
+    if ( k == "--N" || k == "--L" || k == "--boundary" || k == "-tetm" || k == "-dense" )
+        return HelpSection::Grid;
+    if ( k == "--tstep" || k == "--tmax" || k == "--outEvery" || k == "--fftEvery" ||
+         k == "--rkvdt" || k == "--tol" || k == "--dt-adaptive" )
+        return HelpSection::Time;
+    if ( k == "--solver" || k == "--imagTimeEnabled" || k == "--imagTime" || k == "-bake" )
+        return HelpSection::Solver;
+    if ( k == "--threads" || k == "--gpu" || k == "--precision" || k == "--backend" )
+        return HelpSection::Hardware;
+    if ( k == "--seed" || k == "--rngEngine" || k == "--noiseType" ||
+         k == "--noiseCorrLength" || k == "--initRandom" )
+        return HelpSection::Random;
+    if ( k == "--envelope" || k.rfind( "--[", 0 ) == 0 ) return HelpSection::Envelope;
+    if ( k == "--path" || k == "--config" || k == "--fileoutPrecision" || k == "--outputFileType" ||
+         k == "-norender" || k == "-headless" || k == "--output" ||
+         k == "--historyMatrix" || k.rfind( "--history", 0 ) == 0 )
+        return HelpSection::Output;
+    if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ) return HelpSection::Analysis;
+    if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" ) return HelpSection::Benchmark;
+    if ( k == "--project" ) return HelpSection::Project;
+    if ( k == "--hbar" || k == "--m_e" || k == "--e" ) return HelpSection::Constants;
+    return HelpSection::Runtime;
+}
+
 // Convenience accessor factories so the table below stays compact. The
 // lambdas capture the member pointer and route through the typed ParamValue.
 namespace detail {
@@ -324,6 +437,40 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
     using namespace detail;
 
     static const std::vector<ParameterDescriptor> registry = {
+        // Help & Usage (handled by the SystemParameters constructor before normal
+        // parsing; documented here so --help explains itself).
+        { .cli_key = "--help",
+          .display_name = "Show help",
+          .tooltip = "Print this command-line reference; optional topics filter it",
+          .category = ParamCategory::Misc,
+          .type = ParamType::Bool,
+          .is_flag = true,
+          .arg_signature = "[<topic> ...]",
+          .details = "Prints the command-line reference and exits. One or more optional topics filter the output: a topic may name a section (solver, output, envelope) or a flag/alias by name without leading dashes (tmax, jit). Matching is case-insensitive and accepts globs (* and ?). A section topic prints that whole section; a flag topic prints just the matching options. With no topic every section prints.",
+          .examples = "--help\n--help solver\n--help time output\n--help envelope noise\n--help tmax" },
+
+        { .cli_key = "--helpVerbose",
+          .display_name = "Show detailed help",
+          .tooltip = "Like --help, but with long descriptions and examples",
+          .category = ParamCategory::Misc,
+          .type = ParamType::Bool,
+          .is_flag = true,
+          .aliases = "hv",
+          .arg_signature = "[<topic> ...]",
+          .details = "Like --help, but prints each option's full description, keyword table and examples instead of the one-line summary. Accepts the same optional topics.",
+          .examples = "--helpVerbose\n--helpVerbose benchmark" },
+
+        { .cli_key = "--markdown",
+          .display_name = "Markdown help",
+          .tooltip = "Render the reference as a Markdown table (for documentation)",
+          .category = ParamCategory::Misc,
+          .type = ParamType::Bool,
+          .is_flag = true,
+          .aliases = "mk",
+          .arg_signature = "no arguments",
+          .details = "With --help/--helpVerbose, emits the reference as a Markdown table instead of the aligned console layout. Topics filter it the same way.",
+          .examples = "--help --markdown > reference.md" },
+
         // System selection
         // The declaration + the inline values are parsed by
         // SystemParameters::resolveActiveSystem / applySystemParameterValues
@@ -382,7 +529,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "<string>",
           .details = "Format for the written matrices. 'phoenix'/'ash', 'numpy'/'npy', 'text'/'txt' and 'matlab'/'mat' are accepted; the long and short spellings are equivalent.",
           .examples = "--outputFileType txt (plain text, greppable)\n--outputFileType npy (numpy arrays)",
-          .default_text = "ash" },
+          .default_text = "txt" },
 
         { .cli_key = "-norender",
           .display_name = "Disable live rendering",
@@ -464,8 +611,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--fftEvery 10.0" },
 
         { .cli_key = "--rkvdt",
-          .display_name = "dt_min",
-          .tooltip = "Minimum adaptive timestep",
+          .display_name = "Adaptive dt range",
+          .tooltip = "Minimum and maximum timestep for the adaptive schemes",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
           .runtime_updatable = true,
@@ -474,20 +621,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .min = Type::real( 0 ),
           .arg_signature = "<double> <double>",
-          .details = "Minimum and maximum timestep for the adaptive schemes.",
-          .examples = "--rkvdt 0.01 1.0 (sets the minimum timestep to 0.01ps and the maximum timestep to 1.0ps)",
-          .default_fn = []( S& s ) { return std::to_string( s.dt_min ) + ":" + std::to_string( s.dt_max ); } },
-
-        { .cli_key = "--rkvdt",
-          .display_name = "dt_max",
-          .tooltip = "Maximum adaptive timestep",
-          .category = ParamCategory::Time,
-          .type = ParamType::Real,
-          .runtime_updatable = true,
-          .get = getS( &S::dt_max ),
-          .set = setS( &S::dt_max ),
-          .multi_value = true,
-          .min = Type::real( 0 ) },
+          .details = "Minimum and maximum timestep for the adaptive schemes. The first value is the floor, the second the ceiling; the integrator picks dt between them from its embedded error estimate.",
+          .examples = "--rkvdt 0.01 1.0 (minimum timestep 0.01ps, maximum 1.0ps)",
+          .default_fn = []( S& s ) { return std::to_string( s.dt_min ) + " : " + std::to_string( s.dt_max ); } },
 
         { .cli_key = "--tol",
           .display_name = "Tolerance",
@@ -643,8 +779,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .min = Type::real( 0 ) },
 
         { .cli_key = "--threads",
-          .display_name = "OMP threads",
-          .tooltip = "OpenMP thread count (CPU builds only)",
+          .display_name = "Host threads",
+          .tooltip = "Host OpenMP thread count; also the default number of JIT compile workers",
           .category = ParamCategory::Solver,
           .type = ParamType::Int,
           .runtime_updatable = true,
@@ -655,8 +791,10 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
                         omp_set_num_threads( (int)s.omp_max_threads );
           #endif
                     },
-          .cpu_only = true,
-          .min = Type::real( 1 ) },
+          .min = Type::real( 1 ),
+          .arg_signature = "<int>",
+          .details = "Number of host OpenMP threads used for host-side work, and (unless --jit workers overrides it) the default size of the kernel-compiler worker pool.",
+          .examples = "--threads 8" },
 
         { .cli_key = "--gpu",
           // Not "CUDA device": this index selects the device for whichever
@@ -778,6 +916,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .get = getB( &S::do_output_history_matrix ),
           .set = setB( &S::do_output_history_matrix ),
           .multi_value = true,
+          .aliases = "hM hm",
           .use_toggle = true,
           .arg_signature = "[zone <sx> <ex> <sy> <ey>] [interval <incr>] [time <start> <every>] [end <endT>] [intervalPs <ps>]",
           .details = "Outputs matrices specified in --output into the 'timeoutput' subfolder. Keywords: zone sx ex sy ey selects the submatrix region; interval n subsamples every n-th grid point (1 = full region); time start every starts at the given time and writes every every*outEvery steps; end t stops after t ps (0 = until the end); intervalPs ps writes every ps instead. Legacy positional form (sx ex sy ey incr) still parses. This feature significantly slows execution due to constant I/O, so use it carefully.",
@@ -890,7 +1029,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::Real,
           .aliases = "iR",
           .arg_signature = "<double> <seed>",
-          .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator. This is the INITIAL state only; it does not enable the stochastic noise term (see --dw).",
+          .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` parameter for that).",
           .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)" },
 
         // Envelope syntax (documentation-only)
@@ -899,8 +1038,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .tooltip = "Amplitude and behaviour are required and positional; everything else is an optional named keyword in any order. Defaults: pos=(0,0), pol=both, exponent=1, charge=none, type=gauss+noDivide, momenta=(0,0), no temporal.",
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
-          .arg_signature = "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [pol <pol>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [time <kind> <t0> <sigma> <freq>]",
-          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with other envelopes in the same temporal group: add, multiply, replace, adaptive (scale by current matrix value), complex (multiply by i).\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi). Use integer or none. Default: none.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [time <kind> <t0> <sigma> <freq>].",
+          .arg_signature = "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [pol <pol>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>]",
+          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with other envelopes in the same temporal group: add, multiply, replace, adaptive (scale by current matrix value), complex (multiply by i).\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi). Use integer or none. Default: none.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  ads <mode>: Adaptive-scaling mode for this spatial component: no/none, auto, or a numeric value (optionally suffixed ps). Default: none.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>].",
           .examples = "--[envelope] 15 add width 10 10 (basic Gaussian at origin)\n--[envelope] 15 add width 20 10 pos 50 0 type ring+noDivide exponent 3 (steeper ring, asymmetric, shifted to x=50)\n--[envelope] 1 add width 0.3 0.3 pol plus type local+noDivide (local-mapped envelope -1:1, plus component only)\n--[envelope] 15 add width 2 2 momenta 1.0 0.5 (Gaussian with momentum kick)\n--[envelope] 15 add width 10 10 time iexp 200 50 0.1 (time-dependent with complex oscillator)" },
 
         { .cli_key = "--[envelope] (legacy)",
@@ -1189,8 +1328,19 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
         ParameterDescriptor p;
         p.cli_key = detail::intern( name );
         p.display_name = detail::intern( name );
-        p.tooltip = detail::intern( "System parameter '" + name + "'" +
-                                    ( d.unit.empty() ? std::string() : " [" + d.unit + "]" ) );
+        // The `.system` declaration may carry a `description "..."`; fall back to
+        // the generic label when it does not.
+        p.tooltip = detail::intern( !d.description.empty()
+                                        ? d.description
+                                        : ( "System parameter '" + name + "'" +
+                                            ( d.unit.empty() ? std::string() : " [" + d.unit + "]" ) ) );
+        if ( !d.description.empty() ) p.details = detail::intern( d.description );
+        if ( !d.examples.empty() ) {
+            std::string joined;
+            for ( std::size_t i = 0; i < d.examples.size(); ++i )
+                joined += ( i ? "\n" : "" ) + d.examples[i];
+            p.examples = detail::intern( joined );
+        }
         p.category = ParamCategory::System;
         p.type = paramTypeForDecl( d );
         p.runtime_updatable = d.live;
@@ -1285,6 +1435,10 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
         // (SystemParameters::applySystemParameterValues), never as top-level
         // flags, so the generic pass must not look for them.
         if ( d.system_scoped ) continue;
+        // GUI-only composite keys (the --history* sub-fields, --imagTimeEnabled)
+        // carry a setter for the editor/timeline but are not top-level CLI flags;
+        // their real CLI form is a keyword block (see --historyMatrix).
+        if ( !d.cli_arg ) continue;
         if ( d.requires_restart && !include_restart_required ) continue;
 
         // Registry keys carry leading dashes; argv matching uses the bare name so

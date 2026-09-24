@@ -1,3 +1,4 @@
+#include <cctype>
 #include <ctime>
 #include <iomanip>
 #include <algorithm>
@@ -102,10 +103,14 @@ std::string flagNames( const PHOENIX::ParameterDescriptor& d ) {
     std::string out = d.cli_key ? d.cli_key : "";
     if ( !d.aliases || !*d.aliases ) return out;
     const std::string prefix = d.is_flag || ( d.cli_key && d.cli_key[0] == '-' && d.cli_key[1] != '-' ) ? "-" : "--";
+    std::string bare_key = out;
+    while ( !bare_key.empty() && bare_key[0] == '-' ) bare_key.erase( bare_key.begin() );
     std::istringstream iss( d.aliases );
     std::string alias;
-    while ( iss >> alias )
+    while ( iss >> alias ) {
+        if ( alias == bare_key ) continue; // alias repeats the canonical key
         out += ", " + prefix + alias;
+    }
     return out;
 }
 
@@ -192,12 +197,174 @@ std::string backendDevicesText( int device_hint ) {
     return os.str();
 }
 
+// ---- help filtering + block rendering ------------------------------------
+
+// Compact bound label for the Range line (0, 1, 1e+06, ...).
+std::string fmtBound( double v ) {
+    std::ostringstream ss;
+    ss << v;
+    return ss.str();
+}
+
+std::string lowerCopy( std::string s ) {
+    for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
+    return s;
+}
+
+bool looksLikeGlob( const std::string& f ) { return f.find_first_of( "*?" ) != std::string::npos; }
+
+// A section is selected by its exact key or title (or a glob against either).
+// Exact, so a topic like `time` does not also drag in "Runtime & Modes".
+bool sectionMatches( const std::string& f, PHOENIX::HelpSection s ) {
+    const std::string key   = PHOENIX::helpSectionKey( s );
+    const std::string title = PHOENIX::helpSectionTitle( s );
+    if ( looksLikeGlob( f ) ) return PHOENIX::CLIO::globMatch( f, key ) || PHOENIX::CLIO::globMatch( f, title );
+    const std::string lf = lowerCopy( f );
+    return lf == lowerCopy( key ) || lf == lowerCopy( title );
+}
+
+// Case-insensitive: a glob filter uses glob matching, otherwise substring.
+bool textMatches( const std::string& filter, const std::string& target ) {
+    if ( filter.empty() ) return false;
+    if ( looksLikeGlob( filter ) ) return PHOENIX::CLIO::globMatch( filter, target );
+    return lowerCopy( target ).find( lowerCopy( filter ) ) != std::string::npos;
+}
+
+// A filter selects a descriptor when it names its key (with or without leading
+// dashes), a display name, or an alias.
+bool descriptorMatchesFilter( const PHOENIX::ParameterDescriptor& d, const std::string& filter ) {
+    if ( d.cli_key ) {
+        if ( textMatches( filter, d.cli_key ) ) return true;
+        std::string bare = d.cli_key;
+        while ( !bare.empty() && bare[0] == '-' ) bare.erase( bare.begin() );
+        if ( textMatches( filter, bare ) ) return true;
+    }
+    if ( d.display_name && textMatches( filter, d.display_name ) ) return true;
+    if ( d.aliases ) {
+        std::istringstream iss( d.aliases );
+        std::string a;
+        while ( iss >> a )
+            if ( textMatches( filter, a ) ) return true;
+    }
+    return false;
+}
+
+// "keyword<TAB>description" rows rendered as an indented two-column block.
+void renderSubRows( std::ostringstream& os, const std::string& rows, size_t indent, size_t width ) {
+    std::vector<std::pair<std::string, std::string>> parsed;
+    size_t kw = 0;
+    for ( const std::string& row : splitLines( rows ) ) {
+        const auto tab = row.find( '\t' );
+        if ( tab == std::string::npos ) continue;
+        std::string k = row.substr( 0, tab );
+        std::string v = row.substr( tab + 1 );
+        kw = std::max( kw, PHOENIX::print::displayWidth( k ) );
+        parsed.emplace_back( std::move( k ), std::move( v ) );
+    }
+    if ( parsed.empty() ) return;
+    if ( kw > 22 ) kw = 22;
+    const std::string pad_left( indent, ' ' );
+    const size_t desc_col = indent + kw + 2;
+    const size_t desc_w   = width > desc_col + 8 ? width - desc_col : 16;
+    for ( auto& [k, v] : parsed ) {
+        const size_t klen = PHOENIX::print::displayWidth( k );
+        const std::string kpad( kw > klen ? kw - klen : 0, ' ' );
+        const auto vlines = PHOENIX::print::wrapText( v, desc_w );
+        if ( vlines.empty() ) { os << pad_left << k << "\n"; continue; }
+        os << pad_left << k << kpad << "  " << vlines.front() << "\n";
+        for ( size_t i = 1; i < vlines.size(); ++i )
+            os << std::string( desc_col, ' ' ) << vlines[i] << "\n";
+    }
+}
+
+// One option, rendered as a self-contained block. `width` is the content width;
+// the block body is indented by four columns.
+void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
+                  PHOENIX::SystemParameters& sys, bool verbose, size_t width ) {
+    const size_t indent = 4;
+    const std::string pad( indent, ' ' );
+
+    const std::string keys  = flagNames( d );
+    std::string sig         = inputSignature( d );
+    if ( sig == "no arguments" ) sig.clear();
+    const std::string unit_suffix = ( d.unit && *d.unit ) ? "  [" + std::string( d.unit ) + "]" : "";
+    const std::string notes = flagNotes( d );
+
+    // Keep short signatures on the key line; wrap a long one (--solver, --cli,
+    // --jit) onto its own indented lines so it never runs past the terminal.
+    const std::string head = keys + ( sig.empty() ? "" : " " + sig ) + unit_suffix;
+    if ( PHOENIX::print::displayWidth( head ) + PHOENIX::print::displayWidth( notes ) <= width ) {
+        os << EscapeSequence::BOLD << head << EscapeSequence::RESET;
+        if ( !notes.empty() ) os << EscapeSequence::GRAY << notes << EscapeSequence::RESET;
+        os << "\n";
+    } else {
+        os << EscapeSequence::BOLD << keys << EscapeSequence::RESET;
+        if ( !notes.empty() ) os << EscapeSequence::GRAY << notes << EscapeSequence::RESET;
+        os << "\n";
+        if ( !sig.empty() )
+            for ( const std::string& line : PHOENIX::print::wrapText( sig + unit_suffix, width, pad ) )
+                os << line << "\n";
+    }
+
+    const std::string body = ( verbose && d.details )
+                                 ? d.details
+                                 : ( d.tooltip ? d.tooltip : ( d.display_name ? d.display_name : "" ) );
+    for ( const std::string& line :
+          PHOENIX::print::wrapText( body, width > indent ? width - indent : 20, pad ) )
+        os << line << "\n";
+
+    const std::string def = defaultText( d, sys );
+    if ( !def.empty() ) os << pad << EscapeSequence::GRAY << def << EscapeSequence::RESET << "\n";
+
+    std::string range;
+    if ( d.choices && *d.choices ) {
+        range = "Choices: " + std::string( d.choices );
+    } else if ( d.min || d.max ) {
+        range = "Range: " + ( d.min ? fmtBound( *d.min ) : std::string( "-inf" ) ) + " .. " +
+                ( d.max ? fmtBound( *d.max ) : std::string( "+inf" ) );
+    }
+    if ( !range.empty() ) os << pad << EscapeSequence::GRAY << range << EscapeSequence::RESET << "\n";
+
+    if ( d.sub_rows ) renderSubRows( os, d.sub_rows, indent, width );
+
+    // The iterator list is generated, not stored — it depends on which solvers
+    // registered themselves. SSFM is hidden when the active system declares no
+    // SSFM kernel blocks. Shown under --solver.
+    if ( d.cli_key && std::string( d.cli_key ) == "--solver" ) {
+        os << pad << "Available schemes:\n";
+        const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
+        for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() ) {
+            if ( key == "SSFM" && !ssfm_ok ) continue;
+            os << pad << "  " << key << ": " << info.description
+               << ( info.is_adaptive ? " (adaptive)" : " (fixed)" ) << "\n";
+        }
+    }
+
+    // `--envelope` is generic; the slot names it accepts are the declared
+    // `& envelope` matrices of the active system document.
+    if ( d.cli_key && std::string( d.cli_key ) == "--envelope" ) {
+        const auto& doc = PHOENIX::System::activeDocument();
+        const std::vector<int> envs = doc.envelopeMatrices();
+        if ( !envs.empty() ) {
+            os << pad << "Declared slots: ";
+            for ( size_t i = 0; i < envs.size(); ++i )
+                os << ( i ? ", " : "" ) << doc.matrices[(std::size_t)envs[i]].name;
+            os << "\n";
+        }
+    }
+
+    if ( verbose && d.examples ) {
+        for ( const std::string& ex : splitLines( d.examples ) )
+            os << pad << EscapeSequence::GRAY << "Example: " << ex << EscapeSequence::RESET << "\n";
+    }
+}
+
 } // namespace
 
-void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
-    const size_t L1 = std::min<size_t>( 0.3 * content_width() - 1, 50 );
-    const size_t L2 = std::min<size_t>( 0.3 * content_width() - 1, 50 );
-    const size_t L3 = content_width() - 15 - L2 - L1;
+void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
+    const bool verbose  = options.verbose;
+    const bool markdown = options.markdown;
+    const size_t width  = content_width();
 
     // Every CLI-reachable entry, deduplicated by key (--rkvdt is registered twice,
     // once per value) and kept in registry order within each category.
@@ -210,43 +377,53 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
             entries.push_back( &d );
         }
     }
-    const ParamCategory kOrder[] = { ParamCategory::System,    ParamCategory::Files,     ParamCategory::Time,
-                                     ParamCategory::Numerics,  ParamCategory::Physics,   ParamCategory::SIScaling,
-                                     ParamCategory::Solver,    ParamCategory::Output,    ParamCategory::Envelope,
-                                     ParamCategory::Modes,     ParamCategory::Misc };
 
-    // The system section header names the selected definition; the generic
-    // category title would only say "System parameters".
-    const auto sectionTitle = []( ParamCategory c ) -> std::string {
-        if ( c == ParamCategory::System )
-            return "System: " + System::activeDocument().name;
-        return categoryTitle( c );
+    const auto sectionTitle = []( HelpSection s ) -> std::string {
+        if ( s == HelpSection::System ) return "System: " + System::activeDocument().name;
+        return helpSectionTitle( s );
+    };
+
+    // A filter that names a section selects that whole section; any other filter
+    // selects matching entries.
+    std::set<HelpSection> whole_sections;
+    for ( const std::string& f : options.filters )
+        for ( HelpSection s : helpSectionOrder() )
+            if ( sectionMatches( f, s ) ) whole_sections.insert( s );
+
+    const bool filtered = !options.filters.empty();
+    const auto entrySelected = [&]( const ParameterDescriptor& d ) {
+        if ( !filtered ) return true;
+        if ( whole_sections.count( helpSectionOf( d ) ) ) return true;
+        for ( const std::string& f : options.filters )
+            if ( descriptorMatchesFilter( d, f ) ) return true;
+        return false;
     };
 
     if ( markdown ) {
         std::ostringstream os;
         os << "# PHOENIX command line reference\n\n";
         os << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp).\n\n";
-        for ( ParamCategory cat : kOrder ) {
-            bool header = false;
-            for ( const auto* d : entries ) {
-                if ( d->category != cat ) continue;
-                if ( !header ) {
-                    os << "\n## " << sectionTitle( cat ) << "\n\n";
-                    os << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
-                    header = true;
-                }
+        bool any = false;
+        for ( HelpSection sec : helpSectionOrder() ) {
+            std::vector<const ParameterDescriptor*> rows;
+            for ( const auto* d : entries )
+                if ( helpSectionOf( *d ) == sec && entrySelected( *d ) ) rows.push_back( d );
+            if ( rows.empty() ) continue;
+            any = true;
+            os << "\n## " << sectionTitle( sec ) << "\n\n";
+            os << "| Option | Inputs | Description | Default |\n|---|---|---|---|\n";
+            for ( const auto* d : rows ) {
                 std::string desc = d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" );
                 desc += flagNotes( *d );
-                // Pipes would break the table; the descriptions have none today,
-                // but escape defensively rather than emit a corrupt table later.
+                // Pipes would break the table; escape defensively.
                 for ( auto& c : desc )
                     if ( c == '|' ) c = '/';
-                std::string def = defaultText( *d, *this );
+                const std::string def = defaultText( *d, *this );
                 os << "| `" << flagNames( *d ) << "` | `" << inputSignature( *d ) << "` | " << desc << " | "
                    << ( def.empty() ? "" : def ) << " |\n";
             }
         }
+        if ( !any && filtered ) os << "\n_No options matched._\n";
         os << "\n";
         PHOENIX::print::raw( os.str() );
         return;
@@ -255,110 +432,62 @@ void PHOENIX::SystemParameters::printHelp( bool verbose, bool markdown ) {
     print_name();
 
     std::ostringstream os;
-    os << PHOENIX::print::fillLine( content_width(), major_seperator ) << "\n";
+    os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
-    os << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::YELLOW
-       << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
     if ( !verbose )
-        os << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET << " (or -hv) for the long descriptions, "
-           << EscapeSequence::BOLD << "--markdown" << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
+        os << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET
+           << " (or -hv) for long descriptions and examples, " << EscapeSequence::BOLD << "--markdown"
+           << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
 
-    os << EscapeSequence::BOLD << PHOENIX::print::fillLine( content_width(), major_seperator ) << EscapeSequence::RESET << "\n";
-    os << PHOENIX::print::unifyLength( "Option", "Inputs", "Description\n", L1, L2, L3 ) << "\n";
-    os << EscapeSequence::BOLD << PHOENIX::print::fillLine( content_width(), minor_seperator ) << EscapeSequence::RESET << "\n";
-
-    for ( ParamCategory cat : kOrder ) {
-        bool header = false;
-        bool first_in_section = true;
-        for ( const auto* d : entries ) {
-            if ( d->category != cat ) continue;
-            if ( !header ) {
-                os << EscapeSequence::BOLD << PHOENIX::print::unifyLength( sectionTitle( cat ), "", "", L1, L2, L3 )
-                   << EscapeSequence::RESET << "\n";
-                header = true;
-            }
-            if ( !first_in_section )
-                os << PHOENIX::print::fillLine( content_width(), seperator ) << "\n";
-            first_in_section = false;
-
-            // Row 1: names | inputs | description (+ notes, + default).
-            const std::string body = verbose && d->details ? d->details
-                                                           : ( d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" ) );
-            const std::vector<std::string> desc_lines = splitLines( body );
-            const std::string def = defaultText( *d, *this );
-
-            bool first_line = true;
-            for ( const std::string& line : desc_lines ) {
-                if ( first_line ) {
-                    std::string head = line;
-                    head += flagNotes( *d );
-                    if ( !def.empty() ) head += ( head.empty() || head.back() == '.' ? " " : ". " ) + def;
-                    os << PHOENIX::print::unifyLength( flagNames( *d ), inputSignature( *d ), head, L1, L2, L3 ) << "\n";
-                    first_line = false;
-                } else {
-                    os << PHOENIX::print::unifyLength( "", "", line, L1, L2, L3 ) << "\n";
-                }
-            }
-
-            // The iterator list is generated, not stored — it depends on which
-            // solvers registered themselves. SSFM is hidden when the active
-            // system declares no SSFM kernel blocks. Shown under --solver.
-            if ( d->cli_key && std::string( d->cli_key ) == "--solver" ) {
-                os << PHOENIX::print::unifyLength( "", "", "Available:", L1, L2, L3 ) << "\n";
-                const bool ssfm_ok = PHOENIX::System::activeDocument().hasSsfm();
-                for ( auto& [key, info] : PHOENIX::IteratorInfoRegistry::registry() ) {
-                    if ( key == "SSFM" && !ssfm_ok ) continue;
-                    os << PHOENIX::print::unifyLength( "", "", key + ": " + std::string( info.description ) +
-                                                                        ( info.is_adaptive ? ( " (" + EscapeSequence::ORANGE + "adaptive" + EscapeSequence::RESET + ")" )
-                                                                                           : ( " (" + EscapeSequence::YELLOW + "fixed" + EscapeSequence::RESET + ")" ) ),
-                                                       L1, L2, L3 )
-                       << "\n";
-                }
-            }
-
-            // `--envelope` is generic; the slot names it accepts are the declared
-            // `& envelope` matrices of the active system document.
-            if ( d->cli_key && std::string( d->cli_key ) == "--envelope" ) {
-                const auto& doc = PHOENIX::System::activeDocument();
-                const std::vector<int> envs = doc.envelopeMatrices();
-                if ( !envs.empty() ) {
-                    os << PHOENIX::print::unifyLength( "", "", "Declared slots:", L1, L2, L3 ) << "\n";
-                    for ( const int mi : envs )
-                        os << PHOENIX::print::unifyLength( "", doc.matrices[(std::size_t)mi].name, "spatial + temporal", L1, L2, L3 ) << "\n";
-                }
-            }
-
-            // Keyword sub-rows for the flags that take a trailing keyword block.
-            if ( d->sub_rows ) {
-                for ( const std::string& row : splitLines( d->sub_rows ) ) {
-                    const auto tab = row.find( '\t' );
-                    if ( tab == std::string::npos ) continue;
-                    os << PHOENIX::print::unifyLength( "", row.substr( 0, tab ), row.substr( tab + 1 ), L1, L2, L3 ) << "\n";
-                }
-            }
-
-            if ( d->examples ) {
-                for ( const std::string& ex : splitLines( d->examples ) )
-                    os << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "", "", "Example: " + ex, L1, L2, L3 )
-                       << EscapeSequence::RESET << "\n";
-            }
+    os << EscapeSequence::BOLD << "USAGE" << EscapeSequence::RESET
+       << "  PHOENIX --system <name> [<param> <value> ...] [options]\n";
+    os << "Filter this reference with " << EscapeSequence::BOLD << "--help <topic>" << EscapeSequence::RESET
+       << ", e.g. " << EscapeSequence::BOLD << "--help solver" << EscapeSequence::RESET << " or "
+       << EscapeSequence::BOLD << "--help output envelope" << EscapeSequence::RESET << ".\n";
+    os << "Topics: ";
+    {
+        bool first = true;
+        for ( HelpSection s : helpSectionOrder() ) {
+            if ( !first ) os << ", ";
+            os << helpSectionKey( s );
+            first = false;
         }
-        if ( header )
-            os << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n";
+        os << ".\n";
+    }
+    os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
+
+    bool printed_any = false;
+    for ( HelpSection sec : helpSectionOrder() ) {
+        std::vector<const ParameterDescriptor*> rows;
+        for ( const auto* d : entries )
+            if ( helpSectionOf( *d ) == sec && entrySelected( *d ) ) rows.push_back( d );
+        if ( rows.empty() ) continue;
+        printed_any = true;
+
+        os << "\n" << EscapeSequence::ORANGE << EscapeSequence::BOLD << sectionTitle( sec )
+           << EscapeSequence::RESET << "\n";
+        os << PHOENIX::print::fillLine( width, minor_seperator ) << "\n\n";
+        for ( size_t i = 0; i < rows.size(); ++i ) {
+            renderEntry( os, *rows[i], *this, verbose, width );
+            if ( i + 1 < rows.size() ) os << "\n";
+        }
+    }
+
+    if ( !printed_any ) {
+        os << "\n" << EscapeSequence::YELLOW << "No options matched: ";
+        for ( const std::string& f : options.filters ) os << "'" << f << "' ";
+        os << EscapeSequence::RESET << "\nUse --help with no topic to list everything.\n";
     }
 
     // What this binary can actually run on. The parameter table documents
     // --backend and --gpu as "a name" and "an index"; without this the reader has
-    // no way to learn which names and indices are valid on THIS machine, which is
-    // exactly what they came to --help for.
-    if ( !markdown ) {
-        os << PHOENIX::print::fillLine( content_width(), minor_seperator ) << "\n";
-        os << EscapeSequence::BOLD << "Available compute devices" << EscapeSequence::RESET
-           << "  (select with --backend <name> --gpu <index>)\n";
-        os << backendDevicesText( cuda_device );
-    }
+    // no way to learn which names and indices are valid on THIS machine.
+    os << "\n" << PHOENIX::print::fillLine( width, minor_seperator ) << "\n";
+    os << EscapeSequence::ORANGE << EscapeSequence::BOLD << "Available compute devices" << EscapeSequence::RESET
+       << "  (select with --backend <name> --gpu <index>)\n";
+    os << backendDevicesText( cuda_device );
 
-    os << PHOENIX::print::fillLine( content_width(), major_seperator ) << "\n";
+    os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
     PHOENIX::print::print( os.str() );
 }
 

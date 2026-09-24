@@ -244,7 +244,6 @@ class FileHandler {
     std::condition_variable completionCondition; ///< Signals queue drain.
     std::vector<std::thread> workerThreads;   ///< Write workers.
     bool stopWorker;                          ///< Shutdown flag for the write workers.
-    bool outputLog;                           ///< True to log output activity.
 
     /**
      * @brief Asynchronous matrix reads.

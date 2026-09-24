@@ -70,7 +70,7 @@ version : 1
 -- Parameters --
 gamma_c : float64 = 0.15 [0, inf)
 gamma_r : float64 = 1.0
-g_c     : float64 = 0.01 unit ps^-1 live
+g_c     : float64 = 0.01 unit ps^-1 description "Cavity interaction strength." example "--system gpscalar g_c 0.01" live
 n_pulses : int32 = 1
 use_fft : bool = false
 mode : string = "default"
@@ -131,6 +131,9 @@ static void testFull() {
            "gamma_c range [0, inf)" );
     const ParameterDecl* gcc = d.parameter( "g_c" );
     CHECK( gcc && gcc->unit == "ps^-1" && gcc->live, "g_c unit + live attribute" );
+    CHECK( gcc && gcc->description == "Cavity interaction strength.", "g_c description parsed" );
+    CHECK( gcc && gcc->examples.size() == 1 && gcc->examples[0].find( "g_c" ) != std::string::npos,
+           "g_c example parsed" );
     const ParameterDecl* np = d.parameter( "n_pulses" );
     CHECK( np && np->type.primary() == PHOENIX::DSL::VectorType::Int32, "n_pulses int32" );
     const ParameterDecl* uf = d.parameter( "use_fft" );
@@ -442,6 +445,14 @@ static void testInvalid() {
     expectError( "unknown matrix attribute",
                  "-- Matrices --\nm : complex64 & matrix & bogus\n-- Kernel --\nx\n",
                  "unknown matrix attribute 'bogus'" );
+
+    expectError( "unknown parameter attribute",
+                 "-- Parameters --\np : float64 = 1.0 bogus\n-- Kernel --\nx\n",
+                 "unknown parameter attribute 'bogus'" );
+
+    expectError( "description needs a value",
+                 "-- Parameters --\np : float64 = 1.0 description\n-- Kernel --\nx\n",
+                 "'description' needs a value" );
 
     expectError( "partial SSFM set",
                  "-- Kernel --\nx\n-- Kernel SSFM Linear --\ny\n",

@@ -866,12 +866,45 @@ void Parser::parseParameter( const Line& line, int line_no ) {
         if ( !parseSet( remaining, line_no, d.set ) ) return;
     }
 
-    const std::vector<std::string> attrs = splitWhitespace( trim( remaining ) );
+    // Attribute tail, tokenized quote-aware so a `description "..."` may contain
+    // spaces (splitWhitespace would tear it apart). A quoted token is kept whole
+    // without its surrounding quotes.
+    std::vector<std::string> attrs;
+    {
+        const std::string s = trim( remaining );
+        std::size_t i = 0;
+        while ( i < s.size() ) {
+            while ( i < s.size() && std::isspace( static_cast<unsigned char>( s[i] ) ) ) ++i;
+            if ( i >= s.size() ) break;
+            if ( s[i] == '"' || s[i] == '\'' ) {
+                const char quote = s[i++];
+                std::string v;
+                while ( i < s.size() && s[i] != quote ) {
+                    if ( s[i] == '\\' && i + 1 < s.size() ) { v.push_back( s[i + 1] ); i += 2; continue; }
+                    v.push_back( s[i] );
+                    ++i;
+                }
+                if ( i < s.size() ) ++i;
+                attrs.push_back( std::move( v ) );
+            } else {
+                std::size_t j = i;
+                while ( j < s.size() && !std::isspace( static_cast<unsigned char>( s[j] ) ) ) ++j;
+                attrs.push_back( s.substr( i, j - i ) );
+                i = j;
+            }
+        }
+    }
     for ( std::size_t i = 0; i < attrs.size(); ++i ) {
         const std::string& a = attrs[i];
         if ( a == "unit" ) {
             if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'unit' needs a value" ); return; }
             d.unit = attrs[++i];
+        } else if ( a == "description" || a == "desc" ) {
+            if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'description' needs a value" ); return; }
+            d.description = attrs[++i];
+        } else if ( a == "example" || a == "examples" ) {
+            if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'example' needs a value" ); return; }
+            d.examples.push_back( attrs[++i] );
         } else if ( a == "live" ) d.live = true;
         else if ( a == "restart" ) d.restart = true;
         else if ( a == "structural" ) d.structural = true;

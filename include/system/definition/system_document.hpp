@@ -56,8 +56,9 @@
  * Surface rules:
  *   - Type alternatives use `|`, attributes use `&`.
  *   - Parameters declare `name : <type-list> = <default> [range | {set}]
- *     [unit <u>] [live] [restart] [structural]`, or the derived form
- *     `name : FORMULA(<expr>)`.
+ *     [unit <u>] [description "<text>"] [example "<cmd>"] [live] [restart]
+ *     [structural]`, or the derived form `name : FORMULA(<expr>)`. The
+ *     `description` text feeds `--help` / the GUI hover; `example` may repeat.
  *   - Matrix roles are `state` / `input` / `output` / `auxiliary`; `& output`
  *     additionally marks the matrix for disk output (default role becomes
  *     `output` when no state/input role is given). `& output <file>` also sets
@@ -207,6 +208,8 @@ struct ParameterDecl {
     std::optional<Range> range;        ///< Declared numeric range, if any.
     std::vector<std::string> set;      ///< Non-empty when declared `{a, b, c}`.
     std::string unit;                  ///< Physical unit.
+    std::string description;           ///< Human help text (`description "..."`).
+    std::vector<std::string> examples; ///< Example invocations (`example "..."`), repeatable.
     std::optional<ExprAst> derived_formula; ///< Derived-formula AST, when declared `FORMULA(...)`.
     bool live = false;                 ///< Runtime-updatable.
     bool restart = false;              ///< Requires a restart to apply.

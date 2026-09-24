@@ -93,10 +93,6 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     }
     PHOENIX::print::debug( "Output file type set to '" + outputFiletype + "'" );
 
-    if ( PHOENIX::CLIO::findInArgv( "-verboseIO", argc, argv ) != -1 ) {
-        outputLog = true;
-    }  
-
     try {
         std::filesystem::create_directories( outputPath );
         PHOENIX::print::info( "Successfully created directory '" + outputPath + "'" );
@@ -517,10 +513,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         out.close();
     }
 
-    if ( outputLog ) {
-#pragma omp critical
-        PHOENIX::print::success( "Output " + std::to_string( sub_rows * sub_cols ) + " elements to '" + toPath( name, outputFiletype ) + "'." );
-    }
 }
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
@@ -600,10 +592,6 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         out << output_buffer.str();
         out.flush();
         out.close();
-    }
-    if ( outputLog ) {
-#pragma omp critical
-        PHOENIX::print::success( "Output " + std::to_string( ( row_stop - row_start ) * ( col_stop - col_start ) / increment ) + " elements to '" + toPath( name, outputFiletype ) + "'." );
     }
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {

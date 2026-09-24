@@ -281,10 +281,6 @@ void SystemParameters::evaluateSystemGuards() {
     apply( "PHOENIX_USE_STOCHASTIC", use_stochastic );
     apply( "PHOENIX_USE_FFT_MASK",   use_fft_mask );
 
-    // `-noReservoir` is an explicit user override, so it wins over the
-    // PHOENIX_USE_RESERVOIR guard.
-    if ( no_reservoir ) use_reservoir = false;
-
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
 }
 

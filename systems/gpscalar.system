@@ -16,16 +16,16 @@ version : 1
 generator : phoenix-c1
 
 -- Parameters --
-gamma_c : float64 | float32 = 0.15 [0, inf) unit ps^-1 live
-gamma_r : float64 | float32 = 0.225 [0, inf) unit ps^-1 live
-g_c     : float64 | float32 = 3.0e-6 unit eV_mum2 live
-g_r     : float64 | float32 = 6.0e-6 unit eV_mum2 live
-R       : float64 | float32 = 0.01 [0, inf) unit ps^-1_mum2 live
-g_pm    : float64 | float32 = -6.0e-7 unit eV_mum2 live
-delta_LT: float64 | float32 = 2.5e-5 unit eV live
-m_eff   : float64 | float32 = 5.6856e-4 live
-h_bar_s : float64 | float32 = 6.5821195e-4 live
-stochastic_amplitude : float64 | float32 = 0.0 [0, inf) live
+gamma_c : float64 | float32 = 0.15 [0, inf) description "Cavity photon loss rate." unit ps^-1 live
+gamma_r : float64 | float32 = 0.225 [0, inf) description "Reservoir (excited-state) decay rate." unit ps^-1 live
+g_c     : float64 | float32 = 3.0e-6 description "Condensate-condensate interaction strength (cavity nonlinearity)." unit eV_mum2 live
+g_r     : float64 | float32 = 6.0e-6 description "Reservoir-reservoir interaction strength." unit eV_mum2 live
+R       : float64 | float32 = 0.01 [0, inf) description "Reservoir-to-condensate scattering rate feeding the pump term." unit ps^-1_mum2 live
+g_pm    : float64 | float32 = -6.0e-7 description "TE/TM cross-interaction strength (used only with -tetm)." unit eV_mum2 live
+delta_LT: float64 | float32 = 2.5e-5 description "TE/TM longitudinal-transverse energy splitting (used only with -tetm)." unit eV live
+m_eff   : float64 | float32 = 5.6856e-4 description "Effective polariton mass in the solver's scaled units." live
+h_bar_s : float64 | float32 = 6.5821195e-4 description "Scaled reduced Planck constant (hbar * e * 1e12)." live
+stochastic_amplitude : float64 | float32 = 0.0 [0, inf) description "Amplitude of the stochastic noise term; 0 disables it." live
 
 -- Matrices --
 psi : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & init envelope initial_state & default 0.0

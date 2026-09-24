@@ -17,8 +17,8 @@ version : 1
 generator : phoenix-c1
 
 -- Parameters --
-g : float64 | float32 = 1.0 unit eV_mum2 live
-m : float64 | float32 = 1.0 live
+g : float64 | float32 = 1.0 description "Nonlinear self-interaction strength." unit eV_mum2 live
+m : float64 | float32 = 1.0 description "Particle mass (in units where hbar = 1)." live
 
 -- Matrices --
 psi : complex64 | complex32 & matrix & state & output & init envelope initial_state & default 0.0

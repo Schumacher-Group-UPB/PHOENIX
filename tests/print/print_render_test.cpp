@@ -207,6 +207,16 @@ int main() {
         check( multi.find( '\n' ) != std::string::npos, "unifyLength: wraps a long cell into rows" );
         check( print::displayWidth( multi.substr( 0, multi.find( '\n' ) ) ) == 3 + 1 + 3 + 1 + 8,
                "unifyLength: each wrapped row keeps the column widths" );
+
+        // wrapText: wraps to width, keeps the indent on every line, honours newlines.
+        const auto wrapped = print::wrapText( "one two three four five", 10, ">> " );
+        check( wrapped.size() >= 2, "wrapText wraps a long paragraph" );
+        bool indent_ok = true;
+        for ( const auto& l : wrapped )
+            if ( l.rfind( ">> ", 0 ) != 0 ) indent_ok = false;
+        check( indent_ok, "wrapText prefixes every line with the indent" );
+        const auto two = print::wrapText( "a\nb", 10 );
+        check( two.size() == 2 && two[0] == "a" && two[1] == "b", "wrapText honours explicit newlines" );
     }
 
     // ---- colour state accessors ------------------------------------------
@@ -240,6 +250,11 @@ int main() {
         const std::string multi = print::format( print::Level::Info, "a\nb" );
         check( multi.find( "  | a" ) != std::string::npos && multi.find( "  | b" ) != std::string::npos,
                "multi-line prefixes every line with the gutter" );
+
+        // Blank separator lines carry the gutter too, so a block's left rail is
+        // continuous.
+        const std::string gapped = print::format( print::Level::Presentation, "a\n\nb" );
+        check( gapped.find( "   | \n" ) != std::string::npos, "blank lines keep the gutter" );
 
         check( print::prefixWidth() >= 5, "prefixWidth covers sign + separator" );
     }

@@ -449,15 +449,15 @@ std::string format( Level level, const std::string& message, Style style ) {
         if ( has( style, Style::Bold ) )      open += EscapeSequence::BOLD;
     }
 
-    // Every non-empty line gets the gutter, so multi-line blocks (the butcher
-    // tableau, the banner, summaries) line up with single-line logs. Empty
-    // lines stay empty.
+    // Every line gets the gutter, including blank separator lines, so
+    // multi-line blocks (the banner, summaries, help) form one continuous
+    // left rail instead of breaking the "  | " column on empty rows.
     const std::vector<std::string> lines = splitMessage( message );
     std::string ret;
     for ( size_t i = 0; i < lines.size(); ++i ) {
         if ( i ) ret += "\n";
-        if ( lines[i].empty() ) continue;
         ret += prefix;
+        if ( lines[i].empty() ) continue;
         ret += open;
         ret += lines[i];
         // Close only when this line actually opened a colour and did not already
@@ -722,6 +722,29 @@ size_t displayWidth( const std::string& s ) {
 
 std::string fillLine( size_t size, char fill ) {
     return std::string( size, fill );
+}
+
+std::vector<std::string> wrapText( const std::string& text, size_t width, const std::string& indent ) {
+    if ( width == 0 ) width = 40;
+    std::vector<std::string> out;
+    std::istringstream lines( text );
+    std::string paragraph;
+    while ( std::getline( lines, paragraph ) ) {
+        if ( paragraph.empty() ) { out.push_back( indent ); continue; }
+        std::istringstream words( paragraph );
+        std::string word, line;
+        while ( words >> word ) {
+            if ( !line.empty()
+                 && displayWidth( indent ) + displayWidth( line ) + 1 + displayWidth( word ) > width ) {
+                out.push_back( indent + line );
+                line.clear();
+            }
+            if ( !line.empty() ) line += ' ';
+            line += word;
+        }
+        out.push_back( indent + line );
+    }
+    return out;
 }
 
 std::string unifyLength( std::string w1, std::string w2, std::string w3,

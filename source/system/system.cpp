@@ -194,11 +194,33 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // inline values. Defaults to the built-in `gpscalar`.
     resolveActiveSystem( argc, argv );
 
-    bool verbose_help = PHOENIX::CLIO::findInArgv( "--helpVerbose", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-hv", argc, argv ) != -1;
-    if ( PHOENIX::CLIO::findInArgv( "--help", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-h", argc, argv ) != -1 || verbose_help ) {
-        bool generate_markdown = PHOENIX::CLIO::findInArgv( "--markdown", argc, argv ) != -1 || PHOENIX::CLIO::findInArgv( "-mk", argc, argv ) != -1;
+    const int help_idx  = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-h", "--help" }, argc, argv );
+    const int vhelp_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-hv", "--helpVerbose" }, argc, argv );
+    const bool verbose_help = vhelp_idx != -1;
+    if ( help_idx != -1 || verbose_help ) {
+        const bool generate_markdown =
+            PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-mk", "--markdown" }, argc, argv ) != -1;
+
+        HelpOptions options;
+        options.verbose  = verbose_help;
+        options.markdown = generate_markdown;
+        // Optional topics after the help flag, up to the next dash-prefixed arg.
+        // Commas are accepted as separators (--help solver,output).
+        const int base = help_idx != -1 ? help_idx : vhelp_idx;
+        const int end  = PHOENIX::CLIO::keywordBlockEnd( argc, argv, base + 1 );
+        for ( int i = base + 1; i < end; ++i ) {
+            const std::string token = argv[i];
+            std::size_t start = 0;
+            for ( std::size_t c = 0; c <= token.size(); ++c ) {
+                if ( c == token.size() || token[c] == ',' ) {
+                    if ( c > start ) options.filters.push_back( token.substr( start, c - start ) );
+                    start = c + 1;
+                }
+            }
+        }
+
         calculateAuto();
-        printHelp( verbose_help, generate_markdown );
+        printHelp( options );
         exit( 0 );
     }
 
