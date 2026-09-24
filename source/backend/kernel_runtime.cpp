@@ -429,6 +429,10 @@ KernelRuntime::~KernelRuntime() {
 
 void KernelRuntime::invalidate() {
     arglists_.clear();
+    // The memoized emissions are dropped too: invalidate() is the explicit "the
+    // world changed" seam (autotuner re-shape, backend migration) and re-emitting
+    // once per kernel afterwards is cheap.
+    emit_memo_.clear();
     // Compiled kernels are kept: the compiled-kernel identity
     // includes a hash of the emitted source, so a baked-value edit yields a new
     // key and the previous variant stays installed as the async fallback until
@@ -824,11 +828,108 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     return Emitted{ std::move( meta ), full_key, family_geo };
 }
 
+// Everything an emitted kernel depends on EXCEPT its baked scalar values. The
+// key's cacheKey() already carries the family/stage/weights/geometry selectors,
+// so this only adds the state emitKernel reads from the live system that the
+// key does not. The feature/guard define map is fingerprinted GENERICALLY (the
+// same physicsFlags(key) merged with the system's own evaluated guards that
+// emitKernel bakes), not as a hardcoded list of the legacy PHOENIX_USE_* names —
+// a custom system's arbitrary guards must invalidate the memo too, and the
+// legacy booleans ride inside the map. Also covered: block size, precision,
+// target, active system document, solver geometry, periodic-boundary flags and
+// the halo-map size. Conservative by construction: any extra field only causes
+// a redundant re-emit, never a stale kernel.
+std::string KernelRuntime::emitContextFingerprint( const Key& key ) const {
+    const auto& system = solverSystem( solver_ );
+    const auto& p = system.p;
+    std::string fp = "defs";
+    // Exactly the map the physics/summation/fused emitters bake: the six legacy
+    // PHOENIX_USE_* live toggles, then every remaining evaluated guard define.
+    std::map<std::string, std::string> defs = physicsFlags( key );
+    mergeGuardDefines( defs, system.guard_defines );
+    for ( const auto& [name, value] : defs ) {
+        fp += name;
+        fp += '=';
+        fp += value;
+        fp += ';';
+    }
+    fp += "|bs" + std::to_string( system.block_size );
+    fp += "|bk";
+    fp += flagText( system.bake_parameters );
+    fp += "|pc" + std::to_string( int( ceiling() ) );
+    fp += "|tg" + std::to_string( int( target() ) );
+    fp += "|sy" + System::activeDocument().name;
+    fp += "|geo" + std::to_string( p.N_c ) + ',' + std::to_string( p.N_r ) + ','
+                 + std::to_string( p.subgrid_N_c ) + ',' + std::to_string( p.subgrid_N_r ) + ','
+                 + std::to_string( p.halo_size ) + ',' + std::to_string( p.subgrid_row_offset );
+    fp += "|pb";
+    fp += flagText( p.periodic_boundary_x );
+    fp += flagText( p.periodic_boundary_y );
+    fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
+    return fp;
+}
+
+std::string KernelRuntime::bakedScalarFingerprint( const DSL::DslKernel& meta ) const {
+    // Without -bake the emitted source is independent of every parameter value
+    // (they travel as scalar-buffer loads). The only baked defines are then the
+    // run-invariant ones, so there is nothing parameter-dependent to detect.
+    if ( !solverSystem( solver_ ).bake_parameters ) return {};
+
+    // meta.bindings records the declared names and, for a baked scalar, its
+    // literal (`baked_value`) and index -1. Re-resolving the current value and
+    // hashing it is what detects a live edit under -bake: the values change but
+    // cacheKey() does not, so the entry must be discarded and the new baked
+    // variant emitted (and compiled) instead of the stale one.
+    std::string fp;
+    for ( const DSL::Binding& b : meta.bindings ) {
+        if ( b.baked_value.empty() ) continue;
+        ScalarValue v;
+        try {
+            v = scalarValue( b.name );
+        } catch ( const std::exception& ) {
+            // Not a scalar name (a baked weight/type-limit); those are key- or
+            // ceiling-derived and already covered by the context/key.
+            continue;
+        }
+        fp += b.name;
+        fp += '=';
+        fp += literal( v.re );
+        fp += ',';
+        fp += literal( v.im );
+        fp += ';';
+    }
+    return fp;
+}
+
 // The sync-ish entry point: installed hit returns immediately; otherwise dump
 // (debug) and hand the miss to compileKernel, which decides between an async
 // compile with fallback and an inline (blocking) first-use compile.
+//
+// Emission is memoized: building the DSL source is ~1000x the cost of checking
+// the fingerprint, and every non-recorded path (--benchmark, adaptive/SSFM,
+// the isolated kernel benchmark) launches every step. On a fingerprint match
+// the cached emission is used directly; a compiled variant that is still in
+// flight resolves through compileKernel, which serves the async fallback.
 KernelRuntime::CompiledKernel& KernelRuntime::kernel( const Key& key, const std::string& kstr ) {
+    if ( auto memo = emit_memo_.find( kstr ); memo != emit_memo_.end() ) {
+        const EmitMemo& m = memo->second;
+        if ( m.fingerprint == emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( m.emitted.meta ) ) {
+            if ( auto it = kernels_.find( m.emitted.full_key ); it != kernels_.end() )
+                return *it->second;
+            // Emitted and unchanged, but not installed yet (async compile in
+            // flight, or evicted): let the compiler resolve it exactly as the
+            // miss path would. compileKernel takes the emission by value, so
+            // the memo keeps its copy.
+            return compileKernel( key, m.emitted );
+        }
+    }
+
     Emitted em = emitKernel( key, kstr );
+    // Fingerprint BEFORE handing `em` to compileKernel, which may move its meta
+    // into the async queue.
+    const std::string fingerprint = emitContextFingerprint( key ) + '|' + bakedScalarFingerprint( em.meta );
+    emit_memo_[kstr] = EmitMemo{ em, fingerprint };
+
     auto it = kernels_.find( em.full_key );
     if ( it != kernels_.end() ) return *it->second;
 

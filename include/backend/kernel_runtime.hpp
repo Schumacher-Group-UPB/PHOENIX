@@ -792,6 +792,27 @@ class KernelRuntime {
      * @brief The runtime's device precision ceiling.
      */
     DSL::PrecisionCeiling ceiling() const;
+    /**
+     * @brief Cheap fingerprint of the mutable EMIT CONTEXT: everything that
+     *        changes the emitted source except the baked scalar values
+     *        (feature booleans, block size, precision, target, active system,
+     *        geometry, periodic flags, guard map, halo-map size).
+     *
+     * Used to validate a memoized emission (emit_memo_) without re-building the
+     * DSL source. Deliberately conservative: a false mismatch only costs one
+     * redundant emission, while a MISS would serve a stale kernel.
+     */
+    std::string emitContextFingerprint( const Key& key ) const;
+    /**
+     * @brief Fingerprint of an emitted kernel's baked scalar VALUES, recomputed
+     *        from its recorded bindings. Empty when `-bake` is off, because the
+     *        source then carries no parameter immediates (the always-baked
+     *        lo_init/hi_init and summation weights are run-invariant or ride on
+     *        the key). This is what turns a live `-bake` GUI edit into a new
+     *        emitted-source hash — and therefore a recompile — even though the
+     *        cacheKey() is unchanged.
+     */
+    std::string bakedScalarFingerprint( const DSL::DslKernel& meta ) const;
 
     /**
      * @brief --jit debug (JitConfig::debug): dump each generated
@@ -826,6 +847,28 @@ class KernelRuntime {
      */
     std::string work_base_;
     std::map<std::string, std::unique_ptr<CompiledKernel>> kernels_; ///< installed compiled kernels, keyed by identity
+    /**
+     * @brief Memoized emitKernel() result, keyed by the caller's cacheKey().
+     *
+     * Re-building the DSL source (parsing the system document, resolving `#if`
+     * blocks, substituting accessors, emitting the skeleton) on every launch is
+     * the dominant CPU cost of every NON-recorded path: `--benchmark`, adaptive
+     * and SSFM stepping, and the isolated kernel benchmark. The recorded hot
+     * loop only launches while recording, so this mostly serves those paths —
+     * but it is what makes `--benchmark` (and its per-kernel breakdown) usable
+     * at all, and what keeps the GUI responsive while a live edit recompiles.
+     *
+     * `fingerprint` is re-checked on every lookup; a change in the emit context
+     * or in the baked scalar values (a live GUI edit under `-bake`) discards
+     * the entry so a fresh variant is emitted and scheduled. The key is the
+     * cacheKey(), so the map is bounded by the number of distinct kernels, not
+     * by the number of launches.
+     */
+    struct EmitMemo {
+        Emitted emitted;      ///< the memoized emission (source + identity keys)
+        std::string fingerprint; ///< context + baked-value fingerprint it was built under
+    };
+    std::map<std::string, EmitMemo> emit_memo_;
     /**
      * @brief Variants replaced by a newer build of the same family+geometry. Destroying
      * a CompiledKernel unloads its CUmodule, which invalidates the CUfunctions a
