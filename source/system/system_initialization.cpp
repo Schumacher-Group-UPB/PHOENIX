@@ -1332,9 +1332,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--path " << filehandler.workspacePath << "\n";
     if ( !filehandler.outputName.empty() )
         ss << "--name " << filehandler.outputName << "\n";
-    // FileHandler normalises the alias spellings (phoenix/numpy/text/matlab) and
-    // falls back to 'txt' when the flag is absent, so 'txt' is the value that
-    // needs no flag — not the 'ash' the help text advertises.
+    // FileHandler normalises the alias spellings (phoenix/numpy/text) and falls
+    // back to 'txt' when the flag is absent, so 'txt' is the value that needs no
+    // flag. MATLAB is not a supported container.
     if ( filehandler.outputFiletype != "txt" )
         ss << "--outputFileType " << filehandler.outputFiletype << "\n";
     if ( filehandler.fileout_precision != -1 )

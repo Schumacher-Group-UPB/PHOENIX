@@ -11,7 +11,8 @@
 
 /**
  * @file simple_binary.hpp
- * @brief NumPy `.npy` / PHOENIX `.ash` and MATLAB v4 writers and readers.
+ * @brief NumPy `.npy` / PHOENIX `.ash` binary writers and readers. The text form
+ *        and the format dispatch live in misc/matrix_io.hpp.
  */
 
 /** @brief Binary matrix file formats written and read by PHOENIX. */
@@ -151,65 +152,30 @@ inline void save_binary( std::ofstream& fstream, const std::string& dtype, const
 }
 
 /**
- * @brief On-disk array header of the MATLAB v4 `.mat` format.
- *
- * A single-matrix v4 file is: a 128-byte descriptive text header, this 5x int32
- * array header, the null-terminated variable name, the real part in column-major
- * order, and — when imagf==1 — the imaginary part in column-major order.
- */
-#pragma pack( push, 1 )
-struct MatlabV4ArrayHeader {
-    int32_t type;    ///< 0 == double.
-    int32_t mrows;   ///< Number of rows.
-    int32_t ncols;   ///< Number of columns.
-    int32_t imagf;   ///< 0 == real, 1 == complex.
-    int32_t namelen; ///< Variable-name length including the null terminator.
-};
-#pragma pack( pop )
-
-/**
- * @brief Reorders a row-major [rows x cols] buffer to column-major, which is how
- * MATLAB interprets stored matrix data.
+ * @brief Serialises a real/integer buffer to a full binary payload (header +
+ * row-major data) under the given magic tail ("NUMPY" for `.npy`, "PHOENIX" for
+ * `.ash`). Byte-identical to save_binary() for the same input.
  */
 template <typename T>
-std::vector<T> rowMajorToColMajor( const std::vector<T>& src, size_t rows, size_t cols ) {
-    std::vector<T> dst( rows * cols );
-    for ( size_t j = 0; j < cols; ++j ) {
-        for ( size_t i = 0; i < rows; ++i ) {
-            dst[j * rows + i] = src[i * cols + j];
-        }
-    }
-    return dst;
+std::vector<char> serialize_binary( const std::vector<T>& data, size_t rows, size_t cols, const std::string& magic ) {
+    const std::vector<size_t> shape = { rows, cols };
+    std::vector<char>         bytes = create_binary_header<T>( shape, magic );
+    const char*               p     = reinterpret_cast<const char*>( data.data() );
+    bytes.insert( bytes.end(), p, p + data.size() * sizeof( T ) );
+    return bytes;
 }
 
 /**
- * @brief Writes a real/integer matrix as a MATLAB v4 `.mat` file.
- * @param var_name  MATLAB variable name (written null-terminated).
+ * @brief Complex overload: interleaved real/imag pairs, exactly the layout
+ * save_binary(..., interleaved=true) writes (NumPy '<c16').
  */
-template <typename T>
-void save_matlab4( std::ofstream& fstream, const std::string& var_name, const std::vector<T>& data, size_t rows, size_t cols ) {
-    assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (real)." );
-
-    {
-        char header[128];
-        std::memset( header, 0, 128 );
-        const char* text = "MATLAB 4.0 MAT-file, Created by PHOENIX::Output";
-        std::memcpy( header, text, std::min<size_t>( std::strlen( text ), 127 ) );
-        fstream.write( header, 128 );
-    }
-
-    MatlabV4ArrayHeader array_header;
-    array_header.type = 0;
-    array_header.mrows = static_cast<int32_t>( rows );
-    array_header.ncols = static_cast<int32_t>( cols );
-    array_header.imagf = 0;
-    array_header.namelen = static_cast<int32_t>( var_name.size() + 1 );
-
-    fstream.write( reinterpret_cast<const char*>( &array_header ), sizeof( array_header ) );
-    fstream.write( var_name.c_str(), var_name.size() + 1 );
-
-    std::vector<T> colMajorData = rowMajorToColMajor( data, rows, cols );
-    fstream.write( reinterpret_cast<const char*>( colMajorData.data() ), colMajorData.size() * sizeof( T ) );
+inline std::vector<char> serialize_binary( const std::vector<Type::complex>& data, size_t rows, size_t cols, const std::string& magic ) {
+    const std::vector<size_t>     shape = { rows, cols };
+    std::vector<char>             bytes = create_binary_header<Type::complex>( shape, magic );
+    const std::vector<Type::real> flat  = flatten_complex_data( data, /*interleaved=*/true );
+    const char*                   p     = reinterpret_cast<const char*>( flat.data() );
+    bytes.insert( bytes.end(), p, p + flat.size() * sizeof( Type::real ) );
+    return bytes;
 }
 
 // save_binary() writes straight to an ofstream; the .phoenix archive needs the
@@ -224,23 +190,14 @@ void save_matlab4( std::ofstream& fstream, const std::string& var_name, const st
  */
 template <typename T>
 std::vector<char> serialize_npy( const std::vector<T>& data, size_t rows, size_t cols ) {
-    const std::vector<size_t> shape = { rows, cols };
-    std::vector<char>         bytes = create_binary_header<T>( shape, "NUMPY" );
-    const char*               p     = reinterpret_cast<const char*>( data.data() );
-    bytes.insert( bytes.end(), p, p + data.size() * sizeof( T ) );
-    return bytes;
+    return serialize_binary( data, rows, cols, "NUMPY" );
 }
 
 // Complex overload: interleaved real/imag pairs, exactly the layout
 // save_binary(..., interleaved=true) writes (NumPy '<c16'):
 //   [re0, im0, re1, im1, ...]
 inline std::vector<char> serialize_npy( const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
-    const std::vector<size_t> shape = { rows, cols };
-    std::vector<char>         bytes = create_binary_header<Type::complex>( shape, "NUMPY" );
-    const std::vector<Type::real> flat = flatten_complex_data( data, /*interleaved=*/true );
-    const char*                  p    = reinterpret_cast<const char*>( flat.data() );
-    bytes.insert( bytes.end(), p, p + flat.size() * sizeof( Type::real ) );
-    return bytes;
+    return serialize_binary( data, rows, cols, "NUMPY" );
 }
 
 /**
@@ -268,24 +225,34 @@ struct NumPyArray {
 };
 
 /**
- * @brief Reads a NumPy `.npy` payload from an in-memory byte range.
- *
- * Handles v1.0/v2.0/v3.0 headers, little / big / native endianness, complex
- * (c8/c16), real (f4/f8) and integer (i1..u8) dtypes, and converts Fortran-order
- * input to row-major.
- *
- * @param bytes           the raw file payload.
- * @param out             filled with the parsed array on success.
- * @param error           set to a human-readable reason on failure.
- * @param accept_phoenix  also accept PHOENIX's own `.ash` container, which is
- *                        the same header layout under the 7-byte magic
- *                        "\x93PHOENIX" (see create_binary_header). Default false
- *                        keeps strict `.npy` behaviour.
- * @return false on any malformed input.
+ * @brief Parsed `.npy`/`.ash` header (no payload decode), so a caller can probe
+ * an array's shape/dtype without materialising it.
  */
-inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error,
-                         bool accept_phoenix = false ) {
-    out = NumPyArray{};
+struct NpyHeaderInfo {
+    size_t              header_start = 0; ///< Offset of the dict text.
+    size_t              header_len   = 0; ///< Length of the dict text.
+    std::vector<size_t> shape;            ///< Declared shape.
+    std::string         descr;            ///< dtype descriptor, e.g. "<c16".
+    bool                fortran = false;  ///< fortran_order flag.
+
+    /** @brief Element-type character ('c','f','i','u','b'), or '?'. */
+    char elementType() const { return descr.size() < 2 ? '?' : descr[1]; }
+    /** @brief True for a complex payload. */
+    bool isComplex() const { return elementType() == 'c'; }
+    /** @brief Second-to-last dimension (rows), or 0 for a degenerate shape. */
+    size_t rows() const { return shape.size() >= 2 ? shape[shape.size() - 2] : 0; }
+    /** @brief Last dimension (columns), or 0 for an empty shape. */
+    size_t cols() const { return shape.empty() ? 0 : shape.back(); }
+};
+
+/**
+ * @brief Parse only the `.npy`/`.ash` header (magic, version, dict) from a byte
+ * range, leaving the payload untouched. @p accept_phoenix also accepts PHOENIX's
+ * `.ash` magic ("\x93PHOENIX").
+ */
+inline bool parse_numpy_header( const std::vector<char>& bytes, NpyHeaderInfo& out, std::string& error,
+                                bool accept_phoenix = false ) {
+    out = NpyHeaderInfo{};
     if ( bytes.size() < 10 ) {
         error = "npy payload too short";
         return false;
@@ -343,14 +310,13 @@ inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::s
         return hdr.substr( start, pos - start );
     };
 
-    const std::string descr = read_quoted( "'descr'" );
-    if ( descr.size() < 2 ) {
+    out.descr = read_quoted( "'descr'" );
+    if ( out.descr.size() < 2 ) {
         error = "npy header missing descr";
         return false;
     }
 
     // shape: "(a, b, ...)" after "'shape'".
-    bool fortran = false;
     {
         size_t pos = hdr.find( "'shape'" );
         if ( pos == std::string::npos ) {
@@ -387,10 +353,43 @@ inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::s
             pos = hdr.find( ':', pos );
             if ( pos != std::string::npos ) {
                 while ( pos < hdr.size() && hdr[pos] != 'T' && hdr[pos] != 'F' ) pos++;
-                if ( pos < hdr.size() && hdr[pos] == 'T' ) fortran = true;
+                if ( pos < hdr.size() && hdr[pos] == 'T' ) out.fortran = true;
             }
         }
     }
+
+    out.header_start = header_start;
+    out.header_len   = header_len;
+    return true;
+}
+
+/**
+ * @brief Reads a NumPy `.npy` payload from an in-memory byte range.
+ *
+ * Handles v1.0/v2.0/v3.0 headers, little / big / native endianness, complex
+ * (c8/c16), real (f4/f8) and integer (i1..u8) dtypes, and converts Fortran-order
+ * input to row-major.
+ *
+ * @param bytes           the raw file payload.
+ * @param out             filled with the parsed array on success.
+ * @param error           set to a human-readable reason on failure.
+ * @param accept_phoenix  also accept PHOENIX's own `.ash` container, which is
+ *                        the same header layout under the 7-byte magic
+ *                        "\x93PHOENIX" (see create_binary_header). Default false
+ *                        keeps strict `.npy` behaviour.
+ * @return false on any malformed input.
+ */
+inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::string& error,
+                         bool accept_phoenix = false ) {
+    out = NumPyArray{};
+    NpyHeaderInfo hdr;
+    if ( !parse_numpy_header( bytes, hdr, error, accept_phoenix ) ) return false;
+    out.shape = hdr.shape;
+
+    const std::string& descr        = hdr.descr;
+    const bool         fortran      = hdr.fortran;
+    const size_t       header_start = hdr.header_start;
+    const size_t       header_len   = hdr.header_len;
 
     const char   endian     = descr[0]; // '<', '>', '=' or '|'
     const char   typec      = descr[1];
@@ -496,49 +495,6 @@ inline bool parse_numpy( const std::vector<char>& bytes, NumPyArray& out, std::s
     }
 
     return true;
-}
-
-/**
- * @brief Writes a complex matrix as a MATLAB v4 `.mat` file.
- *
- * MATLAB v4 expects complex data as a real block followed by an imaginary
- * block, each in column-major order.
- */
-inline void save_matlab4_complex( std::ofstream& fstream, const std::string& var_name, const std::vector<Type::complex>& data, size_t rows, size_t cols ) {
-    assert( fstream.is_open() && "Could not open file for writing in save_matlab4 (complex)." );
-
-    {
-        char header[128];
-        std::memset( header, 0, 128 );
-        const char* text = "MATLAB 4.0 MAT-file, Created by PHOENIX::Output (complex)";
-        std::memcpy( header, text, std::min<size_t>( std::strlen( text ), 127 ) );
-        fstream.write( header, 128 );
-    }
-
-    MatlabV4ArrayHeader array_header;
-    array_header.type = 0;
-    array_header.mrows = static_cast<int32_t>( rows );
-    array_header.ncols = static_cast<int32_t>( cols );
-    array_header.imagf = 1;
-    array_header.namelen = static_cast<int32_t>( var_name.size() + 1 );
-
-    fstream.write( reinterpret_cast<const char*>( &array_header ), sizeof( array_header ) );
-    fstream.write( var_name.c_str(), var_name.size() + 1 );
-
-    const size_t N = rows * cols;
-    const std::vector<Type::real> flat_interleaved = flatten_complex_data( data, /*interleaved=*/false );
-
-    std::vector<Type::real> real_data( N ), imag_data( N );
-    for ( size_t i = 0; i < N; ++i ) {
-        real_data[i] = flat_interleaved[i];
-        imag_data[i] = flat_interleaved[N + i];
-    }
-
-    std::vector<Type::real> real_col = rowMajorToColMajor( real_data, rows, cols );
-    std::vector<Type::real> imag_col = rowMajorToColMajor( imag_data, rows, cols );
-
-    fstream.write( reinterpret_cast<const char*>( real_col.data() ), real_col.size() * sizeof( Type::real ) );
-    fstream.write( reinterpret_cast<const char*>( imag_col.data() ), imag_col.size() * sizeof( Type::real ) );
 }
 
 } // namespace PHOENIX::Output

@@ -4,7 +4,7 @@
 
 /**
  * @file history_index.hpp
- * @brief Lazy index over PHOENIX history-matrix .txt files.
+ * @brief Lazy index over PHOENIX history-matrix files (.txt/.npy/.ash).
  */
 
 #include <future>
@@ -23,25 +23,29 @@ namespace PHOENIX::Gui {
 /** @brief One history-matrix frame discovered on disk. */
 struct HistoryFrame {
     std::string key;         ///< e.g. "wavefunction_plus"
-    double      t  = 0;      ///< simulation time from the file header
+    double      t  = 0;      ///< simulation time from the file header / name
     int         Nc = 0, Nr = 0; ///< grid columns/rows from the file header
-    double      Lx = 0, Ly = 0, dx = 0, dy = 0; ///< physical extent and spacing from the file header
-    std::string path;        ///< full path to the .txt file
+    double      Lx = 0, Ly = 0, dx = 0, dy = 0; ///< physical extent and spacing
+    std::string path;        ///< full path to the history file
 };
 
 /**
- * @brief Lazy index over PHOENIX history-matrix .txt files (the timeoutput/ subfolder).
- * scan() reads only the header line of every file (cheap); matrix data is loaded
- * on demand via loadFrame(). Kept independent of the viewer UI so the
+ * @brief Lazy index over PHOENIX history-matrix files (the timeoutput/ subfolder).
+ * scan() reads only the header of every `.txt`/`.npy`/`.ash` file (cheap);
+ * matrix data is loaded on demand via loadFrame(). Physical geometry is not in a
+ * binary header, so it is supplied by the caller (the run's grid); a `.txt`
+ * header carries its own. Kept independent of the viewer UI so the
  * diff/derivative/multi-frame work can reuse the same data layer.
  */
 class HistoryIndex {
    public:
     /**
      * @brief Scan a directory for history matrices; clears previous contents.
+     * @param dir  the `timeoutput/` folder.
+     * @param Lx,Ly,dx,dy  fallback geometry for binary frames (no header).
      * @return the number of frames found (0 when the dir is missing/empty).
      */
-    int scan( const std::string& dir );
+    int scan( const std::string& dir, double Lx = 0, double Ly = 0, double dx = 0, double dy = 0 );
 
     /** @brief All discovered frames, sorted by (key, t). */
     const std::vector<HistoryFrame>& frames() const { return frames_; }

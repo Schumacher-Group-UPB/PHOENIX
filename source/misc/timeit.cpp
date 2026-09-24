@@ -75,13 +75,21 @@ void PHOENIX::TimeIt::toFile( std::ofstream& file ) {
     std::lock_guard lock( times_mutex );
     file << "iteration ";
     for ( const auto& [key, total] : times ) {
+        (void)total;
         file << key << " ";
     }
     file << std::endl;
-    for ( auto index = 0; index < times.begin()->second.size(); index++ ) {
+    // A run that sampled no iteration (e.g. a resume that already sits at t_max)
+    // has an empty map: writing the header only is correct. Dereferencing
+    // times.begin() here was undefined behaviour and produced a runaway file.
+    if ( times.empty() ) return;
+    const std::size_t samples = times.begin()->second.size();
+    for ( std::size_t index = 0; index < samples; index++ ) {
         file << index << " ";
         for ( const auto& [key, value] : times ) {
-            file << value[index] << " ";
+            // Kernels can be added mid-run, so a map entry may be shorter than
+            // the first one; pad rather than read out of range.
+            file << ( index < value.size() ? value[index] : 0.0 ) << " ";
         }
         file << std::endl;
     }

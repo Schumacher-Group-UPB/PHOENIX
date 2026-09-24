@@ -521,13 +521,13 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--outputFileType",
           .display_name = "Output file type",
-          .tooltip = "Output format: ash (phoenix), npy (numpy), txt (text) or mat (matlab)",
+          .tooltip = "Output format: ash (phoenix), npy (numpy) or txt (text)",
           .category = ParamCategory::Files,
           .type = ParamType::String,
           .get = []( S& s ) { return ParamValue{ s.filehandler.outputFiletype }; },
           .aliases = "of",
           .arg_signature = "<string>",
-          .details = "Format for the written matrices. 'phoenix'/'ash', 'numpy'/'npy', 'text'/'txt' and 'matlab'/'mat' are accepted; the long and short spellings are equivalent.",
+          .details = "Format for the written matrices. 'phoenix'/'ash', 'numpy'/'npy' and 'text'/'txt' are accepted; the long and short spellings are equivalent. MATLAB is not supported.",
           .examples = "--outputFileType txt (plain text, greppable)\n--outputFileType npy (numpy arrays)",
           .default_text = "txt" },
 

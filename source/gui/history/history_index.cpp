@@ -13,6 +13,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include "misc/matrix_io.hpp"
 #include "system/filehandler.hpp"
 
 namespace PHOENIX::Gui {
@@ -58,7 +59,7 @@ bool parseHeaderLine( const std::string& line, HistoryFrame& out ) {
 }
 } // namespace
 
-int HistoryIndex::scan( const std::string& dir ) {
+int HistoryIndex::scan( const std::string& dir, double Lx, double Ly, double dx, double dy ) {
     frames_.clear();
     key_offsets_.clear();
 
@@ -66,16 +67,37 @@ int HistoryIndex::scan( const std::string& dir ) {
     for ( std::filesystem::directory_iterator it( dir, ec ), end;
           !ec && it != end; it.increment( ec ) ) {
         const auto& p = it->path();
-        if ( !it->is_regular_file( ec ) || p.extension() != ".txt" ) continue;
+        if ( !it->is_regular_file( ec ) ) continue;
 
-        std::ifstream f( p );
-        if ( !f.is_open() ) continue;
-        std::string line;
-        if ( !std::getline( f, line ) ) continue;
+        const std::string ext = PHOENIX::Output::toLowerCopy( p.extension().string() );
+        if ( ext != ".txt" && ext != ".npy" && ext != ".ash" ) continue;
 
+        // Shape (and, for a binary file, complexity) comes from the header only.
         HistoryFrame fr;
         fr.path = p.string();
-        if ( !parseHeaderLine( line, fr ) ) continue;
+        PHOENIX::Output::MatrixProbe probe;
+        std::string                  error;
+        if ( !PHOENIX::Output::probeMatrixFile( fr.path, probe, error ) ) continue;
+        fr.Nc = (int)probe.cols;
+        fr.Nr = (int)probe.rows;
+        if ( fr.Nc <= 0 || fr.Nr <= 0 ) continue;
+        if ( (size_t)fr.Nc * (size_t)fr.Nr > kMaxFrameElements ) continue;
+
+        // A text file carries geometry + time in its header; a binary file has
+        // neither, so use the caller's grid geometry and the filename time.
+        if ( ext == ".txt" ) {
+            std::ifstream f( p );
+            if ( f.is_open() ) {
+                std::string line;
+                if ( std::getline( f, line ) ) parseHeaderLine( line, fr );
+            }
+        }
+        if ( fr.Lx == 0 && fr.dx == 0 ) {
+            fr.Lx = Lx;
+            fr.Ly = Ly;
+            fr.dx = dx;
+            fr.dy = dy;
+        }
 
         // Key from the filename: "<key>_<time>", where <time> is a number.
         // Keys themselves may contain underscores, so split at the LAST '_'.
@@ -83,9 +105,10 @@ int HistoryIndex::scan( const std::string& dir ) {
         const size_t us = stem.rfind( '_' );
         if ( us == std::string::npos ) continue;
         char* endp = nullptr;
-        std::strtod( stem.c_str() + us + 1, &endp );
+        const double t_suffix = std::strtod( stem.c_str() + us + 1, &endp );
         if ( endp == stem.c_str() + us + 1 || *endp != '\0' ) continue; // not a time suffix
         fr.key = stem.substr( 0, us );
+        if ( ext != ".txt" ) fr.t = t_suffix;
 
         frames_.push_back( std::move( fr ) );
     }

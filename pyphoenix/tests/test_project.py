@@ -27,8 +27,31 @@ class PhoenixProjectRoundTripTest(unittest.TestCase):
             self.assertEqual(proj.runstring, "--N 64 32")
             self.assertEqual(proj.profile, "config+state")
             self.assertEqual(proj.grid["N"], [64, 32])
-            self.assertEqual(proj.schema_version, 1)
+            self.assertEqual(proj.schema_version, 2)
+            self.assertEqual(proj.matrix_format, "npy")
             self.assertEqual(set(proj.matrices()), {"wavefunction_plus"})
+
+    def test_ash_and_txt_matrix_formats(self):
+        arr = (np.random.rand(8, 8) + 1j * np.random.rand(8, 8)).astype(np.complex128)
+        for fmt, ext in (("ash", ".ash"), ("txt", ".txt")):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, f"m_{fmt}.phoenix")
+                PhoenixProject.save(
+                    path,
+                    runstring="--N 8 8",
+                    matrices={"wavefunction_plus": arr},
+                    profile="config+state",
+                    matrix_format=fmt,
+                )
+                proj = load_phoenix(path)
+                self.assertEqual(proj.matrix_format, fmt)
+                got = proj.matrices("wavefunction_plus")
+                np.testing.assert_allclose(got, arr, rtol=0, atol=0)
+                self.assertEqual(got.dtype, np.complex128)
+                # The member carries the chosen extension.
+                import zipfile
+                with zipfile.ZipFile(path) as zf:
+                    self.assertIn("matrices/wavefunction_plus" + ext, zf.namelist())
 
     def test_real_dtype_preserved(self):
         arr = np.random.rand(16, 16).astype(np.float32)

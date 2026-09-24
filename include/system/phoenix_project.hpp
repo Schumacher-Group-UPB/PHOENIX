@@ -21,14 +21,17 @@ class SystemParameters;
  * @brief Save profiles. A higher profile is a strict superset of a lower one:
  * ```
  *   config-only  = config.runstring + manifest + provenance.json
- *   config+state = above + state.json + matrices/*.npy
+ *   config+state = above + state.json + matrices/*.<ext>
  *   full         = above + timeline.json + layout.ini + panels.json + snapshots/*
  * ```
+ * `<ext>` is the run's `--outputFileType` (`npy`/`ash`/`txt`), recorded in the
+ * manifest as `matrix_format`.
  */
 enum class PhoenixProfile { ConfigOnly, ConfigState, Full };
 
 /**
- * @brief One matrix section, stored as `<dir>/<name>.npy`.
+ * @brief One matrix section, stored as `<dir>/<name>.<ext>` in the project's
+ * `matrix_format`.
  *
  * Matrices are host fp64 (the file I/O source of truth), so complex -> NumPy
  * '<c16' interleaved, real -> '<f8'. `rows` = N_r (height), `cols` = N_c (width).
@@ -55,7 +58,7 @@ struct PhoenixState {
 
 /**
  * @brief A snapshot captured inside a full project. Matrix payloads live as
- * `snapshots/<id>.json` + `snapshots/<id>_<name>.npy`.
+ * `snapshots/<id>.json` + `snapshots/<id>_<name>.<ext>`.
  */
 struct PhoenixSnapshot {
     std::string                          id, label;    ///< Identifier and display label.
@@ -85,6 +88,13 @@ struct PhoenixManifest {
     std::string               execution_mode;
     std::uint32_t             rng_seed = 0, rng_step = 0; ///< RNG stream position.
     std::vector<std::string>  matrices, snapshots; ///< Member names present.
+    /**
+     * @brief Container the matrices are stored in ("npy" | "ash" | "txt").
+     *
+     * The run's `--outputFileType` at save time. Older (schema 1) projects have
+     * no field and are `.npy`. Reader/writer extensions follow from it.
+     */
+    std::string               matrix_format = "npy";
     bool                      has_layout = false, has_timeline = false, has_provenance = false; ///< Optional-member flags.
     std::string               saved_precision;    ///< Precision the file was saved at.
     std::vector<int>          saved_N;            ///< Grid the file was saved at.
@@ -113,6 +123,12 @@ struct PhoenixSaveData {
     std::vector<int> N, subgrids;
     std::vector<double> L;
     std::vector<std::string> boundary;
+
+    /**
+     * @brief Matrix container for the archive ("npy" | "ash" | "txt"), the run's
+     * `--outputFileType`. Empty defaults to `npy` for a caller that does not care.
+     */
+    std::string matrix_format = "npy";
 
     /** @brief state.json (present only when resuming; already-in-progress runs only). */
     bool          has_state = false;

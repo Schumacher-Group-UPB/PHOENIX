@@ -8,6 +8,7 @@
 #include <filesystem>
 #include "imgui.h"
 #include "imspinner.h"
+#include "misc/matrix_io.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/solver_control.hpp"
@@ -101,7 +102,8 @@ void HistoryViewerWindow::deleteAll( GuiContext& ctx ) {
         std::error_code ec;
         for ( std::filesystem::directory_iterator it( dir, ec ), end; !ec && it != end; it.increment( ec ) ) {
             const auto& p = it->path();
-            if ( it->is_regular_file( ec ) && p.extension() == ".txt" ) {
+            const std::string ext = PHOENIX::Output::toLowerCopy( p.extension().string() );
+            if ( it->is_regular_file( ec ) && ( ext == ".txt" || ext == ".npy" || ext == ".ash" ) ) {
                 if ( std::filesystem::remove( p, ec ) && !ec ) ++removed;
             }
         }
@@ -132,7 +134,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         dirty_ = true;
     }
     if ( dirty_ ) {
-        const int n = index_.scan( dir );
+        const int n = index_.scan( dir, sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy );
         dirty_ = false;
         status_ = std::to_string( n ) + " frames from " + dir;
         const auto keys = index_.keys();

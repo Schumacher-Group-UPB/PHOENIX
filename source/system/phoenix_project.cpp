@@ -1,7 +1,7 @@
 #include "system/phoenix_project.hpp"
 
 #include "dsl/hash.hpp"
-#include "misc/simple_binary.hpp"
+#include "misc/matrix_io.hpp"
 #include "system/system_parameters.hpp"
 
 #include <nlohmann/json.hpp>
@@ -26,7 +26,7 @@ namespace PHOENIX {
 // higher schema_version is rejected (newer PHOENIX may load older files, older
 // PHOENIX rejects newer files gracefully).
 namespace {
-constexpr int            kSchemaVersion   = 1;
+constexpr int            kSchemaVersion   = 2;
 constexpr const char*    kManifest        = "manifest.json";
 constexpr const char*    kConfig          = "config.runstring";
 constexpr const char*    kState           = "state.json";
@@ -99,9 +99,9 @@ class PhoenixArchive {
             error_ = "archive not open for writing";
             return false;
         }
-        // Compress big payloads, store the tiny text members raw (they are read
-        // back verbatim and must compress cheaply).
-        const int level = size > 4096 ? MZ_DEFAULT_LEVEL : MZ_NO_COMPRESSION;
+        // Compress every member: matrix/output payloads are the bulk of the
+        // archive and the small text members cost nothing to deflate.
+        const int level = MZ_DEFAULT_LEVEL;
         if ( !mz_zip_writer_add_mem( &zip_, name.c_str(), data, size, level ) ) {
             error_ = "failed to write member '" + name + "'";
             return false;
@@ -207,6 +207,8 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     j["iterator"]        = m.iterator;
     j["execution_mode"]  = m.execution_mode.empty() ? std::string( "sequential" ) : m.execution_mode;
     j["rng"]             = { { "engine", m.rng_engine }, { "seed", m.rng_seed }, { "step", m.rng_step } };
+    // The container the matrices/* and snapshots/* members use ("npy"/"ash"/"txt").
+    j["matrix_format"]   = m.matrix_format.empty() ? std::string( "npy" ) : m.matrix_format;
     j["members"]         = {
         { "config_runstring", "present" },
         { "state", ( m.profile == "config-only" ) ? "absent" : "present" },
@@ -238,6 +240,8 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
     m.precision      = j.value( "precision", std::string() );
     m.iterator       = j.value( "iterator", std::string() );
     m.execution_mode = j.value( "execution_mode", std::string( "sequential" ) );
+    // Absent in a schema-1 file: matrices were always `.npy`.
+    m.matrix_format  = j.value( "matrix_format", std::string( "npy" ) );
     if ( j.contains( "grid" ) ) {
         const auto& g = j["grid"];
         m.N         = g.value( "N", std::vector<int>{} );
@@ -290,30 +294,42 @@ std::string buildProvenance( const PhoenixSaveData& in, const PhoenixManifest& m
     return j.dump( 2 );
 }
 
+// The container format a manifest records. Schema-1 files have none -> `.npy`.
+Output::MatrixFormat manifestFormat( const std::string& name ) {
+    Output::MatrixFormat fmt;
+    if ( Output::parseFormatToken( name, fmt ) ) return fmt;
+    return Output::MatrixFormat::Npy;
+}
+
+// Archive member for a logical matrix under `dir` in the project's format.
+std::string matrixMemberName( const char* dir, const std::string& name, Output::MatrixFormat fmt ) {
+    return std::string( dir ) + name + "." + Output::extensionFor( fmt );
+}
+
 // `name` is the logical matrix name ("wavefunction_plus"); the archive member is
-// `<dir>/<name>.npy`.
+// `<dir>/<name>.<ext>`. The payload is decoded in the project's container format.
 bool readMatrixMember( const PhoenixArchive& archive, const std::string& member,
-                       const std::string& name, PhoenixMatrix& m, std::string& err ) {
+                       const std::string& name, Output::MatrixFormat fmt, PhoenixMatrix& m, std::string& err ) {
     std::vector<char> bytes;
     if ( !archive.readMember( member, bytes ) ) {
         err = archive.error();
         return false;
     }
-    PHOENIX::Output::NumPyArray arr;
-    if ( !PHOENIX::Output::parse_numpy( bytes, arr, err ) ) return false;
-    m.name      = name;
-    m.rows      = arr.rows();
-    m.cols      = arr.cols();
-    m.is_complex = arr.complex;
-    if ( arr.complex )
-        m.complex_data = std::move( arr.complex_data );
+    Output::MatrixData data;
+    if ( !Output::parseMatrix( fmt, bytes, data, err ) ) return false;
+    m.name       = name;
+    m.rows       = data.rows;
+    m.cols       = data.cols;
+    m.is_complex = data.complex;
+    if ( data.complex )
+        m.complex_data = std::move( data.cdata );
     else
-        m.real_data = std::move( arr.real_data );
+        m.real_data = std::move( data.rdata );
     return true;
 }
 
 bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
-                   PhoenixSnapshot& snap, std::string& err ) {
+                   Output::MatrixFormat fmt, PhoenixSnapshot& snap, std::string& err ) {
     std::string js;
     if ( !archive.readMemberString( kSnapshotsDir + id + ".json", js ) ) {
         err = archive.error();
@@ -333,7 +349,8 @@ bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
             for ( const auto& nm : j["matrices"] ) {
                 const std::string name = nm.get<std::string>();
                 PhoenixMatrix   m;
-                if ( !readMatrixMember( archive, kSnapshotsDir + id + "_" + name + ".npy", name, m, err ) )
+                if ( !readMatrixMember( archive, matrixMemberName( kSnapshotsDir, id + "_" + name, fmt ),
+                                        name, fmt, m, err ) )
                     return false;
                 snap.matrices.push_back( std::move( m ) );
             }
@@ -345,18 +362,31 @@ bool readSnapshot( const PhoenixArchive& archive, const std::string& id,
     return true;
 }
 
-std::vector<char> serializeNpy( const PhoenixMatrix& m ) {
-    return m.is_complex ? PHOENIX::Output::serialize_npy( m.complex_data, m.rows, m.cols )
-                        : PHOENIX::Output::serialize_npy( m.real_data, m.rows, m.cols );
+std::vector<char> serializeMatrixMember( const PhoenixMatrix& m, Output::MatrixFormat fmt ) {
+    Output::MatrixData data;
+    data.complex = m.is_complex;
+    data.rows    = m.rows;
+    data.cols    = m.cols;
+    if ( m.is_complex )
+        data.cdata = m.complex_data;
+    else
+        data.rdata = m.real_data;
+    return Output::serializeMatrix( fmt, data, /*precision=*/-1, /*header_text=*/{} );
 }
 
+// Names under `dir/` in any of the three supported containers.
 std::vector<std::string> matrixNamesInDir( const PhoenixArchive& archive, const std::string& dir ) {
+    static const char*       kExts[] = { "npy", "ash", "txt" };
     std::vector<std::string> names;
     for ( const auto& member : archive.listMembers() ) {
         if ( member.rfind( dir, 0 ) != 0 ) continue;
-        if ( member.size() < dir.size() + 5 ) continue;
-        if ( member.compare( member.size() - 4, 4, ".npy" ) != 0 ) continue;
-        names.push_back( member.substr( dir.size(), member.size() - dir.size() - 4 ) );
+        for ( const char* ext : kExts ) {
+            const std::string suffix = std::string( "." ) + ext;
+            if ( member.size() <= dir.size() + suffix.size() ) continue;
+            if ( member.compare( member.size() - suffix.size(), suffix.size(), suffix ) != 0 ) continue;
+            names.push_back( member.substr( dir.size(), member.size() - dir.size() - suffix.size() ) );
+            break;
+        }
     }
     return names;
 }
@@ -401,6 +431,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     }
 
     PhoenixManifest m;
+    m.schema_version = kSchemaVersion;
     m.profile        = profileToString( in.profile );
     m.version        = in.version;
     m.git_commit     = in.git_commit;
@@ -417,6 +448,7 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.subgrids       = in.subgrids;
     m.L              = in.L;
     m.boundary       = in.boundary;
+    m.matrix_format  = in.matrix_format.empty() ? std::string( "npy" ) : in.matrix_format;
     m.saved_precision = in.precision;
     m.saved_N         = in.N;
     for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
@@ -431,6 +463,9 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
                         ? hashSystem( in.system_definition )
                         : in.system_hash;
     m.has_system_definition = !in.system_definition.empty();
+
+    // The container every matrices/* and snapshots/* member is written in.
+    const Output::MatrixFormat matrix_fmt = manifestFormat( m.matrix_format );
 
     if ( !archive.writeMemberString( kManifest, manifestToJson( m ).dump( 2 ) ) ) {
         err = archive.error();
@@ -471,8 +506,8 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
             }
         }
         for ( const auto& mat : in.matrices ) {
-            std::vector<char> npy = serializeNpy( mat );
-            if ( !archive.writeMember( kMatricesDir + mat.name + ".npy", npy.data(), npy.size() ) ) {
+            std::vector<char> bytes = serializeMatrixMember( mat, matrix_fmt );
+            if ( !archive.writeMember( matrixMemberName( kMatricesDir, mat.name, matrix_fmt ), bytes.data(), bytes.size() ) ) {
                 err = archive.error();
                 return false;
             }
@@ -514,8 +549,9 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
                 return false;
             }
             for ( const auto& mm : snap.matrices ) {
-                std::vector<char> npy = serializeNpy( mm );
-                if ( !archive.writeMember( kSnapshotsDir + snap.id + "_" + mm.name + ".npy", npy.data(), npy.size() ) ) {
+                std::vector<char> bytes = serializeMatrixMember( mm, matrix_fmt );
+                if ( !archive.writeMember( matrixMemberName( kSnapshotsDir, snap.id + "_" + mm.name, matrix_fmt ),
+                                           bytes.data(), bytes.size() ) ) {
                     err = archive.error();
                     return false;
                 }
@@ -592,11 +628,14 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
         }
     }
 
+    const Output::MatrixFormat matrix_fmt = manifestFormat( out.manifest.matrix_format );
+
     std::vector<std::string> matrix_names = out.manifest.matrices;
     if ( matrix_names.empty() ) matrix_names = matrixNamesInDir( archive, kMatricesDir );
     for ( const auto& name : matrix_names ) {
         PhoenixMatrix m;
-        if ( !readMatrixMember( archive, kMatricesDir + name + ".npy", name, m, err ) ) return false;
+        if ( !readMatrixMember( archive, matrixMemberName( kMatricesDir, name, matrix_fmt ), name, matrix_fmt, m, err ) )
+            return false;
         out.matrices.push_back( std::move( m ) );
     }
 
@@ -607,7 +646,7 @@ bool PhoenixProject::load( const std::string& path, PhoenixLoadData& out, std::s
 
     for ( const auto& id : out.manifest.snapshots ) {
         PhoenixSnapshot snap;
-        if ( !readSnapshot( archive, id, snap, err ) ) return false;
+        if ( !readSnapshot( archive, id, matrix_fmt, snap, err ) ) return false;
         out.snapshots.push_back( std::move( snap ) );
     }
 

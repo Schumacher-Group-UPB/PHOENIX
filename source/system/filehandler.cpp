@@ -2,6 +2,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
+#include "misc/matrix_io.hpp"
 #include "misc/simple_binary.hpp"
 #include <algorithm>
 #include <chrono>
@@ -71,25 +72,18 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( { "of", "outputFileType" }, argc, argv, 0, "--" ) ) != -1 ) {
         outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
     }
-    if ( outputFiletype == "phoenix" ) {
-        outputFiletype = "ash";
-    }
-    if ( outputFiletype == "numpy" ) {
-        outputFiletype = "npy";
-    }
-    if ( outputFiletype == "text" ) {
-        outputFiletype = "txt";
-    }
-    if ( outputFiletype == "matlab" ) {
-        outputFiletype = "mat";
-    }
-    if ( outputFiletype.empty() ) {
-        // No --outputFileType given: silently take the default. Warning here
-        // used to fire on every ordinary run.
-        outputFiletype = "txt";
-    } else if ( outputFiletype != "ash" && outputFiletype != "npy" && outputFiletype != "txt"  && outputFiletype != "mat" ) {
-        PHOENIX::print::warn( "Invalid output file type '" + outputFiletype + "'. Defaulting to 'txt'..." );
-        outputFiletype = "txt";
+    // Normalise the long spellings to the on-disk extension and reject anything
+    // we do not write. The default is plain text (human-readable/greppable).
+    // MATLAB is intentionally not a supported container.
+    {
+        PHOENIX::Output::MatrixFormat fmt;
+        if ( !PHOENIX::Output::parseFormatToken( outputFiletype, fmt ) ) {
+            if ( !outputFiletype.empty() )
+                PHOENIX::print::warn( "Invalid output file type '" + outputFiletype + "'. Defaulting to 'txt'..." );
+            outputFiletype = "txt";
+        } else {
+            outputFiletype = PHOENIX::Output::extensionFor( fmt );
+        }
     }
     PHOENIX::print::debug( "Output file type set to '" + outputFiletype + "'" );
 
@@ -368,71 +362,38 @@ void PHOENIX::FileHandler::readWorkerLoop() const {
 }
 
 bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const {
-    std::ifstream filein;
-    filein.open( filepath, std::ios::in );
-    std::istringstream inputstring;
-    std::string line;
-    int i = 0;
-    Type::real re, im;
-    if ( not filein.is_open() ) {
+    Output::MatrixData matrix;
+    std::string        error;
+    if ( !Output::readMatrixFile( filepath, matrix, error ) ) {
 #pragma omp critical
-        PHOENIX::print::warn( "Unable to load '" + filepath + "'", PHOENIX::print::Style::ColorText );
+        PHOENIX::print::warn( "Unable to load '" + filepath + "': " + error, PHOENIX::print::Style::ColorText );
         return false;
     }
-    getline( filein, line );
-    inputstring = std::istringstream( line );
-    // Read SIZE Nx Ny sLx sLy dx dy
-    Type::uint32 N_c, N_r;
-    inputstring >> line >> line >> N_c >> N_r;
-    Type::uint32 N = N_c * N_r;
-    while ( getline( filein, line ) ) {
-        inputstring = std::istringstream( line );
-        if ( line.size() < 1 || line[0] == '#' )
-            continue;
-        if ( i < N )
-            while ( inputstring >> re ) {
-                buffer[i] = Type::complex( Type::real( re ), 0 );
-                i++;
-            }
-        else
-            while ( inputstring >> im ) {
-                buffer[i - N] = Type::complex( Math::real( buffer[i - N] ), Type::real( im ) );
-                i++;
-            }
+    const std::size_t n = matrix.elements();
+    if ( matrix.complex ) {
+        for ( std::size_t i = 0; i < n; ++i ) buffer[i] = matrix.cdata[i];
+    } else {
+        for ( std::size_t i = 0; i < n; ++i ) buffer[i] = Type::complex( matrix.rdata[i], Type::real( 0 ) );
     }
-    filein.close();
-    PHOENIX::print::success( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'" );
+    PHOENIX::print::success( "Loaded " + std::to_string( n ) + " elements from '" + filepath + "'" );
     return true;
 }
 
 bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type::real* buffer ) const {
-    std::ifstream filein;
-    filein.open( filepath, std::ios::in );
-    std::istringstream inputstring;
-    std::string line;
-    int i = 0;
-    Type::real val;
-    if ( not filein.is_open() ) {
+    Output::MatrixData matrix;
+    std::string        error;
+    if ( !Output::readMatrixFile( filepath, matrix, error ) ) {
 #pragma omp critical
-        PHOENIX::print::warn( "Unable to load '" + filepath + "'", PHOENIX::print::Style::ColorText );
+        PHOENIX::print::warn( "Unable to load '" + filepath + "': " + error, PHOENIX::print::Style::ColorText );
         return false;
     }
-
-    getline( filein, line );
-    inputstring = std::istringstream( line );
-    // Read SIZE Nx Ny sLx sLy dx dy
-    Type::uint32 N_c, N_r;
-    inputstring >> line >> line >> N_c >> N_r;
-    while ( getline( filein, line ) ) {
-        if ( line.size() < 1 || line[0] == '#' )
-            continue;
-        while ( inputstring >> val ) {
-            buffer[i] = Type::real( val );
-            i++;
-        }
+    const std::size_t n = matrix.elements();
+    if ( matrix.complex ) {
+        for ( std::size_t i = 0; i < n; ++i ) buffer[i] = Math::real( matrix.cdata[i] );
+    } else {
+        for ( std::size_t i = 0; i < n; ++i ) buffer[i] = matrix.rdata[i];
     }
-    filein.close();
-    PHOENIX::print::success( "Loaded " + std::to_string( i ) + " elements from '" + filepath + "'" );
+    PHOENIX::print::success( "Loaded " + std::to_string( n ) + " elements from '" + filepath + "'" );
     return true;
 }
 
@@ -441,78 +402,32 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
         return;
     }
+    (void)N_r;
 
     // The written submatrix is subsampled by `increment`, so its dimensions are
-    // the region size divided by the step (the header/shape must match the data).
+    // the region size divided by the step (rounded up; the header/shape must
+    // match the data).
     increment = std::max<Type::uint32>( 1, increment );
-    const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
-    const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
+    const Type::uint32 sub_cols = col_stop > col_start ? ( col_stop - col_start + increment - 1 ) / increment : 0;
+    const Type::uint32 sub_rows = row_stop > row_start ? ( row_stop - row_start + increment - 1 ) / increment : 0;
 
-    if ( outputFiletype == "npy" ) {
-        std::vector<Type::complex> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            }
-        }
-        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, sub_rows, sub_cols, true );
-        out.flush();
-        out.close();
-    }
+    Output::MatrixData matrix;
+    matrix.complex = true;
+    matrix.rows    = sub_rows;
+    matrix.cols    = sub_cols;
+    matrix.cdata.reserve( (std::size_t)sub_rows * sub_cols );
+    for ( Type::uint32 i = row_start; i < row_stop; i += increment )
+        for ( Type::uint32 j = col_start; j < col_stop; j += increment )
+            matrix.cdata.push_back( buffer[(std::size_t)j + (std::size_t)i * N_c] );
 
-    if ( outputFiletype == "ash" ) {
-        std::vector<Type::complex> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            }
-        }
-        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, sub_rows, sub_cols, true );
-        out.flush();
-        out.close();
-    }
-
-    if ( outputFiletype == "mat" ) {
-        std::vector<Type::complex> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) { 
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            } 
-        }
-        PHOENIX::Output::save_matlab4_complex( out, "mat", submatrix, sub_rows, sub_cols );
-        out.flush();
-        out.close();
-    }
-
-    if ( outputFiletype == "txt" ) {
-        out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
-        std::stringstream output_buffer;
-        if ( fileout_precision != -1 )
-            output_buffer << std::setprecision( fileout_precision );
-        // Real
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                output_buffer << Math::real( buffer[index] ) << " ";
-            }
-            output_buffer << "\n";
-        }
-        // Imag
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                output_buffer << Math::imag( buffer[index] ) << " ";
-            }
-            output_buffer << "\n";
-        }
-        out << output_buffer.str();
-        out.flush();
-        out.close();
-    }
-
+    Output::MatrixFormat format = Output::MatrixFormat::Txt;
+    Output::parseFormatToken( outputFiletype, format );
+    std::ostringstream header_text;
+    header_text << header;
+    const std::vector<char> bytes = Output::serializeMatrix( format, matrix, fileout_precision, header_text.str() );
+    out.write( bytes.data(), (std::streamsize)bytes.size() );
+    out.flush();
+    out.close();
 }
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
@@ -532,67 +447,29 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
         return;
     }
+    (void)N_r;
 
     increment = std::max<Type::uint32>( 1, increment );
-    const Type::uint32 sub_cols = ( col_stop - col_start ) / increment;
-    const Type::uint32 sub_rows = ( row_stop - row_start ) / increment;
+    const Type::uint32 sub_cols = col_stop > col_start ? ( col_stop - col_start + increment - 1 ) / increment : 0;
+    const Type::uint32 sub_rows = row_stop > row_start ? ( row_stop - row_start + increment - 1 ) / increment : 0;
 
-    if ( outputFiletype == "npy" ) {
-        std::vector<Type::real> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            }
-        }
-        PHOENIX::Output::save_binary( out, "NUMPY", submatrix, sub_rows, sub_cols );
-        out.flush();
-        out.close();
-    }
+    Output::MatrixData matrix;
+    matrix.complex = false;
+    matrix.rows    = sub_rows;
+    matrix.cols    = sub_cols;
+    matrix.rdata.reserve( (std::size_t)sub_rows * sub_cols );
+    for ( Type::uint32 i = row_start; i < row_stop; i += increment )
+        for ( Type::uint32 j = col_start; j < col_stop; j += increment )
+            matrix.rdata.push_back( buffer[(std::size_t)j + (std::size_t)i * N_c] );
 
-    if ( outputFiletype == "ash" ) {
-        std::vector<Type::complex> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            }
-        }
-        PHOENIX::Output::save_binary( out, "PHOENIX", submatrix, sub_rows, sub_cols );
-        out.flush();
-        out.close();
-    }
-
-    if ( outputFiletype == "mat" ) {
-        std::vector<Type::real> submatrix;
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                submatrix.push_back( buffer[index] );
-            }
-        }
-        PHOENIX::Output::save_matlab4( out, "mat", submatrix, sub_rows, sub_cols );
-        out.flush();
-        out.close();
-    }
-
-    if ( outputFiletype == "txt" ) {
-        out << "# SIZE " << sub_cols << " " << sub_rows << " " << header << " :: PHOENIX_ MATRIX\n";
-        std::stringstream output_buffer;
-        if ( fileout_precision != -1 )
-            output_buffer << std::setprecision( fileout_precision );
-        // Real
-        for ( int i = row_start; i < row_stop; i += increment ) {
-            for ( int j = col_start; j < col_stop; j += increment ) {
-                auto index = j + i * N_c;
-                output_buffer << buffer[index] << " ";
-            }
-            output_buffer << "\n";
-        }
-        out << output_buffer.str();
-        out.flush();
-        out.close();
-    }
+    Output::MatrixFormat format = Output::MatrixFormat::Txt;
+    Output::parseFormatToken( outputFiletype, format );
+    std::ostringstream header_text;
+    header_text << header;
+    const std::vector<char> bytes = Output::serializeMatrix( format, matrix, fileout_precision, header_text.str() );
+    out.write( bytes.data(), (std::streamsize)bytes.size() );
+    out.flush();
+    out.close();
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
     auto& file = getFile( out, outputFiletype );
@@ -695,7 +572,7 @@ std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std
                 // fall through — the open below will fail loudly if it's really broken
             }
         }
-        if ( filetype == "npy" || filetype == "mat" )
+        if ( filetype == "npy" || filetype == "ash" )
             files[name] = std::ofstream( path, std::ios::binary );
         else
             files[name] = std::ofstream( path );

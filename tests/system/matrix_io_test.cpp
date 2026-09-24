@@ -1,0 +1,176 @@
+// matrix_io_test.cpp — host-only unit tests for the shared matrix I/O hub
+// (include/misc/matrix_io.hpp): the txt/npy/ash serialize+parse round-trip for
+// real and complex data, binary-mode file integrity, the header probe, and the
+// rejection of the retired MATLAB container.
+//
+// No CUDA, no Vulkan, no device.
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "misc/matrix_io.hpp"
+
+using namespace PHOENIX;
+using namespace PHOENIX::Output;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK( cond, msg )                                              \
+    do {                                                                \
+        ++g_checks;                                                     \
+        if ( !( cond ) ) {                                              \
+            ++g_failures;                                               \
+            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg ); \
+        }                                                               \
+    } while ( 0 )
+
+static std::filesystem::path testDir() {
+    const auto dir = std::filesystem::temp_directory_path() / "phoenix_matrix_io_test";
+    std::filesystem::create_directories( dir );
+    return dir;
+}
+
+static MatrixData makeComplex() {
+    MatrixData m;
+    m.complex = true;
+    m.rows    = 2;
+    m.cols    = 3;
+    // Values chosen so the little-endian IEEE bytes of the payload exercise
+    // 0x0A / 0x0D byte values (the Windows text-mode newline bytes).
+    m.cdata = { { 1.0000000000000002, 0.1 }, { -2.5, 0.2 }, { 0.3, -3.25 },
+                { 4.0, 0.4 },              { -5.5, 0.5 }, { 0.6, 6.75 } };
+    return m;
+}
+
+static MatrixData makeReal() {
+    MatrixData m;
+    m.complex = false;
+    m.rows    = 2;
+    m.cols    = 3;
+    m.rdata   = { 1.5, -2.25, 0.1, 0.2, 3.75, -4.5 };
+    return m;
+}
+
+static bool equalComplex( const std::vector<Type::complex>& a, const std::vector<Type::complex>& b ) {
+    if ( a.size() != b.size() ) return false;
+    for ( std::size_t i = 0; i < a.size(); ++i )
+        if ( a[i] != b[i] ) return false;
+    return true;
+}
+
+static bool equalReal( const std::vector<Type::real>& a, const std::vector<Type::real>& b ) {
+    if ( a.size() != b.size() ) return false;
+    for ( std::size_t i = 0; i < a.size(); ++i )
+        if ( a[i] != b[i] ) return false;
+    return true;
+}
+
+static void testInMemory() {
+    std::printf( "-- unit: in-memory round-trip --\n" );
+    const MatrixFormat formats[] = { MatrixFormat::Txt, MatrixFormat::Npy, MatrixFormat::Ash };
+    for ( MatrixFormat fmt : formats ) {
+        const std::string tag = extensionFor( fmt );
+        {
+            const MatrixData src = makeComplex();
+            const auto       bytes = serializeMatrix( fmt, src, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0" );
+            MatrixData       back;
+            std::string      err;
+            CHECK( parseMatrix( fmt, bytes, back, err ), ( "complex " + tag + " parses" ).c_str() );
+            CHECK( back.complex && back.rows == 2 && back.cols == 3, ( "complex " + tag + " shape" ).c_str() );
+            CHECK( equalComplex( back.cdata, src.cdata ), ( "complex " + tag + " values" ).c_str() );
+        }
+        {
+            const MatrixData src   = makeReal();
+            const auto       bytes = serializeMatrix( fmt, src, -1, {} );
+            MatrixData       back;
+            std::string      err;
+            CHECK( parseMatrix( fmt, bytes, back, err ), ( "real " + tag + " parses" ).c_str() );
+            CHECK( !back.complex && back.rows == 2 && back.cols == 3, ( "real " + tag + " shape" ).c_str() );
+            CHECK( equalReal( back.rdata, src.rdata ), ( "real " + tag + " values" ).c_str() );
+        }
+    }
+}
+
+static void testMagics() {
+    std::printf( "-- unit: binary magics --\n" );
+    const MatrixData m = makeComplex();
+    const auto       npy = serializeMatrix( MatrixFormat::Npy, m, -1, {} );
+    const auto       ash = serializeMatrix( MatrixFormat::Ash, m, -1, {} );
+    CHECK( npy.size() > 6 && npy[0] == (char)0x93 && npy[1] == 'N' && npy[5] == 'Y', "npy magic" );
+    CHECK( ash.size() > 8 && ash[0] == (char)0x93 && ash[1] == 'P' && ash[7] == 'X', "ash magic" );
+    // Both containers decode through either parser.
+    MatrixData a, b;
+    std::string err;
+    CHECK( parseMatrix( MatrixFormat::Npy, ash, a, err ), "ash accepted by parseMatrix(npy)" );
+    CHECK( parseMatrix( MatrixFormat::Ash, npy, b, err ), "npy accepted by parseMatrix(ash)" );
+    CHECK( equalComplex( a.cdata, m.cdata ) && equalComplex( b.cdata, m.cdata ), "cross-magic values" );
+}
+
+static void testFileRoundTrip() {
+    std::printf( "-- unit: file round-trip (binary-mode integrity) --\n" );
+    const auto dir = testDir();
+    const MatrixFormat formats[] = { MatrixFormat::Txt, MatrixFormat::Npy, MatrixFormat::Ash };
+    for ( MatrixFormat fmt : formats ) {
+        const std::string tag  = extensionFor( fmt );
+        const std::string path = ( dir / ( "m." + tag ) ).string();
+        std::string       err;
+
+        const MatrixData src = makeComplex();
+        CHECK( writeMatrixFile( path, fmt, src, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0.5", err ),
+               ( "write complex " + tag ).c_str() );
+        MatrixData back;
+        CHECK( readMatrixFile( path, back, err ), ( "read complex " + tag ).c_str() );
+        CHECK( back.complex && back.rows == 2 && back.cols == 3, ( "file complex " + tag + " shape" ).c_str() );
+        CHECK( equalComplex( back.cdata, src.cdata ), ( "file complex " + tag + " values" ).c_str() );
+
+        const MatrixData rsrc = makeReal();
+        CHECK( writeMatrixFile( path, fmt, rsrc, -1, {}, err ), ( "write real " + tag ).c_str() );
+        CHECK( readMatrixFile( path, back, err ), ( "read real " + tag ).c_str() );
+        CHECK( !back.complex && equalReal( back.rdata, rsrc.rdata ), ( "file real " + tag + " values" ).c_str() );
+    }
+}
+
+static void testProbe() {
+    std::printf( "-- unit: header probe --\n" );
+    const auto dir = testDir();
+    const MatrixFormat formats[] = { MatrixFormat::Npy, MatrixFormat::Ash, MatrixFormat::Txt };
+    for ( MatrixFormat fmt : formats ) {
+        const std::string tag  = extensionFor( fmt );
+        const std::string path = ( dir / ( "probe." + tag ) ).string();
+        std::string       err;
+        CHECK( writeMatrixFile( path, fmt, makeComplex(), -1, {}, err ), ( "probe write " + tag ).c_str() );
+        MatrixProbe probe;
+        CHECK( probeMatrixFile( path, probe, err ), ( "probe " + tag ).c_str() );
+        CHECK( probe.rows == 2 && probe.cols == 3, ( "probe " + tag + " shape" ).c_str() );
+        if ( fmt != MatrixFormat::Txt )
+            CHECK( probe.complex, ( "probe " + tag + " complex" ).c_str() );
+    }
+}
+
+static void testFormatNames() {
+    std::printf( "-- unit: format tokens --\n" );
+    MatrixFormat f;
+    CHECK( parseFormatToken( "numpy", f ) && f == MatrixFormat::Npy, "numpy alias" );
+    CHECK( parseFormatToken( "ash", f ) && f == MatrixFormat::Ash, "ash token" );
+    CHECK( parseFormatToken( "phoenix", f ) && f == MatrixFormat::Ash, "phoenix alias" );
+    CHECK( parseFormatToken( "text", f ) && f == MatrixFormat::Txt, "text alias" );
+    CHECK( !parseFormatToken( "mat", f ), "mat rejected" );
+    CHECK( !parseFormatToken( "matlab", f ), "matlab rejected" );
+    CHECK( !parseFormatToken( "", f ), "empty rejected" );
+}
+
+int main() {
+    testInMemory();
+    testMagics();
+    testFileRoundTrip();
+    testProbe();
+    testFormatNames();
+
+    std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
+    if ( g_failures == 0 ) std::printf( "ALL MATRIX IO CHECKS PASSED\n" );
+    return g_failures == 0 ? 0 : 1;
+}

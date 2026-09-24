@@ -1,0 +1,335 @@
+#pragma once
+
+/**
+ * @file matrix_io.hpp
+ * @brief The single host-side hub for PHOENIX's matrix file formats.
+ *
+ * PHOENIX writes and reads three matrix containers:
+ *
+ *   - `txt` — a text form (`# SIZE <cols> <rows> ...`, a real block, and for a
+ *     complex matrix an imaginary block);
+ *   - `npy` — a NumPy v1.0 `.npy` array (dtype `f8`/`c16`, C order);
+ *   - `ash` — PHOENIX's own container, byte-identical to `.npy` but under the
+ *     8-byte magic `\x93PHOENIX` so it is never mistaken for a `.npy`.
+ *
+ * Every consumer — individual-run output (`FileHandler`), the declarative
+ * `init file` layer (`System::loadMatrixFile`), the GUI history browser and the
+ * `.phoenix` project archive — goes through these helpers so the grammar and the
+ * shape/complexity rules exist exactly once. Host-only and CUDA-free: the host
+ * side is always fp64, the device element type is converted at the boundary.
+ *
+ * MATLAB `.mat` is deliberately not supported.
+ */
+
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "core/types.hpp"
+#include "misc/simple_binary.hpp"
+
+namespace PHOENIX::Output {
+
+/** @brief A matrix container format PHOENIX can write and read. */
+enum class MatrixFormat { Txt, Npy, Ash };
+
+/** @brief Lower-case copy of @p s. */
+inline std::string toLowerCopy( std::string s ) {
+    for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
+    return s;
+}
+
+/** @brief Format for a file extension without the dot (case-insensitive). Unknown -> Txt. */
+inline MatrixFormat formatFromExtension( const std::string& ext ) {
+    const std::string e = toLowerCopy( ext );
+    if ( e == "npy" ) return MatrixFormat::Npy;
+    if ( e == "ash" ) return MatrixFormat::Ash;
+    return MatrixFormat::Txt;
+}
+
+/** @brief Format implied by a path's extension. Unknown -> Txt. */
+inline MatrixFormat formatFromPath( const std::string& path ) {
+    const std::size_t dot = path.find_last_of( '.' );
+    if ( dot == std::string::npos ) return MatrixFormat::Txt;
+    return formatFromExtension( path.substr( dot + 1 ) );
+}
+
+/** @brief Extension (without the dot) for a format. */
+inline const char* extensionFor( MatrixFormat f ) {
+    switch ( f ) {
+        case MatrixFormat::Npy: return "npy";
+        case MatrixFormat::Ash: return "ash";
+        case MatrixFormat::Txt: return "txt";
+    }
+    return "txt";
+}
+
+/** @brief Magic tail used by the binary containers ("NUMPY" / "PHOENIX"). */
+inline const char* magicFor( MatrixFormat f ) {
+    return f == MatrixFormat::Ash ? "PHOENIX" : "NUMPY";
+}
+
+/**
+ * @brief Parse a `--outputFileType` token (short or long spelling).
+ * @return false for an unknown token; `mat`/`matlab` is intentionally rejected.
+ */
+inline bool parseFormatToken( const std::string& token, MatrixFormat& out ) {
+    const std::string t = toLowerCopy( token );
+    if ( t == "npy" || t == "numpy" ) { out = MatrixFormat::Npy; return true; }
+    if ( t == "ash" || t == "phoenix" ) { out = MatrixFormat::Ash; return true; }
+    if ( t == "txt" || t == "text" ) { out = MatrixFormat::Txt; return true; }
+    return false;
+}
+
+/** @brief A decoded row-major matrix (host fp64). Exactly one payload is used. */
+struct MatrixData {
+    bool                       complex = false;    ///< true -> cdata, else rdata.
+    std::size_t                rows = 0, cols = 0; ///< shape (N_r rows x N_c cols).
+    std::vector<Type::complex> cdata;              ///< complex payload when `complex`.
+    std::vector<Type::real>    rdata;              ///< real payload when `!complex`.
+
+    /** @brief Number of stored elements. */
+    std::size_t elements() const { return rows * cols; }
+    /** @brief True when the matrix has no elements. */
+    bool empty() const { return elements() == 0; }
+};
+
+/**
+ * @brief Serialise @p m as the PHOENIX text form:
+ *   `# SIZE <cols> <rows>[ <header_text>] :: PHOENIX_ MATRIX`
+ * followed by a real block (row-major, one row per line) and, for a complex
+ * matrix, an imaginary block.
+ * @param precision  significant digits, or -1 for full precision.
+ */
+inline std::vector<char> serializeTextMatrix( const MatrixData& m, int precision, const std::string& header_text ) {
+    std::ostringstream out;
+    // -1 means full precision (the --fileoutPrecision default), not the stream's
+    // 6-digit default.
+    out << std::setprecision( precision != -1 ? precision : std::numeric_limits<Type::real>::max_digits10 );
+    out << "# SIZE " << m.cols << " " << m.rows;
+    if ( !header_text.empty() ) out << " " << header_text;
+    out << " :: PHOENIX_ MATRIX\n";
+    const auto writeBlock = [&]( const auto& at ) {
+        for ( std::size_t i = 0; i < m.rows; ++i ) {
+            for ( std::size_t j = 0; j < m.cols; ++j ) out << at( i * m.cols + j ) << " ";
+            out << "\n";
+        }
+    };
+    if ( m.complex ) {
+        writeBlock( [&]( std::size_t k ) { return Math::real( m.cdata[k] ); } );
+        writeBlock( [&]( std::size_t k ) { return Math::imag( m.cdata[k] ); } );
+    } else {
+        writeBlock( [&]( std::size_t k ) { return m.rdata[k]; } );
+    }
+    const std::string s = out.str();
+    return std::vector<char>( s.begin(), s.end() );
+}
+
+/**
+ * @brief Parse the text form written by serializeTextMatrix(). A headerless file
+ * is accepted as a single row (matching the legacy reader).
+ */
+inline bool parseTextMatrix( const std::vector<char>& bytes, MatrixData& out, std::string& error ) {
+    out = MatrixData{};
+    std::istringstream in( std::string( bytes.begin(), bytes.end() ) );
+    std::string        line;
+    if ( !std::getline( in, line ) ) {
+        error = "text matrix is empty";
+        return false;
+    }
+    std::istringstream header( line );
+    std::string        t0, t1;
+    std::size_t        cols = 0, rows = 0;
+    if ( !( header >> t0 >> t1 >> cols >> rows ) || cols == 0 || rows == 0 ) {
+        // Headerless: infer the shape as one row.
+        in.clear();
+        in.seekg( 0, std::ios::beg );
+        std::vector<Type::real> values;
+        Type::real              v;
+        while ( in >> v ) values.push_back( v );
+        if ( values.empty() ) {
+            error = "text matrix has no values";
+            return false;
+        }
+        out.rows    = 1;
+        out.cols    = values.size();
+        out.complex = false;
+        out.rdata   = std::move( values );
+        return true;
+    }
+
+    const std::size_t       n = cols * rows;
+    std::vector<Type::real> values;
+    values.reserve( n * 2 );
+    Type::real v;
+    while ( in >> v ) values.push_back( v );
+    if ( values.size() < n ) {
+        error = "text matrix is truncated";
+        return false;
+    }
+    out.rows = rows;
+    out.cols = cols;
+    if ( values.size() >= n * 2 ) {
+        out.complex = true;
+        out.cdata.resize( n );
+        for ( std::size_t i = 0; i < n; ++i )
+            out.cdata[i] = Type::complex( values[i], values[n + i] );
+    } else {
+        out.complex = false;
+        out.rdata.assign( values.begin(), values.begin() + n );
+    }
+    return true;
+}
+
+/** @brief Serialise @p m in @p fmt. @p header_text is the optional txt geometry suffix. */
+inline std::vector<char> serializeMatrix( MatrixFormat fmt, const MatrixData& m, int precision,
+                                          const std::string& header_text = {} ) {
+    switch ( fmt ) {
+        case MatrixFormat::Txt: return serializeTextMatrix( m, precision, header_text );
+        case MatrixFormat::Npy:
+        case MatrixFormat::Ash:
+            return m.complex ? serialize_binary( m.cdata, m.rows, m.cols, magicFor( fmt ) )
+                             : serialize_binary( m.rdata, m.rows, m.cols, magicFor( fmt ) );
+    }
+    return {};
+}
+
+/** @brief Parse @p bytes in @p fmt. Both binary magics are accepted. */
+inline bool parseMatrix( MatrixFormat fmt, const std::vector<char>& bytes, MatrixData& out, std::string& error ) {
+    out = MatrixData{};
+    if ( fmt == MatrixFormat::Txt ) return parseTextMatrix( bytes, out, error );
+
+    NumPyArray arr;
+    if ( !parse_numpy( bytes, arr, error, /*accept_phoenix=*/true ) ) return false;
+    out.rows    = arr.rows();
+    out.cols    = arr.cols();
+    out.complex = arr.complex;
+    out.cdata   = std::move( arr.complex_data );
+    out.rdata   = std::move( arr.real_data );
+    if ( out.empty() ) {
+        error = "matrix file has an empty shape";
+        return false;
+    }
+    return true;
+}
+
+/** @brief Shape/complexity of a matrix, decoded from the header only. */
+struct MatrixProbe {
+    bool        complex = false;
+    std::size_t rows = 0, cols = 0;
+};
+
+/** @brief Probe the shape/complexity of @p bytes without decoding the payload. */
+inline bool probeMatrixBytes( MatrixFormat fmt, const std::vector<char>& bytes, MatrixProbe& out, std::string& error ) {
+    out = MatrixProbe{};
+    if ( fmt == MatrixFormat::Txt ) {
+        std::size_t start = 0;
+        while ( start < bytes.size() && bytes[start] != '\n' ) start++;
+        const std::string line( bytes.begin(), bytes.begin() + (std::ptrdiff_t)start );
+        std::istringstream header( line );
+        std::string        t0, t1;
+        std::size_t        cols = 0, rows = 0;
+        if ( !( header >> t0 >> t1 >> cols >> rows ) || cols == 0 || rows == 0 ) {
+            error = "text matrix has no shaped header";
+            return false;
+        }
+        // The complex flag is not needed to index a frame; loadFrame always
+        // reconstructs a complex buffer.
+        out.rows = rows;
+        out.cols = cols;
+        return true;
+    }
+
+    NpyHeaderInfo h;
+    if ( !parse_numpy_header( bytes, h, error, /*accept_phoenix=*/true ) ) return false;
+    out.rows    = h.rows();
+    out.cols    = h.cols();
+    out.complex = h.isComplex();
+    if ( out.rows == 0 || out.cols == 0 ) {
+        error = "matrix header has an empty shape";
+        return false;
+    }
+    return true;
+}
+
+/** @brief Read a whole file into memory (binary). Fails on a missing/empty file. */
+inline bool readWholeFile( const std::string& path, std::vector<char>& bytes, std::string& error ) {
+    std::ifstream in( path, std::ios::binary );
+    if ( !in.is_open() ) {
+        error = "unable to open '" + path + "'";
+        return false;
+    }
+    in.seekg( 0, std::ios::end );
+    const std::streamoff size = in.tellg();
+    in.seekg( 0, std::ios::beg );
+    if ( size <= 0 ) {
+        error = "'" + path + "' is empty";
+        return false;
+    }
+    bytes.resize( (std::size_t)size );
+    in.read( bytes.data(), size );
+    return (bool)in;
+}
+
+/**
+ * @brief Write @p bytes to @p path. Binary formats are opened in binary mode:
+ * on Windows text mode would rewrite every 0x0A into 0x0D 0x0A and corrupt the
+ * payload.
+ */
+inline bool writeWholeFile( const std::string& path, MatrixFormat fmt, const std::vector<char>& bytes, std::string& error ) {
+    std::ios::openmode mode = std::ios::out | std::ios::trunc;
+    if ( fmt != MatrixFormat::Txt ) mode |= std::ios::binary;
+    std::ofstream out( path, mode );
+    if ( !out.is_open() ) {
+        error = "unable to open '" + path + "' for writing";
+        return false;
+    }
+    out.write( bytes.data(), (std::streamsize)bytes.size() );
+    return (bool)out;
+}
+
+/** @brief Read and parse a matrix file, choosing the format from its extension. */
+inline bool readMatrixFile( const std::string& path, MatrixData& out, std::string& error ) {
+    std::vector<char> bytes;
+    if ( !readWholeFile( path, bytes, error ) ) return false;
+    return parseMatrix( formatFromPath( path ), bytes, out, error );
+}
+
+/**
+ * @brief Probe a matrix file's shape/complexity without reading its payload.
+ *
+ * Only a header-sized prefix is read: a `.txt` header line and an `.npy`/`.ash`
+ * dict both fit comfortably in 64 KB, so scanning a large history directory
+ * never loads the matrices.
+ */
+inline bool probeMatrixFile( const std::string& path, MatrixProbe& out, std::string& error ) {
+    out = MatrixProbe{};
+    std::ifstream in( path, std::ios::binary );
+    if ( !in.is_open() ) {
+        error = "unable to open '" + path + "'";
+        return false;
+    }
+    constexpr std::size_t kPrefixBytes = 64 * 1024;
+    std::vector<char>     bytes( kPrefixBytes );
+    in.read( bytes.data(), (std::streamsize)kPrefixBytes );
+    bytes.resize( (std::size_t)in.gcount() );
+    if ( bytes.empty() ) {
+        error = "'" + path + "' is empty";
+        return false;
+    }
+    return probeMatrixBytes( formatFromPath( path ), bytes, out, error );
+}
+
+/** @brief Serialise and write a matrix file in one call. */
+inline bool writeMatrixFile( const std::string& path, MatrixFormat fmt, const MatrixData& m, int precision,
+                             const std::string& header_text, std::string& error ) {
+    return writeWholeFile( path, fmt, serializeMatrix( fmt, m, precision, header_text ), error );
+}
+
+} // namespace PHOENIX::Output

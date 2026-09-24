@@ -144,10 +144,22 @@ class GuiApp {
         // A boot `--project export ...` pre-checks the Setup's "Export at end"
         // (the CLI flag is headless by intent, but seeding the checkbox keeps the
         // same persistence visible when the same command boots the GUI).
+        //
+        // It must ALSO register the end-of-run write on the boot session itself:
+        // with `-start` GuiMode::run builds and runs that session directly, never
+        // going through the Setup Launch path below, so without this the boot run
+        // finishes without writing its .phoenix. (Headless registers the same way
+        // in Harness::runSimulation.)
         if ( project_directive_.verb == ProjectDirective::Verb::Export ) {
             setup_.export_project = true;
             setup_.export_path    = project_directive_.export_path;
             setup_.export_profile = project_directive_.export_profile;
+            if ( session_ ) {
+                session_->setProjectExport( project_directive_.export_path, project_directive_.export_profile );
+                session_->setProjectExportExtras( [this]( PHOENIX::PhoenixSaveData& data ) {
+                    attachProjectExtras( data );
+                } );
+            }
         }
         // A boot `--project import ...` opens the Setup on its Project tab so the
         // user is one Import away from continuing a saved run.

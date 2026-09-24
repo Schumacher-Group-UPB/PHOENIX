@@ -2,14 +2,17 @@
 
 The ``.phoenix`` container is a Zip archive with a fixed internal layout
 (``manifest.json``, ``config.runstring``, optional ``state.json`` /
-``provenance.json`` / GUI-only members, and the physical matrices as NumPy
-``.npy`` payloads under ``matrices/``). This module mirrors the C++
-reader/writer in ``source/system/phoenix_project.cpp`` so Python and the solver
-CLI can round-trip the same file.
+``provenance.json`` / GUI-only members, and the physical matrices under
+``matrices/``). The matrix container is the run's ``--outputFileType``, recorded
+in the manifest as ``matrix_format``: ``npy`` (NumPy v1.0), ``ash`` (the same
+layout under PHOENIX's ``\\x93PHOENIX`` magic) or ``txt`` (the PHOENIX text form).
+Older schema-1 files omit the field and are always ``npy``. This module mirrors
+the C++ reader/writer in ``source/system/phoenix_project.cpp`` so Python and the
+solver CLI can round-trip the same file.
 
 Only standard-library plus numpy are required; the archive uses ``zipfile`` and
-the matrices use ``.npy`` byte payloads that the solver's NumPy reader and
-numpy's own reader both understand.
+``.npy`` byte payloads (``.ash`` is re-tagged to ``.npy`` for numpy, ``.txt`` is
+parsed directly).
 """
 
 from __future__ import annotations
@@ -29,9 +32,12 @@ __all__ = ["PhoenixProject", "load_phoenix", "hash_system"]
 
 # Keep in sync with pyproject.toml [project].version.
 _PHOENIX_VERSION = "0.4.1"
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 # The three save profiles. Public so the subprocess wrapper can reuse it.
 PROFILES = ("config-only", "config+state", "full")
+# Matrix container formats the solver writes. `.mat` is deliberately unsupported.
+_MATRIX_FORMATS = ("npy", "ash", "txt")
+_MATRIX_EXTS = (".npy", ".ash", ".txt")
 
 _MANIFEST = "manifest.json"
 _CONFIG = "config.runstring"
@@ -96,6 +102,78 @@ def _write_npy(arr: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def _npy_to_ash(payload: bytes) -> bytes:
+    """Re-tag a NumPy v1 payload as PHOENIX's `.ash` container (same layout)."""
+    if payload[:6] != b"\x93NUMPY":
+        raise ValueError("not a NumPy v1 payload")
+    return b"\x93PHOENIX" + payload[6:]
+
+
+def _ash_to_npy(payload: bytes) -> bytes:
+    """Re-tag a PHOENIX `.ash` payload as a NumPy v1 payload so numpy can read it."""
+    if payload[:8] != b"\x93PHOENIX":
+        raise ValueError("not a PHOENIX .ash payload")
+    return b"\x93NUMPY" + payload[8:]
+
+
+def _parse_txt_matrix(text: str) -> np.ndarray:
+    """Parse the solver's text form (`# SIZE <cols> <rows>` + real [+ imag] blocks)."""
+    lines = text.splitlines()
+    if not lines:
+        raise ValueError("empty text matrix")
+    head = lines[0].split()
+    if len(head) < 4 or head[0] != "#" or head[1] != "SIZE":
+        vals = [float(x) for x in text.split()]
+        if not vals:
+            raise ValueError("text matrix has no values")
+        return np.asarray(vals, dtype=np.float64).reshape(1, -1)
+    cols, rows = int(head[2]), int(head[3])
+    values: list[float] = []
+    for line in lines[1:]:
+        if not line or line.startswith("#"):
+            continue
+        values.extend(float(x) for x in line.split())
+    n = cols * rows
+    if len(values) < n:
+        raise ValueError("text matrix is truncated")
+    re = np.asarray(values[:n], dtype=np.float64).reshape(rows, cols)
+    if len(values) >= 2 * n:
+        im = np.asarray(values[n:2 * n], dtype=np.float64).reshape(rows, cols)
+        return re + 1j * im
+    return re
+
+
+def _txt_bytes(arr: np.ndarray) -> bytes:
+    """Serialise an array to the solver's text form."""
+    arr = np.asarray(arr)
+    rows, cols = arr.shape
+    out = ["# SIZE %d %d :: PHOENIX_ MATRIX" % (cols, rows)]
+    blocks = [arr.real, arr.imag] if np.iscomplexobj(arr) else [arr]
+    for block in blocks:
+        for r in range(rows):
+            out.append(" ".join(repr(float(v)) for v in block[r]) + " ")
+    return ("\n".join(out) + "\n").encode("ascii")
+
+
+def _read_matrix(zf: zipfile.ZipFile, member: str, fmt: str) -> np.ndarray:
+    """Read a matrix member in the project's container format."""
+    payload = zf.read(member)
+    if fmt == "ash":
+        payload = _ash_to_npy(payload)
+    if fmt == "txt":
+        return np.ascontiguousarray(_parse_txt_matrix(payload.decode("ascii", "replace")))
+    return np.ascontiguousarray(np.load(io.BytesIO(payload), allow_pickle=False))
+
+
+def _write_matrix_bytes(arr: np.ndarray, fmt: str) -> bytes:
+    """Serialise an array to the project's container format."""
+    arr = np.ascontiguousarray(arr)
+    if fmt == "txt":
+        return _txt_bytes(arr)
+    npy = _write_npy(arr)
+    return _npy_to_ash(npy) if fmt == "ash" else npy
+
+
 def _read_json_member(zf: zipfile.ZipFile, member: str):
     if member not in zf.namelist():
         return None
@@ -111,9 +189,12 @@ def _read_text_member(zf: zipfile.ZipFile, member: str):
 def _members_in_archive(zf: zipfile.ZipFile, prefix: str) -> list[str]:
     names = []
     for member in zf.namelist():
-        if not member.startswith(prefix) or not member.endswith(".npy"):
+        if not member.startswith(prefix):
             continue
-        names.append(member[len(prefix):-len(".npy")])
+        for ext in _MATRIX_EXTS:
+            if member.endswith(ext):
+                names.append(member[len(prefix):-len(ext)])
+                break
     return names
 
 
@@ -155,7 +236,7 @@ def _build_provenance(version, git_commit, created, hostname, backend, device,
     }
 
 
-def _write_snapshot(zf: zipfile.ZipFile, snap: dict) -> None:
+def _write_snapshot(zf: zipfile.ZipFile, snap: dict, fmt: str = "npy") -> None:
     sid = snap.get("id", "")
     if not sid:
         raise ValueError("each snapshot needs an 'id'")
@@ -173,9 +254,10 @@ def _write_snapshot(zf: zipfile.ZipFile, snap: dict) -> None:
     }
     mats = snap.get("matrices") or {}
     d["matrices"] = list(mats.keys())
+    ext = "." + fmt
     zf.writestr(_SNAPSHOTS_DIR + sid + ".json", json.dumps(d, indent=2))
     for name, arr in mats.items():
-        zf.writestr(_SNAPSHOTS_DIR + sid + "_" + name + ".npy", _write_npy(arr))
+        zf.writestr(_SNAPSHOTS_DIR + sid + "_" + name + ext, _write_matrix_bytes(arr, fmt))
 
 
 # --- PhoenixProject ---------------------------------------------------------
@@ -199,6 +281,7 @@ class PhoenixProject:
         self._panels_json = None
         self._timeline_json = None
         self._system_definition = None
+        self._matrix_format = "npy"
         self._snapshot_meta = []
         self._matrix_cache = {}
         self._snapshot_cache = {}
@@ -218,6 +301,8 @@ class PhoenixProject:
             if not isinstance(self._manifest, dict):
                 raise ValueError("manifest.json is not a JSON object")
             self._validate_schema()
+            # Schema-1 projects predate the field and are always `.npy`.
+            self._matrix_format = self._manifest.get("matrix_format", "npy")
             self._runstring = _read_text_member(zf, _CONFIG) or ""
             self._state = _read_json_member(zf, _STATE)
             self._provenance = _read_json_member(zf, _PROVENANCE)
@@ -262,10 +347,10 @@ class PhoenixProject:
         if name in self._matrix_cache:
             return self._matrix_cache[name]
         with zipfile.ZipFile(self._path) as zf:
-            member = _MATRICES_DIR + name + ".npy"
+            member = _MATRICES_DIR + name + "." + self._matrix_format
             if member not in zf.namelist():
                 raise KeyError(f"matrix '{name}' not present in {self._path}")
-            self._matrix_cache[name] = _read_npy(zf, member)
+            self._matrix_cache[name] = _read_matrix(zf, member, self._matrix_format)
         return self._matrix_cache[name]
 
     def _ensure_snapshot_matrix(self, sid, name: str) -> np.ndarray:
@@ -273,10 +358,10 @@ class PhoenixProject:
         if key in self._snapshot_cache:
             return self._snapshot_cache[key]
         with zipfile.ZipFile(self._path) as zf:
-            member = _SNAPSHOTS_DIR + str(sid) + "_" + name + ".npy"
+            member = _SNAPSHOTS_DIR + str(sid) + "_" + name + "." + self._matrix_format
             if member not in zf.namelist():
                 raise KeyError(f"snapshot matrix '{sid}/{name}' not present")
-            self._snapshot_cache[key] = _read_npy(zf, member)
+            self._snapshot_cache[key] = _read_matrix(zf, member, self._matrix_format)
         return self._snapshot_cache[key]
 
     @property
@@ -298,6 +383,11 @@ class PhoenixProject:
     @property
     def precision(self) -> str:
         return self._manifest.get("precision", "")
+
+    @property
+    def matrix_format(self) -> str:
+        """Container the matrices/* members use ("npy"|"ash"|"txt")."""
+        return self._matrix_format
 
     @property
     def grid(self) -> dict:
@@ -368,7 +458,8 @@ class PhoenixProject:
              hostname=None, backend=None, device=None, precision=None, grid=None,
              iterator=None, rng=None, provenance_json=None, timeline_json=None,
              layout_ini=None, panels_json=None, snapshots=None,
-             system_name=None, system_definition=None, system_hash=None):
+             system_name=None, system_definition=None, system_hash=None,
+             matrix_format="npy"):
         """Assemble and write a ``.phoenix`` project archive.
 
         ``matrices`` is ``{name: ndarray}``; ``state`` is a dict with any of
@@ -379,6 +470,8 @@ class PhoenixProject:
         """
         if profile not in PROFILES:
             raise ValueError(f"unknown profile '{profile}' (expected {PROFILES})")
+        if matrix_format not in _MATRIX_FORMATS:
+            raise ValueError(f"unknown matrix_format '{matrix_format}' (expected {_MATRIX_FORMATS})")
         members_allowed = _profile_members(profile)
         matrices = matrices or {}
         snapshots = list(snapshots or [])
@@ -429,6 +522,7 @@ class PhoenixProject:
             "backend": backend,
             "device": device,
             "precision": precision,
+            "matrix_format": matrix_format,
             "grid": {"N": N, "L": L, "subgrids": subgrids, "boundary": boundary},
             "iterator": iterator or "",
             "rng": {"engine": rng_engine, "seed": rng_seed, "step": rng_step},
@@ -474,7 +568,8 @@ class PhoenixProject:
 
             if write_matrices:
                 for name, arr in matrices.items():
-                    zf.writestr(_MATRICES_DIR + name + ".npy", _write_npy(arr))
+                    zf.writestr(_MATRICES_DIR + name + "." + matrix_format,
+                                _write_matrix_bytes(arr, matrix_format))
 
             if "layout" in members_allowed and layout_ini:
                 zf.writestr(_LAYOUT, layout_ini)
@@ -484,7 +579,7 @@ class PhoenixProject:
                 zf.writestr(_TIMELINE, timeline_json)
             if "snapshots" in members_allowed:
                 for snap in snapshots:
-                    _write_snapshot(zf, snap)
+                    _write_snapshot(zf, snap, matrix_format)
 
         return True
 

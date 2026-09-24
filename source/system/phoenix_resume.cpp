@@ -7,6 +7,7 @@
 #include "session/simulation_session.hpp"
 #include "solver/solver.hpp"
 #include "system/definition/active_system.hpp"
+#include "system/definition/matrix_registry.hpp"
 #include "system/system_parameters.hpp"
 
 #include <iostream>
@@ -17,18 +18,22 @@ namespace PHOENIX {
 
 namespace {
 
-// Upload a single complex wavefunction/reservoir matrix to the solver.
-// Only the physical state is restored: the RK stage buffers are scratch and are
-// recomputed on the next iterate, so restoring them is unnecessary (and unsafe if
-// the corresponding matrix is not allocated). setFromHost is a no-op on a matrix
+// Upload one archived matrix to the state slot it names. Matching is by the
+// declared name or its `& output` name, so it works for any system (gpscalar's
+// `wavefunction_plus`, nlse2d's `psi`, ...). Only physical state is restored:
+// the RK stage buffers are scratch and recomputed on the next iterate. A matrix
+// that matches no state slot (an input envelope, an auxiliary) is ignored —
+// those are regenerated from the runstring. setFromHost is a no-op on a matrix
 // that was never constructed, so gating by the run's feature flags is enough.
-void restoreComplexMatrix( Solver& solver, const PhoenixMatrix& m ) {
+void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     auto& mc = solver.matrix;
-    const auto& data = m.complex_data;
-    if ( m.name == "wavefunction_plus" )   mc.wavefunction_plus.setFromHost( data );
-    else if ( m.name == "wavefunction_minus" ) mc.wavefunction_minus.setFromHost( data );
-    else if ( m.name == "reservoir_plus" ) mc.reservoir_plus.setFromHost( data );
-    else if ( m.name == "reservoir_minus" ) mc.reservoir_minus.setFromHost( data );
+    for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
+        const std::string on = slot.output_name.empty() ? slot.name : slot.output_name;
+        if ( on != m.name && slot.name != m.name ) continue;
+        MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
+        if ( h.state && h.complex_mat ) h.complex_mat->setFromHost( m.complex_data );
+        return;
+    }
 }
 
 bool hasMismatchedGrid( const PhoenixLoadData& project, const SystemParameters& system ) {
@@ -125,7 +130,7 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
 
     if ( !projectExcludes( directive, "matrices" ) ) {
         for ( const auto& m : project.matrices ) {
-            if ( m.is_complex ) restoreComplexMatrix( *solver, m );
+            if ( m.is_complex ) restoreStateMatrix( *solver, m );
         }
         // The recorded execution plan is keyed by geometry; the grid is unchanged
         // after a same-grid resume, so no re-record is needed. (convertMatrices
@@ -152,6 +157,9 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.execution_mode = executionModeName( system.execution_mode );
     data.rng_engine  = system.rng_engine;
     data.rng_seed    = system.random_seed;
+    // The matrices are archived in the run's chosen output container.
+    data.matrix_format = system.filehandler.outputFiletype.empty() ? std::string( "npy" )
+                                                                  : system.filehandler.outputFiletype;
 
     // Embed the whole active system-definition text for exact
     // provenance/reproduction. Every profile carries it.
@@ -170,25 +178,78 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     data.iteration  = system.iteration;
     data.rng_step   = (Type::uint32)solver->rngStep();
 
-    // Gather the live physical state (host fp64). getFullMatrix() returns an
-    // empty vector for a matrix that was never allocated, which gates the gather.
-    auto gather_complex = [&]( DeviceMatrix<Type::complex>& m, const char* name ) {
-        Type::host_vector<Type::complex> hv = m.getFullMatrix( /*sync=*/true );
-        if ( hv.empty() ) return;
+    // Gather every matrix the run actually writes: the active, guard-allowed
+    // slots selected by `--output` (the `& output` set by default), complex and
+    // real, every allocated group. FFT scratch is included when its filter is
+    // scheduled; a scratch that was never allocated is skipped. This mirrors
+    // Solver::outputMatrices() so the archive reproduces the on-disk output set.
+    MatrixContainer& mc = solver->matrix;
+    const bool       fft_scheduled = system.fft_every < system.t_max;
+
+    auto guardAllows = [&]( const System::MatrixSlot& slot ) {
+        if ( !slot.only_when ) return true;
+        const auto it = system.guard_defines.find( *slot.only_when );
+        return it == system.guard_defines.end() ? true : it->second != 0;
+    };
+    auto addComplex = [&]( const std::string& name, Type::host_vector<Type::complex> values ) {
+        if ( values.empty() ) return;
         PhoenixMatrix pm;
-        pm.name = name;
-        pm.rows = (std::size_t)system.p.N_r;
-        pm.cols = (std::size_t)system.p.N_c;
-        pm.is_complex = true;
-        pm.complex_data = std::move( hv );
+        pm.name         = name;
+        pm.rows         = (std::size_t)system.p.N_r;
+        pm.cols         = (std::size_t)system.p.N_c;
+        pm.is_complex   = true;
+        pm.complex_data = std::move( values );
+        data.matrices.push_back( std::move( pm ) );
+    };
+    auto addReal = [&]( const std::string& name, Type::host_vector<Type::real> values ) {
+        if ( values.empty() ) return;
+        PhoenixMatrix pm;
+        pm.name      = name;
+        pm.rows      = (std::size_t)system.p.N_r;
+        pm.cols      = (std::size_t)system.p.N_c;
+        pm.is_complex = false;
+        pm.real_data  = std::move( values );
         data.matrices.push_back( std::move( pm ) );
     };
 
-    gather_complex( solver->matrix.wavefunction_plus, "wavefunction_plus" );
-    if ( system.use_twin_mode ) gather_complex( solver->matrix.wavefunction_minus, "wavefunction_minus" );
-    if ( system.use_reservoir ) {
-        gather_complex( solver->matrix.reservoir_plus, "reservoir_plus" );
-        if ( system.use_twin_mode ) gather_complex( solver->matrix.reservoir_minus, "reservoir_minus" );
+    for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
+        if ( !slot.active ) continue;
+        if ( !guardAllows( slot ) ) continue;
+        if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
+        MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
+        if ( !h.bound ) continue;
+        const std::string base = slot.output_name.empty() ? slot.name : slot.output_name;
+
+        // FFT scratch/mask: a full-grid tagged buffer, not a subgrid DeviceMatrix.
+        if ( h.tagged ) {
+            if ( slot.fft_filter_by && !fft_scheduled ) continue;
+            if ( h.tagged->count() == 0 ) continue;
+            if ( h.tagged_complex ) {
+                Type::host_vector<Type::complex> buffer( (std::size_t)system.p.N_c * system.p.N_r );
+                h.tagged->toHost( buffer.data() );
+                addComplex( base, std::move( buffer ) );
+            } else {
+                Type::host_vector<Type::real> buffer( (std::size_t)system.p.N_c * system.p.N_r );
+                h.tagged->toHost( buffer.data() );
+                addReal( base, std::move( buffer ) );
+            }
+            continue;
+        }
+
+        // Every allocated group (`KEY`, `KEY_1`, ...).
+        if ( h.complex_mat ) {
+            const Type::uint32 groups = h.complex_mat->matrixCount();
+            for ( Type::uint32 g = 0; g < groups; ++g ) {
+                const std::string name = g == 0 ? base : base + "_" + std::to_string( g );
+                addComplex( name, h.complex_mat->getFullMatrix( /*sync=*/true, g ) );
+            }
+        } else if ( h.real_mat ) {
+            const Type::uint32 groups = h.real_mat->matrixCount();
+            for ( Type::uint32 g = 0; g < groups; ++g ) {
+                const std::string name = g == 0 ? base : base + "_" + std::to_string( g );
+                addReal( name, h.real_mat->getFullMatrix( /*sync=*/true, g ) );
+            }
+        }
     }
 
     (void)err;

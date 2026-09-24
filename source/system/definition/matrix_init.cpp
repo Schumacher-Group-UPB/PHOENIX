@@ -9,122 +9,31 @@
 #include <fstream>
 #include <sstream>
 
-#include "misc/simple_binary.hpp"
+#include "misc/matrix_io.hpp"
 
 namespace PHOENIX::System {
 
-namespace {
-
-std::string lowerExtension( const std::string& path ) {
-    const std::size_t dot = path.find_last_of( '.' );
-    if ( dot == std::string::npos ) return {};
-    std::string ext = path.substr( dot + 1 );
-    for ( char& c : ext ) c = (char)std::tolower( (unsigned char)c );
-    return ext;
-}
-
-bool readWholeFile( const std::string& path, std::vector<char>& bytes, std::string& error ) {
-    std::ifstream in( path, std::ios::binary );
-    if ( !in.is_open() ) {
-        error = "unable to open '" + path + "'";
-        return false;
-    }
-    in.seekg( 0, std::ios::end );
-    const std::streamoff size = in.tellg();
-    in.seekg( 0, std::ios::beg );
-    if ( size <= 0 ) {
-        error = "'" + path + "' is empty";
-        return false;
-    }
-    bytes.resize( (std::size_t)size );
-    in.read( bytes.data(), size );
-    return (bool)in;
-}
-
-// Text form: `# SIZE <cols> <rows> ...` then rows of real values, and (for a
-// complex matrix) rows of imaginary values. Mirrors outputMatrixToFile().
-bool loadTextMatrix( const std::string& path, MatrixFileData& out, std::string& error ) {
-    std::ifstream in( path );
-    if ( !in.is_open() ) {
-        error = "unable to open '" + path + "'";
-        return false;
-    }
-    std::string line;
-    if ( !std::getline( in, line ) ) {
-        error = "'" + path + "' is empty";
-        return false;
-    }
-    // Header: "# SIZE <cols> <rows> ...". Accept a leading '#' token.
-    std::istringstream header( line );
-    std::string t0, t1;
-    std::size_t cols = 0, rows = 0;
-    if ( !( header >> t0 >> t1 >> cols >> rows ) || cols == 0 || rows == 0 ) {
-        // A headerless text file is still accepted: infer the shape as one row.
-        in.clear();
-        in.seekg( 0, std::ios::beg );
-        std::vector<Type::real> values;
-        Type::real v;
-        while ( in >> v ) values.push_back( v );
-        if ( values.empty() ) {
-            error = "text matrix '" + path + "' has no values";
-            return false;
-        }
-        out.rows = 1;
-        out.cols = values.size();
-        out.complex = false;
-        out.rdata = std::move( values );
-        return true;
-    }
-
-    const std::size_t n = cols * rows;
-    std::vector<Type::real> values;
-    values.reserve( n * 2 );
-    Type::real v;
-    while ( in >> v ) values.push_back( v );
-    if ( values.size() < n ) {
-        error = "text matrix '" + path + "' is truncated";
-        return false;
-    }
-    out.rows = rows;
-    out.cols = cols;
-    if ( values.size() >= n * 2 ) {
-        out.complex = true;
-        out.cdata.resize( n );
-        for ( std::size_t i = 0; i < n; ++i )
-            out.cdata[i] = Type::complex( values[i], values[n + i] );
-    } else {
-        out.complex = false;
-        out.rdata.assign( values.begin(), values.begin() + n );
-    }
-    return true;
-}
-
-} // namespace
+// All matrix file parsing lives in misc/matrix_io.hpp; loadMatrixFile() below
+// is a thin adapter onto the shared MatrixFileData view.
 
 bool loadMatrixFile( const std::string& path, MatrixFileData& out, std::string& error ) {
     out = MatrixFileData{};
-    const std::string ext = lowerExtension( path );
-    if ( ext == "npy" || ext == "ash" ) {
-        std::vector<char> bytes;
-        if ( !readWholeFile( path, bytes, error ) ) return false;
-        Output::NumPyArray arr;
-        if ( !Output::parse_numpy( bytes, arr, error, /*accept_phoenix=*/true ) ) return false;
-        out.rows = arr.rows();
-        out.cols = arr.cols();
-        out.complex = arr.complex;
-        out.cdata = std::move( arr.complex_data );
-        out.rdata = std::move( arr.real_data );
-        if ( out.rows * out.cols == 0 ) {
-            error = "matrix file '" + path + "' has an empty shape";
-            return false;
-        }
-        return true;
+    // Reject an unknown extension up front rather than silently treating it as
+    // text (formatFromPath()'s default).
+    const std::size_t dot = path.find_last_of( '.' );
+    const std::string ext = dot == std::string::npos ? std::string() : Output::toLowerCopy( path.substr( dot + 1 ) );
+    if ( !ext.empty() && ext != "npy" && ext != "ash" && ext != "txt" ) {
+        error = "unsupported matrix file extension '." + ext + "' (expected npy, ash or txt)";
+        return false;
     }
-    if ( ext == "txt" || ext.empty() ) {
-        return loadTextMatrix( path, out, error );
-    }
-    error = "unsupported matrix file extension '." + ext + "' (expected npy, ash or txt)";
-    return false;
+    Output::MatrixData matrix;
+    if ( !Output::readMatrixFile( path, matrix, error ) ) return false;
+    out.rows    = matrix.rows;
+    out.cols    = matrix.cols;
+    out.complex = matrix.complex;
+    out.cdata   = std::move( matrix.cdata );
+    out.rdata   = std::move( matrix.rdata );
+    return true;
 }
 
 void resampleBilinear( const MatrixFileData& src, MatrixBufferView dst, std::size_t dst_cols ) {
