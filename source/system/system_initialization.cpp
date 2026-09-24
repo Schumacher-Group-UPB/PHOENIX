@@ -769,7 +769,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     // --jit [nostall | stall | stallfor <ps>] [alwaysrecompile] [cache <dir> | nocache]
     //       [noprewarm] [workers <n>] [verbose]
-    //       [debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]]
+    //       [debug [kernels [<glob>]] [path <dir>] [stdout] [cuda] [asm]]
     // JIT compile policy and kernel-source dumping. Keyword grammar matches the
     // --benchmark block; keywords stop at the next dash-prefixed flag. The token
     // directly after the `debug`/`kernels` topic, if not itself a keyword, is the
@@ -790,7 +790,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                        t == "alwaysrecompile" || t == "cache" || t == "nocache" ||
                        t == "noprewarm" || t == "workers" || t == "verbose" ||
                        t == "debug" || t == "kernels" || t == "path" ||
-                       t == "stdout" || t == "cuda" || isBlockSeparator( t.c_str() );
+                       t == "stdout" || t == "cuda" || t == "asm" || isBlockSeparator( t.c_str() );
             };
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
@@ -861,6 +861,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     continue;
                 }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "asm", jit.debug.dump_asm ) ) {
+                    saw_keyword = true;
+                    continue;
+                }
                 if ( i == before ) {
                     PHOENIX::print::warn( "Unknown --jit keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;
@@ -892,6 +896,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                                       ( jit.debug.filter.empty() ? "" : "  filter='" + jit.debug.filter + "'" ) +
                                       ( jit.debug.path.empty() ? "" : "  path='" + jit.debug.path + "'" ) +
                                       ( jit.debug.dump_cuda ? "  +cuda" : "" ) +
+                                      ( jit.debug.dump_asm ? "  +asm" : "" ) +
                                       ( jit.debug.to_stdout ? "  +stdout" : "" ) );
         }
     }
@@ -1421,6 +1426,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             if ( !jit.debug.filter.empty() ) kw << " " << jit.debug.filter;
             if ( jit.debug.to_stdout ) kw << " stdout";
             if ( jit.debug.dump_cuda ) kw << " cuda";
+            if ( jit.debug.dump_asm ) kw << " asm";
             if ( !jit.debug.path.empty() ) kw << " path " << jit.debug.path;
         }
         if ( !kw.str().empty() )

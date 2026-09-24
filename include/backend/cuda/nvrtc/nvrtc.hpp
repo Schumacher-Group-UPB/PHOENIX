@@ -95,7 +95,7 @@ class NvrtcProgram {
      */
     NvrtcProgram( NvrtcProgram&& other ) noexcept : program_( other.program_ ), source_( std::move( other.source_ ) ),
         name_( std::move( other.name_ ) ), options_( std::move( other.options_ ) ), ptx_( std::move( other.ptx_ ) ),
-        log_( std::move( other.log_ ) ) {
+        cubin_( std::move( other.cubin_ ) ), log_( std::move( other.log_ ) ) {
         other.program_ = nullptr;
     }
     /**
@@ -109,6 +109,7 @@ class NvrtcProgram {
             name_     = std::move( other.name_ );
             options_  = std::move( other.options_ );
             ptx_      = std::move( other.ptx_ );
+            cubin_    = std::move( other.cubin_ );
             log_      = std::move( other.log_ );
             other.program_ = nullptr;
         }
@@ -119,6 +120,12 @@ class NvrtcProgram {
      * @brief The PTX produced by the compile.
      */
     const std::string& ptx() const { return ptx_; }
+    /**
+     * @brief The cubin produced alongside the PTX when `-arch` names a real
+     *        architecture (sm_XX), as it does for every runtime kernel. Empty for
+     *        a virtual architecture; used to disassemble SASS.
+     */
+    const std::string& cubin() const { return cubin_; }
     /**
      * @brief The NVRTC compile log (empty on success).
      */
@@ -151,6 +158,16 @@ class NvrtcProgram {
         detail::check( nvrtcGetPTXSize( program_, &ptx_size ), "nvrtcGetPTXSize" );
         ptx_.resize( ptx_size );
         detail::check( nvrtcGetPTX( program_, ptx_.data() ), "nvrtcGetPTX" );
+
+        // Cubin is produced only when -arch names a real architecture (sm_XX);
+        // for a virtual architecture its size comes back 0 and we leave this
+        // empty. Fetched unconditionally because the memcpy is negligible beside
+        // the compile, and it is what makes `--jit debug asm` SASS possible.
+        size_t cubin_size = 0;
+        if ( nvrtcGetCUBINSize( program_, &cubin_size ) == NVRTC_SUCCESS && cubin_size > 0 ) {
+            cubin_.resize( cubin_size );
+            if ( nvrtcGetCUBIN( program_, cubin_.data() ) != NVRTC_SUCCESS ) cubin_.clear();
+        }
     }
 
     nvrtcProgram program_ = nullptr; ///< the owned NVRTC program handle
@@ -158,6 +175,7 @@ class NvrtcProgram {
     std::string name_; ///< the informational program name
     std::vector<std::string> options_; ///< options passed to nvrtcCompileProgram
     std::string ptx_; ///< the produced PTX
+    std::string cubin_; ///< the produced cubin (empty for a virtual architecture)
     std::string log_; ///< the compile log
 };
 

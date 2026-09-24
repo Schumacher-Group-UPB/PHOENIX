@@ -70,7 +70,8 @@ class KernelRuntimeVulkan final : public KernelRuntime {
      * make current (the device handle is shared), so the base class's no-op is
      * correct rather than merely unimplemented.
      */
-    CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool ) override;
+    CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool,
+                                   bool want_asm = false ) override;
 
    private:
     VK::Context& context_; ///< the Vulkan context pipelines are created in

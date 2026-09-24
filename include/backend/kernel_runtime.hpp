@@ -531,17 +531,30 @@ class KernelRuntime {
     virtual void bindWorkerThread() {}
 
     /**
+     * @brief One backend-assembly artifact produced at compile time for
+     * `--jit debug asm`: the file extension (".ptx", ".sass", ".spvasm") and the
+     * text to write. Built by the backend, which owns the disassembler.
+     */
+    struct AsmArtifact {
+        std::string ext;  ///< file extension, including the leading dot
+        std::string text; ///< the assembly text
+    };
+
+    /**
      * @brief What a backend compile produces.
      *
      * `aux_source` is the intermediate the toolchain went through (slangc's
      * CUDA C++ on CUDA) — kept only so `--jit debug cuda` can show what the
      * low-level compiler saw; empty on a disk-cache hit and for backends that
-     * have no such stage. `from_cache` reports a disk-cache hit (it suppresses
-     * the dump and annotates the note).
+     * have no such stage. `asm_artifacts` is the backend assembly for
+     * `--jit debug asm` (PTX + SASS on CUDA, SPIR-V assembly on Vulkan), also
+     * empty on a disk-cache hit. `from_cache` reports a disk-cache hit (it
+     * suppresses the dumps and annotates the note).
      */
     struct CompileOutcome {
         std::unique_ptr<KernelProgram> program; ///< the launchable compiled kernel
         std::string aux_source; ///< intermediate source (slangc CUDA C++), if any
+        std::vector<AsmArtifact> asm_artifacts; ///< backend assembly, if requested
         bool from_cache = false; ///< true on a disk-cache hit
         /**
          * @brief Static instruction mix, counted by the backend from whatever IR it
@@ -556,9 +569,11 @@ class KernelRuntime {
      * @brief Compile one emitted kernel into a launchable program. Runs on the solver
      * thread (compileInline / kernelSync) AND on the compile workers, so it must
      * be thread-safe; `tool` is the CALLER's toolchain (each worker has its own
-     * scratch directory), never toolchain_.
+     * scratch directory), never toolchain_. When @p want_asm is set the backend
+     * also fills CompileOutcome::asm_artifacts.
      */
-    virtual CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool ) = 0;
+    virtual CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool,
+                                           bool want_asm = false ) = 0;
 
     /**
      * @brief Second construction phase. probeToolchain() is virtual, so it cannot run
@@ -645,6 +660,7 @@ class KernelRuntime {
         std::string family_geo; ///< family+geometry key the request installs into
         bool baked = false; ///< whether -bake is in effect for this compile
         bool dump_cuda = false; ///< whether --jit debug cuda was requested
+        bool dump_asm = false; ///< whether --jit debug asm was requested
         bool verbose = false; ///< --jit verbose: append the compile time to the note
         Key key; ///< the codegen key of the requested kernel
         DSL::DslKernel meta; ///< the emitted DSL kernel to compile
@@ -795,6 +811,12 @@ class KernelRuntime {
      * @brief Dump slangc's CUDA C++ translation.
      */
     void dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, const std::string& aux_source ) const;
+    /**
+     * @brief Dump the backend assembly (`--jit debug asm`): one file per artifact
+     * (PTX/SASS on CUDA, SPIR-V assembly on Vulkan).
+     */
+    void dumpKernelAsm( const Key& key, const DSL::DslKernel& meta,
+                        const std::vector<AsmArtifact>& artifacts ) const;
 
     Dispatcher& dispatcher_; ///< the dispatcher launches are submitted through
     DSL::JitToolchain toolchain_; ///< the probed toolchain identity

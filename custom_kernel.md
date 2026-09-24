@@ -119,7 +119,7 @@ Guards are boolean expressions over parameters, envelope emptiness and matrix pr
 3. Inspect the generated kernels exactly as handed to the compiler:
 
    ```
-   ./bin/PHOENIX --system ./my.system --debug kernels --N 64 64 --tmax 1 --path out
+   ./bin/PHOENIX --system ./my.system --jit debug kernels --N 64 64 --tmax 1 --path out
    ```
 
 4. Regression gates: `PHOENIX_system_parser_test` and `PHOENIX_dsl_parser_test`.

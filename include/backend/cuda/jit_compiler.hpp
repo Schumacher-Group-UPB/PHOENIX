@@ -39,10 +39,16 @@ class JitCompiler {
         /**
          * @brief Assemble a compile result from its parts.
          */
-        Result( NVRTC::CudaModule m, std::string p, std::string l )
-            : module( std::move( m ) ), ptx( std::move( p ) ), log( std::move( l ) ) {}
+        Result( NVRTC::CudaModule m, std::string p, std::string cb, std::string l )
+            : module( std::move( m ) ), ptx( std::move( p ) ), cubin( std::move( cb ) ), log( std::move( l ) ) {}
         NVRTC::CudaModule module; ///< move-only (owns the loaded CUmodule)
         std::string ptx; ///< the PTX produced by NVRTC
+        /**
+         * @brief The cubin produced alongside the PTX (NVRTC emits it for a real
+         * sm_XX arch). Kept so `--jit debug asm` can disassemble SASS; empty on a
+         * disk-cache hit, where only the PTX is stored.
+         */
+        std::string cubin;
         std::string log; ///< NVRTC's compile log (empty on success)
         /**
          * @brief slangc's CUDA C++ translation of the Slang source. Populated by

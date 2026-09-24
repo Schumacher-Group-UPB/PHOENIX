@@ -895,6 +895,7 @@ void KernelRuntime::prefetchKernel( const Key& key ) {
     async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                           system.bake_parameters,
                                           system.jit.debug.dump_kernels && system.jit.debug.dump_cuda,
+                                          system.jit.debug.dump_kernels && system.jit.debug.dump_asm,
                                           system.jit.verbose,
                                           key, std::move( em.meta ) } );
     async_inflight_[em.full_key] = system.p.t;
@@ -943,6 +944,7 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emi
             async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                                   system.bake_parameters,
                                                   system.jit.debug.dump_kernels && system.jit.debug.dump_cuda,
+                                                  system.jit.debug.dump_kernels && system.jit.debug.dump_asm,
                                                   system.jit.verbose,
                                                   key, std::move( em.meta ) } );
             // The enqueue time is simulation time, not wall clock: that is what
@@ -961,13 +963,17 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileKernel( const Key& key, Emi
 // accepted first-use budget.
 KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emitted em ) {
     auto& system = solverSystem( solver_ );
+    const bool want_cuda = system.jit.debug.dump_kernels && system.jit.debug.dump_cuda;
+    const bool want_asm = system.jit.debug.dump_kernels && system.jit.debug.dump_asm;
     const auto started = std::chrono::steady_clock::now();
-    CompileOutcome res = compileProgram( em.meta, toolchain_ );
+    CompileOutcome res = compileProgram( em.meta, toolchain_, want_asm );
     printNote( compileNote( key, system.bake_parameters )
                + ( res.from_cache ? " [loaded from cache]" : "" )
                + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
-    if ( system.jit.debug.dump_kernels && system.jit.debug.dump_cuda && !res.from_cache )
+    if ( want_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.aux_source );
+    if ( want_asm && !res.from_cache )
+        dumpKernelAsm( key, em.meta, res.asm_artifacts );
     auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), res.cost );
     install( em.full_key, em.family_geo, std::move( ck ) );
     return *kernels_[em.full_key];
@@ -1108,6 +1114,7 @@ void KernelRuntime::prewarm() {
         async_queue_.push_back( AsyncRequest{ em.full_key, em.family_geo,
                                               sys.bake_parameters,
                                               sys.jit.debug.dump_kernels && sys.jit.debug.dump_cuda,
+                                              sys.jit.debug.dump_kernels && sys.jit.debug.dump_asm,
                                               sys.jit.verbose,
                                               key, std::move( em.meta ) } );
         async_inflight_[em.full_key] = sys.p.t;
@@ -1213,9 +1220,10 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
         }
         try {
             const auto started = std::chrono::steady_clock::now();
-            CompileOutcome res = compileProgram( req.meta, tool );
+            CompileOutcome res = compileProgram( req.meta, tool, req.dump_asm );
             const auto elapsed_ms = msSince( started );
             if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.aux_source );
+            if ( req.dump_asm && !res.from_cache ) dumpKernelAsm( req.key, req.meta, res.asm_artifacts );
             auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), res.cost );
             std::string note = compileNote( req.key, req.baked )
                                + ( res.from_cache ? " [loaded from cache]" : "" )
@@ -1313,6 +1321,24 @@ void KernelRuntime::dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, 
     const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage ) + "_" + meta.entry_name;
     std::ofstream out( dir + stem + ".cu", std::ios::binary );
     if ( out ) out << aux_source;
+}
+
+// `--jit debug asm`: the backend assembly. On CUDA that is NVRTC's PTX plus the
+// SASS disassembled from the same compile's cubin; on Vulkan, the disassembled
+// SPIR-V module. The backend renders the text (it owns the disassembler); this
+// only writes it, one file per artifact. Like the .cu dump it is skipped on a
+// disk-cache hit, where no compile happened.
+void KernelRuntime::dumpKernelAsm( const Key& key, const DSL::DslKernel& meta,
+                                   const std::vector<AsmArtifact>& artifacts ) const {
+    if ( artifacts.empty() || !debugSelects( key, meta ) ) return;
+    const std::string dir = debugDumpDir();
+    const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage ) + "_" + meta.entry_name;
+    for ( const AsmArtifact& a : artifacts ) {
+        if ( a.text.empty() ) continue;
+        std::ofstream out( dir + stem + a.ext, std::ios::binary );
+        if ( out ) out << a.text;
+    }
+    PHOENIX::print::debug( "Dumped assembly for " + stem, PHOENIX::print::Style::Secondary );
 }
 
 KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name ) const {

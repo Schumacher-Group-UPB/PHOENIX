@@ -79,7 +79,8 @@ class KernelRuntimeCUDA final : public KernelRuntime {
     /**
      * @brief Compile one emitted kernel through JitCompiler.
      */
-    CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool ) override;
+    CompileOutcome compileProgram( const DSL::DslKernel& meta, const DSL::JitToolchain& tool,
+                                   bool want_asm = false ) override;
 
    private:
     int device_ = 0; ///< the workers' cudaSetDevice target (primary context)

@@ -25,6 +25,12 @@ struct JitToolchain {
     std::string arch_flag;     ///< e.g. "-arch=sm_86" (matches the runtime device)
     std::string cuda_include;  ///< CUDA toolkit include dir (needed for the half path)
     /**
+     * @brief Disassembler for `--jit debug asm`: nvdisasm on CUDA, spirv-dis on
+     * Vulkan. Empty when the tool could not be resolved; the backend then warns
+     * and dumps whatever assembly it can still produce without it.
+     */
+    std::string disassembler;
+    /**
      * @brief Disk-cache identity: the running device + driver, filled by the
      * KernelRuntime backend probe. Empty in test toolchains (no caching there).
      */

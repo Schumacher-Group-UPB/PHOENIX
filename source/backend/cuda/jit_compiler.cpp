@@ -31,7 +31,7 @@ JitCompiler::Result JitCompiler::compile( const DslKernel& kernel, const JitTool
             jitToolchainTag( "cuda", tool.arch_flag, tool.device_name, tool.driver_version ) );
         std::string cached_ptx;
         if ( cache_->load( key, cached_ptx ) ) {
-            Result res{ NVRTC::CudaModule( cached_ptx ), cached_ptx, "JIT disk cache hit" };
+            Result res{ NVRTC::CudaModule( cached_ptx ), cached_ptx, "", "JIT disk cache hit" };
             res.from_cache = true;
             return res;
         }
@@ -60,7 +60,7 @@ JitCompiler::Result JitCompiler::compileCu( const std::string& cuda_source, cons
         opts.push_back( tool.cuda_include );
     }
     NVRTC::NvrtcProgram prog( cuda_source, name, opts );
-    return Result{ NVRTC::CudaModule( prog.ptx() ), prog.ptx(), prog.log() };
+    return Result{ NVRTC::CudaModule( prog.ptx() ), prog.ptx(), prog.cubin(), prog.log() };
 }
 
 } // namespace PHOENIX::DSL

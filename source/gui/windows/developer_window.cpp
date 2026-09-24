@@ -449,6 +449,15 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
                        "Skipped on a PTX disk-cache hit: there is no translation step to capture." );
 
         ImGui::SameLine();
+        bool dump_asm = dbg.dump_asm;
+        if ( ImGui::Checkbox( "asm##dbg_da", &dump_asm ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            dbg.dump_asm = dump_asm;
+        }
+        attachTooltip( "Also dump the backend assembly: PTX + SASS on CUDA (via nvdisasm), SPIR-V\n"
+                       "assembly on Vulkan (via spirv-dis). Skipped on a disk-cache hit, like cuda." );
+
+        ImGui::SameLine();
         bool to_stdout = dbg.to_stdout;
         if ( ImGui::Checkbox( "stdout##dbg_so", &to_stdout ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
