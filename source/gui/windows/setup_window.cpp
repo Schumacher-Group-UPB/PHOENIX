@@ -2,7 +2,9 @@
 
 #include "gui/windows/setup_window.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <sstream>
@@ -43,7 +45,7 @@ void splitPair( const std::string& v, std::string& a, std::string& b ) {
     iss >> a >> b;
 }
 
-// Two integer inputs backing one two-value staged flag (--N, --subgrids).
+// Two integer inputs backing one two-value staged flag (--N).
 // With omit_if_zero, "0 0" clears the staged value so the flag is not emitted.
 bool stagedInt2Row( const char* label, const char* key, const char* hint,
                     std::map<std::string, std::string>& staged, bool omit_if_zero ) {
@@ -146,6 +148,151 @@ void stagedFlagRow( const char* label, const char* key, const char* hint,
     if ( ImGui::Checkbox( id.c_str(), &on ) )
         value = on ? "true" : "false";
     if ( hint ) attachTooltip( "%s", hint );
+}
+
+// The `--solver` staged value is a single token string (scheme + optional
+// keywords). The Setup window edits it as discrete widgets, so split it into
+// its parts, render, and rebuild when anything changes.
+struct StagedSolver {
+    std::string scheme;
+    std::string mode = "sequential";
+    bool        adaptive = false;
+    int         blocksize = 0; ///< 0 = auto (fit probe / tuner)
+    int         sub_c = 0, sub_r = 0;   ///< 0 0 = auto
+    int         tile_c = 0, tile_r = 0; ///< 0 0 = auto
+};
+
+StagedSolver parseStagedSolver( const std::string& value ) {
+    StagedSolver s;
+    std::vector<std::string> tok;
+    {
+        std::istringstream iss( value );
+        std::string w;
+        while ( iss >> w ) tok.push_back( w );
+    }
+    std::size_t i = 0;
+    if ( i < tok.size() ) s.scheme = tok[i++];
+    for ( ; i < tok.size(); ++i ) {
+        const std::string& t = tok[i];
+        if ( t == "adaptive" ) s.adaptive = true;
+        else if ( t == "sequential" || t == "seq" ) s.mode = "sequential";
+        else if ( t == "fused" ) s.mode = "fused";
+        else if ( t == "auto" ) s.mode = "auto";
+        else if ( t == "blocksize" && i + 1 < tok.size() ) s.blocksize = std::atoi( tok[++i].c_str() );
+        else if ( t == "subgrid" && i + 2 < tok.size() ) { s.sub_c = std::atoi( tok[++i].c_str() ); s.sub_r = std::atoi( tok[++i].c_str() ); }
+        else if ( t == "tile" && i + 2 < tok.size() ) { s.tile_c = std::atoi( tok[++i].c_str() ); s.tile_r = std::atoi( tok[++i].c_str() ); }
+    }
+    return s;
+}
+
+std::string buildStagedSolver( const StagedSolver& s ) {
+    std::string v = s.scheme.empty() ? "RK4" : s.scheme;
+    if ( s.mode != "sequential" ) v += " " + s.mode;
+    if ( s.adaptive ) v += " adaptive";
+    if ( s.blocksize > 0 ) v += " blocksize " + std::to_string( s.blocksize );
+    if ( s.sub_c > 0 && s.sub_r > 0 ) v += " subgrid " + std::to_string( s.sub_c ) + " " + std::to_string( s.sub_r );
+    if ( s.tile_c > 0 && s.tile_r > 0 ) v += " tile " + std::to_string( s.tile_c ) + " " + std::to_string( s.tile_r );
+    return v;
+}
+
+bool solverIsAdaptive( const std::string& scheme ) {
+    const auto solvers = SolverFactory::available_solvers();
+    const auto it = solvers.find( scheme );
+    return it != solvers.end() && it->second.is_adaptive;
+}
+
+// Solver section: scheme, execution mode, adaptive and the launch shape
+// (blocksize / subgrid / fused tile), all folded into the staged `--solver` line.
+void stagedSolverSection( GuiContext& ctx ) {
+    std::string& value = ctx.setup.staged["--solver"];
+    StagedSolver s     = parseStagedSolver( value );
+    bool changed       = false;
+
+    {
+        std::vector<std::string> schemes;
+        for ( const auto& e : SolverFactory::available_solvers() ) schemes.push_back( e.first );
+        if ( s.scheme.empty() && !schemes.empty() ) s.scheme = schemes.front();
+        int sel = 0;
+        for ( int i = 0; i < (int)schemes.size(); ++i )
+            if ( schemes[i] == s.scheme ) { sel = i; break; }
+        std::vector<const char*> items;
+        for ( auto& x : schemes ) items.push_back( x.c_str() );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Scheme" );
+        ImGui::SameLine( 150.f );
+        ImGui::SetNextItemWidth( -1.f );
+        if ( ImGui::Combo( "##setup_solver_scheme", &sel, items.data(), (int)items.size() ) && !schemes.empty() ) {
+            s.scheme = schemes[(std::size_t)sel];
+            changed  = true;
+        }
+        attachTooltip( "Time-stepping scheme. Adaptive schemes additionally offer the 'adaptive' keyword." );
+    }
+
+    {
+        static const char* kModes[] = { "sequential", "fused", "auto" };
+        int mode = s.mode == "fused" ? 1 : ( s.mode == "auto" ? 2 : 0 );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Execution" );
+        ImGui::SameLine( 150.f );
+        ImGui::SetNextItemWidth( -1.f );
+        if ( ImGui::Combo( "##setup_solver_mode", &mode, kModes, 3 ) ) {
+            s.mode  = kModes[mode];
+            changed = true;
+        }
+        attachTooltip( "sequential: global-intermediate path.\n"
+                       "fused: dependent RK stages run in one tiled kernel per subgrid.\n"
+                       "auto: with --autotune, measure fused vs sequential and pick the faster." );
+    }
+
+    if ( solverIsAdaptive( s.scheme ) ) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Adaptive dt" );
+        ImGui::SameLine( 150.f );
+        if ( ImGui::Checkbox( "##setup_solver_adaptive", &s.adaptive ) ) changed = true;
+        attachTooltip( "Use the embedded error estimate's variable timestep." );
+    } else if ( s.adaptive ) {
+        // The scheme was switched to a fixed-step one while adaptive stayed on.
+        s.adaptive = false;
+        changed    = true;
+    }
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Block size" );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 140.f );
+    if ( ImGui::InputInt( "##setup_solver_bs", &s.blocksize, 0, 0 ) ) {
+        s.blocksize = std::clamp( s.blocksize, 0, 1024 );
+        changed     = true;
+    }
+    attachTooltip( "Threads per kernel block. 0 = auto (shared-memory fit probe, or --autotune)." );
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Subgrids" );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( "##setup_solver_sgc", &s.sub_c, 0, 0 ) ) { s.sub_c = std::max( 0, s.sub_c ); changed = true; }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( "##setup_solver_sgr", &s.sub_r, 0, 0 ) ) { s.sub_r = std::max( 0, s.sub_r ); changed = true; }
+    attachTooltip( "Split the main grid into C x R subgrids (both must divide the grid).\n"
+                   "0 0 = auto. Fused/auto runs default to 1x1 because the fused kernel\n"
+                   "tiles internally already; a split there only adds halo work." );
+
+    const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
+    if ( !fused_mode ) ImGui::BeginDisabled();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Fused tile" );
+    ImGui::SameLine( 150.f );
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( "##setup_solver_tc", &s.tile_c, 0, 0 ) ) { s.tile_c = std::max( 0, s.tile_c ); changed = true; }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 100.f );
+    if ( ImGui::InputInt( "##setup_solver_tr", &s.tile_r, 0, 0 ) ) { s.tile_r = std::max( 0, s.tile_r ); changed = true; }
+    attachTooltip( "Interior tile (cells) of the fused kernel. 0 0 = auto (fit probe / --autotune).\n"
+                   "Only used by fused/auto execution." );
+    if ( !fused_mode ) ImGui::EndDisabled();
+
+    if ( changed ) value = buildStagedSolver( s );
 }
 
 // Combo over a list of strings, applied through a registry setter.
@@ -373,8 +520,6 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
 
     stagedInt2Row( "Grid size", "--N", "Nx Ny, e.g. 400 400.", staged, /*omit_if_zero=*/false );
     stagedReal2Row( "System size", "--L", "L_x L_y in micrometres, e.g. 40 40.", staged );
-    stagedInt2Row( "Subgrids", "--subgrids",
-                   "Columns Rows. Must divide the grid. Leave both 0 to let PHOENIX choose.", staged, /*omit_if_zero=*/true );
     stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
     stagedFlagRow( "TE/TM splitting", "-tetm", "Twin mode: splits the wavefunction and activates g_pm / delta_LT.", staged );
     stagedFlagRow( "Dense allocation", "-dense",
@@ -455,11 +600,8 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
             ImGui::Unindent();
         }
     }
-    {
-        std::vector<std::string> keys;
-        for ( const auto& entry : SolverFactory::available_solvers() ) keys.push_back( entry.first );
-        registryStringCombo( "Iterator", ctx, "--iterator", keys, keys, sys.iterator );
-    }
+    ImGui::SeparatorText( "Solver and launch shape" );
+    stagedSolverSection( ctx );
 }
 
 void SetupWindow::renderLaunchSection( GuiContext& ctx ) {

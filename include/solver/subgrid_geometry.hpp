@@ -41,10 +41,10 @@ inline std::string subgridLayoutError( const SystemParameters::KernelParameters&
     if ( p.subgrids_columns == 0 || p.subgrids_rows == 0 )
         return "subgrid layout must have at least one subgrid per axis";
     if ( p.N_c % p.subgrids_columns != 0 )
-        return "--subgrids columns (" + std::to_string( p.subgrids_columns ) +
+        return "--solver subgrid columns (" + std::to_string( p.subgrids_columns ) +
                ") must divide N_c (" + std::to_string( p.N_c ) + ").";
     if ( p.N_r % p.subgrids_rows != 0 )
-        return "--subgrids rows (" + std::to_string( p.subgrids_rows ) +
+        return "--solver subgrid rows (" + std::to_string( p.subgrids_rows ) +
                ") must divide N_r (" + std::to_string( p.N_r ) + ").";
     if ( p.N_c / p.subgrids_columns == 0 || p.N_r / p.subgrids_rows == 0 )
         return "subgrid layout leaves an empty subgrid";

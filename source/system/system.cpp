@@ -133,7 +133,7 @@ void PHOENIX::SystemParameters::calculateAuto() {
     // device FFT is a single 2-D transform over `N_c x N_r`, so a subgrid layout
     // cannot work — the kernels would read the first subgrid's buffer as if it
     // were the full grid and the FFT would transform the wrong data (a visible
-    // 2x2 seam). Force 1x1 for SSFM whether the layout came from `--subgrids` or
+    // 2x2 seam). Force 1x1 for SSFM whether the layout came from `--solver subgrid` or
     // from the auto-suggested layout for a large grid. The FFT scratch buffers
     // are full-grid anyway, so this costs no extra memory.
     if ( iterator == "SSFM" && ( p.subgrids_columns != 1 || p.subgrids_rows != 1 ) ) {
@@ -142,7 +142,23 @@ void PHOENIX::SystemParameters::calculateAuto() {
         p.subgrids_rows = 1;
     }
 
-    // A non-dividing explicit --subgrids would otherwise be accepted silently
+    // Fused execution already tiles each subgrid internally, so a solver-level
+    // subgrid split only stacks halo exchange on top of the tile overlap. Default
+    // to a single subgrid for fused/auto; an explicit layout is still honoured,
+    // with a note that it is unlikely to pay off.
+    if ( execution_mode == ExecutionMode::Fused || execution_mode == ExecutionMode::Auto ) {
+        if ( subgrids_explicit ) {
+            if ( p.subgrids_columns != 1 || p.subgrids_rows != 1 )
+                PHOENIX::print::warn( "Fused/auto execution tiles the matrix internally; an explicit " +
+                                      std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows ) +
+                                      " subgrid layout is redundant halo work and is unlikely to improve performance." );
+        } else {
+            p.subgrids_columns = 1;
+            p.subgrids_rows = 1;
+        }
+    }
+
+    // A non-dividing explicit --solver subgrid would otherwise be accepted silently
     // and drop the remainder rows/columns at deriveSubgridGeometry time. Refuse
     // it here (the GUI validator uses the same helper, so the messages match).
     const std::string subgrid_err = subgridLayoutError( p );

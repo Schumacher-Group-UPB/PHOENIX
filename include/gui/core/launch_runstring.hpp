@@ -6,7 +6,7 @@
  * @file launch_runstring.hpp
  * @brief The single serializer for "what the next launch will run".
  *
- * Structural parameters (--N --L --subgrids --boundary -tetm -dense) deliberately
+ * Structural parameters (--N --L --solver --boundary -tetm -dense) deliberately
  * have NO setter in the ParameterRegistry: --config load and timeline replay both
  * walk `d.set` unconditionally, so giving them one would let a config load change
  * the grid under a running solver. They are therefore staged as TEXT and merged

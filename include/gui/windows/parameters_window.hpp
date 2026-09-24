@@ -49,9 +49,6 @@ class ParametersWindow {
     /** @brief Label column for one parameter row (caller draws the editor on the same line). */
     void renderParamLabel( const ParameterDescriptor& d );
 
-    /** @brief Iterator combo populated from the solver factory (restart-required). */
-    void renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d );
-
     /** @brief Backend combo populated from BackendRegistry::all() (restart-required). */
     void renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d );
 

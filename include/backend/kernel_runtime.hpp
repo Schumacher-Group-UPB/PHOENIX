@@ -336,7 +336,7 @@ class KernelRuntime {
      * @brief True when a specific fused-RK tile fits this backend's static
      *        shared-memory budget for `key`.
      *
-     * Emit-only, no compile: the small validation step behind `--fusedTile`.
+     * Emit-only, no compile: the small validation step behind `--solver ... tile`.
      *
      * @param key     the fused codegen identity WITHOUT a tile.
      * @param tile_c  interior tile width to test.

@@ -67,9 +67,9 @@
                     Description = "Spatial grid dimensions.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--subgrids", "--sg"); 
-                    Name = "subgrids"; 
-                    Description = "Subgrid layout for parallelization.";
+                    Keys = @("--solver"); 
+                    Name = "solver"; 
+                    Description = "Scheme + launch shape, e.g. 'RK4 fused subgrid 2 2' or 'DP45 adaptive'.";
                 },
                 [ValueParameter]@{ 
                     Keys = @("--L", "--gridlength", "--xmax"); 
@@ -86,11 +86,6 @@
                     Name = "timestep"; 
                     Description = "Simulation timestep (ps).";
                 },
-                [FlagParameter]@{ 
-                    Keys = @("-adaptive", "-adaptiveTimestep"); 
-                    Name = "adaptive timestep"; 
-                    Description = "Enable adaptive timestep if available.";
-                },
                 [ValueParameter]@{ 
                     Keys = @("--rkvdt"); 
                     Name = "rkvdt"; 
@@ -102,12 +97,7 @@
                     Description = "Tolerance for adaptive timestep.";
                 },
 
-                # Iteration
-                [ValueParameter]@{ 
-                    Keys = @("--iterator"); 
-                    Name = "iterator"; 
-                    Description = "Integration method for time evolution.";
-                },
+                # Iteration is configured through --solver above.
 
                 # History
                 [ValueParameter]@{ 
@@ -272,11 +262,6 @@
                     Keys = @("--threads"); 
                     Name = "threads"; 
                     Description = "Number of OpenMP threads to use.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--blocksize"); 
-                    Name = "blocksize"; 
-                    Description = "Block size for computation.";
                 },
 
                 # Reservoir Control

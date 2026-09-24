@@ -117,7 +117,7 @@ struct Results {
     bool cold_available = false;      ///< whether the cold column was measured
     int captured_launches = 0;        ///< launches seen in the one captured step
     int distinct_kernels = 0;         ///< distinct kernels among them
-    int iterator_sum_order = 0;       ///< which sweep order this run's --iterator uses
+    int iterator_sum_order = 0;       ///< which sweep order this run's --solver scheme uses
 
     /** @brief Sum of per-step hot costs over the step kernels. */
     double hotStepTotalUs() const;

@@ -369,7 +369,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
             auto& wf = solver->matrix.wavefunction_plus;
             // One subgrid's worth, which is what is contiguous at getDevicePtr():
             // the wavefunction is stored per subgrid with halo, so a full-grid
-            // count would run off the end of subgrid 0 whenever --subgrids > 1.
+            // count would run off the end of subgrid 0 whenever --solver subgrid > 1.
             const Type::uint32 count = Type::uint32( system.p.subgrid_N2_with_halo );
             const DSL::VectorType elem = wf.deviceElemType();
             auto scratch = disp.getBuffer( Reduce::scratchBytes( count ), BufferPersistence::PersistentDevice, "kernbench_reduce" );

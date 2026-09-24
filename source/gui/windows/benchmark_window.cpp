@@ -950,7 +950,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     ImGui::SetNextItemWidth( 90.f );
     ImGui::InputInt( "max sum order##kb", &cfg.maxorder, 0, 0 );
     attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
-                   "Higher sweeps past what the current --iterator uses, which is the point:\n"
+                   "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
                    "the cost curve tells you what a higher-order iterator would cost." );
     ImGui::SameLine();
     ImGui::Checkbox( "cold column##kb", &cfg.cold );
@@ -1106,7 +1106,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
             ImPlot::EndPlot();
         }
         attachTooltip( "Cost of the summation kernel as a function of how many K terms it folds.\n"
-                       "The marked point is what the current --iterator actually uses; the rest of\n"
+                       "The marked point is what the current --solver scheme actually uses; the rest of\n"
                        "the curve is what a different-order iterator would cost per sum." );
     }
 

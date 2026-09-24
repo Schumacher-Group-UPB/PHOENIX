@@ -44,8 +44,9 @@ void Solver::initialize() {
     // Launch-shape autotuning: sweep block size + subgrid layout once per
     // {device, driver, precision, grid, feature flags}, cache the winner. Runs
     // BEFORE the geometry derivation below so the tuned layout flows into the
-    // matrix construction and halo map. Manual overrides (--blocksize / --sg)
-    // always win; the tuner is best-effort and never breaks a run on failure.
+    // matrix construction and halo map. Manual overrides (--solver ... blocksize
+    // / ... subgrid) always win; the tuner is best-effort and never breaks a run
+    // on failure.
     {
         std::unique_ptr<Autotuner> autotuner = dispatcher_->makeAutotuner();
         const Type::uint32 block_before = system.block_size;

@@ -295,8 +295,8 @@ class SystemParameters {
     AutotuneConfig autotune;
 
     /**
-     * @brief True when the user passed --blocksize / --sg/--subgrids on the
-     *        command line (or via config/timeline setters).
+     * @brief True when the user passed `--solver ... blocksize` / `... subgrid`
+     *        on the command line (or via the GUI).
      *
      * The autotuner treats an explicit value as an override: that axis is not
      * swept and never changed.
@@ -305,10 +305,11 @@ class SystemParameters {
     bool subgrids_explicit = false;
 
     /**
-     * @brief `--fusedTile <c> <r>`: force the fused-RK interior tile (D-D1-10).
+     * @brief `--solver ... tile <c> <r>`: force the fused-RK interior tile
+     *        (D-D1-10).
      *
      * Freezes the fused tile axis: the execution-mode tuner sweeps only this
-     * tile (if it fits) instead of its candidate set. 0/0 with the flag absent.
+     * tile (if it fits) instead of its candidate set. 0/0 with the keyword absent.
      */
     Type::uint32 fused_tile_c = 0;
     Type::uint32 fused_tile_r = 0;

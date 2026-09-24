@@ -11,8 +11,8 @@
  * times a full per-step proxy per candidate on scratch buffers (physics stage-1
  * kernel, one representative summation kernel, one halo-sync) with a warm-up +
  * steady-state median. Tuning changes launch shape only, so results are
- * bit-identical. Manual --blocksize / --sg freeze their axis; --autotune off and
- * --jit nocache disable tuning.
+ * bit-identical. Manual `--solver ... blocksize` / `... subgrid` freeze their
+ * axis; --autotune off and --jit nocache disable tuning.
  */
 
 #include <cstdint>

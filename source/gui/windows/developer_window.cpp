@@ -366,14 +366,22 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
         if ( ImGui::TableSetColumnIndex( 0 ) ) ImGui::TextUnformatted( "Block size" );
         if ( ImGui::TableSetColumnIndex( 1 ) ) ImGui::Text( "%u", (unsigned)sys.block_size );
         if ( ImGui::TableSetColumnIndex( 2 ) )
-            ImGui::TextUnformatted( sys.block_size_explicit ? "--blocksize (frozen)" : "default / tuned" );
+            ImGui::TextUnformatted( sys.block_size_explicit ? "--solver blocksize (frozen)" : "default / tuned" );
 
         ImGui::TableNextRow();
         if ( ImGui::TableSetColumnIndex( 0 ) ) ImGui::TextUnformatted( "Subgrids" );
         if ( ImGui::TableSetColumnIndex( 1 ) )
             ImGui::Text( "%u x %u", (unsigned)sys.p.subgrids_columns, (unsigned)sys.p.subgrids_rows );
         if ( ImGui::TableSetColumnIndex( 2 ) )
-            ImGui::TextUnformatted( sys.subgrids_explicit ? "--subgrids (frozen)" : "default / tuned" );
+            ImGui::TextUnformatted( sys.subgrids_explicit ? "--solver subgrid (frozen)" : "default / tuned" );
+
+        ImGui::TableNextRow();
+        if ( ImGui::TableSetColumnIndex( 0 ) ) ImGui::TextUnformatted( "Fused tile" );
+        if ( ImGui::TableSetColumnIndex( 1 ) )
+            ImGui::Text( sys.fused_tile_explicit ? "%u x %u" : "auto",
+                         (unsigned)sys.fused_tile_c, (unsigned)sys.fused_tile_r );
+        if ( ImGui::TableSetColumnIndex( 2 ) )
+            ImGui::TextUnformatted( sys.fused_tile_explicit ? "--solver tile (frozen)" : "fit probe / tuned" );
 
         ImGui::EndTable();
     }

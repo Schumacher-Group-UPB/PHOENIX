@@ -75,7 +75,7 @@ std::vector<Type::uint32> Autotuner::blockCandidates() const {
 
 // Subgrid layouts to sweep: square d×d first, then rectangular c×r from the
 // divisor sets of N_c and N_r (capped). Every candidate tiles the grid exactly
-// (calculateAuto / --sg guarantee divisibility). The currently configured layout
+// (calculateAuto / --solver subgrid guarantee divisibility). The currently configured layout
 // is kept first: it is the "no change" option and the sweep compares against it,
 // so tuning can only improve the status quo. SSFM (halo 0) launches full-grid
 // kernels on subgrid 0, so the layout is irrelevant there — only the current
@@ -126,7 +126,14 @@ std::vector<Autotuner::Candidate> Autotuner::candidates() const {
     const auto blocks = blockCandidates();
     const auto layouts = subgridCandidates();
     const bool tune_blocks = !solver_.system.block_size_explicit;
-    const bool tune_layout = !solver_.system.subgrids_explicit;
+    // The layout axis is frozen for fused/auto: calculateAuto() pins those runs
+    // to a 1x1 layout (fused tiles internally anyway), and letting the sweep
+    // re-introduce a split would only stack halo work on the tile overlap. An
+    // explicit `--solver ... subgrid` also freezes it, as before.
+    const auto mode = solver_.system.execution_mode;
+    const bool tune_layout = !solver_.system.subgrids_explicit &&
+                             mode != ExecutionMode::Fused && mode != ExecutionMode::Auto;
+
 
     std::vector<Candidate> out;
     out.reserve( blocks.size() * layouts.size() );
@@ -483,9 +490,9 @@ void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& ro
 
         out << "Result\n";
         out << "  block size         : " << chosen.block_size
-            << ( sys.block_size_explicit ? "   (frozen by --blocksize, not tuned)" : "" ) << "\n";
+            << ( sys.block_size_explicit ? "   (frozen by --solver blocksize, not tuned)" : "" ) << "\n";
         out << "  subgrids           : " << chosen.subgrid_cols << " x " << chosen.subgrid_rows
-            << ( sys.subgrids_explicit ? "   (frozen by --sg, not tuned)" : "" ) << "\n";
+            << ( sys.subgrids_explicit ? "   (frozen by --solver subgrid, not tuned)" : "" ) << "\n";
         out << "  source             : " << ( from_cache ? "cached from an earlier run" : "measured by this run" ) << "\n\n";
 
         if ( rows.empty() ) {
@@ -612,7 +619,7 @@ namespace {
 constexpr double kFusedMargin = 0.05;
 
 // The fused codegen identity without a tile: plan + feature flags + component
-// count. Shared by the tile sweep and the `--fusedTile` fit validation, so the
+// count. Shared by the tile sweep and the `--solver ... tile` fit validation, so the
 // two can never disagree on what a tile is emitted against.
 KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
     auto& sys = solver.system;
@@ -710,16 +717,16 @@ bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out
         return false;
     }
 
-    // `--fusedTile` freezes the tile axis: sweep only the requested tile, and
-    // only when it fits. A stale override that no longer fits falls back to the
-    // full candidate set rather than failing the run.
+    // An explicit `--solver ... tile` freezes the tile axis: sweep only the
+    // requested tile, and only when it fits. A stale override that no longer
+    // fits falls back to the full candidate set rather than failing the run.
     std::vector<std::pair<int, int>> sweep;
     if ( sys.fused_tile_explicit ) {
         const std::pair<int, int> forced{ int( sys.fused_tile_c ), int( sys.fused_tile_r ) };
         if ( std::find( tiles.begin(), tiles.end(), forced ) != tiles.end() ) {
             sweep.push_back( forced );
         } else {
-            PHOENIX::print::warn( "Fused execution: --fusedTile " + std::to_string( forced.first ) + "x"
+            PHOENIX::print::warn( "Fused execution: --solver tile " + std::to_string( forced.first ) + "x"
                                   + std::to_string( forced.second )
                                   + " does not fit the shared-memory budget; using the fit probe." );
         }
@@ -911,7 +918,7 @@ void Autotuner::applyExecutionMode() {
         return;
     }
 
-    // An explicit `--fusedTile` with tuning off freezes the tile without a
+    // An explicit `--solver ... tile` with tuning off freezes the tile without a
     // timing sweep: validate it and select it. An over-budget value is refused
     // and the plan-record fit probe decides instead.
     if ( forced_tile && !sys.autotune.enabled ) {
@@ -919,9 +926,9 @@ void Autotuner::applyExecutionMode() {
         const int tc = int( sys.fused_tile_c ), tr = int( sys.fused_tile_r );
         if ( jit.fusedTileFits( fusedBaseKeyFor( solver_ ), tc, tr ) ) {
             solver_.dispatcher().setFusedTile( tc, tr );
-            PHOENIX::print::info( "Fused execution: using --fusedTile " + std::to_string( tc ) + "x" + std::to_string( tr ) );
+            PHOENIX::print::info( "Fused execution: using --solver tile " + std::to_string( tc ) + "x" + std::to_string( tr ) );
         } else {
-            PHOENIX::print::warn( "Fused execution: --fusedTile " + std::to_string( tc ) + "x" + std::to_string( tr )
+            PHOENIX::print::warn( "Fused execution: --solver tile " + std::to_string( tc ) + "x" + std::to_string( tr )
                                   + " does not fit the shared-memory budget; using the fit probe." );
         }
         return;

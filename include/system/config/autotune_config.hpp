@@ -22,10 +22,11 @@ namespace PHOENIX {
  * the JIT disk cache. Later runs load the cached config and skip the sweep, so
  * tuning never slows startup beyond the cache check.
  *
- * Manual overrides always win: an explicit `--blocksize` or `--sg`/`--subgrids`
- * freezes that axis (the tuner never overrides a user-chosen value). The tuner
- * is skipped entirely when both axes are explicit, when `--autotune off` is
- * given, or when the JIT disk cache is disabled (`--jit nocache`).
+ * Manual overrides always win: an explicit `--solver ... blocksize` or
+ * `--solver ... subgrid` freezes that axis (the tuner never overrides a
+ * user-chosen value). The tuner is skipped entirely when both axes are explicit,
+ * when `--autotune off` is given, or when the JIT disk cache is disabled
+ * (`--jit nocache`).
  */
 struct AutotuneConfig {
     bool enabled = false; ///< True when tuning is requested.

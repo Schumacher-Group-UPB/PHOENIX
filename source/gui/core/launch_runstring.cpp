@@ -22,7 +22,7 @@ bool truthy( const std::string& v ) {
 // True when a runstring line sets one of the six structural parameters, so the
 // staged values can replace it instead of appearing twice.
 bool lineIsStructural( const std::string& line ) {
-    static const char* kKeys[] = { "--N", "--L", "--subgrids", "--boundary", "-tetm", "-dense" };
+    static const char* kKeys[] = { "--N", "--L", "--solver", "--boundary", "-tetm", "-dense" };
     const auto        end = line.find_first_of( " \t\r" );
     const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
     for ( const char* k : kKeys )
@@ -197,12 +197,12 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
                               std::to_string( p.N_r ) + ")." );
 
     // calculateAuto() fills a 0 (= "choose for me") with a divisor, so anything
-    // still non-dividing here came from an explicit --subgrids.
+    // still non-dividing here came from an explicit `--solver ... subgrid`.
     if ( p.subgrids_columns > 0 && p.N_c > 0 && p.N_c % p.subgrids_columns != 0 )
-        out.errors.push_back( "--subgrids columns (" + std::to_string( p.subgrids_columns ) +
+        out.errors.push_back( "--solver subgrid columns (" + std::to_string( p.subgrids_columns ) +
                               ") must divide N_c (" + std::to_string( p.N_c ) + ")." );
     if ( p.subgrids_rows > 0 && p.N_r > 0 && p.N_r % p.subgrids_rows != 0 )
-        out.errors.push_back( "--subgrids rows (" + std::to_string( p.subgrids_rows ) +
+        out.errors.push_back( "--solver subgrid rows (" + std::to_string( p.subgrids_rows ) +
                               ") must divide N_r (" + std::to_string( p.N_r ) + ")." );
 
     if ( !( sys->t_max > 0 ) )
@@ -220,7 +220,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
                 if ( !known.empty() ) known += ", ";
                 known += s.first;
             }
-            out.errors.push_back( "Unknown --iterator '" + sys->iterator + "' (available: " + known + ")." );
+            out.errors.push_back( "Unknown --solver scheme '" + sys->iterator + "' (available: " + known + ")." );
         }
     }
 
@@ -250,7 +250,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         const auto solvers = SolverFactory::available_solvers();
         const auto it      = solvers.find( sys->iterator );
         if ( sys->use_adaptive_timestep && it != solvers.end() && !it->second.is_adaptive )
-            out.warnings.push_back( "-adaptive is on but '" + sys->iterator +
+            out.warnings.push_back( "--solver adaptive is on but '" + sys->iterator +
                                     "' uses a fixed timestep; dt will not adapt." );
     }
 

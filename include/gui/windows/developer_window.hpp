@@ -19,7 +19,7 @@ struct GuiContext;
  * @brief "Developer" window: the GUI surface for the three run-mode configs —
  *        JitConfig (--jit), AutotuneConfig (--autotune) and DebugConfig
  *        (--jit debug kernels) — plus a read-only view of the six STRUCTURAL
- *        parameters (--N --L --subgrids --boundary -tetm -dense), which the
+ *        parameters (--N --L --solver --boundary -tetm -dense), which the
  *        Parameters window filters out because they cannot be applied to a
  *        running solver at all.
  *

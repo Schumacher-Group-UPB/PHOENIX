@@ -268,9 +268,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 #endif
     }
 
-    // --solver <scheme> [sequential|fused] [adaptive] is the single selector
-    // (D-D1-3). Parsed here rather than through the registry because the value is
-    // a scheme token followed by any number of keyword tokens, in any order.
+    // --solver <scheme> [sequential|fused|auto] [adaptive]
+    //         [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]
+    // is the single selector for the time-stepping scheme and its launch shape.
+    // Parsed here rather than through the registry because the value is a scheme
+    // token followed by any number of keyword/argument pairs, in any order.
+    // `subgrid` splits the main grid for BOTH execution modes; `tile` is the
+    // fused-RK interior tile and only means something for fused/auto.
+    p.subgrids_columns = 0;
+    p.subgrids_rows = 0;
     {
         const int solver_idx = PHOENIX::CLIO::findInArgv( "--solver", argc, argv );
 
@@ -280,8 +286,34 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             return !s.empty() && s[0] != '-' && s.find_first_not_of( " \t" ) != std::string::npos;
         };
 
+        // Strict non-negative integer parse; warns and reports failure so the
+        // caller can leave the previous value in place.
+        const auto parse_count = []( const char* t, const char* what, Type::uint32& out ) {
+            const std::string s( t ? t : "" );
+            std::size_t consumed = 0;
+            try {
+                const long long v = std::stoll( s, &consumed );
+                if ( consumed == s.size() && !s.empty() && v >= 0 ) {
+                    out = Type::uint32( v );
+                    return true;
+                }
+            } catch ( const std::exception& ) {
+            }
+            PHOENIX::print::warn( std::string( "--solver " ) + what + ": expected a non-negative integer, got '" + s + "'; ignored." );
+            return false;
+        };
+        const auto pair_ok = [&]( int k, const char* what, Type::uint32& c, Type::uint32& r ) {
+            if ( k + 2 >= argc || !is_value_token( argv[k + 1] ) || !is_value_token( argv[k + 2] ) ) {
+                PHOENIX::print::warn( std::string( "--solver " ) + what + " needs two values; ignored." );
+                return false;
+            }
+            const bool ok_c = parse_count( argv[k + 1], what, c );
+            const bool ok_r = parse_count( argv[k + 2], what, r );
+            return ok_c && ok_r;
+        };
+
         if ( solver_idx != -1 ) {
-            execution_mode       = ExecutionMode::Sequential;
+            execution_mode        = ExecutionMode::Sequential;
             use_adaptive_timestep = false;
 
             if ( solver_idx + 1 < argc && is_value_token( argv[solver_idx + 1] ) )
@@ -289,12 +321,35 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             else
                 PHOENIX::print::warn( "--solver given without a scheme; keeping '" + iterator + "'." );
 
-            // Remaining value tokens are the mode/adaptive keywords, any order,
-            // up to the next dash-prefixed flag or line separator.
+            // Remaining value tokens are mode / adaptive / keyword pairs, any
+            // order, up to the next dash-prefixed flag or line separator.
             for ( int k = solver_idx + 2; k < argc && is_value_token( argv[k] ); ++k ) {
                 const std::string kw = argv[k];
                 if ( kw == "adaptive" ) {
                     use_adaptive_timestep = true;
+                } else if ( kw == "blocksize" ) {
+                    Type::uint32 v = block_size;
+                    if ( k + 1 < argc && is_value_token( argv[k + 1] ) && parse_count( argv[k + 1], "blocksize", v ) ) {
+                        block_size         = v;
+                        block_size_explicit = true;
+                        ++k;
+                    }
+                } else if ( kw == "subgrid" ) {
+                    Type::uint32 c = 0, r = 0;
+                    if ( pair_ok( k, "subgrid", c, r ) ) {
+                        p.subgrids_columns = c;
+                        p.subgrids_rows    = r;
+                        subgrids_explicit  = true;
+                        k += 2;
+                    }
+                } else if ( kw == "tile" ) {
+                    Type::uint32 c = 0, r = 0;
+                    if ( pair_ok( k, "tile", c, r ) ) {
+                        fused_tile_c       = c;
+                        fused_tile_r       = r;
+                        fused_tile_explicit = true;
+                        k += 2;
+                    }
                 } else {
                     ExecutionMode mode;
                     if ( parseExecutionMode( kw, mode ) )
@@ -303,8 +358,21 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                         PHOENIX::print::warn( "Unknown --solver keyword '" + kw + "'; ignored." );
                 }
             }
-            PHOENIX::print::info( "Solver: " + iterator + " (" + executionModeName( execution_mode ) +
-                                  ( use_adaptive_timestep ? ", adaptive" : "" ) + ")" );
+
+            // The fused tile only exists on the fused path; drop it (with a note)
+            // when the resolved mode is sequential.
+            if ( fused_tile_explicit && execution_mode == ExecutionMode::Sequential ) {
+                PHOENIX::print::warn( "--solver tile is only used by fused/auto execution; ignoring it for the sequential path." );
+                fused_tile_explicit = false;
+            }
+
+            std::string log = "Solver: " + iterator + " (" + executionModeName( execution_mode );
+            if ( use_adaptive_timestep ) log += ", adaptive";
+            if ( block_size_explicit )   log += ", blocksize " + std::to_string( block_size );
+            if ( subgrids_explicit )     log += ", subgrid " + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows );
+            if ( fused_tile_explicit )   log += ", tile " + std::to_string( fused_tile_c ) + "x" + std::to_string( fused_tile_r );
+            log += ")";
+            PHOENIX::print::info( log );
         }
     }
 
@@ -326,22 +394,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         p.N_c = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_c", ++index );
         p.N_r = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_r", index );
     }
-    p.subgrids_columns = 0;
-    p.subgrids_rows = 0;
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "subgrids", "sg" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.subgrids_columns = (int)PHOENIX::CLIO::getNextInput( argv, argc, "subgrids_columns", ++index );
-        p.subgrids_rows = (int)PHOENIX::CLIO::getNextInput( argv, argc, "subgrids_rows", index );
-        subgrids_explicit = true; // manual override: the autotuner must not change the layout
-    }
-
-    // --fusedTile <c> <r>: freeze the fused-RK interior tile (D-D1-10). Without
-    // it the fused tile is chosen by the fit probe / --autotune sweep.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "fusedTile", "fusedtile" }, argc, argv, 0, "--" ) ) != -1 ) {
-        fused_tile_c = Type::uint32( (int)PHOENIX::CLIO::getNextInput( argv, argc, "fusedTile_c", ++index ) );
-        fused_tile_r = Type::uint32( (int)PHOENIX::CLIO::getNextInput( argv, argc, "fusedTile_r", index ) );
-        fused_tile_explicit = true;
-    }
-
     // We can also disable to SFML renderer by using the --nosfml flag.
     // -headless implies it (no window + linear console progress).
     disableRender = true;
@@ -1192,14 +1244,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
 
     ss << "--N " << p.N_c << " " << p.N_r << "\n";
     ss << "--L " << p.L_x << " " << p.L_y << "\n";
-    // Only emit an EXPLICIT --subgrids: calculateAuto() always fills the layout,
-    // so emitting whenever it is non-zero would pin the auto-derived layout in
-    // every relaunched runstring and freeze the autotuner's layout axis.
-    if ( subgrids_explicit )
-        ss << "--subgrids " << p.subgrids_columns << " " << p.subgrids_rows << "\n";
-
-    if ( fused_tile_explicit )
-        ss << "--fusedTile " << fused_tile_c << " " << fused_tile_r << "\n";
 
     ss << "--tmax " << t_max << "\n";
     if ( !do_overwrite_dt )
@@ -1217,14 +1261,24 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             ss << " " << t << " " << dt;
         ss << "\n";
     }
-    // Scheme + execution strategy + adaptive keyword. Emitted only when
-    // non-default, so an ordinary RK4/sequential run stays terse.
-    if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential || use_adaptive_timestep ) {
+    // Scheme + execution strategy + adaptive + the launch-shape overrides that
+    // used to be standalone flags. One line, re-parsed by the same --solver
+    // grammar. Only EXPLICIT launch-shape values are emitted: calculateAuto() and
+    // the autotuner always fill block_size and the subgrid layout, so emitting a
+    // derived value would pin it in every relaunch and freeze the tuning axes.
+    if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential || use_adaptive_timestep
+         || block_size_explicit || subgrids_explicit || fused_tile_explicit ) {
         ss << "--solver " << iterator;
         if ( execution_mode != ExecutionMode::Sequential )
             ss << " " << executionModeName( execution_mode );
         if ( use_adaptive_timestep )
             ss << " adaptive";
+        if ( block_size_explicit )
+            ss << " blocksize " << block_size;
+        if ( subgrids_explicit )
+            ss << " subgrid " << p.subgrids_columns << " " << p.subgrids_rows;
+        if ( fused_tile_explicit )
+            ss << " tile " << fused_tile_c << " " << fused_tile_r;
         ss << "\n";
     }
     if ( backend != BackendRegistry::defaultBackend().name )
@@ -1236,12 +1290,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--precision " << DSL::precisionCeilingName( precision ) << "\n";
     if ( cuda_device != 0 )
         ss << "--gpu " << cuda_device << "\n";
-    // Only an EXPLICIT block size is emitted. --blocksize's setter also raises
-    // block_size_explicit, which freezes that axis for the autotuner, so emitting
-    // an autotuner-chosen value would silently turn a tuned run into a pinned one.
-    // Same reasoning as --subgrids above, which the parser treats identically.
-    if ( block_size_explicit )
-        ss << "--blocksize " << block_size << "\n";
     if ( omp_max_threads != defaultOmpThreads() ) // init() default, not the ctor's omp_get_max_threads()
         ss << "--threads " << omp_max_threads << "\n";
     if ( bake_parameters )

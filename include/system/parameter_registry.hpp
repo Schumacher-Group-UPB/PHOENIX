@@ -181,7 +181,7 @@ struct ParameterDescriptor {
 
     /**
      * @brief Restart-required parameters are still editable but never applied live; the
-     * GUI shows a "requires restart" prompt instead (e.g. iterator, cuda_device).
+     * GUI shows a "requires restart" prompt instead (e.g. solver, cuda_device).
      */
     bool requires_restart = false;
 
@@ -474,7 +474,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .min = Type::real( 0 ),
           .arg_signature = "<double> <double>",
-          .details = "Minimum and maximum timestep for the adaptive iterators.",
+          .details = "Minimum and maximum timestep for the adaptive schemes.",
           .examples = "--rkvdt 0.01 1.0 (sets the minimum timestep to 0.01ps and the maximum timestep to 1.0ps)",
           .default_fn = []( S& s ) { return std::to_string( s.dt_min ) + ":" + std::to_string( s.dt_max ); } },
 
@@ -499,7 +499,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = setS( &S::tolerance ),
           .min = Type::real( 0 ),
           .arg_signature = "<double>",
-          .details = "Error tolerance for the adaptive iterators.",
+          .details = "Error tolerance for the adaptive schemes.",
           .examples = "--tol 0.1 (sets the tolerance to 0.1)" },
 
         { .cli_key = "--dt-adaptive",
@@ -549,22 +549,33 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--e 1 (sets the electron charge to 1)" },
 
         // Solver
-        // --solver carries two tokens (`<scheme> [sequential|fused]`), so the
-        // descriptor documents it and the dedicated parser in init() consumes it;
-        // multi_value makes applyParametersFromArgv skip it rather than mistaking
-        // the scheme for a single value.
+        // --solver carries a scheme token followed by keyword/argument tokens, so
+        // the descriptor documents it and the dedicated parser in init() consumes
+        // it; multi_value makes applyParametersFromArgv skip it rather than
+        // mistaking the scheme for a single value. It is the single place for
+        // kernel launch configuration (scheme, execution mode, block size,
+        // subgrid layout, fused tile).
         { .cli_key = "--solver",
           .display_name = "Solver",
-          .tooltip = "Time-stepping scheme + execution mode: --solver <scheme> [sequential|fused|auto] [adaptive]",
+          .tooltip = "Scheme + execution mode + launch shape: --solver <scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
-          .runtime_updatable = true,
           .requires_restart = true,
+          .structural = true,
           .multi_value = true,
-          .arg_signature = "<scheme> [sequential|fused|auto] [adaptive]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and whether error-controlled adaptive stepping is used. Keywords after the scheme may appear in any order: 'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers). A change requires a restart.",
-          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto\n--solver DP45 adaptive sequential\n--solver DP45 fused adaptive",
-          .default_fn = []( S& s ) { return s.iterator + " " + executionModeName( s.execution_mode ) + ( s.use_adaptive_timestep ? " adaptive" : "" ); } },
+          .arg_signature = "<scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe. A change requires a restart.",
+          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tile 16 16",
+          .sub_rows = "sequential|seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)",
+          .default_fn = []( S& s ) {
+              std::string v = s.iterator;
+              if ( s.execution_mode != ExecutionMode::Sequential ) { v += " "; v += executionModeName( s.execution_mode ); }
+              if ( s.use_adaptive_timestep ) v += " adaptive";
+              if ( s.block_size_explicit ) v += " blocksize " + std::to_string( s.block_size );
+              if ( s.subgrids_explicit ) v += " subgrid " + std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows );
+              if ( s.fused_tile_explicit ) v += " tile " + std::to_string( s.fused_tile_c ) + " " + std::to_string( s.fused_tile_r );
+              return v;
+          } },
 
         { .cli_key = "--seed",
           .display_name = "Random seed",
@@ -630,22 +641,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .get = getS( &S::noise_correlation_length ),
           .set = setS( &S::noise_correlation_length ),
           .min = Type::real( 0 ) },
-
-        { .cli_key = "--blocksize",
-          .display_name = "Block size",
-          .tooltip = "CUDA kernel block size (GPU builds only)",
-          .category = ParamCategory::Solver,
-          .type = ParamType::Int,
-          .runtime_updatable = true,
-          .get = getU( &S::block_size ),
-          .set = []( S& s, const ParamValue& v ) {
-              setU( &S::block_size )( s, v );
-              s.block_size_explicit = true; // manual override: the autotuner must not change it
-          },
-          .gpu_only = true,
-          .min = Type::real( 1 ),
-          .max = Type::real( 1024 ),
-          .choices = "32 64 128 256 512 1024" },
 
         { .cli_key = "--threads",
           .display_name = "OMP threads",
@@ -943,9 +938,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "kernels [reps <n>] [batch <n>] [warmup <n>] [maxorder <n>] [flushmb <n>] [nocold] [filter <glob>] [path <dir>]",
-          .details = "A RUN MODE, not a sampling option: builds the full system from an ordinary runstring (pump, pulse, initial state, precision, iterator - everything), then instead of simulating, runs each kernel on its own and reports how long it takes. No physics is produced and the results are discarded.\n'kernels' must be the FIRST token after --benchmark, and it selects a different keyword set from the runtime benchmark above - the two measure different things and their knobs mean different things (warmup is 'samples to discard' there, 'untimed replays' here).\nWHY IT EXISTS: the runtime --benchmark times kernels in situ and its instrumentation costs ~+105% on CUDA vs ~+12% on Vulkan, enough that CUDA's per-kernel times summed to MORE than the same config's real per-step wall time. This mode times BATCHES instead of individual launches - N launches recorded into one plan, one submit, wall/N - so it uses no timing events or timestamp queries at all and carries no observer overhead on either backend.\nWhat it measures: the kernels this configuration actually launches (learned by capturing one real step, so bindings and baked feature flags are the real ones), a summation-order sweep, and the reductions. Reports each kernel HOT (back-to-back, cache-resident - a best case) and COLD (an L2-evicting sweep between launches, its cost subtracted - approximate and noise-limited; rows that land at or below their hot time are flagged). The device FFT is not measured: its interface takes no stream, so it cannot be recorded into a batch.\nWrites kernel_bench_<run_id>.txt and appends kernel_bench.csv.",
-          .examples = "--N 512 512 --L 20 20 --solver RK4 --precision fp32 --benchmark kernels\n--benchmark kernels reps 40 batch 64 maxorder 7 (sweep summation cost beyond what this iterator uses)\n--benchmark kernels nocold filter 'K*' (hot numbers only, physics kernels only)",
-          .sub_rows = "reps <n>	Timed replays of the batch; the median wins (default 20)\nbatch <n>	Launches recorded into one plan per replay - this is what amortises the backend's per-submit cost (default 32)\nwarmup <n>	Untimed batch replays first, for module/pipeline load and clock boost (default 5)\nmaxorder <n>	Highest summation order to sweep; 0 = the iterator's k_max. Higher sweeps past what this run uses, which is the point - the cost curve tells you what a higher-order iterator would cost\nflushmb <n>	MiB swept to evict L2 for the cold column; 0 = 2x the device's reported L2\nnocold	Skip the cold column (halves the run time)\nfilter	Kernel-name substring filter, as for the runtime benchmark\npath	Absolute results-dir override (default: <--path>/benchmarks/)" },
+          .details = "A RUN MODE, not a sampling option: builds the full system from an ordinary runstring (pump, pulse, initial state, precision, scheme - everything), then instead of simulating, runs each kernel on its own and reports how long it takes. No physics is produced and the results are discarded.\n'kernels' must be the FIRST token after --benchmark, and it selects a different keyword set from the runtime benchmark above - the two measure different things and their knobs mean different things (warmup is 'samples to discard' there, 'untimed replays' here).\nWHY IT EXISTS: the runtime --benchmark times kernels in situ and its instrumentation costs ~+105% on CUDA vs ~+12% on Vulkan, enough that CUDA's per-kernel times summed to MORE than the same config's real per-step wall time. This mode times BATCHES instead of individual launches - N launches recorded into one plan, one submit, wall/N - so it uses no timing events or timestamp queries at all and carries no observer overhead on either backend.\nWhat it measures: the kernels this configuration actually launches (learned by capturing one real step, so bindings and baked feature flags are the real ones), a summation-order sweep, and the reductions. Reports each kernel HOT (back-to-back, cache-resident - a best case) and COLD (an L2-evicting sweep between launches, its cost subtracted - approximate and noise-limited; rows that land at or below their hot time are flagged). The device FFT is not measured: its interface takes no stream, so it cannot be recorded into a batch.\nWrites kernel_bench_<run_id>.txt and appends kernel_bench.csv.",
+          .examples = "--N 512 512 --L 20 20 --solver RK4 --precision fp32 --benchmark kernels\n--benchmark kernels reps 40 batch 64 maxorder 7 (sweep summation cost beyond what this scheme uses)\n--benchmark kernels nocold filter 'K*' (hot numbers only, physics kernels only)",
+          .sub_rows = "reps <n>	Timed replays of the batch; the median wins (default 20)\nbatch <n>	Launches recorded into one plan per replay - this is what amortises the backend's per-submit cost (default 32)\nwarmup <n>	Untimed batch replays first, for module/pipeline load and clock boost (default 5)\nmaxorder <n>	Highest summation order to sweep; 0 = the scheme's k_max. Higher sweeps past what this run uses, which is the point - the cost curve tells you what a higher-order scheme would cost\nflushmb <n>	MiB swept to evict L2 for the cold column; 0 = 2x the device's reported L2\nnocold	Skip the cold column (halves the run time)\nfilter	Kernel-name substring filter, as for the runtime benchmark\npath	Absolute results-dir override (default: <--path>/benchmarks/)" },
 
         { .cli_key = "--harness",
           .display_name = "Config-matrix benchmark",
@@ -983,7 +978,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "[off | on | force] [blocks <b> <b> ...] [warmup <n>] [reps <n>] [path <dir>]",
-          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --blocksize / --sg always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
+          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --solver blocksize / --solver subgrid always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
            .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
@@ -1097,35 +1092,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "System size in x and y direction. For a given L, the grid spans -L/2:L/2.",
           .examples = "--L 1 1 (sets the system size to 1x1 mum)",
           .default_fn = []( S& s ) { return "x: " + std::to_string( s.p.L_x ) + " y: " + std::to_string( s.p.L_y ); } },
-
-        { .cli_key = "--subgrids",
-          .display_name = "Subgrids",
-          .tooltip = "Subgrid dimensions",
-          .category = ParamCategory::Numerics,
-          .type = ParamType::Real,
-          .requires_restart = true,
-          .structural = true,
-          .aliases = "sg",
-          .arg_signature = "<int> <int>",
-          .details = "Subgrid dimensions (columns rows). Both must integer-divide Nx and Ny. Determined automatically by default. Subgrids split the wavefunction into tiles: fewer, larger tiles minimize halo overhead, more tiles reduce peak memory.",
-          .examples = "--subgrids 2 2 (results in 2*2 = 4 subgrids)\n--subgrids 1 5 (results in 1*5 = 5 subgrids)",
-          .default_fn = []( S& s ) { return std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows ); } },
-
-        { .cli_key = "--fusedTile",
-          .display_name = "Fused tile",
-          .tooltip = "Interior tile (cells) for --solver fused/auto",
-          .category = ParamCategory::Numerics,
-          .type = ParamType::Real,
-          .requires_restart = true,
-          .structural = true,
-          .gpu_only = true,
-          .aliases = "fusedtile",
-          .arg_signature = "<int> <int>",
-          .details = "Freezes the fused-RK interior tile (columns rows) used by --solver <scheme> fused (and the fused branch of 'auto'). By default the tile is chosen by the shared-memory fit probe, or measured by --autotune. A tile that exceeds the device shared-memory budget is refused with a notice and the fit probe is used instead.",
-          .examples = "--fusedTile 32 32\n--fusedTile 64 16",
-          .default_fn = []( S& s ) {
-              return s.fused_tile_explicit ? ( std::to_string( s.fused_tile_c ) + " " + std::to_string( s.fused_tile_r ) ) : std::string( "auto" );
-          } },
 
         { .cli_key = "--boundary",
           .display_name = "Boundary conditions",
@@ -1288,7 +1254,7 @@ inline const ParameterDescriptor* findParameter( const char* cli_key ) {
  * init(), config load, and any argv-like source). Single-value args and flags
  * are applied; multi-value args (--rkvdt, --historyMatrix, ...) are skipped and
  * must be handled by the caller. `include_restart_required` is true at startup
- * (iterator/device are set from the CLI) and false for live config loads.
+ * (scheme/device are set from the CLI) and false for live config loads.
  */
 inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv,
                                     bool include_restart_required ) {

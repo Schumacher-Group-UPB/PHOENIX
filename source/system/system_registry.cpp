@@ -93,57 +93,6 @@ std::string validateDeclValue( const ParameterDecl& d, const ParamValue& v ) {
     return {};
 }
 
-// GP physics and per-envelope flags. They are rejected with a migration hint
-// rather than silently ignored.
-// A hint value prefixed with "envelope " names a `--envelope <slot>`
-// replacement; anything else is a declared system parameter set inline after
-// `--system <name>`.
-const std::unordered_map<std::string, std::string>& legacyFlagHints() {
-    static const std::unordered_map<std::string, std::string> m = {
-        { "--gammaC", "gamma_c" }, { "--gamma_C", "gamma_c" }, { "--gammac", "gamma_c" }, { "--gamma_c", "gamma_c" },
-        { "--gammaR", "gamma_r" }, { "--gamma_R", "gamma_r" }, { "--gammar", "gamma_r" }, { "--gamma_r", "gamma_r" },
-        { "--gc", "g_c" },         { "--g_c", "g_c" },
-        { "--gr", "g_r" },         { "--g_r", "g_r" },
-        { "--R", "R" },
-        { "--g_pm", "g_pm" },      { "--gpm", "g_pm" },        { "--g_PM", "g_pm" },
-        { "--deltaLT", "delta_LT" }, { "--delta_LT", "delta_LT" }, { "--deltalt", "delta_LT" }, { "--dlt", "delta_LT" },
-        { "--meff", "m_eff" },     { "--m_eff", "m_eff" },
-        { "--hbar_scaled", "h_bar_s" }, { "--hbarscaled", "h_bar_s" }, { "--hbars", "h_bar_s" },
-        { "--dw", "stochastic_amplitude" },
-        // Per-envelope flags -> the namespaced `--envelope <slot>` grammar.
-        { "--pump", "envelope pump" },              { "--pulse", "envelope pulse" },
-        { "--potential", "envelope potential" },    { "--fftMask", "envelope fftMask" },
-        { "--initState", "envelope initialState" }, { "--initialState", "envelope initialState" },
-        { "--iS", "envelope initialState" },
-        { "--initReservoir", "envelope initialReservoir" },
-        { "--initialReservoir", "envelope initialReservoir" },
-        { "--mask", "envelope mask" },
-        // Removed solver-selector flags -> the `--solver <scheme> [keywords]` grammar.
-        { "--iterator", "solver <scheme> [sequential|fused] [adaptive]" },
-        { "-adaptive", "solver <scheme> adaptive" },
-        { "-ssfm", "solver SSFM" },
-    };
-    return m;
-}
-
-void rejectLegacySystemFlags( int argc, char** argv, const std::string& system ) {
-    for ( int i = 1; i < argc; ++i ) {
-        const std::string tok = argv[i] ? argv[i] : "";
-        const auto it = legacyFlagHints().find( tok );
-        if ( it == legacyFlagHints().end() ) continue;
-
-        std::string hint;
-        const std::string& target = it->second;
-        if ( target.rfind( "envelope ", 0 ) == 0 )
-            hint = "--envelope " + target.substr( 9 ) + " <envelope arguments>";
-        else if ( target.rfind( "solver ", 0 ) == 0 )
-            hint = "--solver " + target.substr( 7 );
-        else
-            hint = "--system " + system + " " + target + " <value>";
-        throw std::runtime_error( "Legacy flag '" + tok + "' is no longer valid (clean-break CLI). Use: " + hint );
-    }
-}
-
 std::string formatValue( const ParamValue& v ) {
     std::ostringstream ss;
     if ( const auto* r = std::get_if<PHOENIX::Type::real>( &v ) ) {
@@ -201,7 +150,6 @@ void SystemParameters::resolveActiveSystem( int argc, char** argv ) {
         selected = "gpscalar";
 
     System::selectActiveSystem( selected );
-    rejectLegacySystemFlags( argc, argv, selected );
 
     system_name = selected;
     system_source = selected;

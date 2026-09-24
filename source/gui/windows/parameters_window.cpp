@@ -18,13 +18,7 @@
 #include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
-
 namespace {
-bool isAdaptiveSolver( const std::string& iterator ) {
-    const auto solvers = SolverFactory::available_solvers();
-    const auto it = solvers.find( iterator );
-    return it != solvers.end() && it->second.is_adaptive;
-}
 
 // History-matrix keys live in their own window (History Matrix); the Parameters
 // window must skip them or they would be edited in two places at once.
@@ -83,7 +77,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
     // In Setup mode the run does not exist yet, so "can this be applied to a
     // live solver?" is the wrong question — the only one that matters is whether
     // the registry can write it at all. That is what unlocks --precision,
-    // --backend, --gpu, --iterator and --seed for pre-launch editing without a
+    // --backend, --gpu and --seed for pre-launch editing without a
     // single registry change. See editableIn() in gui/core/parameter_registry.hpp.
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
@@ -109,12 +103,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
              ( std::strcmp( d.cli_key, "--rkvdt" ) == 0 || std::strcmp( d.cli_key, "--tol" ) == 0 ) )
             continue;
 
-        if ( std::strcmp( d.cli_key, "--iterator" ) == 0 ) {
-            renderParamLabel( d );
-            ImGui::SameLine();
-            renderIteratorCombo( ctx, d );
-            continue;
-        }
         if ( std::strcmp( d.cli_key, "--gpu" ) == 0 ) {
             renderParamLabel( d );
             ImGui::SameLine();
@@ -204,18 +192,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
         }
 
         if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::EndDisabled();
-
-        // Adaptive timestep mismatch: toast on the toggle, plus a persistent
-        // inline warning while the state stays mismatched (covers config/timeline too).
-        if ( std::strcmp( d.cli_key, "-adaptive" ) == 0 ) {
-            const bool mismatch = sys.use_adaptive_timestep && !isAdaptiveSolver( sys.iterator );
-            if ( mismatch && newval && std::holds_alternative<bool>( *newval ) && std::get<bool>( *newval ) )
-                ctx.notifications.push( NotificationLevel::Warning, "Adaptive timestep",
-                                        sys.iterator + " does not support variable timestep - a fixed dt will be used." );
-            if ( mismatch )
-                ImGui::TextColored( ImVec4( 0.95f, 0.60f, 0.20f, 1.f ),
-                                    "Selected solver uses a fixed timestep." );
-        }
     }
 
     if ( section_open ) ImGui::Separator();
@@ -251,36 +227,12 @@ void ParametersWindow::applyRestartParam( GuiContext& ctx, const ParameterDescri
     if ( d.set ) d.set( ctx.system(), v );
 }
 
-void ParametersWindow::renderIteratorCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
-    auto& sys = ctx.system();
-
-    const auto solvers = SolverFactory::available_solvers(); // sorted by key
-    std::vector<std::string> keys;
-    for ( const auto& entry : solvers ) keys.push_back( entry.first );
-
-    int sel = -1;
-    for ( int i = 0; i < (int)keys.size(); ++i )
-        if ( keys[i] == sys.iterator ) { sel = i; break; }
-
-    std::vector<const char*> names;
-    for ( auto& k : keys ) names.push_back( k.c_str() );
-
-    ImGui::SetNextItemWidth( -1.f );
-    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
-    if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
-        if ( sel >= 0 && keys[sel] != sys.iterator )
-            applyRestartParam( ctx, d, ParamValue{ keys[sel] } );
-    }
-    if ( d.tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d.tooltip );
-}
-
 void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
     // Compile-time-activated backends, straight from BackendRegistry::all() --
     // so a build with -DPHOENIX_BACKEND_VULKAN=ON lists Vulkan here with no GUI
-    // change at all. Any change requires a restart (matching --iterator/--gpu).
+    // change at all. Any change requires a restart (matching --solver/--gpu).
     const auto& backends = BackendRegistry::all();
     std::vector<std::string> labels;
     for ( const auto& b : backends )

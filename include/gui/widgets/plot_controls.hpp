@@ -234,7 +234,7 @@ void toolbarGroupBreakIfNeeded( float estimated_width );
  * meaningless or dangerous. Do NOT convert these (editParameterValue() in
  * gui_widgets.cpp enforces the first three):
  *   - text and path fields (workspace path, file names, labels);
- *   - grid size --N, system size --L, --subgrids (exact structural values;
+ *   - grid size --N, system size --L, --solver subgrid (exact structural values;
  *     marked structural / requires_restart in the parameter registry);
  *   - anything the parameter registry marks structural == true or
  *     requires_restart == true;
