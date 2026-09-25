@@ -140,10 +140,28 @@ class RunResult:
                 return xr.Dataset({k: ("index", v) for k, v in columns.items()})
         raise FileNotFoundError("no scalar.txt/times.txt in %s" % self.path)
 
+    def _timeoutput_dir(self) -> str:
+        """Locate the history-frame directory of this run.
+
+        A headless run writes ``<path>/timeoutput/``; a run with ``--name X``
+        writes ``<path>/X_timeoutput/``. Prefer whichever one actually holds
+        frames.
+        """
+        default = os.path.join(self.path, "timeoutput")
+        if os.path.isdir(default) and os.listdir(default):
+            return default
+        if os.path.isdir(self.path):
+            for name in sorted(os.listdir(self.path)):
+                candidate = os.path.join(self.path, name)
+                if (name.endswith("timeoutput") and os.path.isdir(candidate)
+                        and os.listdir(candidate)):
+                    return candidate
+        return default
+
     def history(self, matrix: Optional[str] = None, **kwargs):
         """Chunked access to ``timeoutput/`` (see :class:`pyphoenix.analysis.History`)."""
         from pyphoenix.analysis.history import History
-        return History(os.path.join(self.path, "timeoutput"), matrix=matrix, **kwargs)
+        return History(self._timeoutput_dir(), matrix=matrix, **kwargs)
 
     @property
     def analysis(self):
@@ -188,6 +206,39 @@ class _AnalysisView:
     def all(self) -> dict:
         from pyphoenix.io import read_analysis
         return read_analysis(self._dir)
+
+    def _read_many(self, stem: str, suffixes) -> dict:
+        from pyphoenix.io import read_analysis
+        out: dict = {}
+        for suffix, key in suffixes:
+            path = os.path.join(self._dir, stem + suffix)
+            if os.path.isfile(path):
+                out[key] = read_analysis(path)
+        return out
+
+    def cut(self, matrix: str, tag: str = "cut") -> dict:
+        """The ``--trackCut`` products for *matrix*/*tag*.
+
+        Returns ``{"kymograph": …, "kfft": …, "tfft": …}``, omitting whichever
+        of the three CSVs the run did not request (``sfft``/``tfft``).
+        """
+        return self._read_many("%s_%s" % (matrix, tag), (
+            ("_kymograph.csv", "kymograph"),
+            ("_kfft.csv", "kfft"),
+            ("_tfft.csv", "tfft"),
+        ))
+
+    def point(self, matrix: str, tag: str = "point") -> dict:
+        """The ``--trackPoint`` products (``series``/``spectrum``/``peaks``)."""
+        return self._read_many("%s_%s" % (matrix, tag), (
+            ("_series.csv", "series"),
+            ("_spectrum.csv", "spectrum"),
+            ("_peaks.csv", "peaks"),
+        ))
+
+    def stats(self, matrix: str, tag: str = "stats") -> dict:
+        """The ``--matrixStats`` product for *matrix*/*tag*."""
+        return self._read_many("%s_%s" % (matrix, tag), (("_stats.csv", "stats"),))
 
     def __getattr__(self, name):
         return self.read(name + ".csv")

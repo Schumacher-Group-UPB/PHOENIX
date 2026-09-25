@@ -655,6 +655,12 @@ class RunResultSummary:
         from pyphoenix.analysis.field import Field
         return Field.from_run(self, name, exact=exact)
 
+    @property
+    def analysis(self):
+        """The ``analysis/`` CSV view (``cut``/``point``/``stats``/``read``)."""
+        from pyphoenix.runner import _AnalysisView
+        return _AnalysisView(self.path)
+
     def raise_for_status(self) -> None:
         if self.ok:
             return

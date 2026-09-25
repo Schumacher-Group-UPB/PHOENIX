@@ -188,9 +188,11 @@ def find(path, query, exact=False):
                 rank = 2
             else:
                 continue
-        # Prefer the `_plus` component on ties (the primary branch), then newest.
+        # Prefer the `_plus` component on ties (the primary branch), then the
+        # shortest stem (so `X_wavefunction_plus` beats `X_initial_wavefunction_plus`
+        # for a `wavefunction_plus` query), then newest.
         plus_pref = 0 if stem.endswith("_plus") else 1
-        scored.append((rank, plus_pref, -os.path.getmtime(full), full))
+        scored.append((rank, plus_pref, len(stem), -os.path.getmtime(full), full))
 
     if not scored:
         raise FileNotFoundError(_no_match_msg(root, query, files))

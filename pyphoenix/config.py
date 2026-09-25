@@ -353,10 +353,12 @@ class RunConfig:
                 self._emit_generic(tokens, key, value)
                 emitted.add(key)
         for name in ("N", "L", "boundary", "tmax", "tstep", "output", "fft",
-                     "init", "seed", "rng_engine", "jit", "cli", "benchmark",
-                     "autotune"):
-            key = _CLI_KEY[name]
-            if key in emitted:
+                     "history", "init", "seed", "rng_engine", "jit", "cli",
+                     "benchmark", "autotune"):
+            key = _CLI_KEY.get(name, name)
+            # A legacy dict may already have emitted `historyMatrix`/`initRandom`;
+            # do not emit the typed field a second time.
+            if key in emitted or (name == "history" and "historyMatrix" in emitted):
                 continue
             value = getattr(self, name)
             if value is None:

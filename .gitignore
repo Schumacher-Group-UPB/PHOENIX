@@ -31,3 +31,10 @@ build
 imgui.ini
 baselines/
 nvrtc_diag.*
+
+# Example notebook run outputs (keep the notebooks, drop the data)
+examples/*/results*/
+examples/*/runs/
+examples/*/assets/
+examples/*/phoenix_tmp/
+examples/*/*.mp4
