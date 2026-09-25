@@ -378,13 +378,16 @@ class Simulation:
                  hint_path: Optional[str] = None, jit_cache: str = "shared",
                  default_project: Any = None, cli: str = "auto",
                  threads: Optional[int] = None, headless: bool = True,
-                 debug: bool = False):
+                 debug: bool = False, visible_devices: Optional[Any] = None):
         if cli not in _VALID_CLI:
             raise ValueError("cli must be one of %s (got %r)" % (_VALID_CLI, cli))
         self.system = system
         self.precision = precision
         self.backend = backend
         self.device = device
+        # When set, pin the process to this physical device via
+        # ``CUDA_VISIBLE_DEVICES`` (the in-process ``--gpu`` index is then 0).
+        self.visible_devices = visible_devices
         self.workspace = os.path.abspath(workspace) if workspace else None
         self.name = name
         self._binary = binary
@@ -447,7 +450,9 @@ class Simulation:
         env = os.environ.copy()
         if binary.slangc:
             env["PHOENIX_SLANGC"] = binary.slangc
-        if cfg.device is not None:
+        if self.visible_devices is not None:
+            env["CUDA_VISIBLE_DEVICES"] = str(self.visible_devices)
+        elif cfg.device is not None:
             env["CUDA_VISIBLE_DEVICES"] = str(cfg.device)
         cache = self._jit_cache_dir(cfg.workspace)
         if cache:

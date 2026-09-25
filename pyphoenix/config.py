@@ -48,6 +48,7 @@ _CLI_KEY = {
     "cli": "cli",
     "benchmark": "benchmark",
     "autotune": "autotune",
+    "device": "gpu",
 }
 
 _KNOWN_FIELDS = {

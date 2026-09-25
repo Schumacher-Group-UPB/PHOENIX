@@ -113,11 +113,16 @@ try:
 except Exception:
     pass
 
-for _name, _module in (("parameter_sweep", "pyphoenix.sweep"),
-                       ("run_many", "pyphoenix.sweep")):
-    try:
-        _mod = __import__(_module, fromlist=[_name])
-        globals()[_name] = getattr(_mod, _name)
-        __all__.append(_name)
-    except Exception:
-        pass
+try:
+    from pyphoenix.sweep import (
+        Job,
+        RunResultSummary,
+        Sweep,
+        SweepResult,
+        parameter_sweep,
+        run_many,
+    )
+    __all__ += ["parameter_sweep", "run_many", "Sweep", "SweepResult",
+                "RunResultSummary", "Job"]
+except Exception:
+    pass
