@@ -114,7 +114,7 @@ Design rules:
 | `windows/control_window.hpp` | Run control only: state + spinner, stats/ETA, pause/stop, retained-result memory |
 | `windows/snapshots_window.hpp` | Snapshot take/rename/delete/restore/reset (`"Snapshots##snap"`) |
 | `windows/recording_window.hpp` | Change-timeline recording toggle + event count (`"Recording##rec"`) |
-| `windows/output_window.hpp` | Manual matrix write + `--outEvery` cadence (`"Output##out"`) |
+| `windows/output_window.hpp` | Manual matrix write + `--output every` cadence (`"Output##out"`) |
 | `windows/menu_bar.hpp` | Windows/Config menus |
 | `windows/parameters_window.hpp` | Live physics/time parameter editing |
 | `windows/overview_window.hpp` | Merged "Overview": envelope temporal histories, per-panel max/min histories, per-matrix max/min/mean stats (`EnvelopeHistorySet`, `MatrixStatsSeries`) |

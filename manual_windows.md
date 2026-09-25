@@ -145,7 +145,7 @@ Download the precompiled PHOENIX executable from [here](https://github.com/AG-Sc
 You are now ready to run PHOENIX for the first time. Copy and execute the following command in your console:
 
 ```sh
-./PHOENIX.exe --N 400 400 --L 40 40 --boundary zero zero --tmax 1000 --initialState 0.1 add 70 70 0 0 plus 1 0 gauss+noDivide --gammaC 0.15 --pump 100 add 4.5 4.5 0 0 both 1 none gauss+noDivide+ring --outEvery 5 --path output\
+./PHOENIX.exe --N 400 400 --L 40 40 --boundary zero zero --tmax 1000 --initialState 0.1 add 70 70 0 0 plus 1 0 gauss+noDivide --gammaC 0.15 --pump 100 add 4.5 4.5 0 0 both 1 none gauss+noDivide+ring --output every 5 ps --path output\
 ```
 
 This command will:
@@ -155,7 +155,7 @@ This command will:
 - Use PHOENIX-predefined pump and initial conditions, defining the initial state as a vortex with topological charge +1 (`--initialState`).
 - Set the polariton loss rate of the condensate to 0.15 (`--gammaC`).
 - Create a ring-shaped pump (`--pump`).
-- Set the data output rate to every 5 picoseconds (`--outEvery`) and specify the output directory (`--path output`).
+- Set the data output rate to every 5 picoseconds (`--output every 5 ps`) and specify the output directory (`--path output`).
 
 For further details on the command syntax, use `./PHOENIX.exe[.o] --help`.
 

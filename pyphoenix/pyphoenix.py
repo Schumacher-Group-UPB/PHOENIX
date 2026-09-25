@@ -1,308 +1,444 @@
 # This is a basic wrapper for PHOENIX for use for example in Jupyter Notebooks
 
-import subprocess
-import xmltodict
-import pathlib
-import sys
-from IPython.display import clear_output
-import platform
 import glob
-import urllib
 import os
-import stat
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import threading
 
+from IPython.display import clear_output
+
+from pyphoenix import results as _results
 from pyphoenix.project import PROFILES, PhoenixProject, load_phoenix
 
+# PHOENIX ships as ONE executable: precision, compute backend and GUI are all
+# runtime choices (see `PHOENIX --help`). There is no CPU backend and no
+# fp32/fp64 or GUI/non-GUI binary split any more.
+_VALID_PRECISION = ("fp16", "fp32", "fp64")
+_VALID_BACKEND = ("cuda", "vulkan")
+
+# Executable stems PHOENIX can ship as. A development build is `PHOENIX` /
+# `PHOENIX_GUI`; a release bundle appends the compiled-in backend set, e.g.
+# `PHOENIX_GUI_cuda_vulkan` (see .github/workflows/release-*.yml). Ordered by
+# preference: a plain headless build first, backend-suffixed release bundles
+# after it.
+_PHOENIX_STEMS = (
+    "PHOENIX",
+    "PHOENIX_GUI",
+    "PHOENIX_cuda",
+    "PHOENIX_vulkan",
+    "PHOENIX_cuda_vulkan",
+    "PHOENIX_GUI_cuda",
+    "PHOENIX_GUI_vulkan",
+    "PHOENIX_GUI_cuda_vulkan",
+)
+
+
+def _normalize_envelope_slot(name):
+    """Fold legacy envelope-slot spellings onto the declared snake_case slot.
+
+    System definitions declare slots in snake_case (``fft_mask``), while older
+    notebooks used camelCase (``fftMask``) and sometimes a per-component suffix
+    (``fft_mask_plus``). Both collapse to the declared slot name; e.g. gptetm
+    declares the single grouped slot ``fft_mask`` covering its plus/minus
+    matrices, so ``fftMask``/``fft_mask_plus``/``fft_mask_minus`` all mean it.
+    """
+    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(name)).lower()
+    for suffix in ("_plus", "_minus"):
+        if text.endswith(suffix) and len(text) > len(suffix):
+            return text[: -len(suffix)]
+    return text
+
+
 class pyphoenix:
-    bin_path=None
-    have_bin=None
-    use_gpu=None
-    precision=None
-    debug=None
-    sfml=None
-    tetm=None
-    has_gpu=None
-    gpu_id=None
-    doprint=None
-    
-    def __init__(self,precision="fp32",use_gpu=True,gpu_id=0,sfml=False,tetm=False,system=None,hint_path=None,result_path=None,doprint=True,debug=False):
-        self.precision=precision
-        self.use_gpu=use_gpu
-        if platform.system()=="Darwin":
-            self.use_gpu=False
-            print("Warning: GPU computation is not yet supported in PHOENIX for MacOS.")
-        self.debug=debug
-        self.sfml=sfml
-        self.tetm=tetm
-        self.system=system if system is not None else ("gptetm" if tetm else "gpscalar")
-        self.has_gpu=self.check_gpu()
-        self.gpu_id=gpu_id
-        self.have_bin=False
-        self.doprint=doprint
-        if use_gpu and not self.has_gpu:
-            print("Warning: GPU requested but GPU not detected, falling back to CPU simulation.")
+    bin_path = None
+    have_bin = None
+    precision = None
+    backend = None
+    gpu_id = None
+
+    def __init__(self, precision="fp32", backend=None, gpu_id=None, headless=True,
+                 tetm=False, system=None, binary=None, hint_path=None,
+                 result_path=None, doprint=True, debug=False):
+        if precision not in _VALID_PRECISION:
+            raise ValueError(
+                "precision must be one of %s (got %r)" % (_VALID_PRECISION, precision))
+        if backend is not None and backend not in _VALID_BACKEND:
+            raise ValueError(
+                "backend must be None or one of %s (got %r)" % (_VALID_BACKEND, backend))
+
+        self.precision = precision
+        self.backend = backend
+        self.gpu_id = gpu_id
+        self.headless = headless
+        self.debug = debug
+        self.tetm = tetm
+        self.system = system if system is not None else ("gptetm" if tetm else "gpscalar")
+        self.doprint = doprint
+
+        self.have_bin = False
+        self.bin_path = None
+        self.slangc = None
+        self._binary_error = None
+
         if result_path is None:
             os.makedirs("phoenix_tmp", exist_ok=True)
-            itmp=0
-            tmpdir=os.path.join("phoenix_tmp",str(itmp))
+            itmp = 0
+            tmpdir = os.path.join("phoenix_tmp", str(itmp))
             while os.path.isdir(tmpdir):
-                itmp=itmp+1
-                tmpdir=os.path.join("phoenix_tmp",str(itmp))
+                itmp = itmp + 1
+                tmpdir = os.path.join("phoenix_tmp", str(itmp))
 
-            self.result_path=os.path.abspath(tmpdir)
+            self.result_path = os.path.abspath(tmpdir)
         else:
-            self.result_path=os.path.abspath(result_path)
-        if hint_path is None:
-            if "PHOENIX_PATH" in os.environ:
-                path=os.path.abspath(os.environ["PHOENIX_PATH"])
-                self.find_binary(path)
-            else:
-                self.find_binary(os.path.abspath("../.."))                
-        else:
+            self.result_path = os.path.abspath(result_path)
+
+        if binary is not None:
+            self.find_binary(None, explicit=binary)
+        elif hint_path is not None:
             self.find_binary(os.path.abspath(hint_path))
+        elif "PHOENIX_PATH" in os.environ:
+            self.find_binary(os.path.abspath(os.environ["PHOENIX_PATH"]))
+        else:
+            self.find_binary(os.path.abspath("../.."))
 
-       
-
-    def check_gpu(self):
-        try:
-            c=subprocess.check_output(['nvidia-smi',"-x","-q"])
-            data_dict = xmltodict.parse(c)
-            if int(data_dict["nvidia_smi_log"]["attached_gpus"])>0:
-                return True
-        except:
-            return False
-
-    def get_result_path(self):
+    def get_workspace_path(self):
+        """The raw ``--path`` workspace (the parent of any ``run_NNN/`` folders)."""
         return self.result_path
 
-    def find_binary(self,hint_path):
-        # The binary is "PHOENIX", or "PHOENIX_GUI" when built with the SFML GUI.
-        binname=os.path.join(os.path.join(os.path.abspath(hint_path),"**"),"PHOENIX")
-        if self.sfml:
-            binname=binname+"_GUI"
+    def get_result_path(self):
+        """The effective output directory of the latest run.
+
+        Headless runs write into the ``--path`` workspace directly; GUI runs
+        (``headless=False``) nest each launch under ``<--path>/run_NNN/``. This
+        returns the newest ``run_NNN/`` when present, else the workspace, so a
+        plotting cell works for both.
+        """
+        return _results.latest_dir(self.result_path)
+
+    def list_results(self, recursive=False):
+        """List ``[(rel_path, size, mtime)]`` in the effective output directory."""
+        return _results.list_results(self.result_path, recursive=recursive)
+
+    def print_results(self, recursive=False):
+        """Print the available result files/folders and return the listing."""
+        return _results.print_results(self.result_path, recursive=recursive)
+
+    def latest(self, pattern=None):
+        """Path of the newest result file (optionally filtered by *pattern*)."""
+        return _results.latest_file(self.result_path, pattern=pattern)
+
+    def load(self, query=None, exact=False):
+        """Best-effort load of a result (see :func:`pyphoenix.results.load`)."""
+        return _results.load(self.result_path, query=query, exact=exact)
+
+    def load_all(self, query, exact=False):
+        """Load every result matching *query* as ``{stem: parsed}``."""
+        return _results.load_all(self.result_path, query=query, exact=exact)
+
+    @staticmethod
+    def _console(text):
+        """Write to stdout without raising on a non-UTF-8 terminal."""
+        try:
+            sys.stdout.write(text)
+        except UnicodeEncodeError:
+            enc = sys.stdout.encoding or "utf-8"
+            sys.stdout.write(text.encode(enc, "replace").decode(enc))
+
+    # --- binary discovery ---------------------------------------------------
+
+    @staticmethod
+    def _matches_stem(path):
+        name = os.path.basename(path)
+        if platform.system() == "Windows" and name.lower().endswith(".exe"):
+            name = name[:-4]
+        return name in _PHOENIX_STEMS
+
+    @staticmethod
+    def _stem_rank(path):
+        name = os.path.basename(path)
+        if platform.system() == "Windows" and name.lower().endswith(".exe"):
+            name = name[:-4]
+        try:
+            return _PHOENIX_STEMS.index(name)
+        except ValueError:
+            return len(_PHOENIX_STEMS)
+
+    @staticmethod
+    def _runs(exe):
+        try:
+            proc = subprocess.run([exe, "--help"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=60)
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    @staticmethod
+    def _slangc_beside(exe):
+        top = os.path.dirname(exe)
+        for name in ("slangc.exe", "slangc"):
+            for base in (top, os.path.join(top, "bin")):
+                candidate = os.path.join(base, name)
+                if os.path.isfile(candidate):
+                    return candidate
+        return None
+
+    @staticmethod
+    def _slangc_from_env_or_path():
+        env = os.environ.get("PHOENIX_SLANGC")
+        if env and os.path.isfile(env):
+            return env
+        return shutil.which("slangc") or shutil.which("slangc.exe")
+
+    def find_binary(self, hint_path, explicit=None):
+        """Locate a usable PHOENIX executable.
+
+        The newest PHOENIX is a single runtime-configurable executable, so this
+        looks for any of the known executable stems (dev `PHOENIX` / `PHOENIX_GUI`
+        plus the backend-suffixed release names) rather than selecting a
+        precision/GUI variant. Candidates that ship their own `slangc` beside
+        them are preferred, because PHOENIX JIT-compiles its kernels at runtime
+        and cannot run without Slang. There is no download fallback: point
+        `binary=`, `hint_path=` or `PHOENIX_PATH` at an extracted bundle.
+        """
+        self.bin_path = None
+        self.slangc = None
+        self.have_bin = False
+        self._binary_error = None
+
+        candidates = []
+        if explicit is not None:
+            exe = os.path.abspath(explicit)
+            if os.path.isfile(exe):
+                candidates.append(exe)
+            else:
+                self._binary_error = "Explicit PHOENIX binary not found: " + exe
+                if self.debug:
+                    print(self._binary_error)
+                return
+        else:
+            root = os.path.abspath(hint_path)
+            for path in glob.glob(os.path.join(root, "**", "PHOENIX*"), recursive=True):
+                if os.path.isfile(path) and self._matches_stem(path):
+                    candidates.append(os.path.abspath(path))
+
+        seen = set()
+        ordered = []
+        for candidate in candidates:
+            if candidate not in seen:
+                seen.add(candidate)
+                ordered.append(candidate)
+
+        runnable = []
+        for candidate in ordered:
+            if self._runs(candidate):
+                runnable.append((candidate, self._slangc_beside(candidate)))
+
+        if not runnable:
+            self._binary_error = (
+                "No working PHOENIX binary found. Point pyphoenix at a build or an "
+                "extracted release bundle (the executable plus its Slang compiler): "
+                "pass binary=<path>, hint_path=<dir>, or set PHOENIX_PATH.")
+            if self.debug:
+                print(self._binary_error)
+            return
+
+        # Prefer a bundle that carries its own slangc, then the canonical stems.
+        runnable.sort(key=lambda entry: (0 if entry[1] else 1, self._stem_rank(entry[0])))
+        self.bin_path, bundled_slangc = runnable[0]
+        self.have_bin = True
+        self.slangc = bundled_slangc or self._slangc_from_env_or_path()
         if self.debug:
-            print("searching for ",binname)
-        binname2=binname
-        if platform.system()=="Windows":
-            binname2=binname2+".exe"
-        re=glob.glob(binname2, recursive = True)
-        found=False
-        for e in re:
-            runstring=e+" --help"
-            if self.debug:
-                print("trying to run",runstring)
-            env = os.environ.copy()
-            if not "LD_LIBRARY_PATH" in env:
-                env["LD_LIBRARY_PATH"]=""
-            env["LD_LIBRARY_PATH"]=env["LD_LIBRARY_PATH"]+":"+os.path.dirname(e)
-            try:
-                process = subprocess.Popen(runstring.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,env=env, universal_newlines = True)
-                self.stdout, self.stderr = process.communicate()
-                if process.returncode==0:
-                    found=True
-                    if self.debug:
-                        print("Binary found at",e)
-                    self.bin_path=e
-                    self.have_bin=True
-            except:
-                pass
-        if not found:
-            plat=platform.system()
-            print("Warning: no working binary of PHOENIX found, trying to download suitable binary from last release from Github for",plat,platform.machine(),". This probably won't work because your system might be missing dependencies to run this binary.")
-            baseurl="https://github.com/Schumacher-Group-UPB/PHOENIX/releases/download/"
-            tag="latest"
-            # The release asset name, exactly as .github/workflows/release-*.yml
-            # uploads it: "PHOENIX_GUI" / "PHOENIX", with ".exe" on Windows. The
-            # extension is what keeps the two platforms' assets from colliding.
-            binname2=os.path.basename(binname)
-            if platform.system()=="Windows":
-                binname2=binname2+".exe"
-            url=baseurl+"/"+tag+"/"+binname2
-            if self.debug:
-                print("Trying to download",url)
-            downloaded=False
-            os.makedirs(self.result_path, exist_ok=True)
-            binpath=os.path.join(self.result_path, binname2)
-                
-            try:
-                ret=urllib.request.urlretrieve(url,binpath)
-                downloaded=True
-            except:
-                print("Error downloading",url,"to",binpath)
-                print("Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
-            if downloaded:
-                f = pathlib.Path(binpath)
-                f.chmod(f.stat().st_mode | stat.S_IEXEC)
-                cmd=binpath+" --help"
-                print("Trying to run the downloaded binary (",cmd,")")
-                try:    
-                    process = subprocess.Popen(cmd.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines = True)
-                    self.stdout, self.stderr = process.communicate()
-                    if process.returncode==0:
-                        if self.debug:
-                            print("Binary found at",binpath)
-                        self.bin_path=binpath
-                        self.have_bin=True
-                except:
-                    print("Downloaded binary is not working on your computer. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
-            
-                
-    def _append_project_export(self,runstring,save_phoenix):
-        # Build the trailing `--project export [<path>] [profile <p>]` of a
-        # runstring so the *binary* writes the .phoenix at end-of-run. Delegating
-        # keeps Python and C++ from ever diverging on the format; the caller can
-        # then analyse the result with load_phoenix().
-        #
-        # save_phoenix is interpreted as:
-        #   save_phoenix is True            -> default path + default profile (full)
-        #   save_phoenix == "full" | "config+state" | "config-only"
-        #                                   -> profile only, default path
-        #   save_phoenix == "<path>"         -> explicit path, default profile
-        #   save_phoenix == ("<path>", "<profile>") -> explicit path + profile
-        tokens=["--project","export"]
-        value=save_phoenix
+            print("Binary found at", self.bin_path)
+            if self.slangc:
+                print("Using slangc at", self.slangc)
+
+    # --- runstring construction --------------------------------------------
+
+    def _project_tokens(self, save_phoenix):
+        """Trailing `--project export ...` tokens for a runstring.
+
+        Delegating to the binary keeps Python and C++ from diverging on the
+        `.phoenix` format. `save_phoenix` may be True, a profile name, a path, or
+        a (path, profile) pair.
+        """
+        tokens = ["--project", "export"]
+        value = save_phoenix
         if value is True:
             pass
-        elif isinstance(value,(tuple,list)) and len(value)==2:
-            path,prof=value
+        elif isinstance(value, (tuple, list)) and len(value) == 2:
+            path, prof = value
             if path:
                 tokens.append(str(path))
             if prof in PROFILES:
-                tokens+=["profile",prof]
+                tokens += ["profile", prof]
         else:
-            value=str(value)
+            value = str(value)
             if value in PROFILES:
-                tokens+=["profile",value]
+                tokens += ["profile", value]
             else:
                 tokens.append(value)
-        return runstring+" "+" ".join(tokens)
+        return tokens
 
-    def build_runstring(self,config,save_phoenix=None):
-        """Serialise a config dict to the ``--system``/``--envelope`` CLI.
+    def _build_tokens(self, config, save_phoenix=None):
+        """Serialise a config dict to the PHOENIX argv list.
 
         System parameters are supplied inline after the system name
-        (``config["system"]`` = ``["gpscalar", "gamma_c", 0.005, ...]``);
-        envelope slots are one ``--envelope <slot> <args...>`` block each,
-        either a single flat list or a list of blocks. All other keys emit the
-        generic ``--<key> <values...>`` form (grid/time/output/backend/...).
+        (`config["system"]` = `["gpscalar", "gamma_c", 0.005, ...]`); envelope
+        slots are one `--envelope <slot> <args...>` block each, either a single
+        flat list or a list of blocks. All other keys emit the generic
+        `--<key> <values...>` form (grid/time/output/backend/...). The runtime
+        precision/backend/GPU/headless selection of the instance is appended last.
         """
-        runstring=self.bin_path or "PHOENIX"
-        cfg=dict(config)
+        cfg = dict(config)
+        tokens = [self.bin_path or "PHOENIX"]
+
         # System selection. `config["system"]` carries the name/path plus inline
-        # `<param> <value>` pairs and wins over the instance default:
-        #   config["system"] = ["gpscalar", "gamma_c", 0.005, "g_c", 2e-6]
-        # With no `system` key the instance's system is selected with defaults.
-        system=cfg.pop("system",None)
-        envelopes=cfg.pop("envelope",None)
+        # `<param> <value>` pairs and wins over the instance default.
+        system = cfg.pop("system", None)
+        envelopes = cfg.pop("envelope", None)
         if system is None:
-            runstring=runstring+" --system "+str(self.system)
-        elif isinstance(system,(list,tuple)):
-            runstring=runstring+" --system"
-            for e in system:
-                runstring=runstring+" "+str(e)
+            tokens += ["--system", str(self.system)]
+        elif isinstance(system, (list, tuple)):
+            tokens.append("--system")
+            tokens += [str(e) for e in system]
         else:
-            runstring=runstring+" --system "+str(system)
+            tokens += ["--system", str(system)]
+
         for k in cfg:
             # Output/FFT cadence: these take the unit-aware grammar
             #   --output [every <X> [it|ps|s]] <keys...>
             #   --fft    [every <X> [it|ps|s]]
             # A dict value {every, unit, keys} is the structured form; a list is
             # passed through as raw tokens.
-            if k=="output":
-                runstring=runstring+" --output"
-                v=cfg[k]
-                if isinstance(v,dict):
+            if k == "output":
+                tokens.append("--output")
+                v = cfg[k]
+                if isinstance(v, dict):
                     if v.get("every") is not None:
-                        runstring=runstring+" every "+str(v["every"])
+                        tokens += ["every", str(v["every"])]
                         if v.get("unit") is not None:
-                            runstring=runstring+" "+str(v["unit"])
-                    keys=v.get("keys")
+                            tokens.append(str(v["unit"]))
+                    keys = v.get("keys")
                     if keys is not None:
-                        for e in (keys if isinstance(keys,(list,tuple)) else [keys]):
-                            runstring=runstring+" "+str(e)
-                elif isinstance(v,(list,tuple)):
-                    for e in v:
-                        runstring=runstring+" "+str(e)
+                        tokens += [str(e) for e in
+                                   (keys if isinstance(keys, (list, tuple)) else [keys])]
+                elif isinstance(v, (list, tuple)):
+                    tokens += [str(e) for e in v]
                 else:
-                    runstring=runstring+" "+str(v)
+                    tokens.append(str(v))
                 continue
-            if k=="fft":
-                runstring=runstring+" --fft"
-                v=cfg[k]
-                if isinstance(v,dict):
+            if k == "fft":
+                tokens.append("--fft")
+                v = cfg[k]
+                if isinstance(v, dict):
                     if v.get("every") is not None:
-                        runstring=runstring+" every "+str(v["every"])
+                        tokens += ["every", str(v["every"])]
                         if v.get("unit") is not None:
-                            runstring=runstring+" "+str(v["unit"])
-                elif isinstance(v,(list,tuple)):
-                    for e in v:
-                        runstring=runstring+" "+str(e)
+                            tokens.append(str(v["unit"]))
+                elif isinstance(v, (list, tuple)):
+                    tokens += [str(e) for e in v]
                 elif v is not None and v is not True:
-                    runstring=runstring+" "+str(v)
+                    tokens.append(str(v))
                 continue
-            runstring=runstring+" --"+str(k)
-            if isinstance(cfg[k],list):
-                for e in cfg[k]:
-                    runstring=runstring+" "+str(e)
+            tokens.append("--" + str(k))
+            if isinstance(cfg[k], (list, tuple)):
+                tokens += [str(e) for e in cfg[k]]
             else:
-                runstring=runstring+" "+str(cfg[k])
+                tokens.append(str(cfg[k]))
+
         # Envelope slots. `envelopes` is either one flat block
         #   ["pulse", 1, "add", "width", 10, 10]
         # or a list of blocks (one `--envelope <slot> ...` per block):
         #   [["pulse", ...], ["pump", ...]]
         if envelopes is not None:
-            blocks=envelopes
-            if blocks and not isinstance(blocks[0],(list,tuple)):
-                blocks=[blocks]
+            blocks = envelopes
+            if blocks and not isinstance(blocks[0], (list, tuple)):
+                blocks = [blocks]
             for block in blocks:
-                runstring=runstring+" --envelope"
-                for e in block:
-                    runstring=runstring+" "+str(e)
-        runstring=runstring+" --path "+self.result_path
-        runstring=runstring+" --path ."
-        if not self.sfml:
-            runstring=runstring+" -nosfml"
-        # Device precision is a runtime choice, not a build-time one.
-        if self.precision:
-            runstring=runstring+" --precision "+str(self.precision)
-        if save_phoenix is not None:
-            runstring=self._append_project_export(runstring,save_phoenix)
-        return runstring
+                block = list(block)
+                if block:
+                    block[0] = _normalize_envelope_slot(block[0])
+                tokens.append("--envelope")
+                tokens += [str(e) for e in block]
 
-    def run(self,config,save_phoenix=None):
+        tokens += ["--path", self.result_path]
+        if self.backend:
+            tokens += ["--backend", str(self.backend)]
+        if self.gpu_id is not None:
+            tokens += ["--gpu", str(self.gpu_id)]
+        if self.precision:
+            tokens += ["--precision", str(self.precision)]
+        if self.headless:
+            tokens.append("-headless")
+        if save_phoenix is not None:
+            tokens += self._project_tokens(save_phoenix)
+        return tokens
+
+    def build_runstring(self, config, save_phoenix=None):
+        """The runstring as a single human-readable string (for display/tests)."""
+        return " ".join(self._build_tokens(config, save_phoenix))
+
+    # --- execution ----------------------------------------------------------
+
+    def run(self, config, save_phoenix=None):
         if not self.have_bin:
-            print("PHOENIX binary is missing. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
-            return
+            raise RuntimeError(self._binary_error or (
+                "No PHOENIX binary available. Pass binary=<path>, hint_path=<dir>, "
+                "or set PHOENIX_PATH."))
         os.makedirs(self.result_path, exist_ok=True)
-        runstring=self.build_runstring(config,save_phoenix=save_phoenix)
+        argv = self._build_tokens(config, save_phoenix=save_phoenix)
 
         if self.debug:
-            print(runstring)
+            print(" ".join(argv))
 
         env = os.environ.copy()
-        if not "LD_LIBRARY_PATH" in env:
-            env["LD_LIBRARY_PATH"]=""
-        env["LD_LIBRARY_PATH"]=env["LD_LIBRARY_PATH"]+":"+os.path.dirname(self.bin_path)
-        env["CUDA_VISIBLE_DEVICES"]=str(self.gpu_id)
-        
-        process = subprocess.Popen(runstring.split(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,env=env, universal_newlines = True)
-        out_block=[]
-        if self.doprint:
-            for line in process.stdout:
-                if self.debug:
-                    print(line)
-                else:
-                    if line.find("T =")>=0 or line.find("Progress:")>=0 or line.find("Current System:")>=0 or line.find("Runtime:")>=0 or line.find("Time per ps:")>=0:
-                        out_block.append(line)
-                    if line.find("Time per ps:")>=0:
-                        clear_output(wait=True)
-                        for l in out_block:
-                            sys.stdout.write(l)
-                        out_block=[]
-        self.stdout, self.stderr = process.communicate()
-        if process.returncode!=0:
+        # The runtime resolves slangc from the executable dir, then
+        # PHOENIX_SLANGC, then PATH. Pinning it to the bundle we found keeps a
+        # stale binary from silently picking up the wrong compiler.
+        if self.slangc:
+            env["PHOENIX_SLANGC"] = self.slangc
+        if self.gpu_id is not None:
+            env["CUDA_VISIBLE_DEVICES"] = str(self.gpu_id)
+
+        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env=env, text=True, encoding="utf-8", errors="replace")
+
+        # Drain stderr on a thread so a full pipe can never deadlock the run.
+        err_lines = []
+        drain = threading.Thread(
+            target=lambda: err_lines.extend(iter(process.stderr.readline, "")),
+            daemon=True)
+        drain.start()
+
+        out_block = []
+        out_lines = []
+        for line in process.stdout:
+            out_lines.append(line)
+            if not self.doprint:
+                continue
+            if self.debug:
+                self._console(line)
+                continue
+            if ("T =" in line or "Progress:" in line or "Current System:" in line
+                    or "Runtime:" in line or "Time per ps:" in line):
+                out_block.append(line)
+            if "Time per ps:" in line:
+                clear_output(wait=True)
+                for buffered in out_block:
+                    self._console(buffered)
+                out_block = []
+
+        process.wait()
+        drain.join()
+        self.stdout = "".join(out_lines)
+        self.stderr = "".join(err_lines)
+
+        if process.returncode != 0:
             print("Something went wrong. Please consult https://github.com/Schumacher-Group-UPB/PHOENIX. You can open an issue at https://github.com/Schumacher-Group-UPB/PHOENIX/issues/new.")
             print("Please check the error output:")
-            print(self.stderr)
-    
-    
+            self._console(self.stderr)
+        return process.returncode
