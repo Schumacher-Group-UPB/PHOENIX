@@ -17,9 +17,9 @@ system_parameters=(
     ##-------------------------- Output Parameters ---------------------------##
     #"--output <strings>"                                                   # Keywords of matrices to output to file
     #                                                                       # You can also specify "none" to disable all output, or "max" or "scalar" to not output matrices
-    #"--output every <X> [it|ps|s] <strings>"                               # Output cycle cadence + keys (it=iterations, ps=sim time, s=walltime)
-    #"--history <y> <points>"                                               # Output at most x history points. The history points are cached every output cycle.
-    #"--historyMatrix <start x> <end x> <start y> <end y>  <increment>"     # Output the history matrix every output cycle. 
+    #"--output every <X> [it|ps|s] <strings>"                               # Global cadence + keys (it=iterations, ps=sim time, s=walltime)
+    #"--output <channel> every <X> [it|ps|s]"                               # Per-channel cadence: gui|points|cuts|stats|history (multiple --output flags accumulate)
+    #"--historyMatrix zone <sx> <ex> <sy> <ey> interval <incr> time <start> end <endT>"  # History region; cadence via `--output history every ...`
     #"--outMat Scaling"                                                     # Output all matrices every output cycle, but scale their dimensions by the given factor
     #-nosfml                                                                # Disable SFML output
 

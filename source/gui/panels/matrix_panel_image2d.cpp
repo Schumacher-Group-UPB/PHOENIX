@@ -322,7 +322,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             tp.label = lbuf;
         }
         tp.is_complex = ctx.matrices[p.selected].isComplex();
-        ctx.tracked_points.add( std::move( tp ) );
+        ctx.tracked_points.add( std::move( tp ), &ctx );
         ctx.windows.tracked_points.open = true;
     }
 

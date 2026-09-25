@@ -290,11 +290,13 @@ Type::real Dispatcher::reduceNorm( Buffer& buffer, Type::uint32 count, DSL::Vect
 }
 
 std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
-                                                             Type::uint32 cols, Type::uint32 row_stride ) {
+                                                             Type::uint32 cols, Type::uint32 row_stride, KernelRuntime::ReduceMap map ) {
     if ( count == 0 )
         return { std::numeric_limits<Type::real>::max(), std::numeric_limits<Type::real>::lowest() };
+    // min/max of a plain sum is not meaningful; fall back to the magnitude map.
+    if ( map == KernelRuntime::ReduceMap::Sum ) map = KernelRuntime::ReduceMap::Abs2;
     void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
-    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride ), base, count );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Extrema, cols, row_stride, map ), base, count );
 
     // MinMax is a flat pair of consecutive reals (partials[0] = lo, [1] = hi).
     const DSL::VectorType acc = Reduce::realOf( elem );
@@ -302,6 +304,46 @@ std::pair<Type::real, Type::real> Dispatcher::reduceExtrema( Buffer& buffer, Typ
     std::vector<std::uint8_t> bytes( 2 * sz );
     reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
     return { Type::real( Reduce::decodeReal( bytes.data(), acc ) ), Type::real( Reduce::decodeReal( bytes.data() + sz, acc ) ) };
+}
+
+Type::real Dispatcher::reduceAbs( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
+                                  Type::uint32 cols, Type::uint32 row_stride ) {
+    if ( count == 0 ) return Type::real( 0 );
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Abs, cols, row_stride ), base, count );
+
+    const DSL::VectorType acc = Reduce::realOf( elem ); // |x| partials are always real
+    std::vector<std::uint8_t> bytes( DSL::vectorTypeSize( acc ) );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
+}
+
+void Dispatcher::gatherRegion( void* src_full, void* dst, DSL::VectorType elem,
+                               Type::uint32 full_w, Type::uint32 full_h,
+                               Type::uint32 out_w, Type::uint32 out_h,
+                               Type::uint32 x0, Type::uint32 y0,
+                               Type::uint32 sx, Type::uint32 sy,
+                               StreamHandle stream ) {
+    if ( out_w == 0 || out_h == 0 || !src_full || !dst ) return;
+    const Type::uint32 out_count = out_w * out_h;
+    const Type::uint32 block     = Reduce::kBlockSize;
+    const LaunchShape shape{ ( out_count + block - 1 ) / block, 1, 1, block, 1, 1 };
+
+    KernelRuntime::Key key;
+    key.family       = KernelRuntime::Family::Gather;
+    key.elem         = Reduce::elemFamily( elem );
+    key.n            = int( out_count );
+    key.gather_x0    = int( x0 );
+    key.gather_y0    = int( y0 );
+    key.gather_sx    = int( sx );
+    key.gather_sy    = int( sy );
+    key.gather_out_w  = int( out_w );
+    key.gather_full_w = int( full_w );
+
+    KernelRuntime::MatrixBindings m;
+    m.emplace( "data", DSL::SlangBuffer{ src_full, size_t( full_w ) * size_t( full_h ) } );
+    m.emplace( "out", DSL::SlangBuffer{ dst, size_t( out_count ) } );
+    kernels_->launch( key, m, 0, shape, "gather", 0, stream );
 }
 
 Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,

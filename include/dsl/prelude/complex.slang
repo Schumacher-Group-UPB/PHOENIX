@@ -152,6 +152,31 @@ T abs2<T>(T x) where T : IFloat
     return x * x;
 }
 
+// Element-family-agnostic Re/Im accessors, so one DSL body can select a
+// real-valued reduction map for both a complex and a real instantiation
+// (reduce_extrema_blocks). A real element has Re = x and Im = 0. The complex and
+// real overloads are disjoint (a real T cannot satisfy complex<T>), mirroring
+// abs2 above.
+T reval<T>(complex<T> z) where T : IFloat
+{
+    return z.r;
+}
+
+T imval<T>(complex<T> z) where T : IFloat
+{
+    return z.i;
+}
+
+T reval<T>(T x) where T : IFloat
+{
+    return x;
+}
+
+T imval<T>(T x) where T : IFloat
+{
+    return T(0);
+}
+
 // ---- Scalars mixed with complex (kernels use real * complex heavily) ----
 
 complex<T> cmul_scalar<T>(complex<T> z, T s) where T : IFloat

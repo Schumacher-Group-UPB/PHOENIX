@@ -120,7 +120,8 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
         const int old_max = max_hist;
         if ( historyWindowRow( "##tev_win", h ) ) {
             hist_window_ = h.window;
-            max_hist     = h.max;
+            // Propagate the cap to the store so the backend keeps that many.
+            ctx.tracked_points.setMaxHist( ctx, h.max );
             if ( h.max < old_max )
                 trimHistoryLocked( ctx, h.max );
             autoscale_ts_.x = autoscale_ts_.y = true; // re-follow after a window change

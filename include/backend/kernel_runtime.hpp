@@ -141,6 +141,7 @@ class KernelRuntime {
         NoiseScale,     ///< in-place per-channel rescale
         BandwidthProbe, ///< STREAM-style copy; measures achievable bandwidth
         FusedRK,        ///< whole fixed-step stage sequence in one tiled kernel
+        Gather,         ///< full grid -> compact region/point/line gather
     };
 
     /**
@@ -151,10 +152,18 @@ class KernelRuntime {
     enum class Elem { Complex, Real };
 
     /**
-     * @brief Pre-reduction map for the sum-family pass-1 kernels: Sum (plain element
-     * sum) or Abs2 (sum of |x|^2).
+     * @brief Pre-reduction map for the reduce-family pass-1 kernels.
+     *
+     *   Sum   plain element sum (keeps the element's own family)
+     *   Abs2  |x|^2 (norm / max-|psi|^2); real accumulator
+     *   Abs   |x| (mean magnitude); real accumulator
+     *   Re    real part; real accumulator
+     *   Im    imaginary part (0 for a real element); real accumulator
+     *
+     * The map is part of the codegen identity (see cacheKey) and is baked into
+     * the emitted pass-1 source, so one compiled variant serves exactly one map.
      */
-    enum class ReduceMap { Sum, Abs2 };
+    enum class ReduceMap { Sum, Abs2, Abs, Re, Im };
 
     /**
      * @brief Codegen identity of one kernel: family + baked parameters + flags.
@@ -203,6 +212,13 @@ class KernelRuntime {
          */
         int reduce_cols = 0;
         int reduce_stride = 0;
+        /**
+         * @brief Gather family: the global region (origin, strides) and the
+         * compact output shape. `gather_full_w` is the source full-grid row
+         * stride. Baked into the emitted body and part of the codegen identity.
+         */
+        int gather_x0 = 0, gather_y0 = 0, gather_sx = 1, gather_sy = 1;
+        int gather_out_w = 0, gather_full_w = 0;
         HaloTransferGeometry grid;  ///< halo scatter/gather: the MATRIX's own layout
                                     ///< (may differ from the solver's, e.g. the 1x1
                                     ///< halo-0 fft display matrices)

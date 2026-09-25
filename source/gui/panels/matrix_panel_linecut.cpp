@@ -42,7 +42,7 @@ void makeTrackedCut( GuiContext& ctx, const MatrixPanel& p ) {
                    tdesc.label.c_str(), axis_ch, p.slice_index,
                    (double)sys.p.t );
     tc.label = lbuf;
-    ctx.tracked_cuts.cuts.push_back( std::move( tc ) );
+    ctx.tracked_cuts.add( std::move( tc ), &ctx );
     ctx.windows.tracked_cuts.open = true;
 }
 

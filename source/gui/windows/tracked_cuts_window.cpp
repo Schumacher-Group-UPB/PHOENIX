@@ -174,7 +174,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         HistoryWindowControl h{ hist_window_, max_hist };
         if ( historyWindowRow( "##kymo_win", h ) ) {
             hist_window_ = h.window;
-            max_hist     = h.max;
+            // Propagate the cap to the store so the backend keeps that many.
+            ctx.tracked_cuts.setMaxHist( ctx, h.max );
         }
         // Retained-buffer memory readout: the bytes stored across all cuts plus
         // the frame count of the reference cut against its per-series cap

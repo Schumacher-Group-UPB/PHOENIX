@@ -105,32 +105,16 @@ void PHOENIX::Solver::syncDisplayMatrices() {
     }
 }
 
-PHOENIX::Type::uint32 _local_history_output_counter = 1;
-PHOENIX::Type::real  _local_history_last_t = 0.0;
 void PHOENIX::Solver::cacheMatrices() {
-    if ( not system.do_output_history_matrix ) {
-        // Reset the scheduling state so a later re-enable starts clean.
-        _local_history_output_counter = 1;
-        _local_history_last_t = 0.0;
+    // The write cadence is the `history` output channel, driven by the session;
+    // this only applies the start/end time gate and writes.
+    if ( not system.do_output_history_matrix )
         return;
-    }
     if ( system.p.t < system.output_history_start_time )
         return;
     if ( system.output_history_end_time > 0.0 && system.p.t > system.output_history_end_time )
         return;
 
-    // ps-based interval takes precedence; otherwise fall back to the step counter.
-    if ( system.history_interval_ps > 0.0 ) {
-        if ( _local_history_last_t > 0.0 && system.p.t - _local_history_last_t < system.history_interval_ps )
-            return;
-        _local_history_last_t = system.p.t;
-    } else {
-        if ( _local_history_output_counter < system.output_history_matrix_every ) {
-            _local_history_output_counter++;
-            return;
-        }
-        _local_history_output_counter = 1;
-    }
     std::string suffix = "_" + std::to_string( system.p.t );
     outputMatrices( system.history_matrix_start_x, system.history_matrix_end_x, system.history_matrix_start_y, system.history_matrix_end_y, system.history_matrix_output_increment, suffix, "timeoutput/" );
 }

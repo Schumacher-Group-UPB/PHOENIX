@@ -24,12 +24,20 @@ void PHOENIX::SystemParameters::validateInputs() {
 
     // Cadence validation. A ps cadence below twice the timestep is only a
     // performance warning (it caches nearly every step); `it`/`s` are always
-    // well-defined. A non-positive value is an error.
-    if ( output_cadence.enabled ) {
-        if ( output_cadence.value <= 0 )
-            fail( "--output every must be greater than 0." );
-        else if ( output_cadence.unit == CadenceUnit::Picoseconds && output_cadence.value < 2 * p.dt )
-            PHOENIX::print::warn( "Output cadence = " + formatCadence( output_cadence ) + " is very small! This may lead to slower runtimes due to extensive caching." );
+    // well-defined. A non-positive value is an error. The global cadence and
+    // every per-channel override are checked.
+    const auto check_cadence = [&]( const Cadence& cad, const std::string& what ) {
+        if ( !cad.enabled ) return;
+        if ( cad.value <= 0 )
+            fail( what + " every must be greater than 0." );
+        else if ( cad.unit == CadenceUnit::Picoseconds && cad.value < 2 * p.dt )
+            PHOENIX::print::warn( what + " = " + formatCadence( cad ) + " is very small! This may lead to slower runtimes due to extensive caching." );
+    };
+    check_cadence( output_schedule.global, "--output" );
+    for ( int c = 0; c < kOutputChannelCount; ++c ) {
+        const auto ch = static_cast<OutputChannel>( c );
+        if ( output_schedule.isOverridden( ch ) )
+            check_cadence( output_schedule.effective( ch ), std::string( "--output " ) + outputChannelName( ch ) );
     }
     if ( fft_cadence.enabled ) {
         if ( fft_cadence.value <= 0 )

@@ -313,20 +313,55 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
     ImGui::EndDisabled();
     attachTooltip( "Write every output matrix once, right now, with a \"_manual\" suffix." );
 
-    // Output cadence: the single cycle that drives display download, scalar
-    // caching, history matrices and analysis sampling.
+    // Output cadences. The global cadence is the default for every channel; each
+    // channel can be overridden independently. All pickers live here.
     {
-        PHOENIX::Cadence tmp = sys.output_cadence;
+        PHOENIX::Cadence tmp = sys.output_schedule.global;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Output every" );
+        ImGui::TextUnformatted( "Output every (all)" );
         ImGui::SameLine();
         if ( cadenceEditor( "outputcad", tmp, false ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            sys.output_cadence = tmp;
+            sys.output_schedule.global = tmp;
             ctx.solver_ctl.markParametersDirty();
         }
-        attachTooltip( "Output-cycle cadence. it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
+        attachTooltip( "Global output-cycle cadence: the default for every channel below.\n"
+                       "it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
     }
+
+    // One row per channel: [x] override -> cadence editor. Unchecked = inherit
+    // the global cadence.
+    const auto channel_row = [&]( const char* label, const char* id, PHOENIX::OutputChannel ch ) {
+        PHOENIX::Cadence eff = sys.output_schedule.effective( ch );
+        bool overridden = sys.output_schedule.isOverridden( ch );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( label );
+        ImGui::SameLine();
+        if ( ImGui::Checkbox( ( std::string( "##ovr" ) + id ).c_str(), &overridden ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            if ( overridden )
+                sys.output_schedule.set( ch, eff );
+            else
+                sys.output_schedule.clear( ch );
+            ctx.solver_ctl.markParametersDirty();
+        }
+        attachTooltip( "Tick to override this channel; untick to inherit the global cadence." );
+        ImGui::SameLine();
+        bool changed = false;
+        if ( !overridden ) ImGui::BeginDisabled();
+        changed = cadenceEditor( id, eff, false );
+        if ( !overridden ) ImGui::EndDisabled();
+        if ( changed && overridden ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.output_schedule.set( ch, eff );
+            ctx.solver_ctl.markParametersDirty();
+        }
+    };
+    channel_row( "GUI every",     "cadgui",  PHOENIX::OutputChannel::Gui );
+    channel_row( "Points every",  "cadpts",  PHOENIX::OutputChannel::Points );
+    channel_row( "Cuts every",    "cadcut",  PHOENIX::OutputChannel::Cuts );
+    channel_row( "Stats every",   "cadstat", PHOENIX::OutputChannel::Stats );
+    channel_row( "History every", "cadhist", PHOENIX::OutputChannel::History );
 
     // FFT filter cadence (off by default; the checkbox enables/disables it).
     {

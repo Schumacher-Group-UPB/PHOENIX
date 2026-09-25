@@ -1806,8 +1806,12 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     check( "reduce_blocks_real", reduce );
     reduce.flag_defines = { { "PHOENIX_REDUCE_ABS2", "1" } };
     check( "reduce_blocks_real", reduce ); // abs2 flavor (flag path)
+    reduce.flag_defines = { { "PHOENIX_REDUCE_ABS", "1" } };
+    check( "reduce_blocks_real", reduce ); // |x| flavor (mean magnitude)
+    reduce.flag_defines = { { "PHOENIX_REDUCE_ABS2", "1" } };
     check( "reduce_blocks_sum_complex", reduce );
     check( "reduce_blocks_abs2_complex", reduce );
+    check( "reduce_blocks_abs_complex", reduce ); // sum of |z|
     PHOENIX::DSL::EmitConfig finish = { .kernel_name = "reduce_finish_real", .ceiling = fp32, .geometry = linear, .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
     check( "reduce_finish_real", finish );
     check( "reduce_finish_complex", finish );
@@ -1822,9 +1826,36 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     extrema_blocks.type_aliases = { { "$T", "complex64 | complex32" },
                                     { "$P", "float64 | float32" } };
     check( "reduce_extrema_blocks", extrema_blocks );
+    // Pre-reduction map variants (1=Re, 2=Im, 3=|x|) for both element families.
+    for ( int m = 1; m <= 3; ++m ) {
+        auto ec = extrema_blocks;
+        ec.kernel_name = "reduce_extrema_blocks_complex_map" + std::to_string( m );
+        ec.flag_defines = { { "PHOENIX_REDUCE_MAP", std::to_string( m ) } };
+        check( "reduce_extrema_blocks", ec );
+    }
+    {
+        auto er = extrema_blocks;
+        er.kernel_name = "reduce_extrema_blocks_real_map1";
+        er.type_aliases = { { "$T", "float64 | float32 | float16" },
+                            { "$P", "float64 | float32 | float16" } };
+        er.flag_defines = { { "PHOENIX_REDUCE_MAP", "1" } };
+        check( "reduce_extrema_blocks", er );
+    }
     PHOENIX::DSL::EmitConfig extrema_finish = finish;
     extrema_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
     check( "reduce_extrema_finish", extrema_finish );
+
+    // Gather: compact region/point/line extraction from a full-grid buffer.
+    {
+        PHOENIX::DSL::EmitConfig g = { .kernel_name = "gather_region", .ceiling = fp32, .geometry = linear,
+                                       .block_size = 256, .kind = PHOENIX::DSL::SkeletonKind::Linear };
+        g.type_aliases = { { "$T", "complex64 | complex32" } };
+        g.bake_set = { { "out_w", "4" }, { "full_w", "8" }, { "x0", "1" }, { "y0", "0" }, { "sx", "2" }, { "sy", "1" } };
+        check( "gather_region", g );
+        g.kernel_name = "gather_region_real";
+        g.type_aliases = { { "$T", "float64 | float32 | float16" } };
+        check( "gather_region", g );
+    }
 
     // Philox RNG + noise kernels (full-grid over the buffer).
     check( "rng_gaussian", { .kernel_name = "rng_gaussian", .ceiling = fp32, .geometry = linear } );

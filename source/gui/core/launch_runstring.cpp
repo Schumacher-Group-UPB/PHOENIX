@@ -209,8 +209,16 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         out.errors.push_back( "--tmax must be greater than 0." );
     if ( !( p.dt > 0 ) )
         out.errors.push_back( "--tstep (dt) must be greater than 0." );
-    if ( sys->output_cadence.enabled && !( sys->output_cadence.value > 0 ) )
+    if ( sys->output_schedule.global.enabled && !( sys->output_schedule.global.value > 0 ) )
         out.errors.push_back( "--output every must be greater than 0." );
+    for ( int c = 0; c < PHOENIX::kOutputChannelCount; ++c ) {
+        const auto ch = static_cast<PHOENIX::OutputChannel>( c );
+        if ( !sys->output_schedule.isOverridden( ch ) ) continue;
+        const auto& cad = sys->output_schedule.effective( ch );
+        if ( cad.enabled && !( cad.value > 0 ) )
+            out.errors.push_back( std::string( "--output " ) + PHOENIX::outputChannelName( ch ) +
+                                  " every must be greater than 0." );
+    }
     if ( sys->fft_cadence.enabled && !( sys->fft_cadence.value > 0 ) )
         out.errors.push_back( "--fft every must be greater than 0." );
 

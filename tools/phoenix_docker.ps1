@@ -29,7 +29,7 @@
                 [ValueParameter]@{ 
                     Keys = @("--output"); 
                     Name = "output"; 
-                    Description = "Output keys plus optional 'every <X> [it|ps|s]' cadence clause.";
+                    Description = "Output keys plus cadence clauses: 'every <X> [it|ps|s]' (global) and '<channel> every <X> [it|ps|s]' for gui|points|cuts|stats|history.";
                 },
                 [ValueParameter]@{ 
                     Keys = @("--outputFileType"); 
@@ -94,16 +94,11 @@
 
                 # Iteration is configured through --solver above.
 
-                # History
+                # History (write cadence is the `history` output channel, see --output)
                 [ValueParameter]@{ 
                     Keys = @("--historyMatrix"); 
                     Name = "historyMatrix"; 
-                    Description = "Matrix history output settings.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--historyTime"); 
-                    Name = "historyTime"; 
-                    Description = "Time-based matrix output control.";
+                    Description = "History-matrix region (zone/interval/time/end); cadence via --output history every ...";
                 },
 
                 # Physics Parameters

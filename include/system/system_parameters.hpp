@@ -17,6 +17,7 @@
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
 #include "system/cadence.hpp"
+#include "system/output_schedule.hpp"
 #include "system/param_value.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
@@ -260,20 +261,18 @@ class SystemParameters {
 
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0, history_matrix_output_increment = 1; ///< History-matrix region and subsampling.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
-    Type::uint32 output_history_matrix_every = 1;     ///< Scales the output cycle for the history matrices with this value.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     /**
      * @brief Stop outputting history matrices after this time (0 = until simulation end).
      *
-     * Registry-owned (--historyEndTime / --historyInterval) and therefore
+     * Registry-owned (--historyEndTime) and therefore
      * initialised HERE rather than in init(): the registry pass
      * (applyParametersFromArgv) runs before init()'s history block, so a default
      * assigned in that block would clobber a value given on the command line.
      * Keep the registry the only writer for anything with a cli_arg key.
      */
     Type::real output_history_end_time = 0.0;
-    Type::real history_interval_ps = 0.0;     ///< History interval in ps; 0 = fall back to output_history_matrix_every (steps).
-    Cadence output_cadence;                   ///< Output-cycle cadence (`--output every <X> [it|ps|s]`).
+    OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
 
     bool do_overwrite_dt; ///< True when the timestep may be overwritten.
 
@@ -486,7 +485,9 @@ class SystemParameters {
     bool fftScheduled() const { return fft_cadence.enabled; }
 
     /** @brief True when the periodic output cycle runs (`--output every`, on by default). */
-    bool outputCadenceEnabled() const { return output_cadence.enabled; }
+    bool outputCadenceEnabled() const { return output_schedule.global.enabled; }
+    /** @brief Effective cadence of an output/measurement channel. */
+    const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 
     /** @brief True when the stochastic term is enabled. */
     bool evaluateStochastic();

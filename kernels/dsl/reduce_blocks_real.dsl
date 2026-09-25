@@ -25,7 +25,12 @@ sdata : float64 | float32
     // identity (0) instead of reading past the buffer.
     var in_range = i < phx_domain;
     var idx_safe = in_range ? idx : 0;
-    #if PHOENIX_REDUCE_ABS2
+    #if PHOENIX_REDUCE_ABS
+        // |x| without a type-specific sqrt: `zero` is the element's own 0.
+        var zero  = data[idx_safe] - data[idx_safe];
+        var mag   = data[idx_safe] < zero ? zero - data[idx_safe] : data[idx_safe];
+        var local = in_range ? mag : zero;
+    #elif PHOENIX_REDUCE_ABS2
         var local = in_range ? data[idx_safe] * data[idx_safe] : data[idx_safe] - data[idx_safe];
     #else
         var local = in_range ? data[idx_safe] : data[idx_safe] - data[idx_safe];

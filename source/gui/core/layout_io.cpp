@@ -307,10 +307,10 @@ std::string applyLayoutState( GuiContext& ctx, const LayoutState& layout ) {
     // run does not keep the oversized deques until the next push.
     const auto& h = layout.history;
     const int p_max = std::max( h.points_max_hist, kMinHistoryWindow );
-    ctx.tracked_points.max_hist = p_max;
+    ctx.tracked_points.setMaxHist( ctx, p_max ); // also propagates to the store
     ctx.windows.tracked_points.setWindowDepth( std::clamp( h.points_window, kMinHistoryWindow, p_max ) );
     const int c_max = std::max( h.cuts_max_hist, kMinHistoryWindow );
-    ctx.tracked_cuts.max_hist = c_max;
+    ctx.tracked_cuts.setMaxHist( ctx, c_max ); // also propagates to the store
     ctx.windows.tracked_cuts.setWindowDepth( std::clamp( h.cuts_window, kMinHistoryWindow, c_max ) );
     const int e_max = std::max( h.envelope_max_hist, kMinHistoryWindow );
     ctx.env_histories.max_hist = e_max;

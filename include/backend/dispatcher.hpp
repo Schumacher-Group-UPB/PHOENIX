@@ -367,10 +367,46 @@ class Dispatcher {
      *                than a byte size.
      * @param offset  start this many ELEMENTS into the buffer's device side.
      * @param cols / row_stride  interior strided domain (0/0 = contiguous).
-     * @return        {min, max} of |element|^2, both real.
+     * @param map     the reduced scalar: Abs2 (default), Abs, Re or Im. Sum is
+     *                not meaningful for min/max and falls back to Abs2.
+     * @return        {min, max} of the mapped scalar, both real.
      */
     std::pair<Type::real, Type::real> reduceExtrema( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
-                                                     Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+                                                     Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                                                     KernelRuntime::ReduceMap map = KernelRuntime::ReduceMap::Abs2 );
+
+    /**
+     * @brief Sum of |element| (mean magnitude numerator).
+     * @param buffer  the device buffer to reduce.
+     * @param count   number of ELEMENTS to reduce.
+     * @param elem    device element type; see reduceNorm.
+     * @param offset  start this many ELEMENTS into the buffer's device side.
+     * @param cols / row_stride  interior strided domain (0/0 = contiguous).
+     * @return        the sum of |x|, as a real.
+     */
+    Type::real reduceAbs( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
+                          Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+
+    /**
+     * @brief Gather a compact region/point/line from a full-grid device buffer.
+     *
+     * A point is `out_w = out_h = 1`; a row/column cut is a 1-wide region with
+     * stride 1; a window may decimate with `sx`/`sy`.
+     *
+     * @param src_full  device address of the full-grid source (full_w x full_h).
+     * @param dst       device address of the compact output (out_w*out_h elems).
+     * @param elem      device element type.
+     * @param full_w/full_h  source full-grid dimensions (row stride = full_w).
+     * @param out_w/out_h    compact output dimensions.
+     * @param x0/y0     global origin of the region.
+     * @param sx/sy     global sample strides (1 = every element).
+     */
+    void gatherRegion( void* src_full, void* dst, DSL::VectorType elem,
+                       Type::uint32 full_w, Type::uint32 full_h,
+                       Type::uint32 out_w, Type::uint32 out_h,
+                       Type::uint32 x0, Type::uint32 y0,
+                       Type::uint32 sx = 1, Type::uint32 sy = 1,
+                       StreamHandle stream = nullptr );
 
     /**
      * @brief Plain element sum (no abs2 map), kept complex.

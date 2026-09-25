@@ -203,6 +203,7 @@ const char* familyName( KernelRuntime::Family f ) {
         case KernelRuntime::Family::NoiseScale: return "noise_scale";
         case KernelRuntime::Family::BandwidthProbe: return "bandwidth_probe";
         case KernelRuntime::Family::FusedRK: return "fused_rk";
+        case KernelRuntime::Family::Gather: return "gather";
     }
     return "kernel";
 }
@@ -212,7 +213,28 @@ const char* elemText( KernelRuntime::Elem e ) {
 }
 
 const char* mapText( KernelRuntime::ReduceMap m ) {
-    return m == KernelRuntime::ReduceMap::Abs2 ? "a" : "s";
+    switch ( m ) {
+        case KernelRuntime::ReduceMap::Abs2: return "a";
+        case KernelRuntime::ReduceMap::Abs:  return "m";
+        case KernelRuntime::ReduceMap::Re:   return "r";
+        case KernelRuntime::ReduceMap::Im:   return "i";
+        case KernelRuntime::ReduceMap::Sum:  break;
+    }
+    return "s";
+}
+
+// The numeric map id the reduce_extrema_blocks DSL body branches on
+// (0 = |x|^2, 1 = Re, 2 = Im, 3 = |x|). Deliberately distinct from the enum's
+// storage order so the DSL contract is explicit and stable.
+int dslReduceMapId( KernelRuntime::ReduceMap m ) {
+    switch ( m ) {
+        case KernelRuntime::ReduceMap::Re:  return 1;
+        case KernelRuntime::ReduceMap::Im:  return 2;
+        case KernelRuntime::ReduceMap::Abs: return 3;
+        case KernelRuntime::ReduceMap::Abs2: break;
+        case KernelRuntime::ReduceMap::Sum:  break;
+    }
+    return 0;
 }
 
 const char* flagText( bool value ) {
@@ -317,6 +339,10 @@ std::string KernelRuntime::Key::cacheKey() const {
     s += "|n" + std::to_string( n );
     // Strided reduce pass-1 domain (0/0 = contiguous).
     s += "|rc" + std::to_string( reduce_cols ) + "," + std::to_string( reduce_stride );
+    // Gather region + compact output shape (baked into the emitted body).
+    s += "|gg" + std::to_string( gather_x0 ) + "," + std::to_string( gather_y0 ) + ","
+         + std::to_string( gather_sx ) + "," + std::to_string( gather_sy ) + ","
+         + std::to_string( gather_out_w ) + "," + std::to_string( gather_full_w );
     // halo transfer layout (the matrix's own geometry; part of codegen)
     s += "|g" + std::to_string( grid.full_cols ) + "," + std::to_string( grid.full_rows ) + ","
          + std::to_string( grid.subgrids_columns ) + "," + std::to_string( grid.subgrids_rows ) + ","
@@ -705,12 +731,19 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { key.n, 1, 0, 0, key.n };
             switch ( key.family ) {
                 case Family::ReduceBlocks: {
-                    if ( key.elem == Elem::Real )
+                    if ( key.elem == Elem::Real ) {
                         cfg.flag_defines["PHOENIX_REDUCE_ABS2"] = flagText( key.map == ReduceMap::Abs2 );
+                        cfg.flag_defines["PHOENIX_REDUCE_ABS"]  = flagText( key.map == ReduceMap::Abs );
+                    }
                     bakeReduceStride( cfg, key );
-                    const char* src = key.elem == Elem::Complex
-                                          ? ( key.map == ReduceMap::Abs2 ? kDslSource_reduce_blocks_abs2_complex : kDslSource_reduce_blocks_sum_complex )
-                                          : kDslSource_reduce_blocks_real;
+                    const char* src;
+                    if ( key.elem == Elem::Complex ) {
+                        if      ( key.map == ReduceMap::Abs2 ) src = kDslSource_reduce_blocks_abs2_complex;
+                        else if ( key.map == ReduceMap::Abs )  src = kDslSource_reduce_blocks_abs_complex;
+                        else                                   src = kDslSource_reduce_blocks_sum_complex;
+                    } else {
+                        src = kDslSource_reduce_blocks_real;
+                    }
                     meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
                     break;
                 }
@@ -725,6 +758,10 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                         { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
                         { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
                     };
+                    // 0=|x|^2, 1=Re, 2=Im, 3=|x|. Baked into the pass-1 body; the
+                    // map is already in cacheKey, so each map is its own variant.
+                    cfg.flag_defines["PHOENIX_REDUCE_MAP"] =
+                        std::to_string( dslReduceMapId( key.map ) );
                     bakeReduceStride( cfg, key );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
@@ -757,6 +794,23 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             // Pure linear domain: no halo, no subgrids, just key.n elements.
             cfg.geometry = { key.n, 1, 0, 0, key.n };
             meta = DSL::emitKernel( kDslSource_bandwidth_probe, cfg.kernel_name, cfg );
+            break;
+        }
+        case Family::Gather: {
+            // Compact output: one thread per requested element reads the
+            // full-grid staging buffer. The region (origin/stride/full row
+            // stride) and the output width are baked.
+            cfg.kind = DSL::SkeletonKind::Linear;
+            cfg.block_size = 256;
+            cfg.geometry = { key.n, 1, 0, 0, key.n };
+            cfg.type_aliases = { { "$T", haloElemTypes( key.elem ) } };
+            cfg.bake_set["out_w"]  = std::to_string( key.gather_out_w );
+            cfg.bake_set["full_w"] = std::to_string( key.gather_full_w );
+            cfg.bake_set["x0"]     = std::to_string( key.gather_x0 );
+            cfg.bake_set["y0"]     = std::to_string( key.gather_y0 );
+            cfg.bake_set["sx"]     = std::to_string( key.gather_sx );
+            cfg.bake_set["sy"]     = std::to_string( key.gather_sy );
+            meta = DSL::emitKernel( kDslSource_gather_region, cfg.kernel_name, cfg );
             break;
         }
         case Family::RngGaussian:

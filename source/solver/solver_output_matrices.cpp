@@ -107,19 +107,37 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         // Write every allocated group. Group 0 is the plain `<output_name>`;
         // group k>0 gets a `_k` suffix before the caller's suffix (`KEY`,
         // `KEY_1`, ...), matching the initial dump.
+        //
+        // The region is gathered ON DEVICE into a compact buffer and only those
+        // elements are downloaded (DeviceMatrix::extractRegion), so a history
+        // sub-window/subsample never pays for a full-grid host copy. The buffer
+        // is already cropped, so it is queued as a full w x h matrix with
+        // increment 1.
+        const auto clamp = []( Type::uint32 s, Type::uint32 e, Type::uint32 n ) {
+            return std::pair<Type::uint32, Type::uint32>{ s > n ? n : s, e > n ? n : e };
+        };
+        const auto [cx0, cx1] = clamp( start_x, end_x, system.p.N_c );
+        const auto [cy0, cy1] = clamp( start_y, end_y, system.p.N_r );
+        const Type::uint32 inc = increment == 0 ? 1u : increment;
+        const Type::uint32 out_w = ( cx1 > cx0 ) ? ( cx1 - cx0 + inc - 1 ) / inc : 0u;
+        const Type::uint32 out_h = ( cy1 > cy0 ) ? ( cy1 - cy0 + inc - 1 ) / inc : 0u;
+        if ( out_w == 0 || out_h == 0 ) continue;
+
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
-                Type::host_vector<Type::complex> buffer = h.complex_mat->getFullMatrix( true, g );
-                filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+                Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
+                if ( buffer.empty() ) continue;
+                filehandler.queueComplexMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
             }
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
-                Type::host_vector<Type::real> buffer = h.real_mat->getFullMatrix( true, g );
-                filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, header_information, name );
+                Type::host_vector<Type::real> buffer = h.real_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
+                if ( buffer.empty() ) continue;
+                filehandler.queueRealMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
             }
         }
     }

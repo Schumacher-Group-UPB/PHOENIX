@@ -75,7 +75,8 @@ class EnvelopeHistorySet {
  * a short history.
  */
 struct MatrixStatsEntry {
-    std::string       label;      ///< matrix label
+    std::string       label;       ///< matrix label
+    int               engine_idx = -1; ///< index into the session's stats store (-1 = mirror only)
     std::deque<float> times;      ///< simulation times of the samples
     std::deque<float> max_abs;    ///< max |z|
     std::deque<float> max_abs2;   ///< max |z|^2

@@ -151,6 +151,15 @@ class SimulationSession {
     /** @brief Whether per-launch output suffixing is enabled (see setOutputAutoSuffix). */
     static bool outputAutoSuffix();
 
+    /**
+     * @brief The shared measurement store (point/cut/stats series), or nullptr
+     * without a solver. The solver thread samples it at each channel cadence
+     * under the display mutex; GUI readers must hold that lock too.
+     */
+    PHOENIX::Analysis::AnalysisEngine* analysisEngine() {
+        return solver_ ? &analysis_ : nullptr;
+    }
+
    private:
     /**
      * @brief The worker body. Advances the simulation, applies timeline events, and

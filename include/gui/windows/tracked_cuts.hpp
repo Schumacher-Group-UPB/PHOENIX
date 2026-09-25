@@ -22,6 +22,7 @@ struct GuiContext;
 /** @brief Kymograph (space-time) accumulation of a line cut. */
 struct TrackedCut {
     int         matrix_idx  = 0; ///< index into the matrix registry
+    int         engine_idx  = -1; ///< index into the session's measurement store
     int         slice_axis  = 0; ///< 0 = fixed col (vary Y), 1 = fixed row (vary X)
     int         slice_index = 0; ///< column or row index in original matrix
     int         slice_len   = 0; ///< spatial width of the cut (N_r or N_c)
@@ -128,10 +129,23 @@ class TrackedCutSeries {
     int                     max_hist = 1024;   ///< FIFO depth, user-settable (no hard ceiling)
 
     /**
-     * @brief Extract one spatial slice per enabled cut from the synced host matrices
-     *        (locks the display mutex when a solver thread is attached).
+     * @brief Append a cut. When @p ctx is non-null it is also registered with the
+     *        session's shared measurement store (sampled on the `cuts` channel);
+     *        @p engine_idx is passed by the CLI-seeding path.
+     */
+    void add( TrackedCut tc, GuiContext* ctx = nullptr, int engine_idx = -1 );
+
+    /**
+     * @brief Pull every enabled cut's frames from the shared measurement store
+     *        (falls back to the synced display mirror). Locks the display mutex.
      */
     void sample( GuiContext& ctx );
+
+    /**
+     * @brief Set the FIFO cap and propagate it to every store entity. Locks the
+     *        display mutex.
+     */
+    void setMaxHist( GuiContext& ctx, int new_max );
 };
 
 } // namespace PHOENIX::Gui

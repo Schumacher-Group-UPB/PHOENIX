@@ -28,6 +28,7 @@ constexpr const char* kTimeEvolutionFftWindowId = "Time Evolution FFT##tevfft";
 /** @brief Time-series of a single pixel across matrices. */
 struct TrackedPoint {
     int         matrix_idx = 0;             ///< index into the matrix registry
+    int         engine_idx = -1;            ///< index into the session's measurement store
     int         col = 0, row = 0;           ///< pixel coords in original matrix (ci, ri)
     float       x_phys = 0.f, y_phys = 0.f; ///< physical coordinates at time of creation
     std::string label;                      ///< e.g. "Psi+ @ (100, 50)  t₀=5.2 ps"
@@ -124,14 +125,28 @@ class TrackedPointSeries {
      */
     int focus_point_request = -1;
 
-    /** @brief Append with an auto-assigned HSV-cycled color. */
-    void add( TrackedPoint tp );
+    /**
+     * @brief Append with an auto-assigned HSV-cycled color.
+     *
+     * When @p ctx is non-null the point is also registered with the session's
+     * shared measurement store (so it is sampled at the `points` channel
+     * cadence). @p engine_idx is passed by the CLI-seeding path, which binds to
+     * the store entities built from the same specs, in order.
+     */
+    void add( TrackedPoint tp, GuiContext* ctx = nullptr, int engine_idx = -1 );
 
     /**
-     * @brief Sample every enabled point from the synced host matrices (locks the
-     *        display mutex when a solver thread is attached).
+     * @brief Pull every enabled point's series from the shared measurement store
+     *        (falls back to the synced display mirror when the store has no
+     *        entity). Locks the display mutex.
      */
     void sample( GuiContext& ctx );
+
+    /**
+     * @brief Set the FIFO cap and propagate it to every store entity, so the
+     *        backend actually keeps that many samples. Locks the display mutex.
+     */
+    void setMaxHist( GuiContext& ctx, int new_max );
 };
 
 } // namespace PHOENIX::Gui

@@ -24,9 +24,9 @@ namespace {
 // window must skip them or they would be edited in two places at once.
 bool isHistoryKey( const char* cli_key ) {
     static const char* kKeys[] = {
-        "--historyMatrix", "--historyStartTime", "--historyEndTime", "--historyInterval",
-        "--historyEvery", "--historySubsample", "--historyStartX", "--historyStartY",
-        "--historyEndX", "--historyEndY", "--historyTime",
+        "--historyMatrix", "--historyStartTime", "--historyEndTime",
+        "--historySubsample", "--historyStartX", "--historyStartY",
+        "--historyEndX", "--historyEndY",
     };
     if ( !cli_key ) return false;
     for ( const char* k : kKeys )

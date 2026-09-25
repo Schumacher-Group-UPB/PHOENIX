@@ -31,43 +31,8 @@ bool AnalysisEngine::configure( std::vector<PointTrackSpec> points,
     Lx_ = src->physLenX();
     Ly_ = src->physLenY();
 
-    for ( auto& spec : points ) {
-        PointState p;
-        p.spec = spec;
-        p.series.matrix     = spec.matrix;
-        p.series.col        = spec.col;
-        p.series.row        = spec.row;
-        p.series.max_hist   = std::max( 10, spec.hist_window );
-        p.series.is_complex = true; // corrected on first resolve
-        p.series.ts_mask    = SER_ABS;
-        p.series.fft_mask   = SER_ABS;
-        // Primary FFT component mask from the `comp` keyword.
-        const std::string c = spec.comp.empty() ? "abs" : spec.comp;
-        if      ( c == "abs2" ) p.series.fft_mask = SER_ABS2;
-        else if ( c == "re"   ) p.series.fft_mask = SER_RE;
-        else if ( c == "im"   ) p.series.fft_mask = SER_IM;
-        else if ( c == "arg"  ) p.series.fft_mask = SER_ARG;
-        else if ( c == "z"    ) p.series.fft_mask = SER_Z;
-        else                    p.series.fft_mask = SER_ABS;
-        p.cfg.threshold_rel    = spec.peak_threshold;
-        p.cfg.max_peaks        = spec.max_peaks;
-        p.cfg.max_tracks       = spec.max_tracks;
-        p.cfg.track_tolerance  = spec.track_tolerance;
-        p.cfg.max_gap          = spec.max_gap;
-        p.cfg.dump_scatter     = true;
-        p.cfg.auto_track_new   = true; // follow every detected peak, so peaks.csv is produced
-        points_.push_back( std::move( p ) );
-    }
-    for ( auto& spec : cuts ) {
-        CutState c;
-        c.spec        = spec;
-        c.series.matrix      = spec.matrix;
-        c.series.slice_axis  = spec.slice_axis;
-        c.series.slice_index = spec.slice_index;
-        c.series.max_hist    = std::max( 10, spec.hist_window );
-        c.comp               = parseComp( spec.comp, CutComp::Abs );
-        cuts_.push_back( std::move( c ) );
-    }
+    for ( auto& spec : points ) points_.push_back( makePointState( spec ) );
+    for ( auto& spec : cuts )   cuts_.push_back( makeCutState( spec ) );
     for ( auto& spec : stats ) {
         StatsState s;
         s.spec        = spec;
@@ -77,23 +42,127 @@ bool AnalysisEngine::configure( std::vector<PointTrackSpec> points,
     return true;
 }
 
-void AnalysisEngine::sample( double t_ ) {
+AnalysisEngine::PointState AnalysisEngine::makePointState( const PointTrackSpec& spec ) const {
+    PointState p;
+    p.spec = spec;
+    p.series.matrix     = spec.matrix;
+    p.series.col        = spec.col;
+    p.series.row        = spec.row;
+    p.series.max_hist   = std::max( 10, spec.hist_window );
+    p.series.is_complex = true; // corrected on first resolve
+    p.series.ts_mask    = SER_ABS;
+    p.series.fft_mask   = SER_ABS;
+    // Primary FFT component mask from the `comp` keyword.
+    const std::string c = spec.comp.empty() ? "abs" : spec.comp;
+    if      ( c == "abs2" ) p.series.fft_mask = SER_ABS2;
+    else if ( c == "re"   ) p.series.fft_mask = SER_RE;
+    else if ( c == "im"   ) p.series.fft_mask = SER_IM;
+    else if ( c == "arg"  ) p.series.fft_mask = SER_ARG;
+    else if ( c == "z"    ) p.series.fft_mask = SER_Z;
+    else                    p.series.fft_mask = SER_ABS;
+    p.cfg.threshold_rel    = spec.peak_threshold;
+    p.cfg.max_peaks        = spec.max_peaks;
+    p.cfg.max_tracks       = spec.max_tracks;
+    p.cfg.track_tolerance  = spec.track_tolerance;
+    p.cfg.max_gap          = spec.max_gap;
+    p.cfg.dump_scatter     = true;
+    p.cfg.auto_track_new   = true; // follow every detected peak, so peaks.csv is produced
+    return p;
+}
+
+AnalysisEngine::CutState AnalysisEngine::makeCutState( const CutTrackSpec& spec ) const {
+    CutState c;
+    c.spec               = spec;
+    c.series.matrix      = spec.matrix;
+    c.series.slice_axis  = spec.slice_axis;
+    c.series.slice_index = spec.slice_index;
+    c.series.max_hist    = std::max( 10, spec.hist_window );
+    c.comp               = parseComp( spec.comp, CutComp::Abs );
+    return c;
+}
+
+int AnalysisEngine::addPoint( const PointTrackSpec& spec ) {
+    PointState p = makePointState( spec );
+    p.runtime_only = true; // GUI track: sampled but never written as a CSV
+    points_.push_back( std::move( p ) );
+    return (int)points_.size() - 1;
+}
+
+int AnalysisEngine::addCut( const CutTrackSpec& spec ) {
+    CutState c = makeCutState( spec );
+    c.runtime_only = true; // GUI track: sampled but never written as a CSV
+    cuts_.push_back( std::move( c ) );
+    return (int)cuts_.size() - 1;
+}
+
+int AnalysisEngine::addStats( const MatrixStatsSpec& spec ) {
+    StatsState s;
+    s.spec          = spec;
+    s.series.matrix = spec.matrix;
+    s.runtime_only  = true; // GUI readout only; never written as a CSV
+    stats_.push_back( std::move( s ) );
+    return (int)stats_.size() - 1;
+}
+
+const PointSeries* AnalysisEngine::pointAt( int index ) const {
+    if ( index < 0 || index >= (int)points_.size() ) return nullptr;
+    return &points_[(std::size_t)index].series;
+}
+
+const CutSeries* AnalysisEngine::cutAt( int index ) const {
+    if ( index < 0 || index >= (int)cuts_.size() ) return nullptr;
+    return &cuts_[(std::size_t)index].series;
+}
+
+const MatrixStatsSeries* AnalysisEngine::statsAt( int index ) const {
+    if ( index < 0 || index >= (int)stats_.size() ) return nullptr;
+    return &stats_[(std::size_t)index].series;
+}
+
+void AnalysisEngine::setPointMaxHist( int index, int max_hist ) {
+    if ( index < 0 || index >= (int)points_.size() ) return;
+    const int v = std::max( 10, max_hist );
+    points_[(std::size_t)index].spec.hist_window = v;
+    points_[(std::size_t)index].series.max_hist   = v;
+    points_[(std::size_t)index].series.trim();
+}
+
+void AnalysisEngine::setCutMaxHist( int index, int max_hist ) {
+    if ( index < 0 || index >= (int)cuts_.size() ) return;
+    const int v = std::max( 10, max_hist );
+    cuts_[(std::size_t)index].spec.hist_window = v;
+    cuts_[(std::size_t)index].series.max_hist  = v;
+    cuts_[(std::size_t)index].series.trim();
+}
+
+void AnalysisEngine::sample( double t ) {
+    samplePoints( t );
+    sampleCuts( t );
+    sampleStats( t );
+}
+
+void AnalysisEngine::samplePoints( double t_ ) {
     if ( !src_ ) return;
     const float t = (float)t_;
 
     for ( auto& p : points_ ) {
-        MatrixSlice m;
-        if ( !src_->resolve( p.spec.matrix, m ) ) continue;
-        if ( !m.ok() ) continue;
-        p.series.is_complex = m.is_complex;
-        if ( p.spec.col < 0 || p.spec.col >= m.n_c || p.spec.row < 0 || p.spec.row >= m.n_r ) continue;
-        const size_t idx = (size_t)p.spec.row * (size_t)m.n_c + (size_t)p.spec.col;
-        if ( idx >= m.n ) continue;
         if ( !p.series.times.empty() && p.series.times.back() == t ) continue;
 
         ScalarComponents comp;
-        if ( m.is_complex ) comp = decomposeComplex( m.cdata[idx] );
-        else               comp = decomposeReal( m.rdata[idx] );
+        bool is_complex = p.series.is_complex;
+        // Prefer the device single-element read; fall back to the host snapshot.
+        if ( !src_->samplePoint( p.spec.matrix, p.spec.col, p.spec.row, is_complex, comp ) ) {
+            MatrixSlice m;
+            if ( !src_->resolve( p.spec.matrix, m ) ) continue;
+            if ( !m.ok() ) continue;
+            is_complex = m.is_complex;
+            if ( p.spec.col < 0 || p.spec.col >= m.n_c || p.spec.row < 0 || p.spec.row >= m.n_r ) continue;
+            const size_t idx = (size_t)p.spec.row * (size_t)m.n_c + (size_t)p.spec.col;
+            if ( idx >= m.n ) continue;
+            if ( m.is_complex ) comp = decomposeComplex( m.cdata[idx] );
+            else               comp = decomposeReal( m.rdata[idx] );
+        }
+        p.series.is_complex = is_complex;
         p.series.push( t, comp );
 
         if ( p.spec.enable_fft ) {
@@ -104,31 +173,45 @@ void AnalysisEngine::sample( double t_ ) {
                 p.tracker.update( p.series, p.spectrum, p.cfg );
         }
     }
+}
+
+void AnalysisEngine::sampleCuts( double t_ ) {
+    if ( !src_ ) return;
+    const float t = (float)t_;
 
     for ( auto& c : cuts_ ) {
-        MatrixSlice m;
-        if ( !src_->resolve( c.spec.matrix, m ) ) continue;
-        if ( !m.ok() ) continue;
-        const int N_c = m.n_c, N_r = m.n_r;
-        const int slice_len = ( c.spec.slice_axis == 0 ) ? N_r : N_c;
+        if ( !c.series.times.empty() && c.series.times.back() == t ) continue;
+
+        std::vector<float> abs_f, re_f, im_f, arg_f;
+        bool is_complex = false;
+        // Prefer the device line read (one gather + a compact download); fall
+        // back to the host snapshot.
+        if ( !src_->sampleCut( c.spec.matrix, c.spec.slice_axis, c.spec.slice_index, 0,
+                               is_complex, abs_f, re_f, im_f, arg_f ) ) {
+            MatrixSlice m;
+            if ( !src_->resolve( c.spec.matrix, m ) ) continue;
+            if ( !m.ok() ) continue;
+            const int N_c = m.n_c, N_r = m.n_r;
+            const int slice_len = ( c.spec.slice_axis == 0 ) ? N_r : N_c;
+            if ( slice_len <= 0 ) continue;
+            const int si = c.spec.slice_index;
+            if ( si < 0 || si >= ( c.spec.slice_axis == 0 ? N_c : N_r ) ) continue;
+            abs_f.assign( (size_t)slice_len, 0.0f ); re_f.assign( (size_t)slice_len, 0.0f );
+            im_f.assign( (size_t)slice_len, 0.0f );  arg_f.assign( (size_t)slice_len, 0.0f );
+            for ( int i = 0; i < slice_len; ++i ) {
+                const size_t didx = ( c.spec.slice_axis == 0 )
+                    ? (size_t)i * (size_t)N_c + (size_t)si
+                    : (size_t)si * (size_t)N_c + (size_t)i;
+                if ( didx >= m.n ) continue;
+                ScalarComponents comp;
+                if ( m.is_complex ) comp = decomposeComplex( m.cdata[didx] );
+                else               comp = decomposeReal( m.rdata[didx] );
+                abs_f[i] = comp.abs; re_f[i] = comp.re; im_f[i] = comp.im; arg_f[i] = comp.arg;
+            }
+        }
+        const int slice_len = (int)abs_f.size();
         c.series.slice_len = slice_len;
         if ( slice_len <= 0 ) continue;
-        if ( !c.series.times.empty() && c.series.times.back() == t ) continue;
-        const int si = c.spec.slice_index;
-        if ( si < 0 || si >= ( c.spec.slice_axis == 0 ? N_c : N_r ) ) continue;
-
-        std::vector<float> abs_f( (size_t)slice_len ), re_f( (size_t)slice_len ),
-                           im_f( (size_t)slice_len ), arg_f( (size_t)slice_len );
-        for ( int i = 0; i < slice_len; ++i ) {
-            const size_t didx = ( c.spec.slice_axis == 0 )
-                ? (size_t)i * (size_t)N_c + (size_t)si
-                : (size_t)si * (size_t)N_c + (size_t)i;
-            if ( didx >= m.n ) continue;
-            ScalarComponents comp;
-            if ( m.is_complex ) comp = decomposeComplex( m.cdata[didx] );
-            else               comp = decomposeReal( m.rdata[didx] );
-            abs_f[i] = comp.abs; re_f[i] = comp.re; im_f[i] = comp.im; arg_f[i] = comp.arg;
-        }
         c.series.push( t, std::move( abs_f ), std::move( re_f ),
                        std::move( im_f ), std::move( arg_f ) );
 
@@ -142,14 +225,24 @@ void AnalysisEngine::sample( double t_ ) {
         if ( c.spec.enable_tfft )
             computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
     }
+}
+
+void AnalysisEngine::sampleStats( double t_ ) {
+    if ( !src_ ) return;
+    const float t = (float)t_;
 
     for ( auto& s : stats_ ) {
         if ( ++s.counter < std::max( 1, s.spec.every ) ) continue;
-        MatrixSlice m;
-        if ( !src_->resolve( s.spec.matrix, m ) ) continue;
-        if ( !m.ok() ) continue;
         MatrixStatsFrame f;
-        if ( scanMatrixStats( m.cdata, m.rdata, m.n, f ) )
+        // Prefer the device reduction; fall back to the host strided scan when
+        // the source cannot reduce on device.
+        if ( !src_->stats( s.spec.matrix, f ) ) {
+            MatrixSlice m;
+            if ( !src_->resolve( s.spec.matrix, m ) ) continue;
+            if ( !m.ok() ) continue;
+            if ( !scanMatrixStats( m.cdata, m.rdata, m.n, f ) ) continue;
+        }
+        if ( f.valid )
             s.series.push( t, f );
     }
 }
@@ -158,9 +251,18 @@ size_t AnalysisEngine::finish( const std::string& out_dir ) {
     const std::string dir = out_dir + "/analysis";
     std::filesystem::create_directories( dir );
     size_t written = 0;
-    for ( const auto& p : points_ ) written += writePoint( p, dir );
-    for ( const auto& c : cuts_ )   written += writeCut( c, dir );
-    for ( const auto& s : stats_ )  written += writeStats( s, dir );
+    for ( const auto& p : points_ ) {
+        if ( p.runtime_only ) continue; // GUI track, not a requested export
+        written += writePoint( p, dir );
+    }
+    for ( const auto& c : cuts_ ) {
+        if ( c.runtime_only ) continue; // GUI track, not a requested export
+        written += writeCut( c, dir );
+    }
+    for ( const auto& s : stats_ ) {
+        if ( s.runtime_only ) continue; // GUI readout, not a requested export
+        written += writeStats( s, dir );
+    }
     return written;
 }
 

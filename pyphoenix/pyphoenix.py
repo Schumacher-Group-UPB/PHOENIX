@@ -37,6 +37,30 @@ _PHOENIX_STEMS = (
 )
 
 
+# Independent output/measurement channels accepted by `--output <channel> every`.
+_OUTPUT_CHANNELS = ("gui", "points", "cuts", "stats", "history")
+
+
+def _cadence_tokens(v):
+    """Render one cadence value as the `every <X> [unit]` clause tokens.
+
+    Accepts a dict ``{"every": X, "unit": "ps"}``, a ``[X, unit]`` sequence, or a
+    bare ``X``. Returns ``[]`` for ``None``/``True`` (nothing to emit).
+    """
+    if v is None or v is True:
+        return []
+    if isinstance(v, dict):
+        if v.get("every") is None:
+            return []
+        toks = ["every", str(v["every"])]
+        if v.get("unit") is not None:
+            toks.append(str(v["unit"]))
+        return toks
+    if isinstance(v, (list, tuple)):
+        return [str(e) for e in v]
+    return ["every", str(v)]
+
+
 def _normalize_envelope_slot(name):
     """Fold legacy envelope-slot spellings onto the declared snake_case slot.
 
@@ -310,26 +334,37 @@ class pyphoenix:
 
         for k in cfg:
             # Output/FFT cadence: these take the unit-aware grammar
-            #   --output [every <X> [it|ps|s]] <keys...>
+            #   --output [every <X> [it|ps|s]] [<channel> every <X> [it|ps|s]] <keys...>
             #   --fft    [every <X> [it|ps|s]]
-            # A dict value {every, unit, keys} is the structured form; a list is
-            # passed through as raw tokens.
+            # A dict value {every, unit, keys} is the structured form; the
+            # independent channels gui/points/cuts/stats/history take a nested
+            # cadence. A list of dicts emits one --output flag per block (they
+            # accumulate); a flat list is passed through as raw tokens.
             if k == "output":
-                tokens.append("--output")
                 v = cfg[k]
-                if isinstance(v, dict):
-                    if v.get("every") is not None:
-                        tokens += ["every", str(v["every"])]
-                        if v.get("unit") is not None:
-                            tokens.append(str(v["unit"]))
-                    keys = v.get("keys")
-                    if keys is not None:
-                        tokens += [str(e) for e in
-                                   (keys if isinstance(keys, (list, tuple)) else [keys])]
-                elif isinstance(v, (list, tuple)):
-                    tokens += [str(e) for e in v]
+                if isinstance(v, list) and v and all(isinstance(b, dict) for b in v):
+                    blocks = v
                 else:
-                    tokens.append(str(v))
+                    blocks = [v]
+                for b in blocks:
+                    tokens.append("--output")
+                    if isinstance(b, dict):
+                        if b.get("every") is not None:
+                            tokens += ["every", str(b["every"])]
+                            if b.get("unit") is not None:
+                                tokens.append(str(b["unit"]))
+                        keys = b.get("keys")
+                        if keys is not None:
+                            tokens += [str(e) for e in
+                                       (keys if isinstance(keys, (list, tuple)) else [keys])]
+                        for ch in _OUTPUT_CHANNELS:
+                            ctoks = _cadence_tokens(b.get(ch))
+                            if ctoks:
+                                tokens += [ch] + ctoks
+                    elif isinstance(b, (list, tuple)):
+                        tokens += [str(e) for e in b]
+                    else:
+                        tokens.append(str(b))
                 continue
             if k == "fft":
                 tokens.append("--fft")

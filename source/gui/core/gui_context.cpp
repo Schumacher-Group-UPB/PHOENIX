@@ -17,6 +17,10 @@ bool GuiContext::hasSolver() const { return session->hasSolver(); }
 Solver& GuiContext::solver() { return *session->solver(); }
 Solver* GuiContext::solverOrNull() { return session->solver(); }
 
+PHOENIX::Analysis::AnalysisEngine* GuiContext::analysisEngine() {
+    return session ? session->analysisEngine() : nullptr;
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

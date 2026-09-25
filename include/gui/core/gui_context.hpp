@@ -11,6 +11,9 @@ namespace PHOENIX {
 class Solver;
 class SystemParameters;
 class SimulationSession;
+namespace Analysis {
+class AnalysisEngine;
+} // namespace Analysis
 } // namespace PHOENIX
 
 namespace PHOENIX::System {
@@ -166,6 +169,13 @@ struct GuiContext {
 
     /** @brief Null-tolerant variant for code that wants to branch on presence itself. */
     Solver* solverOrNull();
+
+    /**
+     * @brief The session's shared measurement store (point/cut/stats series), or
+     * nullptr without a solver. The solver thread samples it at each channel
+     * cadence; readers must hold solver_ctl.displayLock().
+     */
+    PHOENIX::Analysis::AnalysisEngine* analysisEngine();
 
     RenderWindow&          window;            ///< the main render surface.
     SolverControl&         solver_ctl;        ///< pause/resume coordination.

@@ -263,34 +263,75 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         return i;
     };
 
-    // `--output [every <X> [it|ps|s]] <globs...>`. The generic pass above skipped
-    // this descriptor (multi_value), so gather the whole block here: an optional
-    // leading cadence clause followed by the whitespace/comma-separated token
-    // list. A config-file line separator is skipped. Absent --output keeps the
-    // default keys and cadence.
+    // `--output [every <X> [it|ps|s]]` sets the global cadence; any number of
+    // `--output <channel> every <X> [it|ps|s]` clauses override one channel
+    // (gui|points|cuts|stats|history). Multiple --output flags accumulate:
+    // cadence clauses update the schedule, the remaining tokens append to the
+    // selection list. A token is only treated as a channel when it is followed
+    // by a cadence clause, so an existing matrix name never becomes a keyword.
+    // The generic registry pass skips --output (multi_value), so it is parsed
+    // here.
     {
-        const int oi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, 0, "--" );
-        if ( oi != -1 ) {
+        // Re-establish the defaults so a repeated init() cannot accumulate keys
+        // or stale channel overrides. An explicit token list replaces the
+        // default; an absent/empty one falls back to it after the loop.
+        output_schedule = OutputSchedule{};
+        output_keys.clear();
+
+        const auto is_cadence_start = []( const char* t ) {
+            const std::string s( t ? t : "" );
+            return s == "every" || ( !s.empty() && ( std::isdigit( (unsigned char)s[0] ) || s[0] == '.' ) );
+        };
+        int search = 0;
+        for ( ;; ) {
+            const int oi = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, search, "--" );
+            if ( oi == -1 ) break;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
-            bool have_cadence = false;
-            Cadence parsed{};
-            int i = parseCadenceClause( oi + 1, block_end, "--output", have_cadence, parsed );
-            if ( have_cadence ) output_cadence = parsed;
-            std::vector<std::string> tokens;
-            for ( ; i < block_end; ++i ) {
-                if ( isBlockSeparator( argv[i] ) ) continue;
+            int i = oi + 1;
+            for ( ; i < block_end; ) {
+                if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+                const std::string tok = argv[i];
+
+                // Global cadence clause.
+                if ( is_cadence_start( argv[i] ) ) {
+                    bool found = false; Cadence parsed{};
+                    const int after = parseCadenceClause( i, block_end, "--output", found, parsed );
+                    if ( found ) output_schedule.global = parsed;
+                    if ( after <= i ) ++i; else i = after;
+                    continue;
+                }
+
+                // Per-channel cadence clause: <channel> every <X> [unit].
+                OutputChannel ch;
+                if ( parseOutputChannel( tok, ch ) ) {
+                    int j = i + 1;
+                    while ( j < block_end && isBlockSeparator( argv[j] ) ) ++j;
+                    if ( j < block_end && is_cadence_start( argv[j] ) ) {
+                        bool found = false; Cadence parsed{};
+                        const int after = parseCadenceClause( j, block_end, "--output", found, parsed );
+                        if ( found ) output_schedule.set( ch, parsed );
+                        i = ( after <= j ) ? j + 1 : after;
+                        continue;
+                    }
+                }
+
+                // Selection token (may be comma/space separated).
                 std::string cur;
-                for ( const char c : std::string( argv[i] ) ) {
+                for ( const char c : tok ) {
                     if ( c == ',' || std::isspace( (unsigned char)c ) ) {
-                        if ( !cur.empty() ) { tokens.push_back( cur ); cur.clear(); }
+                        if ( !cur.empty() ) { output_keys.push_back( cur ); cur.clear(); }
                     } else {
                         cur.push_back( c );
                     }
                 }
-                if ( !cur.empty() ) tokens.push_back( cur );
+                if ( !cur.empty() ) output_keys.push_back( cur );
+                ++i;
             }
-            if ( !tokens.empty() ) output_keys = std::move( tokens );
+            search = oi + 1;
         }
+        if ( output_keys.empty() )
+            output_keys = { "mat", "scalar" };
     }
 
     // `--fft [every <X> [it|ps|s]]`. Bare --fft enables the filter at 1 it.
@@ -559,18 +600,19 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     history_matrix_end_x = p.N_c;
     history_matrix_end_y = p.N_r;
     do_output_history_matrix = false;
-    output_history_matrix_every = 1;
     output_history_start_time = 0.0;
-    // output_history_end_time / history_interval_ps are deliberately NOT reset here.
-    // Their defaults live at their declaration in system_parameters.hpp: the keyword
-    // block below writes them directly, and applyParametersFromArgv() does not see
-    // them (cli_arg=false). Everything else in this block is multi_value
-    // (--historyMatrix) or cli_arg=false, i.e. only reachable through the dedicated
-    // parser below, so those resets are still the correct defaults.
+    // output_history_end_time is deliberately NOT reset here. Its default lives at
+    // its declaration in system_parameters.hpp: the keyword block below writes it
+    // directly, and applyParametersFromArgv() does not see it (cli_arg=false).
+    // Everything else in this block is multi_value (--historyMatrix) or
+    // cli_arg=false, i.e. only reachable through the dedicated parser below, so
+    // those resets are still the correct defaults.
     //
     // --historyMatrix is one keyword block:
     //   --historyMatrix [zone <sx> <ex> <sy> <ey>] [interval <incr>]
-    //                   [time <start> <every>] [end <endT>] [intervalPs <ps>]
+    //                   [time <start>] [end <endT>]
+    // The cadence is no longer part of this flag: it is the `history` output
+    // channel (`--output history every <X> [it|ps|s]`).
     // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
     // Presence of the flag alone enables history output.
     if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM", "hm" }, argc, argv, 0, "--" ) ) != -1 ) {
@@ -601,17 +643,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     } else if ( kw == "time" ) {
                         ++index;
                         output_history_start_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_time", index );
-                        output_history_matrix_every = int( PHOENIX::CLIO::getNextInput( argv, argc, "history_time_every", index ) );
                     } else if ( kw == "end" ) {
                         ++index;
                         output_history_end_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_end_time", index );
-                    } else if ( kw == "intervalPs" ) {
-                        ++index;
-                        history_interval_ps = PHOENIX::CLIO::getNextInput( argv, argc, "history_interval_ps", index );
                     } else if ( isBlockSeparator( argv[index] ) ) {
                         ++index; // config-file line separator token
                     } else {
-                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end/intervalPs); ignored." );
+                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end); ignored. Use `--output history every <X> [it|ps|s]` to set the cadence." );
                         ++index;
                     }
                 }
@@ -1445,25 +1483,36 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--outputFileType " << filehandler.outputFiletype << "\n";
     if ( filehandler.fileout_precision != -1 )
         ss << "--fileoutPrecision " << filehandler.fileout_precision << "\n";
-    // `--output` carries both the cadence clause and the key list. Emit it when
-    // either differs from the default (cadence 0.5 s, keys "mat,scalar"); the
-    // cadence is always spelled so the runstring round-trips.
+    // `--output` carries the global cadence + key list; each per-channel override
+    // is emitted as its own `--output <channel> every ...` line. The global line
+    // is written when either the cadence or the keys differ from the default
+    // (0.5 s, "mat,scalar"); the cadence is always spelled so the runstring
+    // round-trips.
     {
         const bool keys_default = ( joinComma( output_keys ) == "mat,scalar" );
-        const bool cadence_default = output_cadence.enabled &&
-                                     output_cadence.unit == CadenceUnit::Seconds &&
-                                     output_cadence.value == 0.5;
+        const Cadence& g = output_schedule.global;
+        const bool cadence_default = g.enabled &&
+                                     g.unit == CadenceUnit::Seconds &&
+                                     g.value == 0.5;
         if ( !output_keys.empty() && ( !keys_default || !cadence_default ) ) {
-            ss << "--output every " << output_cadence.value << " " << cadenceUnitName( output_cadence.unit );
+            ss << "--output every " << g.value << " " << cadenceUnitName( g.unit );
             if ( !keys_default )
                 ss << " " << joinComma( output_keys );
             ss << "\n";
+        }
+        for ( int c = 0; c < kOutputChannelCount; ++c ) {
+            const auto ch = static_cast<OutputChannel>( c );
+            if ( !output_schedule.isOverridden( ch ) ) continue;
+            const Cadence& cad = output_schedule.effective( ch );
+            ss << "--output " << outputChannelName( ch ) << " every " << cad.value << " "
+               << cadenceUnitName( cad.unit ) << "\n";
         }
     }
 
     // History matrix: one merged keyword line. Emitted while output is on; any
     // non-default piece is spelled explicitly so a relaunch reproduces the exact
-    // region and scheduling. Parsed back by the --historyMatrix keyword block.
+    // region. The cadence lives on the `history` output channel
+    // (`--output history every ...`), so no scheduling keys are emitted here.
     if ( do_output_history_matrix ) {
         std::string hline = "--historyMatrix";
         if ( history_matrix_start_x != 0 || history_matrix_end_x != p.N_c ||
@@ -1472,12 +1521,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
                    + " " + std::to_string( history_matrix_start_y ) + " " + std::to_string( history_matrix_end_y );
         if ( history_matrix_output_increment != 1u )
             hline += " interval " + std::to_string( history_matrix_output_increment );
-        if ( output_history_start_time > 0.0 || output_history_matrix_every != Type::uint32( 1 ) )
-            hline += " time " + PHOENIX::CLIO::to_str( output_history_start_time ) + " " + std::to_string( output_history_matrix_every );
+        if ( output_history_start_time > 0.0 )
+            hline += " time " + PHOENIX::CLIO::to_str( output_history_start_time );
         if ( output_history_end_time > 0.0 )
             hline += " end " + PHOENIX::CLIO::to_str( output_history_end_time );
-        if ( history_interval_ps > 0.0 )
-            hline += " intervalPs " + PHOENIX::CLIO::to_str( history_interval_ps );
         ss << hline << "\n";
     }
 

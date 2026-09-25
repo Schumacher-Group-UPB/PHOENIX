@@ -12,6 +12,7 @@
 #include "solver/solver.hpp"
 #include "system/envelope.hpp"
 #include "system/definition/envelope_registry.hpp"
+#include "analysis/analysis_engine.hpp"
 #include "analysis/matrix_stats.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
@@ -81,6 +82,29 @@ void EnvelopeHistorySet::trimTo( int cap ) {
 
 void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
     entries.clear();
+    auto* eng = ctx.analysisEngine();
+
+    // Register a device-reducible stats channel per registry row; matrices the
+    // solver cannot reduce on device keep engine_idx = -1 and fall back to the
+    // display mirror in sample().
+    if ( eng ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        auto              lk = ctx.solver_ctl.displayLock();
+        for ( int i = 0; i < ctx.matrices.count(); i++ ) {
+            MatrixStatsEntry e;
+            e.label = ctx.matrices[i].label;
+            if ( eng->canStats( ctx.matrices[i].name ) ) {
+                PHOENIX::Analysis::MatrixStatsSpec spec;
+                spec.matrix = ctx.matrices[i].name;
+                spec.tag    = e.label;
+                spec.every  = 1;
+                e.engine_idx = eng->addStats( spec );
+            }
+            entries.push_back( std::move( e ) );
+        }
+        return;
+    }
+
     for ( int i = 0; i < ctx.matrices.count(); i++ ) {
         MatrixStatsEntry e;
         e.label = ctx.matrices[i].label;
@@ -90,20 +114,38 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
 
 void MatrixStatsSeries::sample( GuiContext& ctx ) {
     if ( entries.empty() ) return;
-    if ( ++counter_ % kSampleEvery != 0 ) return;
 
+    auto  lock = ctx.solver_ctl.displayLock();
+    auto* eng  = ctx.analysisEngine();
     const float t = (float)ctx.system().p.t;
-    // Host mirrors are written by the solver thread under display_mutex.
-    auto lock = ctx.solver_ctl.displayLock();
+    const bool mirror_scan = ( ++counter_ % kSampleEvery == 0 );
 
     const int n = std::min( (int)entries.size(), ctx.matrices.count() );
     for ( int i = 0; i < n; i++ ) {
+        auto& e = entries[i];
+
+        // Preferred source: the shared store, sampled on the `stats` channel.
+        if ( eng && e.engine_idx >= 0 ) {
+            if ( const PHOENIX::Analysis::MatrixStatsSeries* s = eng->statsAt( e.engine_idx ) ) {
+                if ( !s->times.empty() ) {
+                    e.times = s->times; e.max_abs = s->max_abs; e.max_abs2 = s->max_abs2;
+                    e.min_re = s->min_re; e.max_re = s->max_re; e.min_im = s->min_im;
+                    e.max_im = s->max_im; e.mean_abs = s->mean_abs;
+                    const auto trim = []( std::deque<float>& q ) {
+                        while ( q.size() > MatrixStatsEntry::kMaxHist ) q.pop_front();
+                    };
+                    trim( e.times ); trim( e.max_abs ); trim( e.max_abs2 ); trim( e.min_re );
+                    trim( e.max_re ); trim( e.min_im ); trim( e.max_im ); trim( e.mean_abs );
+                    continue;
+                }
+            }
+        }
+
+        // Fallback: strided scan of the display mirror (bounded cadence).
+        if ( !mirror_scan ) continue;
         const auto& desc = ctx.matrices[i];
-        auto&       e    = entries[i];
         if ( !desc.available ) continue;
 
-        // Strided scan so big grids stay cheap (~128^2 samples per matrix);
-        // delegated to the shared analysis core (also drives the headless engine).
         PHOENIX::Analysis::MatrixStatsFrame f;
         if ( desc.complex_mat ) {
             const auto& hd = desc.complex_mat->getDisplayData();

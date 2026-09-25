@@ -48,7 +48,7 @@ PHOENIX::SystemParameters::SystemParameters() {
     t_max = 1000;
     iteration = 0;
     p.t = 1000;
-    output_cadence = { 0.5, CadenceUnit::Seconds, true };
+    output_schedule.global = { 0.5, CadenceUnit::Seconds, true };
     dt_max = 3;
     dt_min = 0.0001; // also dt_delta
     tolerance = 1E-1;

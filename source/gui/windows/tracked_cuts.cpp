@@ -12,6 +12,24 @@
 
 namespace PHOENIX::Gui {
 
+void TrackedCutSeries::add( TrackedCut tc, GuiContext* ctx, int engine_idx ) {
+    if ( ctx && engine_idx < 0 ) {
+        if ( auto* eng = ctx->analysisEngine() ) {
+            PHOENIX::Analysis::CutTrackSpec spec;
+            if ( ctx->matrices.validIndex( tc.matrix_idx ) ) spec.matrix = ctx->matrices[tc.matrix_idx].name;
+            spec.slice_axis  = tc.slice_axis;
+            spec.slice_index = tc.slice_index;
+            spec.tag         = tc.label;
+            spec.hist_window = max_hist;
+            ScopedSolverPause pause( ctx->solver_ctl );
+            auto              lk = ctx->solver_ctl.displayLock();
+            engine_idx = eng->addCut( spec );
+        }
+    }
+    tc.engine_idx = engine_idx;
+    cuts.push_back( std::move( tc ) );
+}
+
 void TrackedCutSeries::sample( GuiContext& ctx ) {
     if ( cuts.empty() ) return;
 
@@ -20,10 +38,31 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
     const int   N_c = (int)sys.p.N_c;
     const int   N_r = (int)sys.p.N_r;
 
-    auto lock = ctx.solver_ctl.displayLock();
+    auto* eng  = ctx.analysisEngine();
+    auto  lock = ctx.solver_ctl.displayLock();
+    const int cap = std::max( 10, max_hist );
 
     for ( auto& tc : cuts ) {
         if ( !tc.enabled ) continue;
+
+        // Preferred source: the shared store, sampled on the `cuts` channel.
+        if ( const PHOENIX::Analysis::CutSeries* s = eng ? eng->cutAt( tc.engine_idx ) : nullptr ) {
+            if ( s->times.empty() ) continue;
+            tc.times      = s->times;
+            tc.frames_abs = s->frames_abs;
+            tc.frames_re  = s->frames_re;
+            tc.frames_im  = s->frames_im;
+            tc.frames_arg = s->frames_arg;
+            tc.slice_len  = s->slice_len;
+            trimFront( tc.times,      (size_t)cap );
+            trimFront( tc.frames_abs, (size_t)cap );
+            trimFront( tc.frames_re,  (size_t)cap );
+            trimFront( tc.frames_im,  (size_t)cap );
+            trimFront( tc.frames_arg, (size_t)cap );
+            continue;
+        }
+
+        // Fallback (no store entity): the display mirror.
         if ( !ctx.matrices.validIndex( tc.matrix_idx ) ) continue;
         const auto& desc = ctx.matrices[tc.matrix_idx];
         if ( !desc.available ) continue;
@@ -64,6 +103,24 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
         trimFront( tc.frames_re,  max_h );
         trimFront( tc.frames_im,  max_h );
         trimFront( tc.frames_arg, max_h );
+    }
+}
+
+void TrackedCutSeries::setMaxHist( GuiContext& ctx, int new_max ) {
+    new_max = std::max( 10, new_max );
+    max_hist = new_max;
+
+    if ( auto* eng = ctx.analysisEngine() ) {
+        auto lk = ctx.solver_ctl.displayLock();
+        for ( const auto& tc : cuts )
+            if ( tc.engine_idx >= 0 ) eng->setCutMaxHist( tc.engine_idx, new_max );
+    }
+    for ( auto& tc : cuts ) {
+        trimFront( tc.times,      (size_t)new_max );
+        trimFront( tc.frames_abs, (size_t)new_max );
+        trimFront( tc.frames_re,  (size_t)new_max );
+        trimFront( tc.frames_im,  (size_t)new_max );
+        trimFront( tc.frames_arg, (size_t)new_max );
     }
 }
 

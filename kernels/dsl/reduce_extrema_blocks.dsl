@@ -30,7 +30,18 @@ sdata : float64 | float32
     // Out-of-range threads duplicate element 0: min/max are idempotent under
     // duplication, so the trailing partial block stays neutral.
     var idx_safe = (i < phx_domain) ? idx : 0;
-    var v = abs2(data[idx_safe]);
+    // Pre-reduction map, baked by the JIT as PHOENIX_REDUCE_MAP:
+    //   0 = |x|^2 (default)   1 = Re(x)   2 = Im(x)   3 = |x|
+    // (undefined collapses to 0, i.e. the historical abs2 behaviour).
+    #if PHOENIX_REDUCE_MAP == 1
+        var v = reval(data[idx_safe]);
+    #elif PHOENIX_REDUCE_MAP == 2
+        var v = imval(data[idx_safe]);
+    #elif PHOENIX_REDUCE_MAP == 3
+        var v = sqrt(abs2(data[idx_safe]));
+    #else
+        var v = abs2(data[idx_safe]);
+    #endif
     sdata[local_tid] = v;
     GroupMemoryBarrierWithGroupSync();
     for (int s = PHOENIX_BLOCK_SIZE / 2; s > 0; s >>= 1)

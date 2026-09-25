@@ -264,12 +264,15 @@ class GuiApp {
 
         bool point_added = false, cut_added = false;
 
-        for ( const auto& spec : sys.analysis_point_tracks ) {
+        for ( std::size_t si = 0; si < sys.analysis_point_tracks.size(); ++si ) {
+            const auto& spec = sys.analysis_point_tracks[si];
             const int mi = findMatrixRow( ctx_, spec.matrix );
             if ( mi < 0 ) continue;
 
             TrackedPoint tp;
             tp.matrix_idx = mi;
+            // The session store built one point entity per CLI spec, in order.
+            tp.engine_idx = (int)si;
             tp.col        = spec.col;
             tp.row        = spec.row;
             tp.x_phys     = (float)( ( spec.col + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x );
@@ -283,16 +286,19 @@ class GuiApp {
                 tp.label = lbuf;
             }
             tp.is_complex = ctx_.matrices[mi].isComplex();
-            tracked_points_.add( std::move( tp ) );
+            const int eidx = tp.engine_idx;
+            tracked_points_.add( std::move( tp ), nullptr, eidx );
             point_added = true;
         }
 
-        for ( const auto& spec : sys.analysis_cut_tracks ) {
+        for ( std::size_t si = 0; si < sys.analysis_cut_tracks.size(); ++si ) {
+            const auto& spec = sys.analysis_cut_tracks[si];
             const int mi = findMatrixRow( ctx_, spec.matrix );
             if ( mi < 0 ) continue;
 
             TrackedCut tc;
             tc.matrix_idx  = mi;
+            tc.engine_idx  = (int)si;
             tc.slice_axis  = spec.slice_axis;
             tc.slice_index = spec.slice_index;
             tc.slice_len   = ( spec.slice_axis == 0 ) ? (int)sys.p.N_r : (int)sys.p.N_c;

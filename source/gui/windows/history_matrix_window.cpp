@@ -78,12 +78,13 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
 
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
-    // Curated display order: enable toggle, region, subsample, cadence.
+    // Curated display order: enable toggle, region, subsample, time gate. The
+    // write cadence is the `history` output channel, edited in the Control window.
     static const char* kOrder[] = {
         "--historyMatrix",
         "--historyStartX", "--historyStartY", "--historyEndX", "--historyEndY",
         "--historySubsample",
-        "--historyStartTime", "--historyEndTime", "--historyEvery", "--historyInterval",
+        "--historyStartTime", "--historyEndTime",
     };
 
     for ( const char* key : kOrder ) {

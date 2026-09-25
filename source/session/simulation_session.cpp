@@ -1,5 +1,6 @@
 #include "session/simulation_session.hpp"
 
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -77,6 +78,66 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     double physLenX() const override { return (double)solver_.system.p.L_x; }
     double physLenY() const override { return (double)solver_.system.p.L_y; }
 
+    // Device-side min/max (|z|^2, Re, Im) + mean |z| via the reduce maps, so the
+    // stats channel never needs a full host mirror.
+    bool stats( const std::string& name, PHOENIX::Analysis::MatrixStatsFrame& out ) const override {
+        if ( auto* c = pickComplex( name ) ) return fillStats( *c, out );
+        if ( auto* r = pickReal( name ) ) return fillStats( *r, out );
+        return false;
+    }
+    bool supportsStats( const std::string& name ) const override {
+        return pickComplex( name ) != nullptr || pickReal( name ) != nullptr;
+    }
+
+    // Device single-element read for a point track (no full-matrix download).
+    bool samplePoint( const std::string& name, int col, int row,
+                      bool& is_complex, PHOENIX::Analysis::ScalarComponents& out ) const override {
+        if ( col < 0 || row < 0 ) return false;
+        if ( auto* c = pickComplex( name ) ) {
+            Type::complex v;
+            if ( !c->extractPoint( (Type::uint32)col, (Type::uint32)row, v ) ) return false;
+            is_complex = true;
+            out = PHOENIX::Analysis::decomposeComplex( v );
+            return true;
+        }
+        if ( auto* r = pickReal( name ) ) {
+            Type::real v;
+            if ( !r->extractPoint( (Type::uint32)col, (Type::uint32)row, v ) ) return false;
+            is_complex = false;
+            out = PHOENIX::Analysis::decomposeReal( (float)v );
+            return true;
+        }
+        return false;
+    }
+
+    // Device line read for a cut track (one gather + a compact download).
+    bool sampleCut( const std::string& name, int axis, int index, int /*len*/,
+                    bool& is_complex, std::vector<float>& abs_f, std::vector<float>& re_f,
+                    std::vector<float>& im_f, std::vector<float>& arg_f ) const override {
+        if ( index < 0 ) return false;
+        Type::host_vector<Type::complex> cv;
+        Type::host_vector<Type::real>    rv;
+        if ( auto* c = pickComplex( name ) ) {
+            cv = c->extractLine( axis, (Type::uint32)index );
+            is_complex = true;
+        } else if ( auto* r = pickReal( name ) ) {
+            rv = r->extractLine( axis, (Type::uint32)index );
+            is_complex = false;
+        } else {
+            return false;
+        }
+        const size_t n = is_complex ? cv.size() : rv.size();
+        if ( n == 0 ) return false;
+        abs_f.resize( n ); re_f.resize( n ); im_f.resize( n ); arg_f.resize( n );
+        for ( size_t i = 0; i < n; ++i ) {
+            const PHOENIX::Analysis::ScalarComponents comp =
+                is_complex ? PHOENIX::Analysis::decomposeComplex( cv[i] )
+                           : PHOENIX::Analysis::decomposeReal( (float)rv[i] );
+            abs_f[i] = comp.abs; re_f[i] = comp.re; im_f[i] = comp.im; arg_f[i] = comp.arg;
+        }
+        return true;
+    }
+
    private:
     static std::string norm( const std::string& s ) {
         std::string t;
@@ -105,6 +166,54 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         out.n     = v.size();
         out.n_c   = (int)solver_.system.p.N_c;
         out.n_r   = (int)solver_.system.p.N_r;
+        return true;
+    }
+
+    // Name ladder for the complex matrices (mirrors resolve()).
+    PHOENIX::DeviceMatrix<Type::complex>* pickComplex( const std::string& raw ) const {
+        auto& m = solver_.matrix;
+        const bool minus = isMinus( raw );
+        const std::string n = norm( raw );
+        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
+            return minus ? &m.wavefunction_minus : &m.wavefunction_plus;
+        if ( n.find( "reservoir" ) != std::string::npos || n == "n" )
+            return minus ? &m.reservoir_minus : &m.reservoir_plus;
+        if ( n.find( "pulse" ) != std::string::npos )
+            return minus ? &m.pulse_minus : &m.pulse_plus;
+        if ( n.find( "fftmask" ) != std::string::npos )
+            return nullptr; // real matrix
+        if ( n.find( "fft" ) != std::string::npos )
+            return minus ? &m.fft_display_minus : &m.fft_display_plus;
+        return nullptr;
+    }
+    // Name ladder for the real matrices (pump/potential are real in the GP docs).
+    PHOENIX::DeviceMatrix<Type::real>* pickReal( const std::string& raw ) const {
+        auto& m = solver_.matrix;
+        const bool minus = isMinus( raw );
+        const std::string n = norm( raw );
+        if ( n.find( "pump" ) != std::string::npos )
+            return minus ? &m.pump_minus : &m.pump_plus;
+        if ( n.find( "potential" ) != std::string::npos )
+            return minus ? &m.potential_minus : &m.potential_plus;
+        if ( n.find( "fftmask" ) != std::string::npos )
+            return minus ? &m.fft_mask_display_minus : &m.fft_mask_display_plus;
+        if ( n.find( "rkerror" ) != std::string::npos )
+            return &m.rk_error;
+        return nullptr;
+    }
+    template <typename T>
+    static bool fillStats( PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixStatsFrame& out ) {
+        if ( dm.getTotalSize() == 0 ) return false;
+        const auto [a_lo, a_hi] = dm.minmax( PHOENIX::KernelRuntime::ReduceMap::Abs2 );
+        (void)a_lo;
+        out.max_abs2 = (double)a_hi;
+        out.max_abs  = std::sqrt( a_hi > Type::real( 0 ) ? (double)a_hi : 0.0 );
+        const auto [r_lo, r_hi] = dm.minmax( PHOENIX::KernelRuntime::ReduceMap::Re );
+        out.min_re = (double)r_lo; out.max_re = (double)r_hi;
+        const auto [i_lo, i_hi] = dm.minmax( PHOENIX::KernelRuntime::ReduceMap::Im );
+        out.min_im = (double)i_lo; out.max_im = (double)i_hi;
+        out.mean_abs = (double)dm.meanAbs();
+        out.valid = true;
         return true;
     }
 
@@ -170,13 +279,14 @@ bool SimulationSession::initializeSolver() {
         // Headless analysis engine: build from the CLI specs once the solver (and
         // therefore every matrix) exists. No-op when no --trackPoint/--trackCut/
         // --matrixStats was given.
-        if ( system_.analysis_requested ) {
-            analysis_source_ = std::make_unique<SolverMatrixSource>( *solver_ );
-            analysis_.configure( system_.analysis_point_tracks,
-                                 system_.analysis_cut_tracks,
-                                 system_.analysis_matrix_stats,
-                                 analysis_source_.get() );
-        }
+        // Always create the transport + engine, even with an empty spec set: the
+        // GUI registers point/cut tracks at runtime, and the shared store must be
+        // sample-ready from the first channel tick.
+        analysis_source_ = std::make_unique<SolverMatrixSource>( *solver_ );
+        analysis_.configure( system_.analysis_point_tracks,
+                             system_.analysis_cut_tracks,
+                             system_.analysis_matrix_stats,
+                             analysis_source_.get() );
     } catch ( const std::exception& e ) {
         // Never let a half-built solver escape: the failed construction may have
         // taken device resources, and the caller's only contract is "false means
@@ -205,13 +315,50 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
     double complete_duration = 0.0;
 
-    // Output-cycle markers, one per cadence unit. They are advanced after every
-    // publish; the active unit's marker defines the next due point (ps time,
-    // iteration, or wall-clock). Seeded from the current state so a resumed run
-    // (p.t != 0) schedules relative to where it starts, not to absolute zero.
-    PHOENIX::Type::real                    last_output_t    = system.p.t;
-    PHOENIX::Type::uint32                  last_output_iter = system.iteration;
-    std::chrono::steady_clock::time_point  last_output_wall = std::chrono::steady_clock::now();
+    // Per-channel output/measurement clocks. Each channel keeps its own
+    // last-served markers; every outer pass runs to the EARLIEST due boundary
+    // (so a batched replay still lands exactly on the tightest ps/it channel)
+    // and then services every channel that is due. Seeded from the current
+    // state so a resumed run schedules relative to where it starts.
+    struct ChannelClock {
+        PHOENIX::Type::real   last_t      = 0.0;
+        PHOENIX::Type::uint32 last_iter   = 0;
+        double                last_active = 0.0; ///< active (non-paused) seconds at last service
+    };
+    std::array<ChannelClock, PHOENIX::kOutputChannelCount> clocks{};
+    for ( auto& c : clocks ) {
+        c.last_t    = system.p.t;
+        c.last_iter = system.iteration;
+    }
+
+    // Active wall time accumulated before the current pass. Paused and
+    // idle-between-passes time is excluded, so a wall-clock channel is never
+    // consumed by a pause.
+    double                                 active_wall = 0.0;
+    std::chrono::steady_clock::time_point  pass_start  = std::chrono::steady_clock::now();
+
+    const auto channel_due = [&]( PHOENIX::OutputChannel ch, double now_active ) {
+        const PHOENIX::Cadence& cad = system.output_schedule.effective( ch );
+        if ( !cad.enabled ) return false;
+        const std::size_t i = static_cast<std::size_t>( static_cast<int>( ch ) );
+        switch ( cad.unit ) {
+            case PHOENIX::CadenceUnit::Picoseconds:
+                return system.p.t >= clocks[i].last_t + cad.value;
+            case PHOENIX::CadenceUnit::Iterations:
+                return static_cast<long long>( system.iteration ) >=
+                       static_cast<long long>( clocks[i].last_iter ) +
+                           static_cast<long long>( std::ceil( cad.value ) );
+            case PHOENIX::CadenceUnit::Seconds:
+                return now_active >= clocks[i].last_active + cad.value;
+        }
+        return false;
+    };
+    const auto advance_channel = [&]( PHOENIX::OutputChannel ch, double now_active ) {
+        const std::size_t i = static_cast<std::size_t>( static_cast<int>( ch ) );
+        clocks[i].last_t      = system.p.t;
+        clocks[i].last_iter   = system.iteration;
+        clocks[i].last_active = now_active;
+    };
 
     // Wall clock for the run. The first COMPLETED output step pays the first-use
     // JIT compilation and warm-up; it is measured as PREPARATION and excluded
@@ -238,46 +385,46 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         }
         if ( st.stop.load() ) break;
 
-        // Do not count paused (or idle-between-cycles) time against a walltime
-        // output cadence: re-seed the marker on every pass through the loop head.
-        if ( system.output_cadence.unit == PHOENIX::CadenceUnit::Seconds )
-            last_output_wall = std::chrono::steady_clock::now();
-
         const auto body_t0 = std::chrono::steady_clock::now();
+        pass_start = body_t0;
         bool interrupted_by_pause = false;
         {
             bool force_fixed_time_step = false;
 
-            // The cadence unit decides the cycle boundary. `ps` and `it` set a
-            // solver boundary so a batched replay lands exactly on the output
-            // point; walltime cannot be predicted, so it sets neither and is
-            // checked per batch (overshooting by at most one batch).
-            const PHOENIX::Cadence& cad = system.output_cadence;
-            const bool use_time = cad.enabled && cad.unit == PHOENIX::CadenceUnit::Picoseconds;
-            const bool use_iter = cad.enabled && cad.unit == PHOENIX::CadenceUnit::Iterations;
-            const long long iter_cadence = static_cast<long long>( std::ceil( cad.value ) );
-            solver.setNextBoundaryTime( use_time ? last_output_t + cad.value : 0.0 );
-            solver.setNextBoundaryIteration( use_iter
-                ? static_cast<long long>( last_output_iter ) + iter_cadence
-                : -1 );
+            // Earliest ps/it boundary across every enabled channel, so a batched
+            // replay lands exactly on the tightest one. A wall-clock channel
+            // cannot be predicted, so it sets no boundary and is checked per
+            // batch (overshooting by at most one batch).
+            double    next_time = 0.0; bool have_time = false;
+            long long next_iter = -1;  bool have_iter = false;
+            for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci ) {
+                const PHOENIX::Cadence& cad =
+                    system.output_schedule.effective( static_cast<PHOENIX::OutputChannel>( ci ) );
+                if ( !cad.enabled ) continue;
+                if ( cad.unit == PHOENIX::CadenceUnit::Picoseconds ) {
+                    const double d = clocks[(std::size_t)ci].last_t + cad.value;
+                    if ( !have_time || d < next_time ) { next_time = d; have_time = true; }
+                } else if ( cad.unit == PHOENIX::CadenceUnit::Iterations ) {
+                    const long long d = static_cast<long long>( clocks[(std::size_t)ci].last_iter ) +
+                                        static_cast<long long>( std::ceil( cad.value ) );
+                    if ( !have_iter || d < next_iter ) { next_iter = d; have_iter = true; }
+                }
+            }
+            solver.setNextBoundaryTime( have_time ? next_time : 0.0 );
+            solver.setNextBoundaryIteration( have_iter ? next_iter : -1 );
 
             for ( ;; ) {
                 if ( system.p.t >= system.t_max || st.stop.load() ) break;
-                if ( cad.enabled ) {
-                    if ( use_time ) {
-                        if ( system.p.t >= last_output_t + cad.value ) break;
-                    } else if ( use_iter ) {
-                        if ( static_cast<long long>( system.iteration ) >=
-                             static_cast<long long>( last_output_iter ) + iter_cadence ) break;
-                    } else if ( std::chrono::duration<double>( std::chrono::steady_clock::now() - last_output_wall ).count()
-                                >= cad.value ) {
-                        break;
-                    }
-                }
+                const double now_active = active_wall +
+                    std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
+                bool any_due = false;
+                for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci )
+                    if ( channel_due( static_cast<PHOENIX::OutputChannel>( ci ), now_active ) ) { any_due = true; break; }
+                if ( any_due ) break;
 
                 auto dt = system.p.dt;
-                if ( use_time && system.p.t + system.p.dt > last_output_t + cad.value ) {
-                    auto next_dt = last_output_t + cad.value - system.p.t;
+                if ( have_time && system.p.t + system.p.dt > next_time ) {
+                    auto next_dt = next_time - system.p.t;
                     if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
                 }
                 auto result = solver.iterate( force_fixed_time_step );
@@ -309,35 +456,54 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             if ( st.paused.load() ) { interrupted_by_pause = true; }
 
             if ( !interrupted_by_pause ) {
-                // Advance the active unit's marker to the just-published state.
-                last_output_t    = system.p.t;
-                last_output_iter = system.iteration;
-                last_output_wall = std::chrono::steady_clock::now();
-
+                const double now_active = active_wall +
+                    std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
+                bool serviced_any = false;
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );
-                    if ( !system.disableRender ) {
-                        solver.syncDisplayMatrices();
+                    // Fixed order so a later channel reads fresh data: gui ->
+                    // stats -> points -> cuts -> history.
+                    if ( channel_due( PHOENIX::OutputChannel::Gui, now_active ) ) {
+                        if ( !system.disableRender ) solver.syncDisplayMatrices();
+                        advance_channel( PHOENIX::OutputChannel::Gui, now_active );
+                        serviced_any = true;
                     }
-                    // cacheValues() runs two device reductions + a readback per
-                    // output step and only feeds scalar.txt. Skip it unless the
-                    // scalar series is actually being written (it is the sole
-                    // consumer of cache_map_scalar).
-                    if ( system.doOutput( "all", "max", "scalar" ) )
-                        solver.cacheValues();
-                    solver.cacheMatrices();
-                    // Headless analysis sampling rides the same publication point
-                    // (under the display lock, after the host mirrors are fresh).
-                    if ( system.analysis_requested )
-                        analysis_.sample( system.p.t );
+                    if ( channel_due( PHOENIX::OutputChannel::Stats, now_active ) ) {
+                        // cacheValues() runs device reductions + a readback and
+                        // only feeds scalar.txt; skip it unless the scalar series
+                        // is actually being written.
+                        if ( system.doOutput( "all", "max", "scalar" ) )
+                            solver.cacheValues();
+                        // No-op when no stats are registered (e.g. GUI-only tracks).
+                        analysis_.sampleStats( system.p.t );
+                        advance_channel( PHOENIX::OutputChannel::Stats, now_active );
+                        serviced_any = true;
+                    }
+                    if ( channel_due( PHOENIX::OutputChannel::Points, now_active ) ) {
+                        analysis_.samplePoints( system.p.t );
+                        advance_channel( PHOENIX::OutputChannel::Points, now_active );
+                        serviced_any = true;
+                    }
+                    if ( channel_due( PHOENIX::OutputChannel::Cuts, now_active ) ) {
+                        analysis_.sampleCuts( system.p.t );
+                        advance_channel( PHOENIX::OutputChannel::Cuts, now_active );
+                        serviced_any = true;
+                    }
+                    if ( channel_due( PHOENIX::OutputChannel::History, now_active ) ) {
+                        solver.cacheMatrices();
+                        advance_channel( PHOENIX::OutputChannel::History, now_active );
+                        serviced_any = true;
+                    }
                 }
-
-                st.display_t.store( system.p.t );
-                st.display_iteration.store( system.iteration );
+                if ( serviced_any ) {
+                    st.display_t.store( system.p.t );
+                    st.display_iteration.store( system.iteration );
+                }
             }
         }
         const auto body_t1 = std::chrono::steady_clock::now();
         const double body_s = std::chrono::duration<double>( body_t1 - body_t0 ).count();
+        active_wall += body_s;
         PHOENIX::TimeIt::addTime( "Main-Loop", body_s );
 
         if ( !interrupted_by_pause ) {

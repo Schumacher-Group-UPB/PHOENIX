@@ -28,10 +28,14 @@
 namespace PHOENIX::Reduce {
 
 /**
- * @brief What the reduction computes. Norm = sum of |x|^2, Sum = plain element sum,
- * Extrema = {min, max} of |x|^2.
+ * @brief What the reduction computes.
+ *
+ *   Norm    sum of |x|^2
+ *   Abs     sum of |x| (mean magnitude)
+ *   Sum     plain element sum
+ *   Extrema {min, max} of the selected map (default |x|^2)
  */
-enum class Kind { Norm, Sum, Extrema };
+enum class Kind { Norm, Abs, Sum, Extrema };
 
 /**
  * @brief Number of pass-1 blocks for `count` elements at the fixed reduce block size.
@@ -117,7 +121,8 @@ struct Plan {
  * the contiguous behavior.
  */
 inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
-                      Type::uint32 cols = 0, Type::uint32 row_stride = 0 ) {
+                      Type::uint32 cols = 0, Type::uint32 row_stride = 0,
+                      KernelRuntime::ReduceMap map = KernelRuntime::ReduceMap::Abs2 ) {
     Plan plan;
     plan.num_blocks = blockCount( count );
     plan.partial_count = kind == Kind::Extrema ? plan.num_blocks * 2 : plan.num_blocks;
@@ -132,6 +137,7 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     if ( kind == Kind::Extrema ) {
         plan.blocks.family = KernelRuntime::Family::ReduceExtremaBlocks;
         plan.blocks.elem = elemFamily( elem );
+        plan.blocks.map = map; // baked into the emitted pass-1 body
         plan.blocks.n = int( count );
         if ( strided ) {
             plan.blocks.reduce_cols = int( cols );
@@ -146,7 +152,9 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
 
     plan.blocks.family = KernelRuntime::Family::ReduceBlocks;
     plan.blocks.elem = elemFamily( elem );
-    plan.blocks.map = kind == Kind::Norm ? KernelRuntime::ReduceMap::Abs2 : KernelRuntime::ReduceMap::Sum;
+    plan.blocks.map = kind == Kind::Norm ? KernelRuntime::ReduceMap::Abs2
+                    : kind == Kind::Abs  ? KernelRuntime::ReduceMap::Abs
+                                         : KernelRuntime::ReduceMap::Sum;
     plan.blocks.n = int( count );
     if ( strided ) {
         plan.blocks.reduce_cols = int( cols );
@@ -156,7 +164,9 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     plan.finish.family = KernelRuntime::Family::ReduceFinish;
     // The accumulator family: |x|^2 partials are always real, a plain sum keeps
     // the element's own family.
-    plan.finish.elem = kind == Kind::Norm ? KernelRuntime::Elem::Real : elemFamily( elem );
+    plan.finish.elem = ( kind == Kind::Norm || kind == Kind::Abs )
+                           ? KernelRuntime::Elem::Real
+                           : elemFamily( elem );
     plan.finish.n = int( plan.num_blocks );
     return plan;
 }
