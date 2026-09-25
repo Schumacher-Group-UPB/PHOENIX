@@ -158,6 +158,23 @@ class Dispatcher {
     void solverSequence( bool with_graph, const SequenceContent& content );
 
     /**
+     * @brief Set how many fixed steps the next recorded plan folds in.
+     *
+     * The Dispatcher runs @p content once per subgrid PER BATCHED STEP, with
+     * `solver_.batch_index_` set to the step's slice so the envelope bindings
+     * select that step's amplitudes. Replaying then advances the state @p k
+     * steps under one GPU submission, amortizing per-submit latency. The solver
+     * recomputes k each iterate and forces a re-record when it changes.
+     */
+    void setPlanBatchSteps( Type::uint32 k ) {
+        plan_batch_steps_ = k < 1 ? 1 : k;
+    }
+    /** @brief The batch length the current plan was recorded with. */
+    Type::uint32 planBatchSteps() const {
+        return plan_batch_steps_;
+    }
+
+    /**
      * @brief Mark the recorded plan stale so the next solverSequence re-records.
      *
      * The seam used by live reconfiguration (Solver::migrateBackend, GUI
@@ -802,6 +819,15 @@ class Dispatcher {
      * right per-subgrid argument list.
      */
     Type::uint32 current_subgrid_ = 0;
+
+    /**
+     * @brief How many fixed steps the recorded plan folds in (1 = un-batched).
+     *
+     * Set by the solver via setPlanBatchSteps() before solverSequence(); the
+     * recording loops run the content once per subgrid per batched step so the
+     * plan replays that many steps under one submission.
+     */
+    Type::uint32 plan_batch_steps_ = 1;
 
     /**
      * @brief The fused-RK interior tile chosen by the one-time fit probe.

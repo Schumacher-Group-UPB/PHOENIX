@@ -49,6 +49,29 @@ inline const char* executionModeName( ExecutionMode m ) {
 }
 
 /**
+ * @brief How many fixed steps are folded into one recorded plan / GPU submission
+ *        (`--solver ... batch ...`).
+ *
+ * The recorded plan's per-submission driver latency is the dominant cost of a
+ * small step, so folding several steps under one replay gives a large speedup.
+ * `Auto` picks the largest batch that divides the steps until the next output /
+ * FFT / timeline boundary (so the batch length — and the plan — stays stable
+ * across an interval); `Fixed` pins the count (still capped short of the next
+ * boundary); `Off` submits one step at a time.
+ */
+enum class BatchMode { Off, Auto, Fixed };
+
+/** @brief Lowercase CLI spelling of a batch mode ("off" | "auto" | "fixed"). */
+inline const char* batchModeName( BatchMode m ) {
+    switch ( m ) {
+        case BatchMode::Off:   return "off";
+        case BatchMode::Auto:  return "auto";
+        case BatchMode::Fixed: return "fixed";
+    }
+    return "auto";
+}
+
+/**
  * @brief Parse a `--solver` mode token / project-JSON value into @p out.
  * Returns false for an unrecognized token, leaving @p out untouched.
  */
@@ -170,6 +193,16 @@ class SystemParameters {
      */
     ExecutionMode execution_mode = ExecutionMode::Sequential;
     bool use_adaptive_timestep;   ///< True when adaptive timestepping is requested (the `adaptive` keyword).
+
+    /**
+     * @brief Step batching for the recorded plan (`--solver ... batch ...`).
+     *
+     * `Auto` (default) folds the largest count that divides the interval to the
+     * next boundary; `Fixed` uses batch_steps; `Off` disables batching.
+     */
+    BatchMode batch_mode = BatchMode::Auto;
+    Type::uint32 batch_steps = 16;  ///< steps per plan when batch_mode == Fixed
+    bool batch_explicit = false;    ///< true when set on the CLI (for toRunstring + logging)
 
     Type::uint32 random_seed; ///< Seed for the random number generator.
 

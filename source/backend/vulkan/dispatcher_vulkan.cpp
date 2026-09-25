@@ -212,7 +212,9 @@ void DispatcherVulkan::replayPlan() {
     // next step overwrites them. (CUDA gets the same ordering for free from the
     // legacy default stream.) submitPlan() resets and submits the fence
     // together, so it is never left reset-and-unsubmitted.
-    impl_->context.waitForPlan();
+    // The fence is already signalled: the previous replayPlan() ended on a
+    // waitForPlan(), and submitPlan() resets and re-signals it. So no wait is
+    // needed before submitting — only the one that makes this replay blocking.
     impl_->context.submitPlan( *impl_->command );
     impl_->context.waitForPlan();
 }

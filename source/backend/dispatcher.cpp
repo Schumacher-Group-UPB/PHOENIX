@@ -116,10 +116,24 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
     kernels_->installReadyKernels();
 
     if ( not planRecorded() or not eff_with_graph or solver_.parameters_are_dirty.load() ) {
+        kernels_->clearPlanKernels();
         if ( planRecorded() and solver_.parameters_are_dirty.load() )
             teardownPlan();
 
         const Type::uint32 num_subgrids = system.p.subgrids_columns * system.p.subgrids_rows;
+
+        // One content() per subgrid, repeated for each batched step so the plan
+        // folds `plan_batch_steps_` steps into one submission. `batch_index_`
+        // selects the matching temporal-amplitude slice for each block.
+        auto runContent = [&]() {
+            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
+                current_subgrid_ = subgrid;
+                for ( Type::uint32 b = 0; b < plan_batch_steps_; ++b ) {
+                    solver_.batch_index_ = int( b );
+                    content();
+                }
+            }
+        };
 
         // JIT compile warm-up: run the verb sequence once in prepare mode BEFORE
         // the plan recording so every DSL kernel is
@@ -148,10 +162,7 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
             // Real prepare pass: every variant is now compiled or failed, so this
             // only allocates scalar buffers and builds arglists outside the capture.
             kernels_->beginPrepare();
-            for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
-                current_subgrid_ = subgrid;
-                content();
-            }
+            runContent();
             kernels_->endPrepare();
         }
 
@@ -176,14 +187,19 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
                 synchronizeHalos( planStream(), solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
         }
 
-        for ( Type::uint32 subgrid = 0; subgrid < num_subgrids; subgrid++ ) {
-            current_subgrid_ = subgrid;
-            content();
-        }
+        runContent();
 
         if ( eff_with_graph )
             endPlanRecord();
-    } else {
+    }
+    // A freshly recorded plan has not been executed by the recording itself, so
+    // replay it here to apply THIS step. Without this the recording iterate
+    // advances t while applying no step (and a K-block plan would skip K).
+    // Non-graph mode already ran its launches immediately in the branch above.
+    if ( eff_with_graph ) {
+        // A replayed plan skips launch(), so refresh the plan kernels' scalar
+        // buffers first: a per-step change (dt clamp) must reach the GPU.
+        kernels_->syncPlanKernelScalars();
         replayPlan();
     }
 }

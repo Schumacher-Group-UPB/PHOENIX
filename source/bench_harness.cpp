@@ -154,12 +154,19 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         std::vector<double> wall;
         wall.reserve( cfg.reps );
 
+        Type::uint32 prev_iteration = system.iteration;
         while ( system.p.t < system.t_max && system.iteration < total_steps ) {
             const auto t0 = std::chrono::high_resolution_clock::now();
             if ( !solver->iterate() ) break;
             const auto t1 = std::chrono::high_resolution_clock::now();
-            if ( system.iteration > cfg.warmup )
-                wall.push_back( std::chrono::duration<double, std::micro>( t1 - t0 ).count() );
+            // iterate() may fold several fixed steps into one call (batched
+            // replay), so divide by the steps it advanced to keep the figure
+            // per-step, not per-call.
+            const Type::uint32 advanced = system.iteration - prev_iteration;
+            prev_iteration = system.iteration;
+            if ( system.iteration > cfg.warmup && advanced > 0 )
+                wall.push_back( std::chrono::duration<double, std::micro>( t1 - t0 ).count()
+                                / double( advanced ) );
         }
         solver->finalize();
 

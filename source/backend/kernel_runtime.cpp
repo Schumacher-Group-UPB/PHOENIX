@@ -1566,6 +1566,19 @@ void KernelRuntime::syncKernelScalars( CompiledKernel& ck, const std::map<std::s
     }
 }
 
+void KernelRuntime::syncPlanKernelScalars() {
+    // Re-sync every kernel the recorded plan launches. Their scalar buffers hold
+    // the values captured at record time; the plan replays without calling
+    // launch(), so without this a per-step change (a dt clamp) would never reach
+    // the GPU. syncKernelScalars()' last_scalar_bytes cache skips the copy when
+    // nothing changed, so in steady state this is a handful of byte compares.
+    for ( const std::string& full_key : plan_kernel_keys_ ) {
+        auto it = kernels_.find( full_key );
+        if ( it != kernels_.end() )
+            syncKernelScalars( *it->second, nullptr );
+    }
+}
+
 // Cached per (kernel identity, bindings, subgrid). The identity is the kernel's
 // full compiled-kernel key (cacheKey + geometry + emitted-source hash), NOT the
 // caller's key.cacheKey(): distinct baked variants share a key_str but must
@@ -1679,6 +1692,11 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     // One cacheKey() build per launch, shared by the kernel and arglist lookups.
     const std::string key_str = key.cacheKey();
     CompiledKernel& ck = kernel( key, key_str );
+
+    // Recording this launch into a plan: remember the kernel so the replay path
+    // can re-sync its scalars (a replayed plan skips launch() entirely).
+    if ( stream != nullptr )
+        plan_kernel_keys_.insert( ck.identity );
 
     // Fill the scalar buffers only outside a stream capture (a synchronous H2D
     // copy is illegal there); in prepare mode this is the allocation+fill pass.

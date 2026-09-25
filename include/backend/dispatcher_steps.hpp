@@ -66,10 +66,15 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
         // input; nothing to bind.
     }
     // Every declared temporal slot binds its amplitude vectors as `<slot>_amp` /
-    // `<slot>_amp_next`.
+    // `<slot>_amp_next`. The buffers are batch-sliced, so the block being
+    // recorded reads its own slice: `batch_index_` is set by the dispatcher
+    // around each content() call (0 for the un-batched path).
     for ( auto& ta : solver.dev_temporal_amplitudes ) {
-        m.emplace( ta.slot + "_amp", DSL::SlangBuffer{ ta.amp.devicePtr(), ta.amp.count(), ta.amp.elemSize() } );
-        m.emplace( ta.slot + "_amp_next", DSL::SlangBuffer{ ta.amp_next.devicePtr(), ta.amp_next.count(), ta.amp_next.elemSize() } );
+        const size_t off = size_t( solver.batch_index_ ) * ta.group_count;
+        m.emplace( ta.slot + "_amp",
+                   DSL::SlangBuffer{ ta.amp.devicePtr( off ), ta.group_count, ta.amp.elemSize() } );
+        m.emplace( ta.slot + "_amp_next",
+                   DSL::SlangBuffer{ ta.amp_next.devicePtr( off ), ta.group_count, ta.amp_next.elemSize() } );
     }
     // The regen noise matrix is `dW`; the SSFM independent kernel and the GP
     // summation hook both read it.

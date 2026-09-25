@@ -693,16 +693,16 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // subgrid layout, fused tile).
         { .cli_key = "--solver",
           .display_name = "Solver",
-          .tooltip = "Scheme + execution mode + launch shape: --solver <scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]",
+          .tooltip = "Scheme + execution mode + launch shape: --solver <scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>|auto|nobatch]",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .requires_restart = true,
           .structural = true,
           .multi_value = true,
-          .arg_signature = "<scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe. A change requires a restart.",
-          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tile 16 16",
-          .sub_rows = "sequential|seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)",
+          .arg_signature = "<scheme> [sequential|fused|auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>|auto|nobatch]",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled for adaptive/stochastic/imaginary-time/multi-subgrid runs. A change requires a restart.",
+          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tile 16 16\n--solver RK4 fused batch 32\n--solver RK4 fused batch nobatch",
+          .sub_rows = "sequential|seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)\nbatch <N>|auto|nobatch	Fixed steps folded into one recorded plan (default: auto)",
           .default_fn = []( S& s ) {
               std::string v = s.iterator;
               if ( s.execution_mode != ExecutionMode::Sequential ) { v += " "; v += executionModeName( s.execution_mode ); }
@@ -710,6 +710,10 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
               if ( s.block_size_explicit ) v += " blocksize " + std::to_string( s.block_size );
               if ( s.subgrids_explicit ) v += " subgrid " + std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows );
               if ( s.fused_tile_explicit ) v += " tile " + std::to_string( s.fused_tile_c ) + " " + std::to_string( s.fused_tile_r );
+              if ( s.batch_explicit )
+                  v += ( s.batch_mode == BatchMode::Off )  ? " batch nobatch"
+                     : ( s.batch_mode == BatchMode::Auto ) ? " batch auto"
+                                                           : " batch " + std::to_string( s.batch_steps );
               return v;
           } },
 

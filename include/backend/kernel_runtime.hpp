@@ -53,6 +53,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -448,6 +449,28 @@ class KernelRuntime {
     void launch( const Key& key, const MatrixBindings& matrices, Type::uint32 subgrid,
                  LaunchShape shape, const char* prefix, Type::uint32 label_index, StreamHandle stream,
                  const std::map<std::string, ScalarValue>* overrides = nullptr );
+
+    /**
+     * @brief Forget the kernels recorded into the last plan.
+     *
+     * Called at the start of a plan recording so syncPlanKernelScalars() only
+     * touches the kernels the plan actually launches.
+     */
+    void clearPlanKernels() {
+        plan_kernel_keys_.clear();
+    }
+    /**
+     * @brief Re-sync the device scalar buffers of every kernel the recorded plan
+     *        launches.
+     *
+     * A recorded plan replays its kernels without going through launch(), so
+     * their scalar buffers (t/dt/t_max — the values that are NOT baked) would
+     * otherwise stay frozen at the values they held during recording. This runs
+     * on the replay path, just before the plan is submitted, so a per-step
+     * change (a dt clamp, say) reaches the GPU. The per-kernel last_scalar_bytes
+     * cache makes it a no-op when nothing changed.
+     */
+    void syncPlanKernelScalars();
 
     /**
      * @brief Everything launch() was asked to do, recorded so it can be done again
@@ -847,6 +870,11 @@ class KernelRuntime {
      */
     std::string work_base_;
     std::map<std::string, std::unique_ptr<CompiledKernel>> kernels_; ///< installed compiled kernels, keyed by identity
+    /**
+     * @brief Full keys of the kernels recorded into the last plan; their scalar
+     *        buffers are re-synced on every replay (see syncPlanKernelScalars).
+     */
+    std::set<std::string> plan_kernel_keys_;
     /**
      * @brief Memoized emitKernel() result, keyed by the caller's cacheKey().
      *

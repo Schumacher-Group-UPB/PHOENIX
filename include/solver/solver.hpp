@@ -91,8 +91,18 @@ class Solver : public PHOENIX::Bench::Sink {
      * unchanged.
      */
     struct TemporalAmplitude {
-        PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes evaluated at t
-        PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes evaluated at t + dt
+        /**
+         * @brief Amplitudes for a whole BATCH of steps: one `group_count`-element
+         * slice per folded step, slice `b` evaluated at `t + b*dt`.
+         *
+         * A recorded plan may contain K step-blocks; block `b` binds slice `b`,
+         * so K steps run under one submission without re-uploading between them.
+         * Sized for the full kMaxBatchSteps capacity; only the first batch_steps_
+         * slices are filled/consumed.
+         */
+        PHOENIX::TaggedDeviceBuffer amp;      ///< amplitudes, batch-sliced
+        PHOENIX::TaggedDeviceBuffer amp_next; ///< amplitudes at t + dt, batch-sliced
+        std::size_t group_count = 0;          ///< elements per slice (envelope groups)
         std::string slot;                     ///< declared envelope slot name (binding key)
         Envelope* envelope = nullptr;         ///< resolved source (no per-step name lookup)
     };
@@ -124,6 +134,46 @@ class Solver : public PHOENIX::Bench::Sink {
      * @return      the amplitude count; 0 when the slot is not a temporal envelope.
      */
     std::size_t temporalAmplitudeCount( const std::string& slot ) const;
+
+    /**
+     * @brief Maximum number of fixed steps folded into one recorded plan (and so
+     *        one GPU submission).
+     *
+     * Each folded step amortizes the driver's per-submission latency (~50-70 us
+     * on both backends), which otherwise dominates steps whose kernels are only a
+     * few microseconds. Bounded so re-records stay cheap and the per-slot
+     * amplitude slice buffers stay small.
+     */
+    static constexpr int kMaxBatchSteps = 16;
+
+    /** @brief Batch slice index the dispatcher is recording (0..batch_steps_-1). */
+    int batch_index_ = 0;
+
+    /** @brief Batch length the current plan was recorded with; slices filled. */
+    int batch_steps_ = 1;
+
+    /** @brief Caller-set output boundary (0 = none), so no sample is skipped. */
+    double next_boundary_time_ = 0.0;
+
+    /**
+     * @brief Compute the batch length for the next iterate.
+     *
+     * Returns min(kMaxBatchSteps, steps until the nearest boundary) when batching
+     * is safe, else 1. Boundaries: t_max, the next FFT-filter time, the caller-set
+     * output boundary, and the next timeline event. Adaptive dt, stochastic
+     * regeneration, imaginary time, a t-referencing kernel body, multi-subgrid
+     * runs (halo rings are exchanged once per plan) and the benchmark pass all
+     * force 1.
+     */
+    int computeBatchSteps( bool force_fixed_time_step );
+
+    /** @brief Boundary the latched batch length was chosen for (-1 = none yet). */
+    double latched_batch_boundary_ = -1.0;
+    /** @brief Batch length chosen for the current interval (see computeBatchSteps). */
+    int latched_batch_steps_ = 1;
+
+    /** @brief Set the caller's next boundary time (output / analysis cadence). */
+    void setNextBoundaryTime( double t ) { next_boundary_time_ = t; }
 
     /** All compute matrices (device, plus host mirrors where persistence asks for them). */
     MatrixContainer matrix;

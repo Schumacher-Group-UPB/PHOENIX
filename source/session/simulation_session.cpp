@@ -236,6 +236,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             auto start = system.p.t;
             bool force_fixed_time_step = false;
 
+            // Tell the solver where this output cycle ends so it caps any batched
+            // replay short of it (no output or analysis sample is skipped).
+            solver.setNextBoundaryTime( out_every_iterations * system.output_every );
+
             while ( ( !system.disableRender && system.p.t < start + system.output_every ) ||
                     (  system.disableRender  && system.p.t < out_every_iterations * system.output_every ) ) {
 
@@ -280,7 +284,12 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     if ( !system.disableRender ) {
                         solver.syncDisplayMatrices();
                     }
-                    solver.cacheValues();
+                    // cacheValues() runs two device reductions + a readback per
+                    // output step and only feeds scalar.txt. Skip it unless the
+                    // scalar series is actually being written (it is the sole
+                    // consumer of cache_map_scalar).
+                    if ( system.doOutput( "all", "max", "scalar" ) )
+                        solver.cacheValues();
                     solver.cacheMatrices();
                     // Headless analysis sampling rides the same publication point
                     // (under the display lock, after the host mirrors are fresh).

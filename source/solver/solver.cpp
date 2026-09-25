@@ -1,8 +1,12 @@
 #include <omp.h>
 #include <limits>
+#include <cmath>
+#include <algorithm>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
+#include "system/change_timeline.hpp"
+#include "system/definition/active_system.hpp"
 #include "dsl/kernel_format.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/solver.hpp"
@@ -77,6 +81,9 @@ void Solver::initializeTemporalAmplitudes() {
         TemporalAmplitude ta;
         ta.slot = s.name;
         ta.envelope = s.envelope; // resolved once; no per-step name lookup
+        // One amplitude element per envelope group; refreshed every step in
+        // updateKernelTime() (a live envelope edit can change the group count).
+        ta.group_count = ta.envelope ? std::size_t( ta.envelope->groupSize() ) : 0;
         dev_temporal_amplitudes.push_back( std::move( ta ) );
     }
     // Tag every amplitude buffer with the run's complex ceiling up front. A
@@ -102,8 +109,10 @@ const TaggedDeviceBuffer* Solver::temporalAmplitude( const std::string& slot ) c
 }
 
 std::size_t Solver::temporalAmplitudeCount( const std::string& slot ) const {
-    const TaggedDeviceBuffer* b = temporalAmplitude( slot );
-    return b ? b->count() : 0;
+    // The per-step group count, not the buffer's batch-sliced element count.
+    for ( const auto& ta : dev_temporal_amplitudes )
+        if ( ta.slot == slot ) return ta.group_count;
+    return 0;
 }
 
 void Solver::benchStart( const std::string& name ) {
@@ -200,6 +209,91 @@ void Solver::end() {
 
 PHOENIX::Type::real fft_cached_t = 0.0;
 
+namespace {
+// A kernel body that references the absolute time `t` cannot be folded into a
+// batch: the plan uploads the batch-start t once, so every folded step would see
+// the same t. The GP bodies do not use t (envelopes are host-evaluated), so this
+// is normally false; a custom system that does use it simply stays un-batched.
+bool documentReferencesTime() {
+    const System::SystemDocument& doc = System::activeDocument();
+    for ( const System::KernelBlock& b : doc.kernels )
+        for ( const std::string& s : b.scalars )
+            if ( s == "t" ) return true;
+    if ( doc.summation )
+        for ( const std::string& id : doc.summation->identifiers )
+            if ( id == "t" ) return true;
+    return false;
+}
+} // namespace
+
+int Solver::computeBatchSteps( bool force_fixed_time_step ) {
+    // --solver batch nobatch / batch 0.
+    if ( system.batch_mode == BatchMode::Off ) return 1;
+    // Anything with a per-step host action or a variable dt stays un-batched.
+    if ( is_adaptive_ || force_fixed_time_step ) return 1;
+    if ( system.p.dt <= 0 ) return 1;
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return 1;
+    if ( system.evaluateStochastic() ) return 1;
+    if ( system.benchmarkingActive() ) return 1;
+    if ( !system.dt_schedule.empty() ) return 1;
+    // Subgrid halo rings are exchanged once at the plan head, so only a
+    // single-subgrid run can chain steps (the fused default is 1x1).
+    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return 1;
+    if ( documentReferencesTime() ) return 1;
+
+    // Nearest boundary and whether it is the FFT cadence. An FFT boundary is
+    // CROSSED (the filter runs once t passes it, as in the unbatched path), so a
+    // batch may include the crossing step and the interval is measured in
+    // ceil(steps); the output / t_max / timeline boundaries must be landed on, so
+    // they use floor(steps) (the session clamps the final output step).
+    const double t = system.p.t;
+    double boundary = system.t_max;
+    bool boundary_is_fft = false;
+    const auto consider = [&]( double bt, bool fft ) {
+        if ( bt > t && bt < boundary ) { boundary = bt; boundary_is_fft = fft; }
+    };
+    // Non-FFT boundaries first: if an output/t_max/timeline boundary coincides
+    // with the FFT one it must win, because it must be LANDED (floor steps, the
+    // session clamps), not merely crossed.
+    if ( next_boundary_time_ > 0.0 ) consider( next_boundary_time_, false );
+    if ( auto ev = system.timeline.peek() ) consider( ev->sim_time - system.timeline.time_offset, false );
+    if ( system.fft_every > 0 && system.fft_every < system.t_max )
+        consider( fft_cached_t + system.fft_every, true );
+
+    const auto to_steps = [&]( double dt_left ) -> long long {
+        const double s = dt_left / system.p.dt;
+        return boundary_is_fft ? static_cast<long long>( std::ceil( s - 1e-9 ) )
+                               : static_cast<long long>( std::floor( s + 1e-9 ) );
+    };
+
+    const long long n_full = to_steps( boundary - t );
+    if ( n_full < 1 ) return 1;
+
+    // Choose the batch length ONCE per interval (when the boundary changes) and
+    // hold it, so the plan's block count is stable for the whole interval and it
+    // is not re-recorded every step. The choice divides the FULL interval, not
+    // the shrinking remainder (which would pick a different divisor each batch).
+    if ( boundary != latched_batch_boundary_ ) {
+        latched_batch_boundary_ = boundary;
+        if ( system.batch_mode == BatchMode::Fixed ) {
+            latched_batch_steps_ = int( std::min<long long>( system.batch_steps, kMaxBatchSteps ) );
+        } else {
+            // Auto: largest batch <= min(cap, interval) that DIVIDES the interval,
+            // so every batch lands exactly and the interval needs no tail.
+            int cand = int( std::min<long long>( kMaxBatchSteps, n_full ) );
+            int d = cand;
+            while ( d > 1 && ( n_full % d ) != 0 ) --d;
+            latched_batch_steps_ = ( d <= 1 ) ? cand : d;
+        }
+    }
+
+    int K = latched_batch_steps_;
+    if ( K < 1 ) return 1;
+    const long long remaining = to_steps( boundary - t );
+    if ( static_cast<long long>( K ) > remaining ) K = int( remaining ); // never cross
+    return std::max( 1, K );
+}
+
 bool Solver::iterate( bool force_fixed_time_step ) {
     // Pseudo-adaptive dt schedule: advance through sorted (trigger_time, new_dt) pairs.
     // The while-loop handles the case where multiple entries are passed in a single step.
@@ -233,15 +327,26 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // guard is active.
     regenerateRegenMatrices();
 
+    // Fold up to kMaxBatchSteps fixed steps into the recorded plan: one GPU
+    // submission then advances the state that many steps, amortizing the
+    // driver's per-submit latency. Capped so no output, FFT, dt-schedule or
+    // timeline boundary is crossed; when the length changes, re-record.
+    const int batch = computeBatchSteps( force_fixed_time_step );
+    if ( batch != batch_steps_ || Type::uint32( batch ) != dispatcher_->planBatchSteps() ) {
+        batch_steps_ = batch;
+        dispatcher_->setPlanBatchSteps( Type::uint32( batch ) );
+        parameters_are_dirty.store( true );
+    }
+
     updateKernelTime();
 
-    system.p.t = system.p.t + system.p.dt;
+    system.p.t = system.p.t + system.p.dt * Type::real( batch_steps_ );
 
     step( system.use_adaptive_timestep && !force_fixed_time_step );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 )
         normalizeImaginaryTimePropagation();
 
-    system.iteration++;
+    system.iteration += Type::uint32( batch_steps_ );
 
     if ( system.p.t - fft_cached_t >= system.fft_every ) {
         fft_cached_t = system.p.t;

@@ -270,11 +270,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     // --solver <scheme> [sequential|fused|auto] [adaptive]
     //         [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>]
+    //         [batch <N>|auto|nobatch]
     // is the single selector for the time-stepping scheme and its launch shape.
     // Parsed here rather than through the registry because the value is a scheme
     // token followed by any number of keyword/argument pairs, in any order.
     // `subgrid` splits the main grid for BOTH execution modes; `tile` is the
-    // fused-RK interior tile and only means something for fused/auto.
+    // fused-RK interior tile and only means something for fused/auto; `batch`
+    // sets how many fixed steps one recorded plan folds in (a `nobatch` bare
+    // keyword is accepted too).
     p.subgrids_columns = 0;
     p.subgrids_rows = 0;
     {
@@ -350,6 +353,32 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                         fused_tile_explicit = true;
                         k += 2;
                     }
+                } else if ( kw == "nobatch" ) {
+                    batch_mode     = BatchMode::Off;
+                    batch_explicit = true;
+                } else if ( kw == "batch" ) {
+                    if ( k + 1 >= argc || !is_value_token( argv[k + 1] ) ) {
+                        PHOENIX::print::warn( "--solver batch needs <N> | auto | nobatch; ignored." );
+                    } else {
+                        const std::string arg = argv[k + 1];
+                        if ( arg == "auto" ) {
+                            batch_mode     = BatchMode::Auto;
+                            batch_explicit = true;
+                            ++k;
+                        } else if ( arg == "nobatch" || arg == "off" ) {
+                            batch_mode     = BatchMode::Off;
+                            batch_explicit = true;
+                            ++k;
+                        } else {
+                            Type::uint32 v = 0;
+                            if ( parse_count( argv[k + 1], "batch", v ) ) {
+                                batch_mode     = ( v == 0 ) ? BatchMode::Off : BatchMode::Fixed;
+                                batch_steps    = v;
+                                batch_explicit = true;
+                                ++k;
+                            }
+                        }
+                    }
                 } else {
                     ExecutionMode mode;
                     if ( parseExecutionMode( kw, mode ) )
@@ -371,6 +400,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( block_size_explicit )   log += ", blocksize " + std::to_string( block_size );
             if ( subgrids_explicit )     log += ", subgrid " + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows );
             if ( fused_tile_explicit )   log += ", tile " + std::to_string( fused_tile_c ) + "x" + std::to_string( fused_tile_r );
+            if ( batch_explicit ) {
+                log += ", batch ";
+                log += ( batch_mode == BatchMode::Off ) ? std::string( "off" )
+                     : ( batch_mode == BatchMode::Auto ) ? std::string( "auto" )
+                                                         : std::to_string( batch_steps );
+            }
             log += ")";
             PHOENIX::print::info( log );
         }

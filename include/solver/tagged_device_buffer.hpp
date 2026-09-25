@@ -110,6 +110,16 @@ class TaggedDeviceBuffer {
     void* devicePtr() {
         return buffer_ ? reinterpret_cast<void*>( buffer_->deviceAddress() ) : nullptr;
     }
+    /**
+     * @brief The device address of element @p element_offset within the buffer.
+     *
+     * Temporal-amplitude buffers are batch-sliced: the kernel block for batched
+     * step `b` binds `devicePtr(b * group_count)`.
+     */
+    void* devicePtr( size_t element_offset ) {
+        if ( !buffer_ ) return nullptr;
+        return reinterpret_cast<void*>( buffer_->deviceAddress() + element_offset * elemSize() );
+    }
     /** @return the host pointer of the backing buffer, or nullptr when unallocated. */
     void* hostPtr() {
         return buffer_ ? buffer_->hostPtr() : nullptr;
@@ -175,18 +185,20 @@ class TaggedDeviceBuffer {
      * The host is always the fp64 source of truth; the temporal-envelope
      * amplitude vectors ride this path.
      *
-     * @param src  host source values.
-     * @param n    number of values.
+     * @param src             host source values.
+     * @param n               number of values.
+     * @param element_offset  element index to write at (batch slice offset).
      */
-    void fromHostComplex( const std::complex<double>* src, size_t n ) {
+    void fromHostComplex( const std::complex<double>* src, size_t n, size_t element_offset = 0 ) {
         if ( !buffer_ ) return;
+        const size_t byte_offset = element_offset * elemSize();
         if ( elem_ == DSL::VectorType::Complex64 ) {
-            buffer_->copyIn( 0, n * sizeof( std::complex<double> ), src );
+            buffer_->copyIn( byte_offset, n * sizeof( std::complex<double> ), src );
         } else { // Complex32
             std::vector<std::complex<float>> staging( n );
             for ( size_t i = 0; i < n; i++ )
                 staging[i] = std::complex<float>( float( src[i].real() ), float( src[i].imag() ) );
-            buffer_->copyIn( 0, n * sizeof( std::complex<float> ), staging.data() );
+            buffer_->copyIn( byte_offset, n * sizeof( std::complex<float> ), staging.data() );
         }
     }
 
