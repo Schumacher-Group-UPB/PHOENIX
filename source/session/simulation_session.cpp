@@ -20,6 +20,7 @@
 #include "system/filehandler.hpp"
 #include "system/phoenix_project.hpp"
 #include "system/phoenix_resume.hpp"
+#include "system/run_manifest.hpp"
 #include "system/system_parameters.hpp"
 
 namespace PHOENIX {
@@ -158,7 +159,16 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         if ( dm.getTotalSize() == 0 ) return false;
         out.is_complex = std::is_same_v<T, Type::complex>;
         auto& nonconst = const_cast<PHOENIX::DeviceMatrix<T>&>( dm );
-        nonconst.syncDisplayAggregate();
+        // syncDisplayAggregate() releases the host mirror again for a single-group
+        // buffer (keep_host defaults to persistentHost(), which is false on a
+        // headless device-only matrix), so a later getDisplayData() would hand
+        // back a freshly-zeroed mirror. Force the device->host copy to KEEP the
+        // host mirror; the host analysis/observable path depends on it. For a
+        // multi-group envelope matrix the aggregate is the group sum.
+        if ( dm.matrixCount() > 1 )
+            nonconst.syncDisplayAggregate();
+        else
+            nonconst.deviceToHostSync( 0, /*keep_host=*/true );
         const auto& v = nonconst.getDisplayData();
         if ( v.empty() ) return false;
         out.cdata = out.is_complex ? reinterpret_cast<const Type::complex*>( v.data() ) : nullptr;
@@ -287,6 +297,27 @@ bool SimulationSession::initializeSolver() {
                              system_.analysis_cut_tracks,
                              system_.analysis_matrix_stats,
                              analysis_source_.get() );
+
+        // M6.2/M6.5: observables (from the system document) + radial/mode tracks
+        // (from the CLI), plus the scalar/parameter lookup their expressions use.
+        analysis_.setScalarLookup( [this]( const std::string& name ) -> double {
+            const PHOENIX::ParamValue v = system_.systemValue( name );
+            if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
+            if ( const auto* i = std::get_if<int>( &v ) ) return (double)*i;
+            if ( const auto* b = std::get_if<bool>( &v ) ) return *b ? 1.0 : 0.0;
+            return 0.0;
+        } );
+        std::string obs_err;
+        analysis_.setObservables( system_.analysis_observables, system_.analysis_radial_tracks,
+                                  system_.analysis_mode_tracks, obs_err );
+        if ( !obs_err.empty() )
+            PHOENIX::print::warn( "Analysis observable/tracker warning:\n" + obs_err );
+
+        // M6.6: per-run sidecar, identity half. Written here (after the output
+        // directory was resolved and the solver exists) and refreshed at
+        // finish() with the outputs actually written. Best-effort: never fails
+        // the run.
+        RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, false );
     } catch ( const std::exception& e ) {
         // Never let a half-built solver escape: the failed construction may have
         // taken device resources, and the caller's only contract is "false means
@@ -476,6 +507,20 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                             solver.cacheValues();
                         // No-op when no stats are registered (e.g. GUI-only tracks).
                         analysis_.sampleStats( system.p.t );
+                        // M6.2: scalar-key observables append a column to scalar.txt
+                        // (pushed into the solver's scalar series on the same tick,
+                        // so rows stay aligned); analysis-key observables and the
+                        // M6.5 radial/mode tracks accumulate in the engine.
+                        if ( !system.analysis_observables.empty() ) {
+                            analysis_.sampleObservables( system.p.t, [&solver]( const std::string& n, double v ) {
+                                solver.cache_map_scalar[n].push_back( (Type::real)v );
+                            } );
+                        }
+                        // Sample the tracks the ENGINE holds, not the CLI vectors:
+                        // the GUI adds radial/mode tracks at runtime, which never
+                        // appear in SystemParameters.
+                        if ( analysis_.radialCount() > 0 ) analysis_.sampleRadial( system.p.t );
+                        if ( analysis_.modeCount() > 0 )   analysis_.sampleMode( system.p.t );
                         advance_channel( PHOENIX::OutputChannel::Stats, now_active );
                         serviced_any = true;
                     }
@@ -661,6 +706,10 @@ void SimulationSession::finish() {
             PHOENIX::print::info( "Analysis exported: " + std::to_string( written ) + " file(s) to "
                 + system_.filehandler.outputPath + "analysis/" );
     }
+
+    // M6.6: refresh the per-run manifest with the outputs that actually landed
+    // (matrices/scalars/analysis/history). Best-effort.
+    RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, true );
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
     PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );

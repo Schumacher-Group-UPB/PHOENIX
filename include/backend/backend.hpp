@@ -85,6 +85,18 @@ struct BackendCapabilities {
      */
     unsigned subgrid_target_cells = 750u * 750u;
     unsigned subgrid_max_per_axis = 5;
+
+    /**
+     * @brief Whether the backend can express fp16 kernels (the DSL FP16 ceiling).
+     *
+     * Declared LAST, and defaulted true, deliberately: the positional aggregate
+     * initialisers in all() below predate this field and must stay valid, and
+     * both shipped backends can express fp16. Like supports_fp64 this describes
+     * the BACKEND, not the running device — a Vulkan device without
+     * shaderFloat16 is refused at context creation, where the real answer is
+     * known. Consumed by the --capabilities-json report and precisionString().
+     */
+    bool supports_fp16 = true;
 };
 
 /**
@@ -221,7 +233,8 @@ inline std::string rngEngineNames( const std::string& backend_name ) {
  */
 inline std::string precisionString( const BackendCapabilities& b ) {
     std::string s;
-    if ( b.supports_fp32 ) s += "fp32";
+    if ( b.supports_fp16 ) s += "fp16";
+    if ( b.supports_fp32 ) s += s.empty() ? "fp32" : " + fp32";
     if ( b.supports_fp64 ) s += s.empty() ? "fp64" : " + fp64";
     return s.empty() ? "none" : s;
 }

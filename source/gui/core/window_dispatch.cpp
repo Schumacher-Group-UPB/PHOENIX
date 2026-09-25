@@ -123,6 +123,9 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     if ( ctx.hasSolver() || ctx.windows.benchmark.hasStoppedTimings() )
         table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
     if ( ctx.hasSolver() )
+        table.push_back( { kAnalysisWindowId, "Analysis",
+                           []( GuiContext& c ) { c.windows.analysis.render( c ); } } );
+    if ( ctx.hasSolver() )
         table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );
     // Snapshot comparison is host-side (compares stored host vectors), so it is
     // listed in BOTH modes like the Snapshots window; only the "live state"
@@ -149,6 +152,7 @@ bool* windowOpenFlag( GuiContext& ctx, const std::string& id ) {
     if ( id == "Parameters" )              return &w.parameters.open;
     if ( id == "Snapshots##snap" )         return &w.snapshots.open;
     if ( id == "Overview##ovw" )           return &w.overview.open;
+    if ( id == kAnalysisWindowId )         return &w.analysis.open;
     if ( id == kTimeEvolutionWindowId )    return &w.tracked_points.open;
     if ( id == kTimeEvolutionFftWindowId ) return &w.tracked_points.show_fft_;
     if ( id == "Kymograph##kymo" )         return &w.tracked_cuts.open;

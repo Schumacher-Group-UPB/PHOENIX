@@ -96,8 +96,9 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
     // Lines whose first token names a system-specific resource cannot survive a
     // switch to a different system: the new document may not declare them. The
     // general settings (grid, time, iterator, backend, path, ...) are kept.
-    static const char* kSystemSpecific[] = { "--system", "--envelope", "-tetm",
-                                             "--output", "--trackPoint", "--trackCut", "--matrixStats" };
+    static const char* kSystemSpecific[] = { "--system", "--envelope", "-tetm", "--output",
+                                             "--trackPoint", "--trackCut", "--matrixStats",
+                                             "--trackRadial", "--trackMode", "--trackEnergy" };
 
     std::string base = "--system " + system_override + "\n";
     std::istringstream iss( sys.toRunstring() );

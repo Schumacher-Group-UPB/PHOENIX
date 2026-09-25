@@ -47,6 +47,16 @@ PHOENIX_USE_PULSE      : pulse not empty
 PHOENIX_USE_POTENTIAL  : potential not empty
 PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
+-- Observables --
+# Reduced scalars evaluated each stats cadence. `key scalar` appends a column to
+# scalar.txt; `key analysis` writes analysis/observable_<name>.csv. Expressions are
+# pointwise over in(<matrix>), parameters and coord_x/coord_y (see
+# include/analysis/observable_expr.hpp).
+# TODO: not usefull. remove?
+# norm        : sum    cabs2(in(psi))                          unit 1
+# max_dens    : absmax cabs2(in(psi))                          unit 1/mum^2
+# left_weight : sum    cabs2(in(psi)) * step(0.0 - coord_x) key analysis
+
 -- Kernel --
     var wf = in(psi)[i];
     var wf_mi = cmi_conjugate(wf);

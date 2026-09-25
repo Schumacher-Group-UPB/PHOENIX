@@ -1,0 +1,133 @@
+#include "system/device_query.hpp"
+
+#include "backend/backend.hpp"
+#include "compute/device.hpp"
+#include "misc/commandline_io.hpp"
+#include "system/definition/builtin_systems.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <iostream>
+#include <string>
+
+namespace PHOENIX::DeviceQuery {
+
+namespace {
+
+/** @brief Value following @p flag, or "" when the flag is absent/valueless. */
+std::string readString( int argc, char** argv, const char* flag ) {
+    const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
+    if ( idx == -1 ) return {};
+    int i = idx + 1;
+    return PHOENIX::CLIO::getNextStringInput( argv, argc, flag, i );
+}
+
+/** @brief Integer value following @p flag, or @p fallback when absent. */
+int readInt( int argc, char** argv, const char* flag, int fallback ) {
+    const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
+    if ( idx == -1 ) return fallback;
+    int i = idx + 1;
+    return (int)PHOENIX::CLIO::getNextInput( argv, argc, flag, i );
+}
+
+/** @brief Backend resolved from `--backend`, falling back to the default. */
+std::string resolveBackend( int argc, char** argv ) {
+    std::string b = readString( argc, argv, "--backend" );
+    if ( b.empty() ) b = PHOENIX::BackendRegistry::defaultBackend().name;
+    return b;
+}
+
+/** @brief Remove ANSI escape sequences so the JSON stays printable text. */
+std::string stripAnsi( const std::string& s ) {
+    std::string out;
+    out.reserve( s.size() );
+    for ( std::size_t i = 0; i < s.size(); ++i ) {
+        if ( s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[' ) {
+            i += 2;
+            while ( i < s.size() && !( s[i] >= '@' && s[i] <= '~' ) ) ++i;
+            continue; // skip the final byte too
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+} // namespace
+
+int listDevices( int argc, char** argv ) {
+    const std::string backend = resolveBackend( argc, argv );
+    if ( !PHOENIX::BackendRegistry::isAvailable( backend ) ) {
+        std::cerr << "--list-devices: unknown or unavailable backend '" << backend
+                  << "'. Available: " << PHOENIX::BackendRegistry::availableNames() << "\n";
+        return 1;
+    }
+
+    const int  hint     = readInt( argc, argv, "--gpu", 0 );
+    const bool as_json  = PHOENIX::CLIO::findInArgv( "--json", argc, argv ) != -1;
+    const int  n        = PHOENIX::Compute::Device::count( backend );
+    const int  selected = PHOENIX::Compute::Device::selected( backend, hint );
+
+    if ( as_json ) {
+        nlohmann::json arr = nlohmann::json::array();
+        for ( int i = 0; i < n; ++i ) {
+            const auto info = PHOENIX::Compute::Device::info( backend, i );
+            arr.push_back( { { "index", i },
+                             { "name", info.name },
+                             { "description", info.description },
+                             { "backend", backend },
+                             { "selected", i == selected } } );
+        }
+        std::cout << arr.dump( 2 ) << "\n";
+        return 0;
+    }
+
+    const auto* caps = PHOENIX::BackendRegistry::find( backend );
+    std::cout << ( caps ? caps->display_name : backend.c_str() ) << " devices:\n";
+    if ( n <= 0 ) {
+        std::cout << "  (none available)\n";
+    } else {
+        for ( int i = 0; i < n; ++i ) {
+            const auto info = PHOENIX::Compute::Device::info( backend, i );
+            std::cout << "  " << i << " - " << info.name;
+            if ( !info.description.empty() ) std::cout << " (" << info.description << ")";
+            if ( i == selected ) std::cout << "  [selected]";
+            std::cout << "\n";
+        }
+    }
+    return 0;
+}
+
+int capabilitiesJson( int argc, char** argv ) {
+    (void)argc;
+    (void)argv;
+
+    nlohmann::json out;
+    nlohmann::json backends = nlohmann::json::array();
+    for ( const auto& b : PHOENIX::BackendRegistry::all() ) {
+        nlohmann::json precisions = nlohmann::json::array();
+        if ( b.supports_fp16 ) precisions.push_back( "fp16" );
+        if ( b.supports_fp32 ) precisions.push_back( "fp32" );
+        if ( b.supports_fp64 ) precisions.push_back( "fp64" );
+
+        nlohmann::json rng = nlohmann::json::array();
+        for ( const char* e : b.rng_engines ) rng.push_back( e );
+
+        backends.push_back( { { "name", b.name },
+                              { "display_name", b.display_name },
+                              { "precisions", precisions },
+                              { "rng_engines", rng },
+                              { "accent", stripAnsi( *b.accent_color ) } } );
+    }
+    out["backends"] = backends;
+
+    nlohmann::json systems = nlohmann::json::array();
+    for ( const std::string& s : PHOENIX::System::Builtin::names() ) systems.push_back( s );
+    out["systems"] = systems;
+
+    out["project_supports_none"] = true;
+
+    std::cout << out.dump( 2 ) << "\n";
+    return 0;
+}
+
+} // namespace PHOENIX::DeviceQuery

@@ -40,6 +40,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
             ImGui::MenuItem( "Overview",      nullptr, &w.overview.open );
+            ImGui::MenuItem( "Analysis",      nullptr, &w.analysis.open );
             if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
                 ctx.env_editors.add( ctx );
             ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );

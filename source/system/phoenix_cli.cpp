@@ -82,14 +82,20 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
     }
 
     if ( idx + 1 >= argv.size() || argv[idx + 1] == " " || argv[idx + 1].empty() ) {
-        err = "--project requires a verb: `import <file>` or `export [<path> [profile <p>]]`";
+        err = "--project requires a verb: `import <file>`, `export [<path> [profile <p>]]` or `none`";
         return false;
     }
     const std::string verb = argv[idx + 1];
     if ( verb == "import" ) directive.verb = ProjectDirective::Verb::Import;
     else if ( verb == "export" ) directive.verb = ProjectDirective::Verb::Export;
-    else {
-        err = "--project: unknown verb '" + verb + "' (expected 'import' or 'export')";
+    else if ( verb == "none" ) {
+        // M6.3: explicit suppression of the end-of-run .phoenix write. The
+        // headless default is already no-export, but `none` lets a caller be
+        // unambiguous and overrides any export implied elsewhere.
+        directive.verb      = ProjectDirective::Verb::None;
+        directive.no_export = true;
+    } else {
+        err = "--project: unknown verb '" + verb + "' (expected 'import', 'export' or 'none')";
         return false;
     }
 
@@ -123,7 +129,7 @@ bool applyProjectDirective( std::vector<std::string>& argv, ProjectDirective& di
                 break;
             }
         }
-    } else {
+    } else if ( directive.verb == ProjectDirective::Verb::Export ) {
         // Optional path: the next token, unless it is a keyword, a dash flag, or
         // the line separator. Then optional `profile <config-only|config+state|full>`.
         if ( i < argv.size() && argv[i] != " " && argv[i][0] != '-' && argv[i] != "profile" ) {

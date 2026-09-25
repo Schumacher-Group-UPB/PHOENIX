@@ -294,6 +294,27 @@ struct SummationHook {
     int line = 0;                         ///< Source line.
 };
 
+/**
+ * @brief One `-- Observables --` declaration (M6.2).
+ *
+ * A named reduced scalar over a pointwise real-valued expression of the system's
+ * matrices/parameters, evaluated each cadence. The plan's intent is a device
+ * reduction; the implementation evaluates on the host through the same
+ * AnalysisEngine/MatrixSource path the matrix-stats fallback uses, so the
+ * feature needs no new kernel family. `key` selects where the value lands:
+ * `scalar` appends a column to `scalar.txt`, `analysis` writes a CSV under
+ * `analysis/`.
+ */
+struct ObservableDecl {
+    std::string name;       ///< Observable name (the scalar column / CSV stem).
+    std::string reducer;    ///< sum | mean | max | min | absmax.
+    std::string expression; ///< Pointwise real-valued expression text (accessor/params/coords).
+    std::string unit;       ///< Optional unit annotation.
+    int every = 1;          ///< Sample every Nth cadence hit (analysis key only).
+    std::string key = "scalar"; ///< scalar | analysis.
+    int line = 0;           ///< Source line.
+};
+
 /** @brief The parsed system definition: metadata, declarations, kernels and lookups. */
 struct SystemDocument {
     std::string name;      ///< Declared system name.
@@ -305,11 +326,13 @@ struct SystemDocument {
     std::vector<GuardDecl> guards;       ///< Declared guards.
     std::vector<KernelBlock> kernels; ///< At most one per KernelKind.
     std::optional<SummationHook> summation; ///< The optional summation hook.
+    std::vector<ObservableDecl> observables; ///< Declared `-- Observables --` entries.
 
     /** @brief Precomputed lookups (populated by the parser; no hot-loop string hashing). */
     std::unordered_map<std::string, int> param_index;  ///< name -> params index.
     std::unordered_map<std::string, int> matrix_index; ///< name -> matrices index.
     std::unordered_map<std::string, int> guard_index;  ///< name -> guards index.
+    std::unordered_map<std::string, int> observable_index; ///< name -> observables index.
 
     /** @brief Index of the parameter named `n`, or -1. */
     int findParameter( const std::string& n ) const {
@@ -325,6 +348,11 @@ struct SystemDocument {
     int findGuard( const std::string& n ) const {
         const auto it = guard_index.find( n );
         return it == guard_index.end() ? -1 : it->second;
+    }
+    /** @brief Index of the observable named `n`, or -1. */
+    int findObservable( const std::string& n ) const {
+        const auto it = observable_index.find( n );
+        return it == observable_index.end() ? -1 : it->second;
     }
 
     /** @brief The parameter named `n`, or nullptr. */

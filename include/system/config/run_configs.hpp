@@ -20,3 +20,4 @@
 #include "system/config/debug_config.hpp"
 #include "system/config/harness_config.hpp"
 #include "system/config/jit_config.hpp"
+#include "system/config/runs_config.hpp"

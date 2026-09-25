@@ -326,6 +326,7 @@ class SystemParameters {
     using JitConfig       = PHOENIX::JitConfig;
     using AutotuneConfig  = PHOENIX::AutotuneConfig;
     using HarnessConfig   = PHOENIX::HarnessConfig;
+    using RunsConfig      = PHOENIX::RunsConfig;
 
     /**
      * @brief RUNTIME benchmark configuration — see BenchmarkConfig in
@@ -370,6 +371,14 @@ class SystemParameters {
     HarnessConfig harness;
 
     /**
+     * @brief --runs — see RunsConfig in system/config/runs_config.hpp.
+     *
+     * Production batch mode (M6.4): many full runstrings sequentially in one
+     * process, sharing the JIT cache.
+     */
+    RunsConfig runs;
+
+    /**
      * @brief Headless analysis tooling (--trackPoint / --trackCut / --matrixStats).
      *
      * Populated by the CLI parser in system_initialization.cpp and consumed by
@@ -378,6 +387,17 @@ class SystemParameters {
     std::vector<PHOENIX::Analysis::PointTrackSpec>  analysis_point_tracks;
     std::vector<PHOENIX::Analysis::CutTrackSpec>    analysis_cut_tracks;
     std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats;
+
+    /**
+     * @brief M6.2/M6.5 analysis: `-- Observables --` (copied from the active
+     *        document), `--trackRadial` and `--trackMode` specs.
+     *
+     * Filled by init(): observables from the system document, radials/modes from
+     * the CLI. Consumed by the AnalysisEngine through the session.
+     */
+    std::vector<PHOENIX::Analysis::ObservableSpec>  analysis_observables;
+    std::vector<PHOENIX::Analysis::RadialTrackSpec> analysis_radial_tracks;
+    std::vector<PHOENIX::Analysis::ModeTrackSpec>   analysis_mode_tracks;
 
     bool analysis_requested = false; ///< True when any headless analysis tooling was requested on the command line.
 

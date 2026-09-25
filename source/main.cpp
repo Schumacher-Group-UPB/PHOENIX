@@ -28,6 +28,7 @@
 #include "misc/print.hpp"
 #include "bench_harness.hpp"
 #include "bench_kernels.hpp"
+#include "bench_runs.hpp"
 #include "gui_mode.hpp"
 #include "harness.hpp"
 
@@ -105,6 +106,7 @@ int main( int argc, char* argv[] ) {
     {
         const char* mode = system.benchmark.kernels.enabled ? "isolated kernel benchmark"
                          : !system.harness.spec.empty()       ? "benchmark harness"
+                         : !system.runs.spec.empty()          ? "production batch"
                          : !system.disableRender              ? "interactive GUI"
                                                               : "headless simulation";
         PHOENIX::print::debug( std::string( "Run mode: " ) + mode + "  (argv " + std::to_string( arg_argv.size() ) + " tokens)" );
@@ -121,6 +123,11 @@ int main( int argc, char* argv[] ) {
         // Takes precedence over the normal simulation/GUI path.
         if ( !system.harness.spec.empty() )
             return PHOENIX::BenchHarness::run( system );
+
+        // Production batch mode: many full runstrings sequentially in one
+        // process (JIT-cache reuse), each into its own output directory.
+        if ( !system.runs.spec.empty() )
+            return PHOENIX::BenchRuns::run( system );
 
         // GUI vs headless is decided by the single disableRender switch (compile-time
         // SFML_RENDER plus the runtime -norender/-nosfml flags, resolved in

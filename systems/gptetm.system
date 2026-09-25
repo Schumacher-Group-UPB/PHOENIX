@@ -55,6 +55,16 @@ PHOENIX_USE_PULSE      : pulse_plus not empty or pulse_minus not empty
 PHOENIX_USE_POTENTIAL  : potential_plus not empty or potential_minus not empty
 PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
 
+-- Observables --
+# Reduced scalars evaluated each stats cadence (see gpscalar.system). `key scalar`
+# appends a column to scalar.txt; `key analysis` writes analysis/observable_*.csv.
+# TODO: not usefull. remove?
+#norm_plus  : sum    cabs2(in(psi_plus))                                   unit 1
+#norm_minus : sum    cabs2(in(psi_minus))                                  unit 1
+#norm_total : sum    cabs2(in(psi_plus)) + cabs2(in(psi_minus))            unit 1
+#max_dens   : absmax cabs2(in(psi_plus)) + cabs2(in(psi_minus))            unit 1/mum^2
+#left_weight: sum    (cabs2(in(psi_plus)) + cabs2(in(psi_minus))) * step(0.0 - coord_x) key analysis
+
 -- Kernel --
     var p_wf = in(psi_plus)[i];
     var m_wf = in(psi_minus)[i];

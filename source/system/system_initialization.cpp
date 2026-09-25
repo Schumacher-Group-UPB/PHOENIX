@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <ranges>
 #include <random>
@@ -715,11 +716,34 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
     // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
+    // --trackRadial <matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]
+    // --trackMode   <matrix> reference <file> tagname <label> [comp <c>] [every <n>] [out <suffix>]
+    // --trackEnergy <matrix> tagname <label> [system_energy on]
     //
     // Each flag may be repeated (one spec per instance), so the same grid can be
     // tracked at several pixels / cuts / matrices in a single run. The keyword
     // grammar mirrors the envelope syntax: positional arguments first, then
     // named keywords in any order, terminated by the next dash-prefixed flag.
+    //
+    // M6.2 observables come from the active system's `-- Observables --` section
+    // (not the CLI); copy the declared specs into the run's parameter set here.
+    {
+        analysis_observables.clear();
+        for ( const System::ObservableDecl& o : System::activeDocument().observables ) {
+            PHOENIX::Analysis::ObservableSpec s;
+            s.name       = o.name;
+            s.reducer    = o.reducer;
+            s.expression = o.expression;
+            s.key        = o.key;
+            s.every      = o.every;
+            analysis_observables.push_back( std::move( s ) );
+        }
+        if ( !analysis_observables.empty() ) {
+            analysis_requested = true;
+            PHOENIX::print::info( "Observables: " + std::to_string( analysis_observables.size() )
+                                  + " declared by system '" + System::activeDocument().name + "'" );
+        }
+    }
     {
         int search = 0;
         for ( ;; ) {
@@ -850,6 +874,98 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             }
             search = flag_idx + 1;
         }
+    }
+
+    // --trackRadial <matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]
+    {
+        int search = 0;
+        for ( ;; ) {
+            const int flag_idx = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "trackRadial", "track-radial" }, argc, argv, search, "--" );
+            if ( flag_idx == -1 ) break;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            PHOENIX::Analysis::RadialTrackSpec spec;
+            int i = flag_idx + 1;
+            auto is_kw = []( const char* t ) {
+                const std::string s( t ? t : "" );
+                return s == "tagname" || s == "center" || s == "radius" || s == "bins" ||
+                       s == "comp" || s == "every" || s == "out";
+            };
+            if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "radius", spec.radius, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "bins", spec.bins, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackRadial" ) ) continue;
+                if ( std::string( argv[i] ) == "center" && i + 2 < block_end ) {
+                    spec.center_x = std::atof( argv[i + 1] );
+                    spec.center_y = std::atof( argv[i + 2] );
+                    i += 3;
+                    continue;
+                }
+                if ( i == before ) { i++; }
+            }
+            if ( spec.matrix.empty() ) {
+                PHOENIX::print::warn( "--trackRadial requires a matrix name" );
+            } else {
+                if ( spec.tag.empty() )
+                    spec.tag = "radial" + std::to_string( analysis_radial_tracks.size() + 1 );
+                analysis_radial_tracks.push_back( std::move( spec ) );
+                analysis_requested = true;
+            }
+            search = flag_idx + 1;
+        }
+    }
+
+    // --trackMode <matrix> reference <file> tagname <label> [comp <c>] [every <n>] [out <suffix>]
+    {
+        int search = 0;
+        for ( ;; ) {
+            const int flag_idx = PHOENIX::CLIO::findInArgv(
+                std::vector<std::string>{ "trackMode", "track-mode" }, argc, argv, search, "--" );
+            if ( flag_idx == -1 ) break;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            PHOENIX::Analysis::ModeTrackSpec spec;
+            int i = flag_idx + 1;
+            auto is_kw = []( const char* t ) {
+                const std::string s( t ? t : "" );
+                return s == "reference" || s == "tagname" || s == "comp" || s == "every" || s == "out";
+            };
+            if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "reference", spec.reference_file, "trackMode" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackMode" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackMode" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackMode" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackMode" ) ) continue;
+                if ( i == before ) { i++; }
+            }
+            if ( spec.matrix.empty() || spec.reference_file.empty() ) {
+                PHOENIX::print::warn( "--trackMode requires <matrix> reference <file>" );
+            } else {
+                if ( spec.tag.empty() )
+                    spec.tag = "mode" + std::to_string( analysis_mode_tracks.size() + 1 );
+                analysis_mode_tracks.push_back( std::move( spec ) );
+                analysis_requested = true;
+            }
+            search = flag_idx + 1;
+        }
+    }
+
+    // --trackEnergy: the energy functional is system-specific and is only
+    // available when the active system declares it (as `-- Observables --`
+    // entries). No built-in system does today, so this warns and is a no-op
+    // rather than pretending to compute a system-independent energy.
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "trackEnergy", "track-energy" }, argc, argv, 0, "--" ) != -1 ) {
+        PHOENIX::print::warn( "--trackEnergy is available only when the active system declares an energy functional "
+                              "(as `-- Observables --` entries such as kinetic/potential/interaction/total); none is "
+                              "declared, so no energy CSV is written." );
     }
 
     // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
@@ -1248,6 +1364,34 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
+    // --runs <spec-file> [path <dir>] [continue-on-error] [name <prefix>]
+    // Production batch mode: many full runstrings sequentially in one process,
+    // sharing the JIT cache. Keyword grammar matches --harness.
+    {
+        const int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-runs", "--runs" }, argc, argv );
+        if ( flag_idx != -1 ) {
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
+            int       i = flag_idx + 1;
+            if ( i < block_end ) runs.spec = argv[i++];
+            for ( ; i < block_end; ) {
+                const int before = i;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", runs.path, "runs" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "name", runs.name, "runs" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "continue-on-error", runs.continue_on_error ) ) continue;
+                if ( i == before ) {
+                    PHOENIX::print::warn( "Unknown --runs keyword '" + std::string( argv[i] ) + "' ignored" );
+                    i++;
+                }
+            }
+            if ( runs.spec.empty() )
+                PHOENIX::print::error( "--runs needs a spec file as its first argument" );
+            else
+                PHOENIX::print::info( "Production batch: spec='" + runs.spec + "'  path=" +
+                                      ( runs.path.empty() ? "<--path> (default)" : "'" + runs.path + "'" ) +
+                                      ( runs.continue_on_error ? "  continue-on-error" : "" ) );
+        }
+    }
+
     if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline", argc, argv ) ) != -1 )
         timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );
 
@@ -1577,6 +1721,24 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     for ( const auto& spec : analysis_matrix_stats ) {
         ss << "--matrixStats " << spec.matrix
            << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << " every " << spec.every
+           << " out " << spec.out_suffix << "\n";
+    }
+    for ( const auto& spec : analysis_radial_tracks ) {
+        ss << "--trackRadial " << spec.matrix
+           << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << " center " << spec.center_x << " " << spec.center_y
+           << " radius " << spec.radius
+           << " bins " << spec.bins
+           << " comp " << spec.comp
+           << " every " << spec.every
+           << " out " << spec.out_suffix << "\n";
+    }
+    for ( const auto& spec : analysis_mode_tracks ) {
+        ss << "--trackMode " << spec.matrix
+           << " reference " << spec.reference_file
+           << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
+           << " comp " << spec.comp
            << " every " << spec.every
            << " out " << spec.out_suffix << "\n";
     }

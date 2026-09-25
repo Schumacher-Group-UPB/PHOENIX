@@ -13,12 +13,16 @@
 namespace PHOENIX {
 
 /**
- * @brief The parsed `--project import|export` directive. One flag, two verbs:
+ * @brief The parsed `--project import|export|none` directive. One flag, three verbs:
  * ```
  *   import <file> [replay|resume] [exclude <selectors>]     -- resume/replay a save
  *   export [<path>] [profile config-only|config+state|full] -- write at end-of-run
+ *   none                                                    -- suppress the end-of-run write
  * ```
- * `replay` is false for the default resume behaviour.
+ * `replay` is false for the default resume behaviour. `none` is an explicit no-op:
+ * since M6.3 the headless default is already "write no project", so `none` exists
+ * only so a caller can be unambiguous (and so `toRunstring`/scripts can suppress a
+ * previously-configured export deterministically).
  */
 struct ProjectDirective {
     /** @brief The requested verb. */
@@ -29,6 +33,13 @@ struct ProjectDirective {
     };
 
     Verb verb = Verb::None; ///< Parsed verb.
+
+    /**
+     * @brief True when `--project none` was given explicitly. Distinct from
+     * Verb::None-with-no-directive so a caller can tell "no directive" from
+     * "explicitly suppress"; both leave save_on_finish_ false in the headless path.
+     */
+    bool no_export = false;
 
     std::string         file;            ///< Import source path.
     bool                replay  = false; ///< true = recompute from t=0, ignore stored state/matrices.

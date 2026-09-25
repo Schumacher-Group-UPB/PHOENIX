@@ -41,9 +41,12 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
                            : "Project resumed: " + project.file );
     } else if ( project.verb == ProjectDirective::Verb::Export ) {
         session.setProjectExport( project.export_path, project.export_profile );
-    } else {
-        session.setProjectExport( {}, PhoenixProfile::Full );
     }
+    // Else (no directive, or an explicit `--project none`): M6.3 makes the
+    // headless default "write no .phoenix". A project is written only when the
+    // user asks (`--project export`) or the GUI "Export at end" checkbox is set.
+    // `project.no_export` needs no special handling here because the implicit
+    // save is gone; it exists so the directive is explicit/round-trippable.
 
     if ( !system.timeline_filepath.empty() ) {
         if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {

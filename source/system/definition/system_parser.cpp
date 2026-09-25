@@ -610,7 +610,7 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
     return v;
 }
 
-enum class Section { None, System, Parameters, Matrices, Guards };
+enum class Section { None, System, Parameters, Matrices, Guards, Observables };
 
 class Parser {
    public:
@@ -650,6 +650,7 @@ class Parser {
     void parseParameter( const Line& line, int line_no );
     void parseMatrix( const Line& line, int line_no );
     void parseGuard( const Line& line, int line_no );
+    void parseObservable( const Line& line, int line_no );
 
     // Kernel / hook blocks
     void addKernel( KernelKind kind, const std::string& body, int line_no );
@@ -679,6 +680,7 @@ class Parser {
     std::map<std::string, int> param_line_;
     std::map<std::string, int> matrix_line_;
     std::map<std::string, int> guard_line_;
+    std::map<std::string, int> observable_line_;
 };
 
 bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl& out ) {
@@ -1059,6 +1061,69 @@ void Parser::parseGuard( const Line& line, int line_no ) {
     result_.document.guards.push_back( std::move( g ) );
 }
 
+void Parser::parseObservable( const Line& line, int line_no ) {
+    const std::string t = trim( line.text );
+    const std::size_t colon = t.find( ':' );
+    if ( colon == std::string::npos ) {
+        error( line_no, 1, "expected 'NAME : <reducer> <expression> [unit <u>] [every <n>] [key <scalar|analysis>]'" );
+        return;
+    }
+    const std::string name = trim( t.substr( 0, colon ) );
+    const std::string rhs  = trim( t.substr( colon + 1 ) );
+    if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid observable name '" + name + "'" ); return; }
+    if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
+    if ( rhs.empty() ) { error( line_no, 1, "observable '" + name + "' has no definition" ); return; }
+
+    const std::vector<std::string> toks = splitWhitespace( rhs );
+    if ( toks.empty() ) { error( line_no, 1, "observable '" + name + "' has no reducer" ); return; }
+
+    static const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" };
+    const std::string reducer = toLower( toks[0] );
+    bool reducer_ok = false;
+    for ( const char* r : kReducers )
+        if ( reducer == r ) { reducer_ok = true; break; }
+    if ( !reducer_ok ) {
+        error( line_no, 1, "observable '" + name + "': unknown reducer '" + toks[0]
+                               + "' (expected sum|mean|max|min|absmax)" );
+        return;
+    }
+
+    ObservableDecl o;
+    o.name    = name;
+    o.reducer = reducer;
+    o.line    = line_no;
+    std::string expr;
+    int paren = 0;
+    for ( std::size_t k = 1; k < toks.size(); ++k ) {
+        const std::string& tok = toks[k];
+        if ( tok == "unit" && k + 1 < toks.size() ) { o.unit = toks[++k]; continue; }
+        if ( tok == "every" && k + 1 < toks.size() ) {
+            o.every = std::atoi( toks[++k].c_str() );
+            if ( o.every < 1 ) o.every = 1;
+            continue;
+        }
+        if ( tok == "key" && k + 1 < toks.size() ) {
+            o.key = toLower( toks[++k] );
+            if ( o.key != "scalar" && o.key != "analysis" ) {
+                error( line_no, 1, "observable '" + name + "': key must be 'scalar' or 'analysis'" );
+                return;
+            }
+            continue;
+        }
+        expr += ( expr.empty() ? "" : " " ) + tok;
+        for ( char c : tok ) {
+            if ( c == '(' ) ++paren;
+            else if ( c == ')' ) --paren;
+        }
+    }
+    if ( expr.empty() ) { error( line_no, 1, "observable '" + name + "' has no expression" ); return; }
+    if ( paren != 0 ) { error( line_no, 1, "observable '" + name + "': unbalanced parentheses" ); return; }
+    o.expression = expr;
+
+    if ( !declare( observable_line_, name, line_no, "observable" ) ) return;
+    result_.document.observables.push_back( std::move( o ) );
+}
+
 void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) {
     SystemDocument& doc = result_.document;
     for ( const KernelBlock& existing : doc.kernels ) {
@@ -1276,9 +1341,12 @@ void Parser::buildIndexes() {
     doc.param_index.clear();
     doc.matrix_index.clear();
     doc.guard_index.clear();
+    doc.observable_index.clear();
     for ( std::size_t i = 0; i < doc.params.size(); ++i ) doc.param_index.emplace( doc.params[i].name, (int)i );
     for ( std::size_t i = 0; i < doc.matrices.size(); ++i ) doc.matrix_index.emplace( doc.matrices[i].name, (int)i );
     for ( std::size_t i = 0; i < doc.guards.size(); ++i ) doc.guard_index.emplace( doc.guards[i].name, (int)i );
+    for ( std::size_t i = 0; i < doc.observables.size(); ++i )
+        doc.observable_index.emplace( doc.observables[i].name, (int)i );
 }
 
 SystemParseResult Parser::run() {
@@ -1324,6 +1392,7 @@ SystemParseResult Parser::run() {
                 section = Section::None;
             }
             else if ( sec == "guards" ) section = Section::Guards;
+            else if ( sec == "observables" ) section = Section::Observables;
             else {
                 error( line_no, 1, "unknown section '-- " + sec + " --'" );
                 section = Section::None;
@@ -1341,6 +1410,7 @@ SystemParseResult Parser::run() {
             case Section::Parameters: parseParameter( line, line_no ); break;
             case Section::Matrices:   parseMatrix( line, line_no ); break;
             case Section::Guards:     parseGuard( line, line_no ); break;
+            case Section::Observables: parseObservable( line, line_no ); break;
             case Section::None:       break;
         }
     }

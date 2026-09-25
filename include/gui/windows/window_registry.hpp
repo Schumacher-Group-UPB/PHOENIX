@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include "gui/windows/analysis_window.hpp"
 #include "gui/windows/benchmark_window.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
@@ -45,6 +46,7 @@ struct WindowRegistry {
     SnapshotsWindow     snapshots;
     ParametersWindow    parameters;           ///< Live editing of runtime parameters.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
+    AnalysisWindow      analysis;             ///< Observables + radial/mode tracker window.
     TrackedPointsWindow tracked_points;       ///< Time series of tracked points.
     TrackedCutsWindow   tracked_cuts;         ///< Kymographs of tracked line cuts.
     BenchmarkWindow     benchmark;            ///< Runtime and isolated kernel benchmarks.

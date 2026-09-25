@@ -511,12 +511,60 @@ static void testInvalid() {
     CHECK( rendered.find( "multi.system:" ) != std::string::npos, "diagnostics rendered with the source name" );
 }
 
+static void testObservables() {
+    std::printf( "-- unit: -- Observables -- section --\n" );
+    const std::string src =
+        "-- Parameters --\n"
+        "g_c : float64 = 0.1\n"
+        "-- Matrices --\n"
+        "psi : complex64 | complex32 & matrix & state\n"
+        "n   : complex64 | complex32 & matrix & state\n"
+        "-- Observables --\n"
+        "norm     : sum cabs2(in(psi))\n"
+        "max_dens : absmax cabs2(in(psi)) unit 1/mum^2\n"
+        "left     : sum cabs2(in(psi)) * step(0.0 - coord_x) key analysis every 3\n"
+        "-- Kernel --\n"
+        "out(psi)[i] = in(psi)[i];\n";
+
+    const SystemParseResult r = parseSystemSource( src, "obs.system" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "obs.system" ).c_str() );
+    CHECK( r.ok(), "observables file parses" );
+    CHECK( r.document.observables.size() == 3, "three observables" );
+
+    const SystemDocument& d = r.document;
+    CHECK( d.findObservable( "norm" ) == 0, "observable index lookup" );
+    const ObservableDecl* norm = d.findObservable( "norm" ) >= 0 ? &d.observables[0] : nullptr;
+    CHECK( norm && norm->reducer == "sum" && norm->key == "scalar", "norm: sum / scalar" );
+    CHECK( norm && norm->expression == "cabs2(in(psi))", "norm expression captured" );
+
+    const ObservableDecl* mx = d.findObservable( "max_dens" ) >= 0 ? &d.observables[1] : nullptr;
+    CHECK( mx && mx->reducer == "absmax" && mx->unit == "1/mum^2", "absmax + unit" );
+
+    const ObservableDecl* lf = d.findObservable( "left" ) >= 0 ? &d.observables[2] : nullptr;
+    CHECK( lf && lf->key == "analysis" && lf->every == 3, "analysis key + every" );
+
+    // Errors.
+    expectError( "unknown reducer",
+                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : median cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "unknown reducer" );
+    expectError( "unbalanced parentheses",
+                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m)\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "unbalanced parentheses" );
+    expectError( "bad observable key",
+                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m)) key bogus\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "key must be" );
+    expectError( "duplicate observable",
+                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m))\no : mean cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "already declared as a observable" );
+}
+
 int main() {
     testMinimal();
     testFull();
     testBuiltins();
     testKindNamespaces();
     testOutputNaming();
+    testObservables();
     testInvalid();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );

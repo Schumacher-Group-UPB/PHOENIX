@@ -8,6 +8,7 @@
 #include <vector>
 #include "system/system_parameters.hpp"
 #include "system/filehandler.hpp"
+#include "system/device_query.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "backend/backend.hpp"
 #include "misc/commandline_io.hpp"
@@ -222,6 +223,22 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         calculateAuto();
         printHelp( options );
         exit( 0 );
+    }
+
+    // M6.1 introspection run modes: handled here, before init() and
+    // filehandler.init(), so `--list-devices`/`--capabilities-json` never create
+    // the workspace directory or require a runstring. They need only the
+    // compile-time backend registry and the device enumerators, both of which
+    // are safe with nothing constructed. Emitted as plain stdout (no ANSI, no
+    // progress policy) so a machine reader gets clean text/JSON.
+    if ( PHOENIX::CLIO::findInArgv( "--list-devices", argc, argv ) != -1 ) {
+        // stdout writes are best-effort; flush before std::exit via return path.
+        std::cout.flush();
+        exit( PHOENIX::DeviceQuery::listDevices( argc, argv ) );
+    }
+    if ( PHOENIX::CLIO::findInArgv( "--capabilities-json", argc, argv ) != -1 ) {
+        std::cout.flush();
+        exit( PHOENIX::DeviceQuery::capabilitiesJson( argc, argv ) );
     }
 
     print::info( "---------------------------- Inputting System Parameters --------------------------", print::Style::Bold );

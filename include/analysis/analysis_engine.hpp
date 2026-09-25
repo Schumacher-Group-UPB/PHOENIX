@@ -15,6 +15,7 @@
  */
 
 #include <complex>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -22,6 +23,7 @@
 
 #include "analysis/kymograph.hpp"
 #include "analysis/matrix_stats.hpp"
+#include "analysis/observable_expr.hpp"
 #include "analysis/series.hpp"
 #include "analysis/spectral_analysis.hpp"
 #include "core/types.hpp"
@@ -66,6 +68,60 @@ struct MatrixStatsSpec {
     std::string tag;          ///< label for output files
     int every     = 2;        ///< sample every N output-cadence hits
     std::string out_suffix = "stats"; ///< suffix for the output file names
+};
+
+/** @brief CLI/system-parsed observable specification (M6.2). */
+struct ObservableSpec {
+    std::string name;              ///< Observable name (scalar column / CSV stem).
+    std::string reducer = "sum";   ///< sum | mean | max | min | absmax.
+    std::string expression;        ///< Pointwise expression text.
+    std::string key = "scalar";    ///< scalar (scalar.txt column) | analysis (CSV).
+    int every = 1;                 ///< Sample every N cadence hits (analysis key only).
+    std::string out_suffix = "observable"; ///< CSV filename component.
+};
+
+/** @brief CLI-parsed radial-profile specification (M6.5 `--trackRadial`). */
+struct RadialTrackSpec {
+    std::string matrix;            ///< Matrix name.
+    std::string tag;               ///< Output label.
+    double center_x = 0.0, center_y = 0.0; ///< Physical center (default grid center = 0).
+    double radius = 0.0;           ///< Outer radius (0 = nearest edge).
+    int    bins = 64;              ///< Number of annuli.
+    std::string comp = "abs2";     ///< abs | abs2 | re | im.
+    int every = 1;                 ///< Sample every N cadence hits.
+    std::string out_suffix = "radial";
+};
+
+/** @brief CLI-parsed mode-projection specification (M6.5 `--trackMode`). */
+struct ModeTrackSpec {
+    std::string matrix;            ///< State matrix name.
+    std::string reference_file;    ///< PHOENIX matrix file holding the reference mode.
+    std::string tag;               ///< Output label.
+    std::string comp = "abs";      ///< Reserved component selector (accepted; projection is complex).
+    int every = 1;                 ///< Sample every N cadence hits.
+    std::string out_suffix = "mode";
+};
+
+/** @brief GUI/consumer read-only view of one observable's accumulated series. */
+struct ObservableSeriesView {
+    std::string name, reducer, key;
+    const std::vector<double>* times  = nullptr;
+    const std::vector<double>* values = nullptr;
+};
+/** @brief GUI/consumer read-only view of one radial track's accumulated series. */
+struct RadialSeriesView {
+    std::string matrix, tag;
+    int bins = 0;
+    const std::vector<double>*                  times    = nullptr;
+    const std::vector<std::vector<double>>*     profiles = nullptr;
+};
+/** @brief GUI/consumer read-only view of one mode track's accumulated series. */
+struct ModeSeriesView {
+    std::string matrix, tag;
+    bool has_reference = false;
+    const std::vector<double>* times = nullptr, *pop = nullptr;
+    const std::vector<double>* overlap_re = nullptr, *overlap_im = nullptr;
+    const std::vector<double>* abs_overlap = nullptr, *phase = nullptr;
 };
 
 /**
@@ -160,13 +216,71 @@ class AnalysisEngine {
     void sampleStats( double t );
 
     /**
-     * @brief Write every accumulated series / spectrum / kymograph to CSV under
-     * `out_dir/analysis/`. Returns the number of files written.
+     * @brief Register the `-- Observables --` specs (M6.2) and the M6.5
+     *        `--trackRadial` / `--trackMode` specs.
+     *
+     * Parses each observable expression eagerly; a parse failure is reported
+     * through @p error and skips that observable (the rest still run).
+     */
+    void setObservables( std::vector<ObservableSpec>  observables,
+                         std::vector<RadialTrackSpec> radials,
+                         std::vector<ModeTrackSpec>   modes,
+                         std::string&                 error );
+
+    /**
+     * @brief Scalar/parameter lookup used by observable expressions. Set by the
+     * session from the live SystemParameters (re-read each sample, so timeline
+     * edits are honoured).
+     */
+    void setScalarLookup( std::function<double( const std::string& )> lookup );
+
+    /**
+     * @brief Sample the observables (M6.2). `on_scalar` receives every
+     * scalar-key observable's value; the session pushes them into the scalar
+     * series so they land in scalar.txt. Analysis-key observables are
+     * accumulated internally and written by finish().
+     */
+    void sampleObservables( double t, const std::function<void( const std::string&, double )>& on_scalar );
+
+    /** @brief Sample the radial profiles (M6.5). */
+    void sampleRadial( double t );
+    /** @brief Sample the mode projections (M6.5). */
+    void sampleMode( double t );
+
+    /**
+     * @brief Register a radial/mode track at runtime (GUI). Sampled but never
+     * written to CSV (`runtime_only`). Caller holds the display lock.
+     * @return the entity index.
+     */
+    int addRadial( const RadialTrackSpec& spec );
+    /** @brief Register a mode track at runtime (GUI). @return the entity index. */
+    int addMode( const ModeTrackSpec& spec );
+
+    /** @brief Number of registered observables (including malformed-skipped? no — only valid). */
+    int observableCount() const { return (int)observables_.size(); }
+    /** @brief Read-only view of observable @p index (bounds-checked). */
+    bool observableAt( int index, ObservableSeriesView& out ) const;
+    /** @brief Number of registered radial tracks. */
+    int radialCount() const { return (int)radials_.size(); }
+    /** @brief Read-only view of radial track @p index (bounds-checked). */
+    bool radialAt( int index, RadialSeriesView& out ) const;
+    /** @brief Number of registered mode tracks. */
+    int modeCount() const { return (int)modes_.size(); }
+    /** @brief Read-only view of mode track @p index (bounds-checked). */
+    bool modeAt( int index, ModeSeriesView& out ) const;
+
+    /**
+     * @brief Write every accumulated series / spectrum / kymograph / stats /
+     * observable / radial / mode table to CSV under `out_dir/analysis/`. Returns
+     * the number of files written.
      */
     size_t finish( const std::string& out_dir );
 
-    /** @brief Whether no point, cut or stats spec is registered. */
-    bool empty() const { return points_.empty() && cuts_.empty() && stats_.empty(); }
+    /** @brief Whether no point/cut/stats/observable/radial/mode spec is registered. */
+    bool empty() const {
+        return points_.empty() && cuts_.empty() && stats_.empty() && observables_.empty()
+            && radials_.empty() && modes_.empty();
+    }
 
     /**
      * @brief Register a point track at runtime (GUI). Always appends a fresh
@@ -228,12 +342,46 @@ class AnalysisEngine {
         bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
     };
 
+    /** @brief Per-observable state: spec, parsed expression and accumulated series. */
+    struct ObservableState {
+        ObservableSpec       spec;    ///< the spec this state was built from
+        ObservableExpr       expr;    ///< parsed expression (invalid => skipped)
+        int                  counter = 0; ///< cadence counter (analysis key)
+        std::vector<double>  times;   ///< analysis-key time series
+        std::vector<double>  values;  ///< analysis-key value series
+    };
+    /** @brief Per-radial state: spec and accumulated profile rows. */
+    struct RadialState {
+        RadialTrackSpec               spec;    ///< the spec this state was built from
+        int                           counter = 0;
+        std::vector<double>           times;   ///< time series
+        std::vector<std::vector<double>> profiles; ///< one row of `bins` values per sample
+        bool                          runtime_only = false; ///< GUI-added: never exported
+    };
+    /** @brief Per-mode state: spec and accumulated overlap rows. */
+    struct ModeState {
+        ModeTrackSpec        spec;    ///< the spec this state was built from
+        int                  counter = 0;
+        std::vector<double>  times, o_re, o_im, o_abs, o_phase, o_pop;
+        bool                 has_reference = false; ///< reference loaded successfully
+        std::vector<Type::complex> ref_c; ///< reference payload (complex)
+        std::vector<Type::real>    ref_r; ///< reference payload (real)
+        std::size_t          ref_cols = 0, ref_rows = 0; ///< reference shape (N_c x N_r)
+        bool                 ref_complex = false;
+        bool                 runtime_only = false; ///< GUI-added: never exported
+    };
+
     MatrixSource* src_ = nullptr; ///< transport used to resolve matrix snapshots
     double Lx_ = 0.0, Ly_ = 0.0;  ///< physical grid extent along columns / rows
 
     std::vector<PointState> points_; ///< registered point tracks
     std::vector<CutState>   cuts_;   ///< registered line cuts
     std::vector<StatsState> stats_;  ///< registered per-matrix stats
+    std::vector<ObservableState> observables_; ///< registered M6.2 observables
+    std::vector<RadialState>     radials_;     ///< registered M6.5 radial tracks
+    std::vector<ModeState>       modes_;       ///< registered M6.5 mode tracks
+
+    std::function<double( const std::string& )> scalar_lookup_; ///< expression scalar source
 
     /** @brief Build a point state from a spec (shared by configure() and addPoint()). */
     PointState makePointState( const PointTrackSpec& spec ) const;
@@ -248,6 +396,12 @@ class AnalysisEngine {
     size_t writeCut( const CutState& c, const std::string& dir ) const;
     /** @brief Write one matrix's stats series to CSV; returns files written. */
     size_t writeStats( const StatsState& s, const std::string& dir ) const;
+    /** @brief Write the analysis-key observable series to CSV; returns files written. */
+    size_t writeObservables( const std::string& dir ) const;
+    /** @brief Write the radial-profile series to CSV; returns files written. */
+    size_t writeRadials( const std::string& dir ) const;
+    /** @brief Write the mode-projection series to CSV; returns files written. */
+    size_t writeModes( const std::string& dir ) const;
 };
 
 } // namespace PHOENIX::Analysis

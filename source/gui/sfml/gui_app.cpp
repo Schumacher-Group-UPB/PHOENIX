@@ -325,7 +325,16 @@ class GuiApp {
         if ( point_added ) ctx_.windows.tracked_points.open = true;
         if ( cut_added )   ctx_.windows.tracked_cuts.open   = true;
 
-        cli_analysis_registered_ = point_added || cut_added || !sys.analysis_matrix_stats.empty();
+        // M6.2/M6.5: open the Analysis window when the system declares
+        // observables or the runstring configured radial/mode tracks. (The
+        // engine entities themselves were built by the session's setObservables.)
+        const bool has_observables = !sys.analysis_observables.empty();
+        if ( has_observables || !sys.analysis_radial_tracks.empty() || !sys.analysis_mode_tracks.empty() )
+            ctx_.windows.analysis.open = true;
+
+        cli_analysis_registered_ = point_added || cut_added || !sys.analysis_matrix_stats.empty()
+                                   || has_observables || !sys.analysis_radial_tracks.empty()
+                                   || !sys.analysis_mode_tracks.empty();
     }
 
     // End the run and keep everything it produced.

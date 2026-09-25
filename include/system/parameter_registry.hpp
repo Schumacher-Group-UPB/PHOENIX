@@ -379,7 +379,8 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
         return HelpSection::Time;
     if ( k == "--solver" || k == "--imagTimeEnabled" || k == "--imagTime" || k == "-bake" )
         return HelpSection::Solver;
-    if ( k == "--threads" || k == "--gpu" || k == "--precision" || k == "--backend" )
+    if ( k == "--threads" || k == "--gpu" || k == "--precision" || k == "--backend" ||
+         k == "--list-devices" || k == "--capabilities-json" )
         return HelpSection::Hardware;
     if ( k == "--seed" || k == "--rngEngine" || k == "--noiseType" ||
          k == "--noiseCorrLength" || k == "--initRandom" )
@@ -390,8 +391,11 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
          k == "--outputCadence" || k == "--outputCadenceUnit" ||
          k == "--historyMatrix" || k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;
-    if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ) return HelpSection::Analysis;
-    if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" ) return HelpSection::Benchmark;
+    if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ||
+         k == "--trackRadial" || k == "--trackMode" || k == "--trackEnergy" )
+        return HelpSection::Analysis;
+    if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" || k == "--runs" )
+        return HelpSection::Benchmark;
     if ( k == "--project" ) return HelpSection::Project;
     if ( k == "--hbar" || k == "--m_e" || k == "--e" ) return HelpSection::Constants;
     return HelpSection::Runtime;
@@ -1106,6 +1110,38 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--harness baselines/matrix.sample.txt warmup 10 reps 100 path baselines detail",
           .sub_rows = "warmup/reps	Steps discarded before timing / recorded steady-state steps per config, per pass (default 10/100)\npath	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
 
+        { .cli_key = "--list-devices",
+          .display_name = "List compute devices",
+          .tooltip = "Enumerate the devices of the selected backend and exit (machine-readable with --json)",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .launch_directive = true,
+          .arg_signature = "[--backend cuda / vulkan] [--gpu <n>] [--json]",
+          .details = "A RUN MODE and an early exit: enumerates the devices of the selected backend (default: the compiled-in default backend) and prints them, then exits 0 without a runstring, a solver or a workspace directory.\nText form is one block per backend, suitable for the pyphoenix device parser:\n  CUDA devices:\n    0 - NVIDIA GeForce RTX 4090 (24 SMs, 24564 MiB VRAM)  [selected]\nWith --json a JSON array is printed instead: [{\"index\",\"name\",\"description\",\"backend\",\"selected\"}].\n--gpu sets the hint used to mark the selected entry. Enumeration costs no context on CUDA and reuses Vulkan's cached one-shot probe. NOTE: Vulkan ranks devices (discrete > integrated > CPU) and requires bufferDeviceAddress, so the requested --gpu index can differ from the reported/selected index.",
+          .examples = "--list-devices\n--list-devices --backend vulkan\n--list-devices --gpu 1 --json",
+          .sub_rows = "--backend <name>	Backend to enumerate (default: compiled-in default)\n--gpu <n>	Device index hint used to mark [selected]\n--json	Emit a JSON array instead of text" },
+
+        { .cli_key = "--capabilities-json",
+          .display_name = "Capabilities as JSON",
+          .tooltip = "Print backends/precisions/RNG engines/systems as JSON and exit",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .launch_directive = true,
+          .arg_signature = "no arguments",
+          .details = "A RUN MODE and an early exit: prints a single JSON document describing what this binary can do, then exits 0 without a runstring, solver or workspace.\nFormat:\n  {\"backends\":[{\"name\":\"cuda\",\"display_name\":\"CUDA\",\"precisions\":[\"fp16\",\"fp32\",\"fp64\"],\"rng_engines\":[\"philox\",\"curand\"],\"accent\":\"\"}],\n   \"systems\":[\"gpscalar\",\"gptetm\",\"nlse2d\"],\"project_supports_none\":true}\nThe backends are the compile-time-activated set (with their backend capability flags); the systems are the embedded built-ins; project_supports_none reports that `--project none` (suppress the end-of-run .phoenix) is understood.",
+          .examples = "--capabilities-json" },
+
+        { .cli_key = "--runs",
+          .display_name = "Production batch mode",
+          .tooltip = "Run many full runstrings sequentially in one process, sharing the JIT cache",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .launch_directive = true,
+          .arg_signature = "<spec-file> [path <dir>] [continue-on-error] [name <prefix>]",
+          .details = "A RUN MODE: executes one complete runstring per line of <spec-file> SEQUENTIALLY inside a single process, so the compiled-kernel disk/memory cache is shared across runs (cold-start and JIT compile cost dominates many-small-run workloads). Distinct from --harness, which is a benchmark and injects instrumentation; --runs performs clean production runs.\nSpec syntax: one complete runstring per line, '#' comments and blank lines skipped (the same reader --harness uses). Each line's output --path is overridden to <root>/<name>_NNN/ where <root> is `path` (or the global --path) and <name> defaults to 'run'; --continue-on-error keeps going past a failed line (default: stop). Writes a per-run status line and a manifest.json inside each run directory. No GUI in this mode.",
+          .examples = "--runs configs/sweep.txt\n--runs configs/sweep.txt path D:/results continue-on-error name scan",
+          .sub_rows = "path <dir>	Root directory for the per-run subdirs (default: the global --path)\ncontinue-on-error	Keep running after a failed runstring (default: stop)\nname <prefix>	Prefix for the per-run subdirectory (default run)" },
+
         { .cli_key = "--cli",
           .display_name = "Console output policy",
           .tooltip = "Verbosity, interim-progress style, colour, cadence and logfile for the terminal",
@@ -1173,6 +1209,39 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--matrixStats Psi+ tagname wf every 2\n--matrixStats pump+ tagname pump",
           .sub_rows = "tagname <label>	Output-series label (file component)\nevery <n>	Sample every Nth output-cadence hit (default 2)\nout <suffix>	CSV filename suffix (default stats)" },
 
+        { .cli_key = "--trackRadial",
+          .display_name = "Radial profile over time",
+          .tooltip = "Record an azimuthal-average radial profile each cadence and write a CSV",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]",
+          .details = "Headless radial-profile tracker: each cadence bin the chosen component of <matrix> into <bins> annuli about <center> and record one row. Writes <outputPath>/analysis/<matrix>_<tag>_radial.csv with columns time_ps, r_0 .. r_{n-1}. Center defaults to the grid center; radius defaults to the nearest-edge distance. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackRadial Psi+ tagname wf bins 64 comp abs2\n--trackRadial Psi+ tagname ring center 0 0 radius 20 bins 32",
+          .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Physical center (default: grid center)\nradius <r>	Outer radius (default: nearest edge)\nbins <n>	Number of annuli (default 64)\ncomp <c>	Component: abs / abs2 / re / im (default abs2)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default radial)" },
+
+        { .cli_key = "--trackMode",
+          .display_name = "Mode projection over time",
+          .tooltip = "Project a matrix onto a reference mode each cadence and write the overlap CSV",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> reference <file> tagname <label> [comp <c>] [every <n>] [out <suffix>]",
+          .details = "Headless mode-projection tracker: each cadence compute the overlap <matrix|reference> against a reference mode loaded from a PHOENIX matrix file, and record its real/imaginary parts, magnitude, phase and population |overlap|^2. Writes <outputPath>/analysis/<matrix>_<tag>_mode.csv with columns time_ps, overlap_re, overlap_im, abs, phase, population. The reference is resampled to the run grid when its dimensions differ. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackMode Psi+ reference ground_state.txt tagname gs\n--trackMode Psi+ reference modes/ground.npy tagname gs comp abs2",
+          .sub_rows = "reference <file>	PHOENIX matrix file holding the reference mode\ntagname <label>	Output-series label (file component)\ncomp <c>	Reported/used component: abs / abs2 / re / im (default abs)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default mode)" },
+
+        { .cli_key = "--trackEnergy",
+          .display_name = "Energy expectation over time",
+          .tooltip = "Record the system energy functional over time (needs a declared energy observable)",
+          .category = ParamCategory::Modes,
+          .type = ParamType::String,
+          .multi_value = true,
+          .arg_signature = "<matrix> tagname <label> [system_energy on]",
+          .details = "Headless energy tracker. The energy functional is system-specific, so this is available only when the active system declares it (as `-- Observables --` entries such as kinetic/potential/interaction/total); when the system declares no energy functional the tracker warns and produces no file. Writes <outputPath>/analysis/<matrix>_<tag>_energy.csv with the available columns (time_ps, kinetic, potential, interaction, total). May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackEnergy Psi+ tagname wf\n--trackEnergy Psi+ tagname wf system_energy on",
+          .sub_rows = "tagname <label>	Output-series label (file component)\nsystem_energy on	Request the full functional (default on)\nout <suffix>	CSV filename suffix (default energy)" },
+
         // A RUN DIRECTIVE, not a solver parameter: it is consumed by
         // applyProjectDirective() (phoenix_cli.cpp) BEFORE the argv is parsed into
         // a SystemParameters, so it never reaches the registry's setter path. It
@@ -1185,10 +1254,10 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .launch_directive = true,
-          .arg_signature = "import <file.phoenix> [resume / replay] [exclude <selectors> ...]\nexport [<path>] [profile config-only / config+state / full]",
-          .details = "One verb for project persistence, handled before normal parameter parsing.\nimport <file> — start a run FROM a saved .phoenix: the project's config.runstring is PREPENDED to the argv so everything else on the command line takes precedence (CLI > loaded file > defaults). The loaded config's --path is dropped so a ported/cluster project never writes to the machine it was saved on. Modes: resume (default) restores the clock/RNG/matrices and continues (bit-exact for Philox); replay ignores saved state/matrices and recomputes from t=0 using the config (+embedded timeline). exclude list: matrices, state, params, layout, snapshots. A saved project is always opened with a compatible schema: OLDER projects load fine, NEWER ones are refused, and a precision/grid mismatch is interpolated with a notice (physical equivalence, not bit-exact).\nexport [<path>] — at end-of-run (or on stop) write the finished run as a .phoenix to <path> (default <--path>/<name>.phoenix, profile config+state... full). The full profile also embeds layout/snapshots/timeline when the GUI provides them.",
-          .examples = "--project import run.phoenix (resume from the saved state)\n--project import run.phoenix replay (recompute from t=0)\n--project import run.phoenix --tmax 2000 (the CLI tmax wins over the saved one)\n--project import run.phoenix exclude matrices (keep the saved clock, restart the wavefunctions)\n--project export data/out.phoenix profile full (write a complete archive at the end)\n--project export (write the default <--path>/<name>.phoenix, full profile)",
-          .sub_rows = "import	Start a run from a project: prepend its config.runstring (CLI wins), then restore state/matrices\nresume	Restore clock + RNG + matrices and continue (default)\nreplay	Drop state + matrices, rebuild the run from config (+timeline) at t=0\nexclude <sel>	Skip a member on import: matrices, state (clock/RNG), params (config), layout, snapshots\nexport	At end-of-run (or on stop) write the finished run as a project\nprofile <p>	Export profile: config-only, config+state, or full (default full)" },
+           .arg_signature = "import <file.phoenix> [resume / replay] [exclude <selectors> ...]\nexport [<path>] [profile config-only / config+state / full]\nnone",
+           .details = "One verb for project persistence, handled before normal parameter parsing.\nimport <file> — start a run FROM a saved .phoenix: the project's config.runstring is PREPENDED to the argv so everything else on the command line takes precedence (CLI > loaded file > defaults). The loaded config's --path is dropped so a ported/cluster project never writes to the machine it was saved on. Modes: resume (default) restores the clock/RNG/matrices and continues (bit-exact for Philox); replay ignores saved state/matrices and recomputes from t=0 using the config (+embedded timeline). exclude list: matrices, state, params, layout, snapshots. A saved project is always opened with a compatible schema: OLDER projects load fine, NEWER ones are refused, and a precision/grid mismatch is interpolated with a notice (physical equivalence, not bit-exact).\nexport [<path>] — at end-of-run (or on stop) write the finished run as a .phoenix to <path> (default <--path>/<name>.phoenix, profile config+state... full). The full profile also embeds layout/snapshots/timeline when the GUI provides them.\nnone — suppress the end-of-run write. Since this release the headless default is ALREADY no-export (a project is written only when asked), so `none` is the explicit spelling for scripts and for overriding an export configured elsewhere. It is never `--no-project`.",
+           .examples = "--project import run.phoenix (resume from the saved state)\n--project import run.phoenix replay (recompute from t=0)\n--project import run.phoenix --tmax 2000 (the CLI tmax wins over the saved one)\n--project import run.phoenix exclude matrices (keep the saved clock, restart the wavefunctions)\n--project export data/out.phoenix profile full (write a complete archive at the end)\n--project export (write the default <--path>/<name>.phoenix, full profile)\n--project none (write no .phoenix; the default headless behaviour)",
+           .sub_rows = "import	Start a run from a project: prepend its config.runstring (CLI wins), then restore state/matrices\nresume	Restore clock + RNG + matrices and continue (default)\nreplay	Drop state + matrices, rebuild the run from config (+timeline) at t=0\nexclude <sel>	Skip a member on import: matrices, state (clock/RNG), params (config), layout, snapshots\nexport	At end-of-run (or on stop) write the finished run as a project\nprofile <p>	Export profile: config-only, config+state, or full (default full)\nnone	Suppress the end-of-run write (the default; a project is written only on `export` or the GUI toggle)" },
 
         { .cli_key = "--filehandler",
           .display_name = "File I/O worker config",
