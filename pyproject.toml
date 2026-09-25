@@ -3,7 +3,7 @@ requires = ["setuptools>=42", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["pyphoenix"]
+packages = ["pyphoenix", "pyphoenix.analysis"]
 
 [project]
 name = "pyphoenix"

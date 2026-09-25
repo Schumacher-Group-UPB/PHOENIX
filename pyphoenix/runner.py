@@ -140,17 +140,19 @@ class RunResult:
                 return xr.Dataset({k: ("index", v) for k, v in columns.items()})
         raise FileNotFoundError("no scalar.txt/times.txt in %s" % self.path)
 
-    def history(self):
-        raise NotImplementedError(
-            "chunked history access lands in milestone M2 (pyphoenix.analysis)")
+    def history(self, matrix: Optional[str] = None, **kwargs):
+        """Chunked access to ``timeoutput/`` (see :class:`pyphoenix.analysis.History`)."""
+        from pyphoenix.analysis.history import History
+        return History(os.path.join(self.path, "timeoutput"), matrix=matrix, **kwargs)
 
     @property
     def analysis(self):
         return _AnalysisView(self.path)
 
-    def field(self, name):
-        raise NotImplementedError(
-            "physics field helpers land in milestone M2 (pyphoenix.analysis)")
+    def field(self, name: str, exact: bool = False):
+        """Load matrix *name* as a :class:`pyphoenix.analysis.Field`."""
+        from pyphoenix.analysis.field import Field
+        return Field.from_run(self, name, exact=exact)
 
     @property
     def project(self):
@@ -164,7 +166,12 @@ class RunResult:
 
 
 class _AnalysisView:
-    """Minimal ``Result.analysis`` reader until M2's full namespace lands."""
+    """Read the ``analysis/`` CSVs written by ``--trackPoint``/``--trackCut``/``--matrixStats``.
+
+    ``read(name)``/attribute access return the parsed columns; ``all()`` scans
+    the directory into ``{stem: parsed}``. The physics layer for matrices lives
+    on :meth:`RunResult.field` and :meth:`RunResult.history`.
+    """
 
     def __init__(self, path: str):
         self._dir = os.path.join(path, "analysis")
@@ -184,6 +191,9 @@ class _AnalysisView:
 
     def __getattr__(self, name):
         return self.read(name + ".csv")
+
+    def __repr__(self) -> str:  # pragma: no cover - trivial
+        return "AnalysisView(%s)" % self._dir
 
 
 class RunHandle:

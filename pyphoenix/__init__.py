@@ -90,9 +90,30 @@ __all__ = [
 ]
 
 # M2/M3 surface: exported as it lands without breaking this module's import.
-for _name, _module in (("Field", "pyphoenix.analysis"),
-                       ("Ensemble", "pyphoenix.analysis"),
-                       ("parameter_sweep", "pyphoenix.sweep"),
+_M2_NAMES = (
+    "Field", "History", "Ensemble",
+    "radial_profile", "angular_profile", "phase_unwrap", "winding_number",
+    "find_vortices",
+    "spatial_psd", "radial_psd", "temporal_psd", "condensate_fraction",
+    "dominant_k", "mode_decomposition", "mode_populations", "fit_peaks",
+    "g1", "g2_zero", "center_disk", "twa_moments", "quantum_coherence_zeta",
+    "linear_response", "ResponseResult", "nonhermitian_2x2_eigenvalues",
+    "hbar", "hbar_meV_ps", "hbar_eV_ps", "hbar_SI", "meff_default",
+)
+for _name in _M2_NAMES:
+    try:
+        _mod = __import__("pyphoenix.analysis", fromlist=[_name])
+        globals()[_name] = getattr(_mod, _name)
+        __all__.append(_name)
+    except Exception:
+        pass
+try:
+    from pyphoenix import analysis as analysis  # noqa: F401
+    __all__.append("analysis")
+except Exception:
+    pass
+
+for _name, _module in (("parameter_sweep", "pyphoenix.sweep"),
                        ("run_many", "pyphoenix.sweep")):
     try:
         _mod = __import__(_module, fromlist=[_name])
