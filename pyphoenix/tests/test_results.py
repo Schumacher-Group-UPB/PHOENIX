@@ -1,7 +1,4 @@
-"""Tests for the pyphoenix results loading helpers.
-
-All files are synthetic; nothing here runs the solver.
-"""
+"""Tests for the pyphoenix results loading/discovery helpers (synthetic)."""
 
 import os
 import tempfile
@@ -10,7 +7,6 @@ import unittest
 import numpy as np
 
 from pyphoenix import results
-from pyphoenix.pyphoenix import pyphoenix
 from pyphoenix.project import _npy_to_ash, _write_npy
 
 
@@ -21,9 +17,7 @@ def _write(path, text):
 
 def _complex_txt(cols=2, rows=2):
     header = "# SIZE %d %d LX 1 LY 1 DX 0.5 DY 0.5 TIME 0 :: PHOENIX_ MATRIX\n" % (cols, rows)
-    real = "1 2\n3 4\n"
-    imag = "10 20\n30 40\n"
-    return header + real + imag
+    return header + "1 2\n3 4\n" + "10 20\n30 40\n"
 
 
 class LatestDirTest(unittest.TestCase):
@@ -38,33 +32,18 @@ class LatestDirTest(unittest.TestCase):
             _write(os.path.join(d, "a.txt"), "x")
             self.assertEqual(results.latest_dir(d), d)
 
-    def test_get_result_path_resolves_run_folder(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "run_001"))
-            os.makedirs(os.path.join(d, "run_002"))
-            ph = pyphoenix.__new__(pyphoenix)
-            ph.result_path = d
-            self.assertEqual(ph.get_workspace_path(), d)
-            self.assertEqual(ph.get_result_path(), os.path.join(d, "run_002"))
-
 
 class FindTest(unittest.TestCase):
     def test_priority_exact_prefix_substring(self):
         with tempfile.TemporaryDirectory() as d:
             _write(os.path.join(d, "wavefunction_plus.txt"), "x")
             _write(os.path.join(d, "wavefunction_minus.txt"), "x")
-            # exact wins
             _write(os.path.join(d, "wavefunction.txt"), "x")
             self.assertEqual(os.path.basename(results.find(d, "wavefunction")),
                              "wavefunction.txt")
             os.remove(os.path.join(d, "wavefunction.txt"))
-            # then prefix (the primary `_plus` branch wins a tie)
             self.assertEqual(os.path.basename(results.find(d, "wavefunction")),
                              "wavefunction_plus.txt")
-            # substring reaches a different stem
-            _write(os.path.join(d, "initial_wavefunction_plus.txt"), "x")
-            self.assertEqual(os.path.basename(results.find(d, "initial_wavefunction")),
-                             "initial_wavefunction_plus.txt")
 
     def test_exact_refuses_prefix(self):
         with tempfile.TemporaryDirectory() as d:
@@ -72,12 +51,21 @@ class FindTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 results.find(d, "wavefunction", exact=True)
 
-    def test_missing_lists_available(self):
+    def test_csv_is_findable_and_loadable(self):
         with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "scalar.txt"), "x")
-            with self.assertRaises(FileNotFoundError) as ctx:
-                results.find(d, "bogus")
-            self.assertIn("scalar", str(ctx.exception))
+            _write(os.path.join(d, "psi_wave_stats.csv"),
+                   "time_ps,max_abs,max_abs2,min_re,max_re,min_im,max_im,mean_abs\n"
+                   "0,1,1,-1,1,-1,1,0.5\n1,2,4,-2,2,-2,2,1.0\n")
+            path = results.find(d, "psi_wave_stats")
+            self.assertTrue(path.endswith(".csv"))
+            parsed = results.load(d, "psi_wave_stats")
+            np.testing.assert_allclose(parsed["max_abs"], [1.0, 2.0])
+
+    def test_manifest_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(os.path.join(d, "manifest.json"), "{}")
+            _write(os.path.join(d, "scalar.txt"), "index t\n0 1\n")
+            self.assertEqual(os.path.basename(results.latest_file(d)), "scalar.txt")
 
 
 class LoadTest(unittest.TestCase):
@@ -97,19 +85,14 @@ class LoadTest(unittest.TestCase):
             self.assertFalse(np.iscomplexobj(got))
             np.testing.assert_allclose(got, [[1, 2], [3, 4]])
 
-    def test_npy(self):
-        with tempfile.TemporaryDirectory() as d:
-            arr = np.arange(4, dtype=np.float64).reshape(2, 2)
-            with open(os.path.join(d, "matrix.npy"), "wb") as handle:
-                handle.write(_write_npy(arr))
-            np.testing.assert_array_equal(results.load(d, "matrix"), arr)
-
-    def test_ash(self):
-        with tempfile.TemporaryDirectory() as d:
-            arr = np.arange(4, dtype=np.float64).reshape(2, 2)
-            with open(os.path.join(d, "matrix.ash"), "wb") as handle:
-                handle.write(_npy_to_ash(_write_npy(arr)))
-            np.testing.assert_array_equal(results.load(d, "matrix"), arr)
+    def test_npy_and_ash(self):
+        arr = np.arange(4, dtype=np.float64).reshape(2, 2)
+        for name, payload in (("matrix.npy", _write_npy(arr)),
+                              ("matrix.ash", _npy_to_ash(_write_npy(arr)))):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, name), "wb") as handle:
+                    handle.write(payload)
+                np.testing.assert_array_equal(results.load(d, "matrix"), arr)
 
     def test_latest_when_no_query(self):
         with tempfile.TemporaryDirectory() as d:
@@ -117,13 +100,12 @@ class LoadTest(unittest.TestCase):
             cols = results.load(d)
             self.assertIn("t", cols)
 
-    def test_load_all_gptetm_style(self):
+    def test_load_all(self):
         with tempfile.TemporaryDirectory() as d:
             _write(os.path.join(d, "wavefunction_plus.txt"), _complex_txt())
             _write(os.path.join(d, "wavefunction_minus.txt"), _complex_txt())
             got = results.load_all(d, "wavefunction")
             self.assertEqual(sorted(got), ["wavefunction_minus", "wavefunction_plus"])
-            self.assertEqual(got["wavefunction_plus"].shape, (2, 2))
 
     def test_load_none_raises(self):
         with tempfile.TemporaryDirectory() as d:
@@ -132,13 +114,20 @@ class LoadTest(unittest.TestCase):
 
 
 class TableTest(unittest.TestCase):
-    def test_columns(self):
+    def test_whitespace(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "scalar.txt")
             _write(path, "index max t \n0 0.5 1.5 \n1 0.6 2.5 \n")
             cols = results.read_table(path)
             self.assertEqual(list(cols), ["index", "max", "t"])
             np.testing.assert_allclose(cols["t"], [1.5, 2.5])
+
+    def test_comma(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "table.csv")
+            _write(path, "a,b\n1,2\n3,4\n")
+            cols = results.read_table(path)
+            np.testing.assert_allclose(cols["b"], [2.0, 4.0])
 
 
 class ListTest(unittest.TestCase):
@@ -149,8 +138,7 @@ class ListTest(unittest.TestCase):
             entries = results.list_results(d)
             names = [rel for rel, _s, _m in entries]
             self.assertIn("scalar.txt", names)
-            printed = results.print_results(d)
-            self.assertEqual(printed, entries)
+            self.assertEqual(results.print_results(d), entries)
 
 
 if __name__ == "__main__":

@@ -17,20 +17,19 @@ columns keyed by the header names.
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import time
 from fnmatch import fnmatch
 
-import numpy as np
+from pyphoenix.io import read_analysis, read_matrix, read_matrix_meta, read_table
+from pyphoenix.project import load_phoenix
 
-from pyphoenix.project import _ash_to_npy, _parse_txt_matrix, load_phoenix
-
-_MATRIX_EXTS = (".txt", ".npy", ".ash")
+_MATRIX_EXTS = (".txt", ".npy", ".ash", ".csv")
 _METADATA_EXTS = (".phoenix",)
 _RUN_RE = re.compile(r"^run_(\d+)$")
 _GLOB_CHARS = "*?["
+_IGNORE_FILES = {"manifest.json"}
 
 
 # --- path / listing helpers -------------------------------------------------
@@ -72,9 +71,13 @@ def _iter_files(root, recursive=False):
     if recursive:
         for dirpath, _dirnames, filenames in os.walk(root):
             for name in filenames:
+                if name in _IGNORE_FILES:
+                    continue
                 yield os.path.join(dirpath, name)
     else:
         for name in sorted(os.listdir(root)):
+            if name in _IGNORE_FILES:
+                continue
             full = os.path.join(root, name)
             if os.path.isfile(full):
                 yield full
@@ -212,49 +215,15 @@ def latest_file(path, pattern=None):
 
 
 # --- parsers ----------------------------------------------------------------
-
-def read_matrix(file):
-    """Read a PHOENIX matrix file (``.txt`` / ``.npy`` / ``.ash``)."""
-    ext = os.path.splitext(file)[1].lower()
-    if ext == ".npy":
-        return np.ascontiguousarray(np.load(file, allow_pickle=False))
-    if ext == ".ash":
-        with open(file, "rb") as handle:
-            payload = _ash_to_npy(handle.read())
-        return np.ascontiguousarray(np.load(io.BytesIO(payload), allow_pickle=False))
-    if ext == ".txt":
-        with open(file, "r", errors="replace") as handle:
-            return np.ascontiguousarray(_parse_txt_matrix(handle.read()))
-    raise ValueError("unsupported matrix file '%s'" % file)
-
-
-def read_table(file):
-    """Read a headerful whitespace table into ``{column_name: ndarray}``."""
-    with open(file, "r", errors="replace") as handle:
-        lines = handle.read().splitlines()
-    header, header_at = None, 0
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        header, header_at = stripped.lstrip("#").split(), i
-        break
-    if header is None:
-        raise ValueError("empty table file '%s'" % file)
-    values = np.loadtxt(lines[header_at + 1:], ndmin=2)
-    if values.ndim == 1:
-        values = values.reshape(1, -1)
-    columns = {}
-    for i, name in enumerate(header):
-        if i < values.shape[1]:
-            columns[name] = values[:, i]
-    return columns
-
+# read_matrix / read_matrix_meta / read_table / read_analysis are implemented in
+# `pyphoenix.io` and re-exported here for backwards compatibility.
 
 def _parse(file):
     ext = os.path.splitext(file)[1].lower()
     if ext in _METADATA_EXTS:
         return load_phoenix(file)
+    if ext == ".csv":
+        return read_analysis(file)
     if ext in (".npy", ".ash"):
         return read_matrix(file)
     if ext == ".txt":

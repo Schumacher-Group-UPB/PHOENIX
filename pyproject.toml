@@ -1,23 +1,32 @@
 [build-system]
 requires = ["setuptools>=42", "wheel"]
 build-backend = "setuptools.build_meta"
-packages=["phoenix"]
-
-#[tool.setuptools.packages.find]
-#where = ["pyphoenix"]
 
 [tool.setuptools]
 packages = ["pyphoenix"]
 
 [project]
 name = "pyphoenix"
-version = "0.5.0"
-dependencies = ["requests","numpy","scipy","matplotlib","h5py","jupyter","xmltodict"]
+version = "0.6.0"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "xarray",
+    "tqdm",
+    "rich",
+    "matplotlib",
+]
 description = "Python Wrapper for the PHOENIX solver"
 authors = [
     {name = "Workgroup Stefan Schumacher"}
 ]
 readme = "README.md"
 requires-python = ">=3.9"
+
+[project.optional-dependencies]
+dask = ["dask[array]"]
+dev = ["pytest"]
+
 [project.urls]
 "Homepage" = "https://github.com/Schumacher-Group-UPB/PHOENIX"
