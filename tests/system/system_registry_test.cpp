@@ -153,11 +153,14 @@ static void testEnvelopeCliSurface() {
     const std::vector<ParameterDescriptor>& all = ParameterRegistry::all();
     CHECK( find( all, "--envelope" ) != nullptr, "--envelope descriptor exists" );
     CHECK( find( all, "--system" ) != nullptr, "--system descriptor exists" );
+    CHECK( find( all, "--fft" ) != nullptr, "--fft descriptor exists" );
+    CHECK( find( all, "--output" ) != nullptr, "--output descriptor exists" );
 
     const char* legacy[] = { "--pump",      "--pulse",       "--potential",  "--fftMask",
-                             "--initialState", "--initialReservoir", "--mask" };
+                             "--initialState", "--initialReservoir", "--mask",
+                             "--outEvery", "--fftEvery" };
     for ( const char* k : legacy )
-        CHECK( find( all, k ) == nullptr, "legacy per-envelope flag removed from the registry" );
+        CHECK( find( all, k ) == nullptr, "legacy per-envelope / removed flag absent from the registry" );
 }
 
 // The system catalogue lists the embedded built-ins and every
@@ -216,12 +219,41 @@ static void testCatalog() {
     std::filesystem::remove( bad, ec );
 }
 
+// The unit-aware cadence grammar (--output every / --fft every) and its
+// registry sub-descriptors.
+static void testCadence() {
+    std::printf( "-- unit: cadence grammar --\n" );
+
+    CadenceUnit u = CadenceUnit::Iterations;
+    CHECK( parseCadenceUnit( "it", u ) && u == CadenceUnit::Iterations, "it parses" );
+    CHECK( parseCadenceUnit( "ps", u ) && u == CadenceUnit::Picoseconds, "ps parses" );
+    CHECK( parseCadenceUnit( "s",  u ) && u == CadenceUnit::Seconds, "s parses" );
+    CHECK( !parseCadenceUnit( "fortnight", u ), "unknown unit rejected" );
+    CHECK( std::string( cadenceUnitName( CadenceUnit::Seconds ) ) == "s", "unit name" );
+    CHECK( formatCadence( Cadence{ 0.5, CadenceUnit::Seconds, true } ) == "0.5 s", "formatCadence s" );
+    CHECK( formatCadence( Cadence{ 10.0, CadenceUnit::Iterations, true } ) == "10 it", "formatCadence it" );
+
+    selectActiveSystem( "gpscalar" );
+    const std::vector<ParameterDescriptor>& all = ParameterRegistry::all();
+    CHECK( find( all, "--fft" ) != nullptr, "--fft descriptor exists" );
+    CHECK( find( all, "--output" ) != nullptr, "--output descriptor exists" );
+    const auto* oc = find( all, "--outputCadence" );
+    const auto* ou = find( all, "--outputCadenceUnit" );
+    const auto* fc = find( all, "--fftCadence" );
+    const auto* fu = find( all, "--fftCadenceUnit" );
+    CHECK( oc && oc->get && oc->set, "--outputCadence editable" );
+    CHECK( ou && ou->get && ou->set && ou->choices, "--outputCadenceUnit combo" );
+    CHECK( fc && fc->get && fc->set, "--fftCadence editable" );
+    CHECK( fu && fu->get && fu->set && fu->choices, "--fftCadenceUnit combo" );
+}
+
 int main() {
     testGpscalarDescriptors();
     testGptetmDescriptors();
     testKindMapping();
     testDerivedFormula();
     testEnvelopeCliSurface();
+    testCadence();
     testCatalog();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );

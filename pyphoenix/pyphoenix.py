@@ -203,6 +203,43 @@ class pyphoenix:
         else:
             runstring=runstring+" --system "+str(system)
         for k in cfg:
+            # Output/FFT cadence: these take the unit-aware grammar
+            #   --output [every <X> [it|ps|s]] <keys...>
+            #   --fft    [every <X> [it|ps|s]]
+            # A dict value {every, unit, keys} is the structured form; a list is
+            # passed through as raw tokens.
+            if k=="output":
+                runstring=runstring+" --output"
+                v=cfg[k]
+                if isinstance(v,dict):
+                    if v.get("every") is not None:
+                        runstring=runstring+" every "+str(v["every"])
+                        if v.get("unit") is not None:
+                            runstring=runstring+" "+str(v["unit"])
+                    keys=v.get("keys")
+                    if keys is not None:
+                        for e in (keys if isinstance(keys,(list,tuple)) else [keys]):
+                            runstring=runstring+" "+str(e)
+                elif isinstance(v,(list,tuple)):
+                    for e in v:
+                        runstring=runstring+" "+str(e)
+                else:
+                    runstring=runstring+" "+str(v)
+                continue
+            if k=="fft":
+                runstring=runstring+" --fft"
+                v=cfg[k]
+                if isinstance(v,dict):
+                    if v.get("every") is not None:
+                        runstring=runstring+" every "+str(v["every"])
+                        if v.get("unit") is not None:
+                            runstring=runstring+" "+str(v["unit"])
+                elif isinstance(v,(list,tuple)):
+                    for e in v:
+                        runstring=runstring+" "+str(e)
+                elif v is not None and v is not True:
+                    runstring=runstring+" "+str(v)
+                continue
             runstring=runstring+" --"+str(k)
             if isinstance(cfg[k],list):
                 for e in cfg[k]:

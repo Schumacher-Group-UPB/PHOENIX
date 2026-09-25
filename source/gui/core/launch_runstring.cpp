@@ -209,8 +209,10 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         out.errors.push_back( "--tmax must be greater than 0." );
     if ( !( p.dt > 0 ) )
         out.errors.push_back( "--tstep (dt) must be greater than 0." );
-    if ( !( sys->output_every > 0 ) )
-        out.errors.push_back( "--outEvery must be greater than 0." );
+    if ( sys->output_cadence.enabled && !( sys->output_cadence.value > 0 ) )
+        out.errors.push_back( "--output every must be greater than 0." );
+    if ( sys->fft_cadence.enabled && !( sys->fft_cadence.value > 0 ) )
+        out.errors.push_back( "--fft every must be greater than 0." );
 
     {
         const auto solvers = SolverFactory::available_solvers();

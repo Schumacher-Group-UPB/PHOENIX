@@ -207,8 +207,6 @@ void Solver::end() {
     benchStop();
 }
 
-PHOENIX::Type::real fft_cached_t = 0.0;
-
 namespace {
 // A kernel body that references the absolute time `t` cannot be folded into a
 // batch: the plan uploads the batch-start t once, so every folded step would see
@@ -241,40 +239,74 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return 1;
     if ( documentReferencesTime() ) return 1;
 
-    // Nearest boundary and whether it is the FFT cadence. An FFT boundary is
-    // CROSSED (the filter runs once t passes it, as in the unbatched path), so a
-    // batch may include the crossing step and the interval is measured in
-    // ceil(steps); the output / t_max / timeline boundaries must be landed on, so
-    // they use floor(steps) (the session clamps the final output step).
+    // Nearest boundary, in STEPS from the current state, across both time-valued
+    // and iteration-valued boundaries. A time boundary may be landed (floor:
+    // output/t_max/timeline) or crossed (ceil: the ps FFT cadence, which runs the
+    // filter once t passes it). An iteration boundary is always landed exactly.
     const double t = system.p.t;
-    double boundary = system.t_max;
-    bool boundary_is_fft = false;
-    const auto consider = [&]( double bt, bool fft ) {
-        if ( bt > t && bt < boundary ) { boundary = bt; boundary_is_fft = fft; }
-    };
-    // Non-FFT boundaries first: if an output/t_max/timeline boundary coincides
-    // with the FFT one it must win, because it must be LANDED (floor steps, the
-    // session clamps), not merely crossed.
-    if ( next_boundary_time_ > 0.0 ) consider( next_boundary_time_, false );
-    if ( auto ev = system.timeline.peek() ) consider( ev->sim_time - system.timeline.time_offset, false );
-    if ( system.fft_every > 0 && system.fft_every < system.t_max )
-        consider( fft_cached_t + system.fft_every, true );
-
-    const auto to_steps = [&]( double dt_left ) -> long long {
-        const double s = dt_left / system.p.dt;
-        return boundary_is_fft ? static_cast<long long>( std::ceil( s - 1e-9 ) )
-                               : static_cast<long long>( std::floor( s + 1e-9 ) );
+    const double dt = system.p.dt;
+    const auto steps_time = [&]( double bt, bool is_fft ) -> long long {
+        const double s = ( bt - t ) / dt;
+        return is_fft ? static_cast<long long>( std::ceil( s - 1e-9 ) )
+                      : static_cast<long long>( std::floor( s + 1e-9 ) );
     };
 
-    const long long n_full = to_steps( boundary - t );
+    long long best_steps = steps_time( system.t_max, false );
+    bool      best_is_fft = false;
+    bool      best_is_iter = false;
+    double    best_time = system.t_max;
+    long long best_iter = -1;
+
+    const auto consider_time = [&]( double bt, bool is_fft ) {
+        if ( bt <= t ) return;
+        const long long s = steps_time( bt, is_fft );
+        if ( s < 1 ) return;
+        // Non-FFT boundaries win ties: they must be LANDED, not merely crossed.
+        if ( s < best_steps || ( s == best_steps && best_is_fft && !is_fft ) ) {
+            best_steps = s; best_is_fft = is_fft; best_is_iter = false;
+            best_time = bt; best_iter = -1;
+        }
+    };
+    const auto consider_iter = [&]( long long bi ) {
+        if ( bi < 0 ) return;
+        const long long s = bi - static_cast<long long>( system.iteration );
+        if ( s < 1 ) return;
+        if ( s < best_steps || ( s == best_steps && best_is_fft ) ) {
+            best_steps = s; best_is_fft = false; best_is_iter = true;
+            best_time = -1.0; best_iter = bi;
+        }
+    };
+
+    // Landed time boundaries.
+    if ( next_boundary_time_ > 0.0 ) consider_time( next_boundary_time_, false );
+    if ( auto ev = system.timeline.peek() ) consider_time( ev->sim_time - system.timeline.time_offset, false );
+
+    // FFT boundaries. The walltime unit is unknowable, so it sets none (the
+    // filter is applied after a batch finishes, overshooting by <= one batch).
+    if ( system.fftScheduled() ) {
+        if ( system.fft_cadence.unit == CadenceUnit::Picoseconds )
+            consider_time( fft_cached_t_ + system.fft_cadence.value, true );
+        else if ( system.fft_cadence.unit == CadenceUnit::Iterations )
+            consider_iter( static_cast<long long>( fft_cached_iter_ )
+                           + static_cast<long long>( std::ceil( system.fft_cadence.value ) ) );
+    }
+
+    // Caller (output / analysis) iteration boundary.
+    if ( next_boundary_iteration_ >= 0 ) consider_iter( next_boundary_iteration_ );
+
+    const long long n_full = best_steps;
     if ( n_full < 1 ) return 1;
 
     // Choose the batch length ONCE per interval (when the boundary changes) and
     // hold it, so the plan's block count is stable for the whole interval and it
     // is not re-recorded every step. The choice divides the FULL interval, not
     // the shrinking remainder (which would pick a different divisor each batch).
-    if ( boundary != latched_batch_boundary_ ) {
-        latched_batch_boundary_ = boundary;
+    if ( best_time != latched_batch_boundary_ ||
+         best_iter != latched_batch_iter_boundary_ ||
+         best_is_iter != latched_batch_is_iter_ ) {
+        latched_batch_boundary_ = best_time;
+        latched_batch_iter_boundary_ = best_iter;
+        latched_batch_is_iter_ = best_is_iter;
         if ( system.batch_mode == BatchMode::Fixed ) {
             latched_batch_steps_ = int( std::min<long long>( system.batch_steps, kMaxBatchSteps ) );
         } else {
@@ -289,8 +321,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
 
     int K = latched_batch_steps_;
     if ( K < 1 ) return 1;
-    const long long remaining = to_steps( boundary - t );
-    if ( static_cast<long long>( K ) > remaining ) K = int( remaining ); // never cross
+    if ( static_cast<long long>( K ) > n_full ) K = int( n_full ); // never cross
     return std::max( 1, K );
 }
 
@@ -348,9 +379,31 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     system.iteration += Type::uint32( batch_steps_ );
 
-    if ( system.p.t - fft_cached_t >= system.fft_every ) {
-        fft_cached_t = system.p.t;
-        applyFFTFilter( system.use_fft_mask );
+    // FFT filter cadence. The unit decides the trigger: iterations, sim time, or
+    // wall-clock time. The walltime path seeds its marker on first use so a huge
+    // first (JIT-warm-up) step does not fire the filter retroactively.
+    if ( system.fftScheduled() ) {
+        bool due = false;
+        switch ( system.fft_cadence.unit ) {
+            case CadenceUnit::Iterations:
+                due = ( Type::real( system.iteration ) - Type::real( fft_cached_iter_ ) ) >= system.fft_cadence.value;
+                break;
+            case CadenceUnit::Picoseconds:
+                due = ( system.p.t - fft_cached_t_ ) >= system.fft_cadence.value;
+                break;
+            case CadenceUnit::Seconds: {
+                const auto now = std::chrono::steady_clock::now();
+                if ( !fft_wall_initialized_ ) { fft_cached_wall_ = now; fft_wall_initialized_ = true; }
+                due = std::chrono::duration<double>( now - fft_cached_wall_ ).count() >= system.fft_cadence.value;
+                break;
+            }
+        }
+        if ( due ) {
+            fft_cached_t_ = system.p.t;
+            fft_cached_iter_ = system.iteration;
+            fft_cached_wall_ = std::chrono::steady_clock::now();
+            applyFFTFilter( system.use_fft_mask );
+        }
     }
 
     // Drains the plan's timestamps into TimeIt, but only every --benchmark every

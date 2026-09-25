@@ -14,12 +14,12 @@ system_parameters=(
     "--envelope pump -0.95 add+adaptive 2.5 0 -7.5 plus 5 none gauss+outerExponent" # Potential Well
     "--envelope pump -0.93 add+adaptive 2.5 0 -15 plus 5 none gauss+outerExponent" # Potential Well
     "--envelope pump 10 add 2.5 0 19 plus 1 none gauss" # Narrow
-    "--outEvery 200"
+    #"--output every 200 it"
     #"--envelope pulse 10 add 2 0 19 plus 1 none gauss 10 1e-2 2"
     #"--envelope pulse 40 add 2 0 19 plus 1 none gauss 30 1e-2 2"
     "--tmax 50"
     "-nosfml"
-    "--output psi"
+    "--output every 200 it psi"
     "--initRandom 0.5 random"
 )
 

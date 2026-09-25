@@ -293,9 +293,9 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
                    "Closing a result panel releases its share." );
 }
 
-// --outEvery simply controls how often the solver thread downloads matrix data
-// from the device; the manual "Save matrices now" verb writes the current device
-// matrices once.
+// The output cadence (--output every) controls how often the solver thread
+// downloads matrix data / caches scalars / samples analysis; the manual "Save
+// matrices now" verb writes the current device matrices once.
 void ControlWindow::renderOutput( GuiContext& ctx ) {
     auto& sys = ctx.system();
 
@@ -313,43 +313,33 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
     ImGui::EndDisabled();
     attachTooltip( "Write every output matrix once, right now, with a \"_manual\" suffix." );
 
-    const auto* d = ParameterRegistry::findParameter( "--outEvery" );
-    if ( d && d->get && d->set ) {
-        double out_every_d = 0.0;
-        const ParamValue cur = d->get( sys );
-        if ( auto* v = std::get_if<Type::real>( &cur ) )
-            out_every_d = (double)*v;
-        std::optional<double> new_val;
-
+    // Output cadence: the single cycle that drives display download, scalar
+    // caching, history matrices and analysis sampling.
+    {
+        PHOENIX::Cadence tmp = sys.output_cadence;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Download every (ps)" );
+        ImGui::TextUnformatted( "Output every" );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 110.f );
-        // Apply on Enter/de-focus only, so typing a multi-digit value doesn't
-        // pause the solver (and recapture CUDA graphs) per keystroke.
-        // InputScalar() asserts on ImGuiInputTextFlags_EnterReturnsTrue (it is
-        // an InputText-only flag), so use the deactivate-after-edit test.
-        ImGui::InputDouble( "##outevery", &out_every_d, 0.0, 0.0, "%.6g" );
-        if ( ImGui::IsItemDeactivatedAfterEdit() )
-            new_val = out_every_d;
-        attachTooltip( "Download matrix data from the device every N ps (0 = disabled)." );
-        ImGui::SameLine();
-        if ( ImGui::Button( "\xc3\x97 2##out" ) ) {
-            if ( out_every_d == 0.0 ) out_every_d = (double)sys.p.dt;
-            new_val = out_every_d * 2.0;
-        }
-        ImGui::SameLine();
-        if ( ImGui::Button( "\xc3\xb7 2##out" ) )
-            new_val = std::max( (double)sys.p.dt, out_every_d / 2.0 );
-
-        if ( out_every_d == 0.0 )
-            ImGui::TextDisabled( "Automatic output disabled." );
-
-        if ( new_val ) {
+        if ( cadenceEditor( "outputcad", tmp, false ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            d->set( sys, ParamValue{ (Type::real)*new_val } );
+            sys.output_cadence = tmp;
             ctx.solver_ctl.markParametersDirty();
         }
+        attachTooltip( "Output-cycle cadence. it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
+    }
+
+    // FFT filter cadence (off by default; the checkbox enables/disables it).
+    {
+        PHOENIX::Cadence tmp = sys.fft_cadence;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "FFT every" );
+        ImGui::SameLine();
+        if ( cadenceEditor( "fftcad", tmp, true ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.fft_cadence = tmp;
+            ctx.solver_ctl.markParametersDirty();
+        }
+        attachTooltip( "FFT mask filter cadence. Off by default; tick to apply the filter at the given cadence." );
     }
 }
 

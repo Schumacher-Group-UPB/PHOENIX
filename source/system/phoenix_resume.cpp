@@ -184,7 +184,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     // scheduled; a scratch that was never allocated is skipped. This mirrors
     // Solver::outputMatrices() so the archive reproduces the on-disk output set.
     MatrixContainer& mc = solver->matrix;
-    const bool       fft_scheduled = system.fft_every < system.t_max;
+    const bool       fft_scheduled = system.fftScheduled();
 
     auto guardAllows = [&]( const System::MatrixSlot& slot ) {
         if ( !slot.only_when ) return true;

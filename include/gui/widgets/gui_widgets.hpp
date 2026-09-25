@@ -16,6 +16,7 @@
 #include <vector>
 #include "imgui.h"
 #include "core/types.hpp"
+#include "system/cadence.hpp"
 #include "system/parameter_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -34,6 +35,15 @@ void attachTooltip( const char* fmt, ... );
 
 /** @brief "Label" line followed by a full-width int input. */
 [[nodiscard]] bool labeledInt( const char* label, const char* id, int& v );
+
+/**
+ * @brief Editor for a unit-aware Cadence: optional enable checkbox, a numeric
+ *        magnitude field, and an it/ps/s combo. Mutates @p cad in place and
+ *        returns true when a committed change occurred (value on de-focus, or
+ *        when the checkbox/unit combo changes). The caller applies under
+ *        ScopedSolverPause by editing a copy.
+ */
+[[nodiscard]] bool cadenceEditor( const char* id, PHOENIX::Cadence& cad, bool show_enable );
 
 /**
  * @brief Editor for one registry parameter bound to a live SystemParameters. Renders the

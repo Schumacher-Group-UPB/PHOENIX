@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
+#include "system/cadence.hpp"
 #include "system/param_value.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
@@ -143,7 +144,17 @@ class SystemParameters {
     Type::uint32 iteration;  ///< Current iteration index.
     bool disableRender;      ///< True when live rendering is disabled.
 
-    Type::real t_max, dt_max, dt_min, tolerance, fft_every, random_system_amplitude, magic_timestep; ///< RK solver limits and derived timestep constants.
+    Type::real t_max, dt_max, dt_min, tolerance, random_system_amplitude, magic_timestep; ///< RK solver limits and derived timestep constants.
+
+    /**
+     * @brief FFT-filter cadence (`--fft [every <X> [it|ps|s]]`).
+     *
+     * Controls how often `applyFFTFilter` runs (and, consequently, whether the
+     * FFT scratch/mask is considered scheduled output). OFF by default: the old
+     * `--fftEvery 1` default is gone, so a configured `fft filter_by` mask is
+     * inert unless `--fft` is given.
+     */
+    Cadence fft_cadence;
 
     Type::uint32 block_size, omp_max_threads; ///< Kernel block size and host thread count.
 
@@ -249,7 +260,7 @@ class SystemParameters {
 
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0, history_matrix_output_increment = 1; ///< History-matrix region and subsampling.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
-    Type::uint32 output_history_matrix_every = 1;     ///< Scales outEvery for the history matrices with this value.
+    Type::uint32 output_history_matrix_every = 1;     ///< Scales the output cycle for the history matrices with this value.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     /**
      * @brief Stop outputting history matrices after this time (0 = until simulation end).
@@ -262,7 +273,7 @@ class SystemParameters {
      */
     Type::real output_history_end_time = 0.0;
     Type::real history_interval_ps = 0.0;     ///< History interval in ps; 0 = fall back to output_history_matrix_every (steps).
-    Type::real output_every;                  ///< Output cadence in ps.
+    Cadence output_cadence;                   ///< Output-cycle cadence (`--output every <X> [it|ps|s]`).
 
     bool do_overwrite_dt; ///< True when the timestep may be overwritten.
 
@@ -465,6 +476,17 @@ class SystemParameters {
     bool doOutput( const Args&... args ) {
         return ( ( std::find( output_keys.begin(), output_keys.end(), args ) != output_keys.end() ) || ... );
     }
+
+    /**
+     * @brief True when the FFT filter is scheduled (`--fft` given).
+     *
+     * Replaces the old `fft_every < t_max` sentinel. Drives FFT scratch/mask
+     * output and the `use_fft` working-buffer allocation.
+     */
+    bool fftScheduled() const { return fft_cadence.enabled; }
+
+    /** @brief True when the periodic output cycle runs (`--output every`, on by default). */
+    bool outputCadenceEnabled() const { return output_cadence.enabled; }
 
     /** @brief True when the stochastic term is enabled. */
     bool evaluateStochastic();

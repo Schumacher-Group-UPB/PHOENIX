@@ -29,12 +29,7 @@
                 [ValueParameter]@{ 
                     Keys = @("--output"); 
                     Name = "output"; 
-                    Description = "Comma-separated list of output keys.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--outEvery"); 
-                    Name = "outEvery"; 
-                    Description = "Interval (ps) between outputs.";
+                    Description = "Output keys plus optional 'every <X> [it|ps|s]' cadence clause.";
                 },
                 [ValueParameter]@{ 
                     Keys = @("--outputFileType"); 
@@ -160,9 +155,9 @@
                     Description = "Randomly initialize Psi with amplitude and seed.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--fftEvery"); 
-                    Name = "fftEvery"; 
-                    Description = "FFT mask application frequency.";
+                    Keys = @("--fft"); 
+                    Name = "fft"; 
+                    Description = "FFT filter cadence: '[every <X> [it|ps|s]]' (off by default).";
                 },
 
                 # SI and Scaled Constants

@@ -12,9 +12,6 @@
 // every result it is still holding. The CLI catches it in main() and still ends
 // with a non-zero exit code.
 void PHOENIX::SystemParameters::validateInputs() {
-    if ( output_every < 2 * p.dt ) {
-        PHOENIX::print::warn( "Output Interval = " + PHOENIX::CLIO::to_str( output_every ) + " is very small! This may lead to slower runtimes due to extensive caching." );
-    }
     // Every failure is both PRINTED (unchanged console behaviour for the CLI) and
     // collected, so the thrown message carries all of them rather than only the
     // first — a GUI Launch report should list everything that is wrong at once.
@@ -24,6 +21,22 @@ void PHOENIX::SystemParameters::validateInputs() {
         if ( !reasons.empty() ) reasons += " ";
         reasons += msg;
     };
+
+    // Cadence validation. A ps cadence below twice the timestep is only a
+    // performance warning (it caches nearly every step); `it`/`s` are always
+    // well-defined. A non-positive value is an error.
+    if ( output_cadence.enabled ) {
+        if ( output_cadence.value <= 0 )
+            fail( "--output every must be greater than 0." );
+        else if ( output_cadence.unit == CadenceUnit::Picoseconds && output_cadence.value < 2 * p.dt )
+            PHOENIX::print::warn( "Output cadence = " + formatCadence( output_cadence ) + " is very small! This may lead to slower runtimes due to extensive caching." );
+    }
+    if ( fft_cadence.enabled ) {
+        if ( fft_cadence.value <= 0 )
+            fail( "--fft every must be greater than 0." );
+        else if ( fft_cadence.unit == CadenceUnit::Picoseconds && fft_cadence.value < 2 * p.dt )
+            PHOENIX::print::warn( "FFT cadence = " + formatCadence( fft_cadence ) + " is very small! This may lead to slower runtimes." );
+    }
 
     if ( p.N_c <= 0 or p.N_r <= 0 )
         fail( "N = " + PHOENIX::CLIO::to_str( p.N_c ) + ", " + PHOENIX::CLIO::to_str( p.N_r ) + " cannot be negative!" );

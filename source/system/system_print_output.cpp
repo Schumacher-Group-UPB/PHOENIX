@@ -594,9 +594,11 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     }
 
     os << "Calculated until t = " << p.t << "ps\n";
-    if ( use_fft_mask )
-        os << "Applying FFT every " << fft_every << " ps\n";
-    os << "Output variables and plots every " << output_every << " ps\n";
+    if ( fftScheduled() )
+        os << "Applying FFT every " << formatCadence( fft_cadence ) << "\n";
+    else if ( use_fft_mask )
+        os << "FFT filter mask configured but --fft not given (filter disabled)\n";
+    os << "Output variables and plots every " << formatCadence( output_cadence ) << "\n";
     os << "Total allocated space for Device Matrices: " << DeviceMatrixBase::global_total_device_mb_max << " MB.\n";
     os << "Total allocated space for Host Matrices: " << DeviceMatrixBase::global_total_host_mb_max << " MB.\n";
     os << "Random Seed: " << random_seed << "\n";

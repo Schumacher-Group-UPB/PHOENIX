@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <ranges>
 #include <random>
 #include <sstream>
@@ -214,16 +215,69 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
 
-    // `--output` takes a whitespace- and/or comma-separated token list (matrix
-    // names, globs, `not <pattern>`). The generic pass above reads only the first
-    // token, so gather the whole block here and re-tokenize it; a config-file
-    // line separator is skipped. Absent --output keeps the default.
+    // Hard-removed cadence flags. Both were replaced by the unit-aware grammar;
+    // no compatibility shim (old runstrings are an accepted breaking change).
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "outEvery" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X> [it|ps|s] <globs>` (e.g. `--output every 5 ps all`)." );
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fftEvery" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X> [it|ps|s]` (e.g. `--fft every 10 it`)." );
+
+    // Parse a `every <X> [it|ps|s]` cadence clause starting at `i`; returns the
+    // index just past the clause. `found` reports whether `every` (or a bare
+    // numeric value) was present. Defaults to the `it` unit.
+    const auto parseCadenceClause = [&]( int i, int end, const char* what,
+                                         bool& found, PHOENIX::Cadence& out ) {
+        found = false;
+        while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+        if ( i >= end ) return i;
+        const std::string tok = argv[i];
+        if ( tok == "every" ) {
+            ++i;
+        } else if ( !tok.empty() && ( std::isdigit( (unsigned char)tok[0] ) || tok[0] == '.' ) ) {
+            // `--fft 10 ps` / `--output 10 ps ...` shorthand (the "every" is optional)
+        } else {
+            return i;
+        }
+        while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+        if ( i >= end ) {
+            PHOENIX::print::warn( std::string( what ) + " every needs <X>; ignored." );
+            return i;
+        }
+        Type::real value = 0.0;
+        try {
+            std::size_t pos = 0;
+            value = std::stod( argv[i], &pos );
+            if ( pos != std::strlen( argv[i] ) ) throw std::invalid_argument( "trailing" );
+        } catch ( ... ) {
+            PHOENIX::print::warn( std::string( what ) + " every: '" + std::string( argv[i] ) + "' is not a number; ignored." );
+            return i + 1;
+        }
+        ++i;
+        CadenceUnit unit = CadenceUnit::Iterations;
+        if ( i < end && !isBlockSeparator( argv[i] ) && isCadenceUnitToken( argv[i] ) ) {
+            parseCadenceUnit( argv[i], unit );
+            ++i;
+        }
+        found = true;
+        out = { value, unit, true };
+        return i;
+    };
+
+    // `--output [every <X> [it|ps|s]] <globs...>`. The generic pass above skipped
+    // this descriptor (multi_value), so gather the whole block here: an optional
+    // leading cadence clause followed by the whitespace/comma-separated token
+    // list. A config-file line separator is skipped. Absent --output keeps the
+    // default keys and cadence.
     {
         const int oi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "output", "fileoutput", "FO" }, argc, argv, 0, "--" );
         if ( oi != -1 ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
+            bool have_cadence = false;
+            Cadence parsed{};
+            int i = parseCadenceClause( oi + 1, block_end, "--output", have_cadence, parsed );
+            if ( have_cadence ) output_cadence = parsed;
             std::vector<std::string> tokens;
-            for ( int i = oi + 1; i < block_end; ++i ) {
+            for ( ; i < block_end; ++i ) {
                 if ( isBlockSeparator( argv[i] ) ) continue;
                 std::string cur;
                 for ( const char c : std::string( argv[i] ) ) {
@@ -236,6 +290,20 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( !cur.empty() ) tokens.push_back( cur );
             }
             if ( !tokens.empty() ) output_keys = std::move( tokens );
+        }
+    }
+
+    // `--fft [every <X> [it|ps|s]]`. Bare --fft enables the filter at 1 it.
+    // Absent --fft leaves it off (the new default).
+    {
+        const int fi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fft" }, argc, argv, 0, "--" );
+        if ( fi != -1 ) {
+            fft_cadence = { 1.0, CadenceUnit::Iterations, true };
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, fi + 1 );
+            bool have_cadence = false;
+            Cadence parsed{};
+            parseCadenceClause( fi + 1, block_end, "--fft", have_cadence, parsed );
+            if ( have_cadence ) fft_cadence = parsed;
         }
     }
 
@@ -602,6 +670,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         if ( !m.fft_filter_by ) continue;
         if ( envNonempty( *m.fft_filter_by ) ) { use_fft_mask = true; break; }
     }
+    // `--fft` is off by default now. A configured mask with no `--fft` used to be
+    // filtered every 1 ps; warn instead of silently ignoring the mask.
+    if ( use_fft_mask && !fftScheduled() )
+        PHOENIX::print::warn( "An FFT filter mask is configured but `--fft` was not given; the FFT filter is disabled. Add e.g. `--fft every 10 it`." );
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
     // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
@@ -1270,9 +1342,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     ss << "--tmax " << t_max << "\n";
     if ( !do_overwrite_dt )
         ss << "--tstep " << p.dt << "\n";
-    ss << "--outEvery " << output_every << "\n";
-    if ( use_fft_mask )
-        ss << "--fftEvery " << fft_every << "\n";
+    if ( fftScheduled() )
+        ss << "--fft every " << fft_cadence.value << " " << cadenceUnitName( fft_cadence.unit ) << "\n";
     if ( use_adaptive_timestep ) {
         ss << "--rkvdt " << dt_min << " " << dt_max << "\n";
         ss << "--tol " << tolerance << "\n";
@@ -1374,10 +1445,21 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--outputFileType " << filehandler.outputFiletype << "\n";
     if ( filehandler.fileout_precision != -1 )
         ss << "--fileoutPrecision " << filehandler.fileout_precision << "\n";
-    // An empty key list has no CLI spelling (--output would swallow the next
-    // flag as its value), so it is left to fall back to the default.
-    if ( !output_keys.empty() && joinComma( output_keys ) != "mat,scalar" )
-        ss << "--output " << joinComma( output_keys ) << "\n";
+    // `--output` carries both the cadence clause and the key list. Emit it when
+    // either differs from the default (cadence 0.5 s, keys "mat,scalar"); the
+    // cadence is always spelled so the runstring round-trips.
+    {
+        const bool keys_default = ( joinComma( output_keys ) == "mat,scalar" );
+        const bool cadence_default = output_cadence.enabled &&
+                                     output_cadence.unit == CadenceUnit::Seconds &&
+                                     output_cadence.value == 0.5;
+        if ( !output_keys.empty() && ( !keys_default || !cadence_default ) ) {
+            ss << "--output every " << output_cadence.value << " " << cadenceUnitName( output_cadence.unit );
+            if ( !keys_default )
+                ss << " " << joinComma( output_keys );
+            ss << "\n";
+        }
+    }
 
     // History matrix: one merged keyword line. Emitted while output is on; any
     // non-default piece is spelled explicitly so a relaunch reproduces the exact

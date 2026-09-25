@@ -143,7 +143,7 @@ class FileHandler {
      * @brief Asynchronous matrix reads (GUI history browsing).
      *
      * A SEPARATE small read pool rather than a reuse of workerThreads: the
-     * write workers can be saturated flushing a large --outEvery burst, and a
+     * write workers can be saturated flushing a large output/`--output every` burst, and a
      * UI read queued behind hundreds of megabytes of pending writes would be
      * worse than the synchronous load it replaced. Two read threads is enough
      * — disk and the text parser, not core count, are the bottleneck.

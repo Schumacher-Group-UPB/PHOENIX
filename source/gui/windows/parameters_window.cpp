@@ -33,6 +33,18 @@ bool isHistoryKey( const char* cli_key ) {
         if ( std::strcmp( cli_key, k ) == 0 ) return true;
     return false;
 }
+
+// Cadence magnitude/unit sub-descriptors are edited by the combined picker in
+// the Control window (value + unit), so skip them here to avoid two editors.
+bool isCadenceKey( const char* cli_key ) {
+    static const char* kKeys[] = {
+        "--outputCadence", "--outputCadenceUnit", "--fftCadence", "--fftCadenceUnit",
+    };
+    if ( !cli_key ) return false;
+    for ( const char* k : kKeys )
+        if ( std::strcmp( cli_key, k ) == 0 ) return true;
+    return false;
+}
 } // namespace
 
 void ParametersWindow::captureDefaults( SystemParameters& sys ) {
@@ -90,6 +102,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         if ( d.launch_directive ) continue;
         // History-matrix keys are edited in the dedicated History Matrix window.
         if ( isHistoryKey( d.cli_key ) ) continue;
+        if ( isCadenceKey( d.cli_key ) ) continue;
 
         if ( d.category != current_cat ) {
             if ( section_open ) ImGui::Separator();

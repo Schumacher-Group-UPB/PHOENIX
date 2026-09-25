@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <type_traits>
 
@@ -203,7 +204,14 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
     Compute::Device::select( system.backend, cuda_device );
 
     double complete_duration = 0.0;
-    PHOENIX::Type::uint32 out_every_iterations = 1;
+
+    // Output-cycle markers, one per cadence unit. They are advanced after every
+    // publish; the active unit's marker defines the next due point (ps time,
+    // iteration, or wall-clock). Seeded from the current state so a resumed run
+    // (p.t != 0) schedules relative to where it starts, not to absolute zero.
+    PHOENIX::Type::real                    last_output_t    = system.p.t;
+    PHOENIX::Type::uint32                  last_output_iter = system.iteration;
+    std::chrono::steady_clock::time_point  last_output_wall = std::chrono::steady_clock::now();
 
     // Wall clock for the run. The first COMPLETED output step pays the first-use
     // JIT compilation and warm-up; it is measured as PREPARATION and excluded
@@ -230,22 +238,46 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
         }
         if ( st.stop.load() ) break;
 
+        // Do not count paused (or idle-between-cycles) time against a walltime
+        // output cadence: re-seed the marker on every pass through the loop head.
+        if ( system.output_cadence.unit == PHOENIX::CadenceUnit::Seconds )
+            last_output_wall = std::chrono::steady_clock::now();
+
         const auto body_t0 = std::chrono::steady_clock::now();
         bool interrupted_by_pause = false;
         {
-            auto start = system.p.t;
             bool force_fixed_time_step = false;
 
-            // Tell the solver where this output cycle ends so it caps any batched
-            // replay short of it (no output or analysis sample is skipped).
-            solver.setNextBoundaryTime( out_every_iterations * system.output_every );
+            // The cadence unit decides the cycle boundary. `ps` and `it` set a
+            // solver boundary so a batched replay lands exactly on the output
+            // point; walltime cannot be predicted, so it sets neither and is
+            // checked per batch (overshooting by at most one batch).
+            const PHOENIX::Cadence& cad = system.output_cadence;
+            const bool use_time = cad.enabled && cad.unit == PHOENIX::CadenceUnit::Picoseconds;
+            const bool use_iter = cad.enabled && cad.unit == PHOENIX::CadenceUnit::Iterations;
+            const long long iter_cadence = static_cast<long long>( std::ceil( cad.value ) );
+            solver.setNextBoundaryTime( use_time ? last_output_t + cad.value : 0.0 );
+            solver.setNextBoundaryIteration( use_iter
+                ? static_cast<long long>( last_output_iter ) + iter_cadence
+                : -1 );
 
-            while ( ( !system.disableRender && system.p.t < start + system.output_every ) ||
-                    (  system.disableRender  && system.p.t < out_every_iterations * system.output_every ) ) {
+            for ( ;; ) {
+                if ( system.p.t >= system.t_max || st.stop.load() ) break;
+                if ( cad.enabled ) {
+                    if ( use_time ) {
+                        if ( system.p.t >= last_output_t + cad.value ) break;
+                    } else if ( use_iter ) {
+                        if ( static_cast<long long>( system.iteration ) >=
+                             static_cast<long long>( last_output_iter ) + iter_cadence ) break;
+                    } else if ( std::chrono::duration<double>( std::chrono::steady_clock::now() - last_output_wall ).count()
+                                >= cad.value ) {
+                        break;
+                    }
+                }
 
                 auto dt = system.p.dt;
-                if ( system.p.t + system.p.dt > out_every_iterations * system.output_every ) {
-                    auto next_dt = out_every_iterations * system.output_every - system.p.t;
+                if ( use_time && system.p.t + system.p.dt > last_output_t + cad.value ) {
+                    auto next_dt = last_output_t + cad.value - system.p.t;
                     if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
                 }
                 auto result = solver.iterate( force_fixed_time_step );
@@ -277,7 +309,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             if ( st.paused.load() ) { interrupted_by_pause = true; }
 
             if ( !interrupted_by_pause ) {
-                out_every_iterations++;
+                // Advance the active unit's marker to the just-published state.
+                last_output_t    = system.p.t;
+                last_output_iter = system.iteration;
+                last_output_wall = std::chrono::steady_clock::now();
 
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );

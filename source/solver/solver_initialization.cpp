@@ -28,6 +28,14 @@ void Solver::initialize() {
     // system.execution_mode; the strategy is re-installed when it does.
     const ExecutionMode mode_before = system.execution_mode;
 
+    // Reset the FFT cadence markers. They used to be file-scope globals that
+    // leaked across runs (a GUI relaunch could inherit the previous run's
+    // marker); now they are per-Solver and seeded here.
+    fft_cached_t_ = 0.0;
+    fft_cached_iter_ = 0;
+    fft_cached_wall_ = std::chrono::steady_clock::now();
+    fft_wall_initialized_ = false;
+
     // One amplitude buffer pair per declared temporal envelope slot. Built here
     // so the binding layer and the count scalars see them before the first step.
     initializeTemporalAmplitudes();
@@ -120,9 +128,9 @@ void Solver::initializeMatricesFromSystem() {
 
     // The FFT working buffers (fft_plus/fft_minus) are needed by the SSFM
     // iterator on every step and by the FFT-filter path (applyFFTFilter) whenever
-    // it can trigger (fft_every <= t_max). use_fft gates their allocation.
+    // `--fft` schedules it. use_fft gates their allocation.
     const bool is_ssfm = system.iterator == "SSFM";
-    bool use_fft = system.fft_every <= system.t_max or is_ssfm;
+    bool use_fft = system.fftScheduled() or is_ssfm;
     if ( system.use_dense ) use_fft = true;
     // Each `& envelope` matrix's group count is its resolved envelope's group
     // size. An unpopulated envelope allocates 0 groups; -dense forces one so

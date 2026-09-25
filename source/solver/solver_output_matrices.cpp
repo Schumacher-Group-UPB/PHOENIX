@@ -64,11 +64,11 @@ bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System
     return it == system.guard_defines.end() ? true : it->second != 0;
 }
 
-// The FFT scratch is written only while the FFT filter is scheduled
-// (`fft_every < t_max`): an allocated-but-unscheduled FFT buffer (e.g. `-dense`)
-// is not a meaningful spectrum.
+// The FFT scratch is written only while the FFT filter is scheduled (`--fft`
+// given): an allocated-but-unscheduled FFT buffer (e.g. `-dense`) is not a
+// meaningful spectrum.
 bool fftScheduled( const PHOENIX::SystemParameters& system ) {
-    return system.fft_every < system.t_max;
+    return system.fftScheduled();
 }
 
 } // namespace

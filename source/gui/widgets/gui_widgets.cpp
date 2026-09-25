@@ -92,6 +92,34 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
     return changed;
 }
 
+bool cadenceEditor( const char* id, PHOENIX::Cadence& cad, bool show_enable ) {
+    const std::string base( id ? id : "cad" );
+    bool changed = false;
+
+    if ( show_enable ) {
+        changed |= ImGui::Checkbox( ( "##enable" + base ).c_str(), &cad.enabled );
+        ImGui::SameLine();
+    }
+
+    ImGui::SetNextItemWidth( 110.f );
+    double v = (double)cad.value;
+    ImGui::InputDouble( ( "##val" + base ).c_str(), &v, 0.0, 0.0, "%.6g" );
+    if ( ImGui::IsItemDeactivatedAfterEdit() ) { cad.value = (Type::real)v; changed = true; }
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 70.f );
+    static const char* kUnits[] = { "it", "ps", "s" };
+    int u = cad.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
+          : cad.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
+    if ( ImGui::Combo( ( "##unit" + base ).c_str(), &u, kUnits, 3 ) ) {
+        cad.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
+                 : u == 2 ? PHOENIX::CadenceUnit::Seconds
+                          : PHOENIX::CadenceUnit::Iterations;
+        changed = true;
+    }
+    return changed;
+}
+
 bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {
     ImGui::TextUnformatted( label );
     ImGui::SetNextItemWidth( -1.f );

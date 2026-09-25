@@ -15,6 +15,7 @@
 #include <map>
 #include <functional>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
@@ -156,24 +157,50 @@ class Solver : public PHOENIX::Bench::Sink {
     double next_boundary_time_ = 0.0;
 
     /**
+     * @brief Caller-set output boundary in iterations (-1 = none).
+     *
+     * Used when the output cadence is measured in iterations: the batch must land
+     * exactly on this iteration so no output/analysis sample is skipped (the
+     * walltime cadence sets neither boundary — its boundary is unknowable, so the
+     * batch is allowed to overshoot).
+     */
+    long long next_boundary_iteration_ = -1;
+
+    /**
      * @brief Compute the batch length for the next iterate.
      *
      * Returns min(kMaxBatchSteps, steps until the nearest boundary) when batching
-     * is safe, else 1. Boundaries: t_max, the next FFT-filter time, the caller-set
-     * output boundary, and the next timeline event. Adaptive dt, stochastic
-     * regeneration, imaginary time, a t-referencing kernel body, multi-subgrid
-     * runs (halo rings are exchanged once per plan) and the benchmark pass all
-     * force 1.
+     * is safe, else 1. Boundaries: t_max, the next FFT-filter boundary (time or
+     * iteration), the caller-set output boundary (time or iteration), and the next
+     * timeline event. Adaptive dt, stochastic regeneration, imaginary time, a
+     * t-referencing kernel body, multi-subgrid runs (halo rings are exchanged once
+     * per plan) and the benchmark pass all force 1.
      */
     int computeBatchSteps( bool force_fixed_time_step );
 
     /** @brief Boundary the latched batch length was chosen for (-1 = none yet). */
     double latched_batch_boundary_ = -1.0;
+    /** @brief Iteration boundary the latched batch length was chosen for (-1 = none). */
+    long long latched_batch_iter_boundary_ = -1;
+    /** @brief True when the latched interval is bounded by an iteration count. */
+    bool latched_batch_is_iter_ = false;
     /** @brief Batch length chosen for the current interval (see computeBatchSteps). */
     int latched_batch_steps_ = 1;
 
     /** @brief Set the caller's next boundary time (output / analysis cadence). */
     void setNextBoundaryTime( double t ) { next_boundary_time_ = t; }
+
+    /** @brief Set the caller's next boundary iteration (output / analysis cadence). */
+    void setNextBoundaryIteration( long long it ) { next_boundary_iteration_ = it; }
+
+    /** @brief Last simulation time the FFT filter ran at (ps cadence path). */
+    Type::real fft_cached_t_ = 0.0;
+    /** @brief Iteration the FFT filter last ran at (iteration cadence path). */
+    Type::uint32 fft_cached_iter_ = 0;
+    /** @brief Wall-clock instant the FFT filter last ran at (walltime cadence path). */
+    std::chrono::steady_clock::time_point fft_cached_wall_{};
+    /** @brief False until `fft_cached_wall_` has been seeded. */
+    bool fft_wall_initialized_ = false;
 
     /** All compute matrices (device, plus host mirrors where persistence asks for them). */
     MatrixContainer matrix;

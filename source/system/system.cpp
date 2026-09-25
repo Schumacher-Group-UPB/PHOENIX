@@ -48,14 +48,14 @@ PHOENIX::SystemParameters::SystemParameters() {
     t_max = 1000;
     iteration = 0;
     p.t = 1000;
-    output_every = 1;
+    output_cadence = { 0.5, CadenceUnit::Seconds, true };
     dt_max = 3;
     dt_min = 0.0001; // also dt_delta
     tolerance = 1E-1;
     do_overwrite_dt = true;
 
-    // FFT Mask every x ps
-    fft_every = 1; // ps
+    // FFT filter off by default; enable with `--fft [every <X> [it|ps|s]]`.
+    fft_cadence = { 1.0, CadenceUnit::Iterations, false };
 
     block_size = 256;
     omp_max_threads = omp_get_max_threads();
