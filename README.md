@@ -25,6 +25,7 @@ J. Wingenbach, D. Bauch, X. Ma, R. Schade, C. Plessl, and S. Schumacher. [Comput
     - [MacOS](https://github.com/Schumacher-Group-UPB/PHOENIX/blob/master/manual_mac.md)
 
 3. [Custom Kernel Development](https://github.com/Schumacher-Group-UPB/PHOENIX/blob/master/custom_kernel.md)
+4. [Python interface (pyphoenix)](pyphoenix/README.md) — drive runs and evaluate output
 
 ---
 
@@ -45,6 +46,21 @@ profiles are configured per declared envelope slot with `--envelope`:
 selected system's parameters and the full general syntax. See
 [custom_kernel.md](https://github.com/Schumacher-Group-UPB/PHOENIX/blob/master/custom_kernel.md)
 for authoring your own system.
+
+---
+
+## Python interface (`pyphoenix`)
+
+The [`pyphoenix`](pyphoenix/README.md) package configures and launches PHOENIX runs
+(including parameter sweeps in parallel across GPUs) and loads/evaluates their output —
+fields and k-space, profiles and vortices, spectra, correlations/TWA, linear response,
+chunked histories and ensembles. Install it from the repository root with `pip install .`
+(see [`pyphoenix/README.md`](pyphoenix/README.md) for extras, the API quickstart and the
+output-file reference).
+
+```bash
+pip install .
+```
 
 ---
 
