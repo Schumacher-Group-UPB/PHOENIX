@@ -31,7 +31,7 @@ from numpy.lib import format as _npyfmt
 __all__ = ["PhoenixProject", "load_phoenix", "hash_system"]
 
 # Keep in sync with pyproject.toml [project].version.
-_PHOENIX_VERSION = "0.5.0"
+_PHOENIX_VERSION = "0.6.0"
 _SCHEMA_VERSION = 2
 # The three save profiles. Public so the subprocess wrapper can reuse it.
 PROFILES = ("config-only", "config+state", "full")

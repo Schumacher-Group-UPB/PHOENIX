@@ -1,13 +1,13 @@
 """Tests for pyphoenix.devices parsing and scheduling."""
 
+import importlib
 import unittest
 import warnings
 from unittest import mock
 
-import importlib
+from pyphoenix.binary import Capabilities
 
 devices_module = importlib.import_module("pyphoenix.devices")
-from pyphoenix.binary import Capabilities
 
 _DEVICES_TEXT = """\
    | Available compute devices  (select with --backend <name> --gpu <index>)

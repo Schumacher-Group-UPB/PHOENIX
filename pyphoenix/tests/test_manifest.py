@@ -1,6 +1,5 @@
 """Tests for the resumable Workspace manifest."""
 
-import json
 import os
 import tempfile
 import unittest
@@ -8,7 +7,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from pyphoenix.config import RunConfig
-from pyphoenix.manifest import RunRecord, Workspace, config_hash
+from pyphoenix.manifest import Workspace, config_hash
 
 
 class _Result:

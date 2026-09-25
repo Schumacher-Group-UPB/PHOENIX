@@ -6,7 +6,6 @@ import unittest
 
 import numpy as np
 
-from pyphoenix import results as _results
 from pyphoenix.analysis import (
     Ensemble,
     Field,
@@ -150,7 +149,6 @@ class ProfilesTest(unittest.TestCase):
     def test_phase_unwrap_has_no_jumps(self):
         n, length = 64, 10.0
         x, (X, _Y) = _grid(n, length)
-        dx = length / n
         k0 = 2 * np.pi * 3 / length
         f = Field(data=np.exp(1j * k0 * X), x=x, y=x)
         unwrapped = phase_unwrap(f)

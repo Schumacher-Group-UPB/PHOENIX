@@ -28,7 +28,8 @@ from pyphoenix.manifest import Workspace
 
 __all__ = ["Simulation", "RunHandle", "RunResult"]
 
-_VALID_CLI = ("auto", "off", "plain", "json", "rich", "live")
+_VALID_CLI = ("auto", "off", "plain", "json", "rich", "live", "milestones",
+              "verbose", "debug", "less", "mute")
 
 _PROGRESS_PATTERNS = (
     re.compile(r"\bT\s*=\s*([0-9eE.+-]+)"),
@@ -430,8 +431,10 @@ class Simulation:
                  default_project: Any = None, cli: str = "auto",
                  threads: Optional[int] = None, headless: bool = True,
                  debug: bool = False, visible_devices: Optional[Any] = None):
-        if cli not in _VALID_CLI:
-            raise ValueError("cli must be one of %s (got %r)" % (_VALID_CLI, cli))
+        if cli not in _VALID_CLI and " " not in str(cli):
+            raise ValueError(
+                "cli must be one of %s, or a raw `--cli` body such as "
+                "'loglevel trace' (got %r)" % (_VALID_CLI, cli))
         self.system = system
         self.precision = precision
         self.backend = backend
@@ -487,10 +490,9 @@ class Simulation:
         if cfg.name is None and self.name is not None:
             cfg.name = self.name
         cfg.headless = self.headless
-        if self.cli in ("json", "plain"):
-            cfg.cli = "progress " + self.cli
-        elif self.cli == "off":
-            cfg.cli = "off"
+        # RunConfig normalizes the shorthand onto the binary's `--cli` grammar.
+        if self.cli != "auto":
+            cfg.cli = self.cli
         if save_project is not None:
             cfg.project = save_project
         elif cfg.project is None and self.default_project is not None:

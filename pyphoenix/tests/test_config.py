@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from pyphoenix import binary as binary_module
-from pyphoenix.binary import BinaryInfo, Capabilities
+from pyphoenix.binary import Capabilities
 from pyphoenix.config import RunConfig, _normalize_envelope_slot
 
 _DATA = os.path.join(os.path.dirname(__file__), "fixtures", "golden_runstrings.json")
@@ -86,7 +86,8 @@ def ex3(simple_output):
     config["envelope"] = [
         ["initial_state", 1, "add", pump_sigma, pump_sigma, 0, 0, "plus", 1, 0, "gauss+noDivide+ring"],
         ["initial_state", 1, "add", pump_sigma, pump_sigma, 0, 0, "minus", 1, -4, "gauss+noDivide+ring"],
-        ["pump", 100, "add", pump_sigma, pump_sigma, 0, 0, "both", 1, "none gauss+noDivide+ring"],
+        ["pump_plus+pump_minus", 100, "add", pump_sigma, pump_sigma, 0, 0, "both", 1,
+         "none gauss+noDivide+ring"],
     ]
     config["initRandom"] = [1e-7, "random"]
     config["output"] = "psi_plus,psi_minus" if simple_output else "all"
@@ -169,12 +170,13 @@ class TypedRunConfigTest(unittest.TestCase):
                          ["--system", "gpscalar", "gamma_c", "0.005", "g_c"])
 
     def test_envelope_normalization(self):
-        cfg = RunConfig(system="gpscalar",
+        # camelCase folds to snake_case; the C1 plus/minus suffix is preserved.
+        cfg = RunConfig(system="gptetm",
                         envelope=[["fftMask", 1.0, "add"], ["fft_mask_plus", 1.0, "add"]])
         argv = cfg.to_argv("PHOENIX")
         self.assertIn("fft_mask", argv)
         self.assertNotIn("fftMask", argv)
-        self.assertNotIn("fft_mask_plus", argv)
+        self.assertIn("fft_mask_plus", argv)
 
     def test_typed_analysis_specs(self):
         cfg = RunConfig(system="gpscalar",
@@ -193,8 +195,28 @@ class TypedRunConfigTest(unittest.TestCase):
 
     def test_normalize_slot(self):
         self.assertEqual(_normalize_envelope_slot("fftMask"), "fft_mask")
-        self.assertEqual(_normalize_envelope_slot("fft_mask_minus"), "fft_mask")
+        self.assertEqual(_normalize_envelope_slot("fft_mask_minus"), "fft_mask_minus")
         self.assertEqual(_normalize_envelope_slot("initial_state"), "initial_state")
+        self.assertEqual(_normalize_envelope_slot("pump_plus+pump_minus"),
+                         "pump_plus+pump_minus")
+
+    def test_cli_shorthands_map_to_valid_keywords(self):
+        # A bare `--cli off` is rejected by the binary; map to `progress off`.
+        cases = {
+            "off": ["progress", "off"],
+            "json": ["progress", "json"],
+            "live": ["progress", "live"],
+            "rich": ["progress", "live"],
+            "verbose": ["loglevel", "debug"],
+            "mute": ["mute"],
+            "loglevel trace logs 5": ["loglevel", "trace", "logs", "5"],
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                argv = RunConfig(system="gpscalar", cli=value).to_argv("PHOENIX")
+                start = argv.index("--cli") + 1
+                self.assertEqual(argv[start:start + len(expected)], expected)
+        self.assertNotIn("--cli", RunConfig(system="gpscalar", cli="auto").to_argv("PHOENIX"))
 
 
 class ProjectPolicyTest(unittest.TestCase):

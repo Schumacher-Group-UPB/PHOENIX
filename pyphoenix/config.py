@@ -77,12 +77,41 @@ def _cadence_tokens(v):
 
 
 def _normalize_envelope_slot(name):
-    """Fold legacy envelope-slot spellings onto the declared snake_case slot."""
-    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(name)).lower()
-    for suffix in ("_plus", "_minus"):
-        if text.endswith(suffix) and len(text) > len(suffix):
-            return text[: -len(suffix)]
-    return text
+    """Fold legacy camelCase spellings onto the declared snake_case slot.
+
+    A C1 envelope slot is named after its ``& envelope`` matrix, so the
+    ``_plus``/``_minus`` suffix is significant for twin systems (gptetm's
+    ``pump_plus``/``pulse_plus``/``fft_mask_plus``) and is preserved; only
+    camelCase is folded (``fftMask`` -> ``fft_mask``). Composite ``a+b`` specs
+    pass through unchanged.
+    """
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", str(name)).lower()
+
+
+def _normalize_cli(value):
+    """Fold shorthand ``cli=`` values onto the binary's ``--cli`` grammar.
+
+    The binary accepts ``--cli verbose|less|mute`` and explicit
+    ``loglevel <...>`` / ``progress <...>`` pairs. A bare ``off``/``json``/
+    ``plain``/``live``/``milestones`` is a *progress* value, ``rich`` is the
+    toolkit's live alias and ``debug``/``verbose`` mean debug logging. Anything
+    else (e.g. ``"loglevel trace logs 5"``) passes through as a raw body.
+    Returns ``None`` for ``auto`` (emit nothing; use the binary default).
+    """
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    text = str(value).strip()
+    if text == "auto" or not text:
+        return None
+    if text in ("off", "json", "plain", "live", "milestones"):
+        return ["progress", text]
+    if text == "rich":
+        return ["progress", "live"]
+    if text in ("verbose", "debug"):
+        return ["loglevel", "debug"]
+    if text in ("less", "mute"):
+        return [text]
+    return text.split()
 
 
 def _flatten(v) -> list[str]:
@@ -293,6 +322,10 @@ class RunConfig:
             return  # handled by the runtime section
         if key in ("system", "envelope"):
             return
+        if key == "cli":
+            value = _normalize_cli(value)
+            if value is None:
+                return
         tokens.append("--" + str(key))
         if value is True:
             return

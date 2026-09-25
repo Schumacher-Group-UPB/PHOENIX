@@ -265,7 +265,7 @@ def example_3_config(base, m_plus: int, m_minus: int, pump_sigma: float,
          int(m_plus), "gauss+noDivide+ring"],
         ["initial_state", 1, "add", pump_sigma, pump_sigma, 0, 0, "minus", 1,
          int(m_minus), "gauss+noDivide+ring"],
-        ["pump", c["pump_amp"], "add", pump_sigma, pump_sigma, 0, 0, "both", 1,
+        ["pump_plus+pump_minus", c["pump_amp"], "add", pump_sigma, pump_sigma, 0, 0, "both", 1,
          "none", "gauss+noDivide+ring"],
     ]
     return px.RunConfig(
@@ -386,7 +386,7 @@ def example_4_grid(base, pump_amps=None, mc_runs: int = EXAMPLE4_MC_RUNS, *,
 # ---------------------------------------------------------------------------
 
 EXAMPLE5 = {
-    "N": 1000,
+    "N": 200,
     "dxy": 0.1,
     "tmax": 250.1,
     "dt": 0.001,
@@ -430,11 +430,11 @@ def example_5_config(base, polarization: str, *, matrix_output: str = "npy") -> 
         "delta_LT", c["delta_LT"], "g_pm", 0.0,
     ]
     envelope = [
-        ["pump", c["p0"], "add", 1e12, 1e12, 0, 0, "plus", 1, "none",
+        ["pump_plus", c["p0"], "add", 1e12, 1e12, 0, 0, "plus", 1, "none",
          "gauss+noDivide"],
-        ["pulse", c["E0"], probe_behavior, c["p_xw"], c["p_xw"], 0, 0, pol, 1, 0,
+        ["pulse_" + pol, c["E0"], probe_behavior, c["p_xw"], c["p_xw"], 0, 0, pol, 1, 0,
          "gauss+noDivide", "time", "iexp", c["t0"], c["p_tw"], c["omega"]],
-        ["fft_mask", 1.0, "add", 0.2, 0.2, 0, 0, "both", 6, "none",
+        ["fft_mask_plus+fft_mask_minus", 1.0, "add", 0.2, 0.2, 0, 0, "both", 6, "none",
          "gauss+noDivide+local"],
     ]
     return px.RunConfig(
@@ -444,7 +444,14 @@ def example_5_config(base, polarization: str, *, matrix_output: str = "npy") -> 
         boundary=["periodic", "periodic"],
         tmax=c["tmax"],
         tstep=c["dt"],
-        output={"keys": ["psi_plus", "psi_minus", "pulse", "scalar"],
+        # The `fft_mask` envelope is a spectral filter applied to the state every
+        # `--fft` cadence (not just an output toggle): `applyFFTFilter` runs at
+        # this rate. The MATLAB reference used `--fftEvery dt` (once per step);
+        # without `--fft` the mask is disabled and the physics differ.
+        fft={"every": c["dt"], "unit": "ps"},
+        # gptetm has no `pulse` matrix: the drive lives on `pulse_plus`/`pulse_minus`
+        # (selected by exact matrix name; the notebook reads the matching one).
+        output={"keys": ["psi_plus", "psi_minus", "pulse_" + pol, "scalar"],
                 "history": {"every": c["fft_sample_rate"], "unit": "ps"}},
         init=[0, 1],
         # Native instrumentation: the time-resolved cut + the pump statistics.

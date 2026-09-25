@@ -38,3 +38,17 @@ examples/*/runs/
 examples/*/assets/
 examples/*/phoenix_tmp/
 examples/*/*.mp4
+
+# Python packaging / test tooling
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# pyphoenix run artefacts
+phoenix_tmp/
+.jitcache/
+*.phoenix

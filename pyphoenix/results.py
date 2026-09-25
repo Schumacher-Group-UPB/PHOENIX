@@ -22,7 +22,7 @@ import re
 import time
 from fnmatch import fnmatch
 
-from pyphoenix.io import read_analysis, read_matrix, read_matrix_meta, read_table
+from pyphoenix.io import read_analysis, read_matrix, read_table
 from pyphoenix.project import load_phoenix
 
 _MATRIX_EXTS = (".txt", ".npy", ".ash", ".csv")

@@ -7,12 +7,10 @@ process-pool path is exercised without a GPU.
 
 import json
 import os
-import stat
-import sys
 import tempfile
-import time
 import unittest
 
+from _helpers import make_fake_phoenix
 from pyphoenix.config import RunConfig
 from pyphoenix.sweep import Sweep, SweepResult, parameter_sweep, run_many
 
@@ -116,19 +114,7 @@ sys.exit(main(sys.argv[1:]))
 
 
 def _make_fake(tmpdir):
-    script = os.path.join(tmpdir, "fake_phoenix.py")
-    with open(script, "w", encoding="utf-8") as handle:
-        handle.write(_FAKE_PY)
-    if os.name == "nt":
-        launcher = os.path.join(tmpdir, "PHOENIX_fake.cmd")
-        with open(launcher, "w", encoding="utf-8") as handle:
-            handle.write('@"%s" "%s" %%*\n' % (sys.executable, script))
-    else:
-        launcher = os.path.join(tmpdir, "PHOENIX_fake")
-        with open(launcher, "w", encoding="utf-8") as handle:
-            handle.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, script))
-        os.chmod(launcher, os.stat(launcher).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    return launcher
+    return make_fake_phoenix(tmpdir, _FAKE_PY)
 
 
 def _base(**over):

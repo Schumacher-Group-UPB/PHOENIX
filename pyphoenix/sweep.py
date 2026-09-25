@@ -779,10 +779,11 @@ class SweepResult:
             "returncode": ("job", np.asarray([r.returncode for r in self.runs])),
             "duration_s": ("job", np.asarray([r.duration_s for r in self.runs])),
         }
+        coords = {"job": jobs}
         for key in self.grid_axes:
             name = _coord_name(key)
-            data_vars[name] = ("job", [_grid_value(r, key) for r in self.runs])
-        ds = xr.Dataset(data_vars, coords={"job": jobs},
+            coords[name] = ("job", [_grid_value(r, key) for r in self.runs])
+        ds = xr.Dataset(data_vars, coords=coords,
                         attrs={"workspace": self.workspace})
         ds.attrs["grid_keys"] = json.dumps(list(self.grid_axes.keys()))
         return ds
@@ -830,7 +831,10 @@ class SweepResult:
             columns[col] = np.stack([table[col][:length] for _job_id, table in frames])
         try:
             import xarray as xr
-            return xr.Dataset({k: (("job", "index"), v) for k, v in columns.items()},
+            # `index` is the row coordinate, not a data variable.
+            data_vars = {k: (("job", "index"), v) for k, v in columns.items()
+                         if k != "index"}
+            return xr.Dataset(data_vars,
                               coords={"job": [job_id for job_id, _ in frames],
                                       "index": np.arange(length)})
         except ImportError:
