@@ -214,16 +214,9 @@ void AnalysisEngine::sampleCuts( double t_ ) {
         if ( slice_len <= 0 ) continue;
         c.series.push( t, std::move( abs_f ), std::move( re_f ),
                        std::move( im_f ), std::move( arg_f ) );
-
-        // Recompute the kymograph transforms over the current window each sample
-        // (headless has no wall-clock cadence; recompute-on-data-change is the
-        // exact analogue of the GUI's "data_changed always wins" rule).
-        int off = 0, nf = 0, nc = 0;
-        const std::vector<float> flat = cutDisplay( c.series, c.spec.hist_window, c.comp, &nf, &nc, &off );
-        const double phys = ( c.spec.slice_axis == 0 ) ? Ly_ : Lx_;
-        if ( c.spec.enable_sfft ) computeKymoSpatialFft( flat, nf, nc, phys, c.sfft );
-        if ( c.spec.enable_tfft )
-            computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
+        // The k-space / f-space FFTs are only consumed by the CSV export, so they
+        // are computed once in finish() — recomputing them every sample made a
+        // long run quadratic in the sample count.
     }
 }
 
@@ -255,8 +248,18 @@ size_t AnalysisEngine::finish( const std::string& out_dir ) {
         if ( p.runtime_only ) continue; // GUI track, not a requested export
         written += writePoint( p, dir );
     }
-    for ( const auto& c : cuts_ ) {
+    for ( auto& c : cuts_ ) {
         if ( c.runtime_only ) continue; // GUI track, not a requested export
+        // Compute the k-space / f-space transforms once, over the final trailing
+        // window, instead of on every sample.
+        if ( c.spec.enable_sfft || c.spec.enable_tfft ) {
+            int off = 0, nf = 0, nc = 0;
+            const std::vector<float> flat = cutDisplay( c.series, c.spec.hist_window, c.comp, &nf, &nc, &off );
+            const double phys = ( c.spec.slice_axis == 0 ) ? Ly_ : Lx_;
+            if ( c.spec.enable_sfft ) computeKymoSpatialFft( flat, nf, nc, phys, c.sfft );
+            if ( c.spec.enable_tfft )
+                computeKymoTemporalFft( flat, nf, nc, c.series.times, off, c.tfft );
+        }
         written += writeCut( c, dir );
     }
     for ( const auto& s : stats_ ) {

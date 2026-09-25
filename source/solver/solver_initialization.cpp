@@ -241,12 +241,60 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     // FFT filter: evaluate into a real host buffer (default 1.0) and shift.
     if ( h.tagged ) {
         if ( h.tagged->count() == 0 ) return; // not allocated (FFT off)
-        Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r, 1.0 );
+        const size_t N = size_t( system.p.N_c ) * system.p.N_r;
+        Type::host_vector<Type::real> buffer( N, 1.0 );
         env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups,
                         Envelope::Polarization::Both, dim, 1.0 /* Default if no mask is applied */,
                         cleared.insert( n ).second );
-        h.tagged->fromHost( buffer.data() );
+        // The host buffer is fp64, but the tagged FFT mask lives in the runtime
+        // DEVICE element type (fp16/fp32/fp64). Convert before uploading: a raw
+        // fromHost() would reinterpret the doubles as floats and upload garbage,
+        // which the FFT filter then multiplies in every step (and blows up).
+        const DSL::VectorType elem = h.tagged->elem();
+        std::vector<unsigned char> dev( N * DSL::vectorTypeSize( elem ) );
+        switch ( elem ) {
+            case DSL::VectorType::Float64:
+                std::memcpy( dev.data(), buffer.data(), N * sizeof( double ) );
+                break;
+            case DSL::VectorType::Float32: {
+                auto* out = reinterpret_cast<float*>( dev.data() );
+                for ( size_t i = 0; i < N; ++i ) out[i] = static_cast<float>( buffer[i] );
+                break;
+            }
+            case DSL::VectorType::Float16: {
+                auto* out = reinterpret_cast<half_t*>( dev.data() );
+                for ( size_t i = 0; i < N; ++i ) out[i] = halfFromFloat( static_cast<float>( buffer[i] ) );
+                break;
+            }
+            default:
+                break;
+        }
+        h.tagged->fromHost( dev.data(), dev.size() );
         shift( "FFT Shift", h.tagged->devicePtr() );
+        // Mirror the shifted mask into the display matrix. The GUI's
+        // syncDisplayMatrices() copies the display mask back into the tagged
+        // filter buffer, so an unset display would clobber the filter mask.
+        if ( h.real_mat && h.real_mat->getTotalSize() == N ) {
+            std::vector<unsigned char> back( N * DSL::vectorTypeSize( elem ) );
+            h.tagged->toHost( back.data() );
+            Type::real* host = h.real_mat->getHostPtr( 0 );
+            for ( size_t i = 0; i < N; ++i ) {
+                switch ( elem ) {
+                    case DSL::VectorType::Float64:
+                        host[i] = reinterpret_cast<const double*>( back.data() )[i];
+                        break;
+                    case DSL::VectorType::Float32:
+                        host[i] = reinterpret_cast<const float*>( back.data() )[i];
+                        break;
+                    case DSL::VectorType::Float16:
+                        host[i] = halfToFloat( reinterpret_cast<const half_t*>( back.data() )[i] );
+                        break;
+                    default:
+                        break;
+                }
+            }
+            h.real_mat->hostToDeviceSync( 0 );
+        }
         return;
     }
 
