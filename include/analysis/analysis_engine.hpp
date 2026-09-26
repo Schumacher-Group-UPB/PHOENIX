@@ -99,6 +99,10 @@ struct TopologyTrackSpec {
     double radius = 0.0;           ///< Region radius (0 = whole grid; also selects the winding loop).
     int    min_radius = 1;         ///< Exclude singularities within N cells of the boundary.
     double threshold = 0.1;        ///< Reject candidates whose min corner amplitude is >= this.
+    double min_dip = 0.0;          ///< >0: core must dip below this fraction of the surrounding amplitude.
+    bool   core_local_min = true;  ///< accept a vortex only when its core is a local amplitude minimum.
+    int    min_size = 0;           ///< reject clusters spanning fewer than N cells (0/1 = keep all).
+    std::string comp = "complex";  ///< complex | abs | abs2 | re | im | arg (processing before winding).
     int every = 1;                 ///< Sample every N cadence hits.
     std::string out_suffix = "topology";
 };
@@ -278,6 +282,24 @@ class AnalysisEngine {
      * @return the entity index.
      */
     int addTopology( const TopologyTrackSpec& spec );
+
+    /** @brief Remove topology track @p index (GUI). Caller holds the display lock. */
+    bool removeTopology( int index );
+
+    /**
+     * @brief Replace topology track @p index's spec (GUI edit) and reset its
+     *        accumulated series, since the region/processing changed.
+     */
+    bool updateTopology( int index, const TopologyTrackSpec& spec );
+
+    /** @brief Copy topology track @p index's current spec (GUI edit form). */
+    bool topologySpecAt( int index, TopologyTrackSpec& out ) const;
+
+    /** @brief Remove mode track @p index (GUI). Caller holds the display lock. */
+    bool removeMode( int index );
+
+    /** @brief Remove observable @p index (GUI). Caller holds the display lock. */
+    bool removeObservable( int index );
     /**
      * @brief Register a mode track at runtime (GUI).
      *

@@ -18,6 +18,7 @@
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/zoom_pan.hpp"
+#include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/tracked_points.hpp"
 #include "gui/windows/tracked_topology.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -113,7 +114,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     applyZoomPanInteraction( p.zoom_scale, p.pan_u, p.pan_v,
                              img_cursor, img_size,
                              is_hovered, is_active, in_image,
-                             /*allow_pan=*/!p.history_region_pick ); // region drag replaces pan
+                             /*allow_pan=*/!( p.history_region_pick || p.topology_tool
+                                              || p.line_tool || p.point_tool ) ); // pickers replace pan
 
     if ( p.linked_zoom &&
          ( p.zoom_scale != prev_zoom || p.pan_u != prev_u || p.pan_v != prev_v ) ) {
@@ -147,6 +149,124 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                              std::max( p.region_anchor.y, p.region_current.y ) );
             dl->AddRectFilled( r0, r1, IM_COL32( 255, 200, 80, 40 ) );
             dl->AddRect( r0, r1, IM_COL32( 255, 200, 80, 230 ), 0.f, 0, 1.5f );
+        }
+    }
+
+    // --- tracking tools (mutually exclusive; preview on hover, commit on click) ---
+    const bool tools_free = !p.is_result && ctx.matrices.validIndex( p.selected )
+                          && p.image.width > 0 && p.image.height > 0;
+    const bool fft_ok = !p.fft_shift;
+
+    // Screen -> source grid cell (undoing the fft-shift remap).
+    const auto scrToCell = [&]( const ImVec2& pt, int& oc, int& orow ) {
+        const float uv2 = 1.0f / p.zoom_scale;
+        const float fc  = ( pt.x - img_cursor.x ) / img_size.x;
+        const float fr  = ( pt.y - img_cursor.y ) / img_size.y;
+        const int   ci  = std::clamp( (int)( ( p.pan_u + fc * uv2 ) * p.image.width ), 0, p.image.width - 1 );
+        const int   ri  = std::clamp( (int)( ( p.pan_v + fr * uv2 ) * p.image.height ), 0, p.image.height - 1 );
+        oc   = fftShiftCoord( ci, p.image.width, p.fft_shift );
+        orow = fftShiftCoord( ri, p.image.height, p.fft_shift );
+    };
+    const auto cellToScreen = [&]( int src_c, int src_r, float& sx, float& sy ) {
+        const int   dc  = fftShiftCoord( src_c, p.image.width, p.fft_shift );
+        const int   dr  = fftShiftCoord( src_r, p.image.height, p.fft_shift );
+        const float uv2 = 1.0f / p.zoom_scale;
+        sx = img_cursor.x + ( ( ( dc + 0.5f ) / (float)p.image.width - p.pan_u ) / uv2 ) * img_size.x;
+        sy = img_cursor.y + ( ( ( dr + 0.5f ) / (float)p.image.height - p.pan_v ) / uv2 ) * img_size.y;
+    };
+    const auto cellToPhys = [&]( int c, int r ) {
+        return std::pair<double, double>{ ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x,
+                                          ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y };
+    };
+
+    // Point picker: crosshair preview, click tracks the pixel.
+    if ( tools_free && p.point_tool && in_image ) {
+        int c = 0, r = 0; scrToCell( mouse, c, r );
+        float sx = 0.f, sy = 0.f; cellToScreen( c, r, sx, sy );
+        const ImU32 col = IM_COL32( 255, 210, 90, 235 );
+        dl->AddLine( ImVec2( sx - 8.f, sy ), ImVec2( sx + 8.f, sy ), col, 1.5f );
+        dl->AddLine( ImVec2( sx, sy - 8.f ), ImVec2( sx, sy + 8.f ), col, 1.5f );
+        dl->AddCircle( ImVec2( sx, sy ), 5.f, col, 0, 1.5f );
+        if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+            TrackedPoint tp;
+            tp.matrix_idx = p.selected;
+            tp.col = c; tp.row = r;
+            tp.x_phys = (float)( ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x );
+            tp.y_phys = (float)( ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y );
+            char lbuf[128];
+            std::snprintf( lbuf, sizeof( lbuf ), "%s @ (%d,%d)  t\xe2\x82\x80=%.1fps",
+                           ctx.matrices[p.selected].label.c_str(), c, r, (double)sys.p.t );
+            tp.label      = lbuf;
+            tp.is_complex = ctx.matrices[p.selected].isComplex();
+            ctx.tracked_points.add( std::move( tp ), &ctx );
+            ctx.windows.tracked_points.open = true;
+            p.point_tool = false;
+        }
+    }
+
+    // Line picker: hover previews the cut, click starts tracking it.
+    if ( tools_free && p.line_tool && in_image ) {
+        int c = 0, r = 0; scrToCell( mouse, c, r );
+        const ImU32 col = IM_COL32( 90, 210, 255, 235 );
+        if ( p.line_axis == 0 ) {
+            float sx = 0.f, sy = 0.f; cellToScreen( c, 0, sx, sy );
+            dl->AddLine( ImVec2( sx, img_cursor.y ), ImVec2( sx, img_p1.y ), col, 1.5f );
+        } else {
+            float sx = 0.f, sy = 0.f; cellToScreen( 0, r, sx, sy );
+            dl->AddLine( ImVec2( img_cursor.x, sy ), ImVec2( img_p1.x, sy ), col, 1.5f );
+        }
+        if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+            const int idx = ( p.line_axis == 0 ) ? c : r;
+            TrackedCut tc;
+            tc.matrix_idx  = p.selected;
+            tc.slice_axis  = p.line_axis;
+            tc.slice_index = idx;
+            tc.slice_len   = ( p.line_axis == 0 ) ? (int)sys.p.N_r : (int)sys.p.N_c;
+            tc.is_complex  = ctx.matrices[p.selected].isComplex();
+            char lbuf[160];
+            std::snprintf( lbuf, sizeof( lbuf ), "%s | %c-cut @ %d  t\xe2\x82\x80=%.1fps",
+                           ctx.matrices[p.selected].label.c_str(),
+                           ( p.line_axis == 0 ) ? 'X' : 'Y', idx, (double)sys.p.t );
+            tc.label = lbuf;
+            ctx.tracked_cuts.add( std::move( tc ), &ctx );
+            ctx.windows.tracked_cuts.open = true;
+            p.line_tool = false;
+        }
+    }
+
+    // Topology picker: click tracks the whole matrix, drag places a circle.
+    if ( tools_free && p.topology_tool && fft_ok ) {
+        if ( in_image && ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
+            p.topology_anchor   = mouse;
+            p.topology_current  = mouse;
+            p.topology_dragging = true;
+        } else if ( p.topology_dragging && is_active ) {
+            p.topology_current = mouse;
+        }
+        if ( p.topology_dragging && ImGui::IsMouseReleased( ImGuiMouseButton_Left ) ) {
+            p.topology_dragging = false;
+            const float drag_px = std::hypot( p.topology_current.x - p.topology_anchor.x,
+                                              p.topology_current.y - p.topology_anchor.y );
+            if ( drag_px >= 6.f ) {
+                int ca = 0, ra = 0, cb = 0, rb = 0;
+                scrToCell( p.topology_anchor, ca, ra );
+                scrToCell( p.topology_current, cb, rb );
+                const auto [ax, ay] = cellToPhys( ca, ra );
+                const auto [bx, by] = cellToPhys( cb, rb );
+                const double radius = std::hypot( bx - ax, by - ay );
+                const std::string label = "circle" + std::to_string( (int)ctx.tracked_topologies.tracks.size() + 1 );
+                ctx.tracked_topologies.create( ctx, p.selected, ctx.matrices[p.selected].name, label, ax, ay, radius );
+            } else {
+                const std::string label = "whole" + std::to_string( (int)ctx.tracked_topologies.tracks.size() + 1 );
+                ctx.tracked_topologies.create( ctx, p.selected, ctx.matrices[p.selected].name, label, 0.0, 0.0, 0.0 );
+            }
+            p.topology_tool = false;
+        }
+        if ( p.topology_dragging ) {
+            const float rr = std::hypot( p.topology_current.x - p.topology_anchor.x,
+                                         p.topology_current.y - p.topology_anchor.y );
+            dl->AddCircle( p.topology_anchor, rr, IM_COL32( 120, 255, 160, 235 ), 0, 1.5f );
+            dl->AddCircleFilled( p.topology_anchor, 3.f, IM_COL32( 120, 255, 160, 235 ) );
         }
     }
 
@@ -463,23 +583,58 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         ImGui::PopID();
     }
 
-    // Vortex markers of the enabled topology track bound to this matrix. The
-    // engine key is the declared matrix name, not the display label.
+    // Overlay for every enabled topology track bound to this matrix: its region
+    // circle (centre + radius) with the running charge, and the vortices inside.
+    // The engine key is the declared matrix name, not the display label.
     if ( ctx.tracked_topologies.show_overlay && !p.fft_shift && ctx.matrices.validIndex( p.selected ) ) {
-        const TrackedTopology* tt = ctx.tracked_topologies.forMatrix( ctx.matrices[p.selected].name );
-        if ( tt && !tt->latest.empty() ) {
-            for ( const auto& vt : tt->latest ) {
-                const float u  = ( (float)vt.x + 0.5f * (float)sys.p.L_x ) / (float)sys.p.L_x;
-                const float vv = ( (float)vt.y + 0.5f * (float)sys.p.L_y ) / (float)sys.p.L_y;
-                const float frac_c = ( u  - p.pan_u ) / uv_size;
-                const float frac_r = ( vv - p.pan_v ) / uv_size;
-                const float sx = img_cursor.x + frac_c * img_size.x;
-                const float sy = img_cursor.y + frac_r * img_size.y;
+        const std::string& matname = ctx.matrices[p.selected].name;
+        const auto physToScreen = [&]( double px, double py, float& sx, float& sy ) {
+            const float u  = (float)( ( px + 0.5 * (double)sys.p.L_x ) / (double)sys.p.L_x );
+            const float vv = (float)( ( py + 0.5 * (double)sys.p.L_y ) / (double)sys.p.L_y );
+            sx = img_cursor.x + ( ( u - p.pan_u ) / uv_size ) * img_size.x;
+            sy = img_cursor.y + ( ( vv - p.pan_v ) / uv_size ) * img_size.y;
+        };
+        int whole_label_row = 0;
+        for ( const auto& tt : ctx.tracked_topologies.tracks ) {
+            if ( !tt.enabled || tt.matrix != matname ) continue;
+
+            if ( tt.radius > 0.0 ) {
+                float cx = 0.f, cy = 0.f, ex = 0.f, ey = 0.f;
+                physToScreen( tt.center_x, tt.center_y, cx, cy );
+                physToScreen( tt.center_x + tt.radius, tt.center_y, ex, ey );
+                const float rr = std::fabs( ex - cx );
+                dl->AddCircle( ImVec2( cx, cy ), rr, IM_COL32( 120, 255, 160, 200 ), 0, 1.5f );
+                char lb[96];
+                std::snprintf( lb, sizeof( lb ), "%s  Q=%+.0f  n=%d",
+                               tt.label.c_str(), tt.latest_charge, tt.latest_count );
+                const ImVec2 tsz = ImGui::CalcTextSize( lb );
+                const ImVec2 tp( cx - tsz.x * 0.5f, cy - rr - tsz.y - 4.f );
+                dl->AddRectFilled( ImVec2( tp.x - 2.f, tp.y - 1.f ),
+                                   ImVec2( tp.x + tsz.x + 2.f, tp.y + tsz.y + 1.f ),
+                                   IM_COL32( 0, 0, 0, 170 ) );
+                dl->AddText( tp, IM_COL32( 120, 255, 160, 255 ), lb );
+            } else {
+                // Whole-matrix track: a corner readout instead of a region ring.
+                char lb[96];
+                std::snprintf( lb, sizeof( lb ), "%s  Q=%+.0f  n=%d",
+                               tt.label.c_str(), tt.latest_charge, tt.latest_count );
+                const ImVec2 tsz = ImGui::CalcTextSize( lb );
+                const ImVec2 tp( img_cursor.x + 6.f,
+                                 img_cursor.y + 6.f + whole_label_row * ( tsz.y + 3.f ) );
+                dl->AddRectFilled( ImVec2( tp.x - 3.f, tp.y - 2.f ),
+                                   ImVec2( tp.x + tsz.x + 3.f, tp.y + tsz.y + 2.f ),
+                                   IM_COL32( 0, 0, 0, 170 ) );
+                dl->AddText( tp, IM_COL32( 120, 255, 160, 255 ), lb );
+                ++whole_label_row;
+            }
+
+            for ( const auto& vt : tt.latest ) {
+                float sx = 0.f, sy = 0.f;
+                physToScreen( vt.x, vt.y, sx, sy );
                 if ( sx < img_cursor.x || sx > img_p1.x || sy < img_cursor.y || sy > img_p1.y ) continue;
 
-                const ImU32 col = ( vt.charge > 0 )
-                    ? IM_COL32( 255, 80, 80, 230 )
-                    : IM_COL32( 90, 150, 255, 230 );
+                const ImU32 col = ( vt.charge > 0 ) ? IM_COL32( 255, 80, 80, 230 )
+                                                    : IM_COL32( 90, 150, 255, 230 );
                 dl->AddCircleFilled( ImVec2( sx, sy ), 4.f, col );
                 if ( vt.charge > 1 || vt.charge < -1 )
                     dl->AddCircle( ImVec2( sx, sy ), 8.f, col, 0, 1.5f );

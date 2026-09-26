@@ -1181,10 +1181,10 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .multi_value = true,
-          .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [min_radius <n>] [threshold <t>] [every <n>] [out <suffix>]",
+          .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [min_radius <n>] [threshold <t>] [comp <c>] [every <n>] [out <suffix>]",
           .details = "Headless topological tracker: each cadence locate phase singularities (vortices) in the complex <matrix>, sum their charges and record the winding number of the region loop. Writes <outputPath>/analysis/<matrix>_<tag>_topology.csv (time_ps, total_charge, vortex_count, winding) and <matrix>_<tag>_vortices.csv (time_ps, track, x, y, charge). center/radius (radius > 0) restrict the tracked region and select the winding loop; min_radius excludes singularities near the boundary; threshold rejects candidates whose min corner amplitude is >= it. May repeat. Keywords stop at the next dash-prefixed flag.",
           .examples = "--trackTopology Psi+ tagname wf\n--trackTopology Psi+ tagname core center 0 0 radius 20 min_radius 2",
-          .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Region centre (default: grid centre)\nradius <r>	Region radius and winding loop (0 = whole grid)\nmin_radius <n>	Exclude singularities within N cells of the boundary (default 1)\nthreshold <t>	Min corner amplitude to keep a candidate (default 0.1; <=0 disables)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default topology)" },
+          .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Region centre (default: grid centre)\nradius <r>	Region radius and winding loop (0 = whole grid)\nmin_radius <n>	Exclude singularities within N cells of the boundary (default 1)\nthreshold <t>	Min corner amplitude to keep a candidate (default 0.1; <=0 disables)\ndip <x>	Reject a core unless it dips below this fraction of its surrounding amplitude (0 = off)\nlocalmin <on|off>	Require the core to be a local amplitude minimum (default on)\ncomp <c>	Processing before winding: complex / abs / abs2 / re / im / arg (default complex)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default topology)" },
 
         { .cli_key = "--trackMode",
           .display_name = "Mode projection over time",

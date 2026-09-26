@@ -467,6 +467,39 @@ int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::M
     return (int)modes_.size() - 1;
 }
 
+bool AnalysisEngine::removeTopology( int index ) {
+    if ( index < 0 || index >= (int)topologies_.size() ) return false;
+    topologies_.erase( topologies_.begin() + index );
+    return true;
+}
+
+bool AnalysisEngine::updateTopology( int index, const TopologyTrackSpec& spec ) {
+    if ( index < 0 || index >= (int)topologies_.size() ) return false;
+    TopologyState st;
+    st.spec         = spec;
+    st.runtime_only = topologies_[(std::size_t)index].runtime_only;
+    topologies_[(std::size_t)index] = std::move( st );
+    return true;
+}
+
+bool AnalysisEngine::topologySpecAt( int index, TopologyTrackSpec& out ) const {
+    if ( index < 0 || index >= (int)topologies_.size() ) return false;
+    out = topologies_[(std::size_t)index].spec;
+    return true;
+}
+
+bool AnalysisEngine::removeMode( int index ) {
+    if ( index < 0 || index >= (int)modes_.size() ) return false;
+    modes_.erase( modes_.begin() + index );
+    return true;
+}
+
+bool AnalysisEngine::removeObservable( int index ) {
+    if ( index < 0 || index >= (int)observables_.size() ) return false;
+    observables_.erase( observables_.begin() + index );
+    return true;
+}
+
 bool AnalysisEngine::captureMatrix( const std::string& name, PHOENIX::Output::MatrixData& out ) const {
     if ( !src_ ) return false;
     MatrixSlice m;
@@ -554,8 +587,44 @@ void AnalysisEngine::sampleTopology( double t_ ) {
         const double Ly = Ly_ > 0.0 ? Ly_ : (double)N_r;
         const double dx = Lx / N_c, dy = Ly / N_r;
 
+        // Optional processing: map the complex matrix through a component before
+        // the winding analysis. `complex` (default) and `arg` preserve the phase
+        // structure; the real components are useful for inspecting a field's
+        // node structure via the same feature detector.
+        // Optional processing. The phase is what carries the winding, so the
+        // options that keep it: `complex`/`abs` use |psi| as the candidate
+        // amplitude, `abs2` scales to |psi|^2 (intensity thresholding), and
+        // `arg` uses the pure phase (amplitude 1, so the threshold is dropped).
+        // `re`/`im` embed the real component and expose its node structure.
+        const std::string comp = s.spec.comp.empty() ? std::string( "complex" ) : s.spec.comp;
+        std::vector<Type::complex> transformed;
+        const Type::complex*      data = m.cdata;
+        double                    threshold = s.spec.threshold;
+        if ( comp != "complex" && comp != "cplx" ) {
+            transformed.resize( (std::size_t)m.n );
+            for ( std::size_t i = 0; i < m.n; ++i ) {
+                const Type::complex z     = m.cdata[i];
+                const double        mag   = std::abs( z );
+                if ( comp == "abs" || comp == "amplitude" ) {
+                    transformed[i] = z; // phase kept, amplitude |z|
+                } else if ( comp == "abs2" || comp == "intensity" ) {
+                    transformed[i] = z * mag; // phase kept, amplitude |z|^2
+                } else if ( comp == "arg" || comp == "phase" ) {
+                    transformed[i] = ( mag > 0.0 ) ? Type::complex{ z / mag } : Type::complex{ 0.0, 0.0 };
+                    threshold      = 0.0; // constant amplitude: no core dip to threshold on
+                } else if ( comp == "re" || comp == "real" ) {
+                    transformed[i] = Type::complex{ z.real(), 0.0 };
+                } else if ( comp == "im" || comp == "imag" ) {
+                    transformed[i] = Type::complex{ 0.0, z.imag() };
+                } else {
+                    transformed[i] = z;
+                }
+            }
+            data = transformed.data();
+        }
+
         TopologyField f;
-        f.data = m.cdata;
+        f.data = data;
         f.n_c  = N_c;
         f.n_r  = N_r;
         f.x0   = -Lx / 2.0 + 0.5 * dx;
@@ -563,23 +632,27 @@ void AnalysisEngine::sampleTopology( double t_ ) {
         f.dx   = dx;
         f.dy   = dy;
 
-        std::vector<Vortex> found = findVortices( f, s.spec.min_radius, s.spec.threshold );
+        std::vector<Vortex> found = findVortices( f, s.spec.min_radius, threshold, s.spec.min_dip,
+                                                  s.spec.core_local_min, s.spec.min_size );
 
         const bool   region = ( s.spec.radius > 0.0 );
         const double r2     = region ? s.spec.radius * s.spec.radius : 0.0;
         std::vector<Vortex> kept;
-        int                 total = 0;
         for ( const Vortex& v : found ) {
             if ( region ) {
                 const double ddx = v.x - s.spec.center_x, ddy = v.y - s.spec.center_y;
                 if ( ddx * ddx + ddy * ddy > r2 ) continue;
             }
             kept.push_back( v );
-            total += v.charge;
         }
-        const double wind = region
-            ? (double)windingNumber( f, s.spec.center_x, s.spec.center_y, s.spec.radius )
-            : 0.0;
+
+        // The net enclosed charge is the phase winding around the boundary loop
+        // (argument principle). It is far more robust than summing individually
+        // detected cores — which flickers in turbulent / low-density regions —
+        // so it is what `total_charge` reports. `vortex_count` stays the number
+        // of detected cores (informational; use the trajectories to inspect it).
+        const double loop_r = region ? s.spec.radius : 0.45 * std::min( Lx, Ly );
+        const double wind   = (double)windingNumber( f, s.spec.center_x, s.spec.center_y, loop_r );
 
         // Continuity association: nearest same-charge vortex within a tolerance
         // becomes the next point of an existing trajectory; unmatched vortices
@@ -620,7 +693,7 @@ void AnalysisEngine::sampleTopology( double t_ ) {
         }
 
         s.times.push_back( t );
-        s.total_charge.push_back( (double)total );
+        s.total_charge.push_back( wind );
         s.vortex_count.push_back( (double)kept.size() );
         s.winding.push_back( wind );
         s.vortices.push_back( std::move( kept ) );

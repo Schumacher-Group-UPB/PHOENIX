@@ -28,8 +28,12 @@ struct TrackedTopology {
     std::string matrix;         ///< declared matrix name (the engine key)
     std::string label;          ///< display label
     bool        enabled = true; ///< whether the track is plotted / overlaid
+    double      center_x = 0.0, center_y = 0.0; ///< tracked region centre (physical)
+    double      radius   = 0.0; ///< tracked region radius (0 = whole grid)
     std::vector<PHOENIX::Analysis::Vortex> latest; ///< latest vortices (overlay cache)
-    double      latest_t = 0.0; ///< simulation time of the cached sample
+    double      latest_t      = 0.0; ///< simulation time of the cached sample
+    double      latest_charge = 0.0; ///< net charge inside the region at the last sample
+    int         latest_count  = 0;   ///< vortices inside the region at the last sample
 };
 
 /**
@@ -46,7 +50,24 @@ class TrackedTopologySeries {
     /** @brief Append a track (the caller has already registered the engine entity). */
     void add( TrackedTopology t );
 
-    /** @brief Cache the latest vortices of every track from the engine (locks display). */
+    /**
+     * @brief Create a topology track end-to-end: pause, register the engine entity,
+     *        append the GUI bookkeeping and open the Topology window.
+     * @return the engine index, or -1 when there is no solver/engine.
+     */
+    int create( GuiContext& ctx, int matrix_idx, const std::string& matrix_name,
+                const std::string& label, double cx, double cy, double radius );
+
+    /**
+     * @brief Remove engine track @p engine_idx (and its GUI entry). Pauses, drops the
+     *        engine entity, erases the model row and renumbers the survivors.
+     */
+    bool remove( GuiContext& ctx, int engine_idx );
+
+    /** @brief Update a track's region/label after an in-place engine edit (by engine index). */
+    void updateMeta( int engine_idx, double cx, double cy, double radius, const std::string& label );
+
+    /** @brief Cache the latest vortices/charge of every track from the engine (locks display). */
     void sample( GuiContext& ctx );
 
     /** @brief First enabled track bound to @p matrix_name, or nullptr. */

@@ -43,7 +43,8 @@ class ModeWindow {
     int hist_key_idx_ = 0, hist_frame_idx_ = 0;   ///< history key/frame selection
     bool history_scanned_ = false;                ///< whether history_ was scanned
 
-    std::string status_; ///< last add status
+    std::string status_;            ///< last add status
+    float       results_h_ = 280.f; ///< draggable height of the results pane (px)
 
     /** @brief Parsed reference preview (file / built / snapshot / live / history). */
     PHOENIX::Output::MatrixData preview_;

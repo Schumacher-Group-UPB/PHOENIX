@@ -61,9 +61,18 @@ int windingNumber( const TopologyField& f, double cx, double cy, double radius )
  * refined with windingNumber() on a small circle, which resolves charges past
  * |m| = 1. @p min_radius excludes sites within that many cells of the boundary;
  * @p threshold rejects candidates whose minimum corner amplitude is >= it
- * (<= 0 disables the check). Results are sorted by descending |charge|, then x, y.
+ * (<= 0 disables the check). @p min_dip (> 0) additionally requires the core
+ * amplitude to dip below the mean amplitude of a small ring around it, which
+ * rejects the phase noise a near-empty field produces away from the real cores.
+ * @p require_local_min additionally accepts a candidate only when its lowest
+ * corner is a local minimum of the amplitude field — the defining property of a
+ * vortex core — which is the most effective filter against flat-region noise.
+ * @p min_size (> 1) rejects clusters whose bounding box spans fewer than that
+ * many cells, i.e. isolated single-cell specks. Results are sorted by
+ * descending |charge|, then x, y.
  */
 std::vector<Vortex> findVortices( const TopologyField& f, int min_radius = 1,
-                                  double threshold = 0.1 );
+                                  double threshold = 0.1, double min_dip = 0.0,
+                                  bool require_local_min = false, int min_size = 0 );
 
 } // namespace PHOENIX::Analysis

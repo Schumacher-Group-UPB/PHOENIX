@@ -58,10 +58,30 @@ void ModeWindow::render( GuiContext& ctx ) {
     }
 
     renderSourceInputs( ctx );
-    ImGui::Separator();
     renderList( ctx );
-    ImGui::Separator();
+
+    // Draggable splitter between the list and the (resizable) results pane.
+    ImGui::InvisibleButton( "##mode_split", ImVec2( ImGui::GetContentRegionAvail().x, 6.f ) );
+    const bool split_active = ImGui::IsItemActive();
+    if ( ImGui::IsItemHovered() || split_active ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
+    if ( split_active ) results_h_ -= ImGui::GetIO().MouseDelta.y;
+    {
+        const float max_h = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
+        results_h_ = std::min( std::max( results_h_, 80.f ), max_h );
+    }
+    {
+        const ImVec2 p = ImGui::GetItemRectMin();
+        const ImVec2 q = ImGui::GetItemRectMax();
+        const float  y = 0.5f * ( p.y + q.y );
+        const ImU32  col = split_active ? IM_COL32( 210, 210, 210, 230 )
+                                        : ( ImGui::IsItemHovered() ? IM_COL32( 180, 180, 180, 190 )
+                                                                   : IM_COL32( 120, 120, 120, 150 ) );
+        ImGui::GetWindowDrawList()->AddLine( ImVec2( p.x, y ), ImVec2( q.x, y ), col, split_active ? 2.f : 1.f );
+    }
+
+    ImGui::BeginChild( "##mode_results", ImVec2( 0.f, results_h_ ), false );
     renderResults( ctx );
+    ImGui::EndChild();
 
     endWindow();
 }
@@ -86,25 +106,29 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
 
     const std::string ws = ctx.system().filehandler.workspacePath;
 
-    if ( source_ == 0 ) {
-        ImGui::SetNextItemWidth( -110.f );
-        ImGui::InputTextWithHint( "Reference file##mode", "workspace/reference.npy", ref_path_, sizeof( ref_path_ ) );
+    const auto refFileRow = [&]( const char* button_label, float button_w ) -> bool {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Reference file" );
         ImGui::SameLine();
-        if ( ImGui::Button( "Browse...##mode" ) ) {
+        ImGui::SetNextItemWidth( std::max( 80.f, ImGui::GetContentRegionAvail().x - button_w
+                                                  - ImGui::GetStyle().ItemSpacing.x ) );
+        ImGui::InputTextWithHint( "##mode_ref", "workspace/reference.npy", ref_path_, sizeof( ref_path_ ) );
+        ImGui::SameLine();
+        return ImGui::Button( button_label, ImVec2( button_w, 0 ) );
+    };
+
+    if ( source_ == 0 ) {
+        if ( refFileRow( "Browse...##mode", 110.f ) ) {
             const std::string p = pickMatrixOpenPath( ws );
-            if ( !p.empty() ) {
+            if ( !p.empty() )
                 std::snprintf( ref_path_, sizeof( ref_path_ ), "%s", p.c_str() );
-            }
         }
     } else if ( source_ == 1 ) {
-        ImGui::InputTextWithHint( "Reference file##mode", "workspace/reference.npy", ref_path_, sizeof( ref_path_ ) );
-        ImGui::SameLine();
-        if ( ImGui::Button( "Build matrix...##mode" ) ) {
+        if ( refFileRow( "Build matrix...##mode", 150.f ) ) {
             ctx.request_mode_build = true;
             ctx.env_editors.add( ctx );
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled( "(opens the envelope editor; Save as mode reference)" );
+        ImGui::TextDisabled( "Build in the envelope editor, then Save as mode reference." );
         // Consume a reference saved by a reference-mode editor panel.
         if ( !ctx.saved_mode_reference.empty() ) {
             std::snprintf( ref_path_, sizeof( ref_path_ ), "%s", ctx.saved_mode_reference.c_str() );
@@ -192,6 +216,7 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
             selected_ = eng->addMode( spec, ref );
             status_   = "Added '" + spec.tag + "'";
             if ( !in_memory ) preview_valid_ = false;
+            ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
         }
     }
     ImGui::EndDisabled();
@@ -253,6 +278,7 @@ void ModeWindow::renderList( GuiContext& ctx ) {
         return;
     }
     selected_ = std::clamp( selected_, 0, eng->modeCount() - 1 );
+    int remove_row = -1;
     if ( ImGui::BeginListBox( "##mode_list", ImVec2( -1.f, 80.f ) ) ) {
         auto lk = ctx.solver_ctl.displayLock();
         for ( int i = 0; i < eng->modeCount(); ++i ) {
@@ -260,11 +286,28 @@ void ModeWindow::renderList( GuiContext& ctx ) {
             if ( !eng->modeAt( i, v ) ) continue;
             std::string label = v.matrix + "  [" + ( v.tag.empty() ? "?" : v.tag ) + "]";
             if ( !v.has_reference ) label += "  (reference missing)";
-            const bool sel = ( i == selected_ );
-            if ( ImGui::Selectable( label.c_str(), sel ) ) selected_ = i;
+            ImGui::PushID( i );
+            const float  full = ImGui::GetContentRegionAvail().x;
+            const float  bw   = ImGui::GetFrameHeight();
+            const ImVec2 row0 = ImGui::GetCursorScreenPos();
+            const bool   sel  = ( i == selected_ );
+            if ( ImGui::Selectable( label.c_str(), sel, 0,
+                                    ImVec2( std::max( 40.f, full - bw - ImGui::GetStyle().ItemSpacing.x ), 0 ) ) )
+                selected_ = i;
             if ( sel ) ImGui::SetItemDefaultFocus();
+            ImGui::SameLine();
+            ImGui::SetCursorScreenPos( ImVec2( row0.x + full - bw, row0.y ) );
+            if ( ImGui::Button( "x##modedel", ImVec2( bw, 0 ) ) ) remove_row = i;
+            ImGui::PopID();
         }
         ImGui::EndListBox();
+    }
+    if ( remove_row >= 0 ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        auto              lk = ctx.solver_ctl.displayLock();
+        eng->removeMode( remove_row );
+        selected_ = std::max( 0, selected_ - 1 );
+        return;
     }
 }
 

@@ -330,6 +330,9 @@ class GuiApp {
             tt.engine_idx = (int)si;
             tt.matrix     = ctx_.matrices[mi].name;
             tt.label      = spec.tag.empty() ? ctx_.matrices[mi].label : spec.tag;
+            tt.center_x   = spec.center_x;
+            tt.center_y   = spec.center_y;
+            tt.radius     = spec.radius;
             tracked_topologies_.add( std::move( tt ) );
             topology_added = true;
         }

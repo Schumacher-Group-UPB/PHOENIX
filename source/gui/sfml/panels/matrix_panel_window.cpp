@@ -277,6 +277,20 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             ImGui::EndDisabled();
         }
         endToolbarGroup();
+
+        toolbarSeparator();
+        beginToolbarGroup( "Topology" );
+        {
+            const bool complex_mat = ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex();
+            ImGui::BeginDisabled( p.is_result || !complex_mat || p.fft_shift );
+            if ( ImGui::Button( p.topology_tool ? "Cancel Circle##topotool" : "Track Circle##topotool" ) )
+                p.topology_tool = !p.topology_tool;
+            ImGui::EndDisabled();
+            attachTooltip( "Drag on the image: press at the centre, drag out to the radius.\n"
+                           "Creates a topology track that follows the vortex charge inside the circle.\n"
+                           "(Needs a complex matrix, no FFT-shift.)" );
+        }
+        endToolbarGroup();
     }
 
     toolbarSeparator();

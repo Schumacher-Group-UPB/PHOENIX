@@ -19,6 +19,7 @@
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_topology.hpp"
 
@@ -27,6 +28,8 @@ namespace PHOENIX::Gui {
 namespace {
 
 constexpr int kMaxPlotSamples = 4000; ///< cap copied samples to keep the GUI smooth
+
+const char* kProcessing[] = { "complex", "abs", "abs2", "re", "im", "arg" };
 
 /** @brief Copy the trailing @p cap samples of a double series. */
 void tailDoubles( const std::vector<double>& src, int cap, std::vector<double>& out ) {
@@ -58,8 +61,30 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     auto* eng = ctx.analysisEngine();
 
-    // --- add controls ---
-    ImGui::TextUnformatted( "Add a topology track" );
+    // When the selection changes, load that track's spec into the form so it can
+    // be edited in place (Apply to selected); Add then clones the form settings.
+    if ( eng && selected_ != loaded_selected_ ) {
+        PHOENIX::Analysis::TopologyTrackSpec s;
+        if ( eng->topologySpecAt( selected_, s ) ) {
+            scope_      = ( s.radius > 0.0 ) ? 1 : 0;
+            center_x_   = (float)s.center_x;
+            center_y_   = (float)s.center_y;
+            radius_     = (float)s.radius;
+            min_radius_ = s.min_radius;
+            min_size_   = s.min_size;
+            threshold_  = (float)s.threshold;
+            min_dip_    = (float)s.min_dip;
+            local_min_  = s.core_local_min;
+            std::snprintf( tag_, sizeof( tag_ ), "%s", s.tag.c_str() );
+            comp_ = 0;
+            for ( int k = 0; k < IM_ARRAYSIZE( kProcessing ); ++k )
+                if ( s.comp == kProcessing[k] ) { comp_ = k; break; }
+        }
+        loaded_selected_ = selected_;
+    }
+
+    // --- add / edit controls ---
+    ImGui::TextUnformatted( "Topology track configuration" );
     if ( ctx.matrices.count() > 0 ) {
         matrix_ = std::clamp( matrix_, 0, ctx.matrices.count() - 1 );
         if ( ImGui::BeginCombo( "Matrix##topo_add", ctx.matrices[matrix_].label.c_str() ) ) {
@@ -71,26 +96,75 @@ void TopologyWindow::render( GuiContext& ctx ) {
             ImGui::EndCombo();
         }
     }
-    ImGui::DragFloat2( "Center (x,y)", &center_x_, 0.1f );
-    ImGui::DragFloat( "Radius (0=whole)", &radius_, 0.1f, 0.f, 0.f, "%.3f" );
-    ImGui::InputInt( "Min radius", &min_radius_ );
+
+    ImGui::SeparatorText( "Scope" );
+    ImGui::RadioButton( "Whole matrix##topo_scope", &scope_, 0 );
+    attachTooltip( "Detect vortices over the entire matrix (no region)." );
+    ImGui::SameLine();
+    ImGui::RadioButton( "Circle region##topo_scope2", &scope_, 1 );
+    attachTooltip( "Track only inside a circle; total charge is the loop winding around it." );
+    if ( scope_ == 1 ) {
+        ImGui::DragFloat2( "Center (x,y)  ##topo", &center_x_, 0.1f );
+        ImGui::DragFloat( "Radius##topo", &radius_, 0.1f, 0.f, 0.f, "%.3f" );
+        if ( radius_ < 0.f ) radius_ = 0.f;
+        ImGui::TextDisabled( "Tip: the matrix view's Track Topology button can place this circle by dragging." );
+    }
+
+    ImGui::SeparatorText( "Vortex definition" );
+    ImGui::SetNextItemWidth( 140.f );
+    ImGui::DragFloat( "Threshold##topo", &threshold_, 0.01f, 0.f, 0.f, "%.3g" );
+    attachTooltip( "A core counts only when its amplitude is below this value." );
+    ImGui::SetNextItemWidth( 140.f );
+    ImGui::InputInt( "Min size (cells)##topo", &min_size_ );
+    if ( min_size_ < 0 ) min_size_ = 0;
+    attachTooltip( "Reject clusters spanning fewer than N cells (0/1 = keep all).\n"
+                   "Filters single-cell specks." );
+    ImGui::SetNextItemWidth( 140.f );
+    ImGui::InputInt( "Boundary margin##topo", &min_radius_ );
     if ( min_radius_ < 0 ) min_radius_ = 0;
-    ImGui::DragFloat( "Threshold", &threshold_, 0.01f, 0.f, 1.f, "%.3f" );
+    attachTooltip( "Ignore singularities within N cells of the grid boundary." );
+    ImGui::SetNextItemWidth( 140.f );
+    ImGui::DragFloat( "Min dip (0=off)##topo", &min_dip_, 0.01f, 0.f, 1.f, "%.3f" );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Reject a vortex unless its core dips below this fraction of the\n"
+                           "surrounding amplitude. Removes phase noise in near-empty regions." );
+    ImGui::Checkbox( "Core = local min##topo_lm", &local_min_ );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Accept a vortex only where the amplitude is a local minimum\n"
+                           "(a real core). Rejects phase noise in flat, near-empty regions." );
+    ImGui::SetNextItemWidth( 140.f );
+    ImGui::Combo( "Processing##topo", &comp_, kProcessing, IM_ARRAYSIZE( kProcessing ) );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Component fed to the winding analysis.\n"
+                           "'complex' and 'arg' preserve phase winding (vortices);\n"
+                           "abs/abs2/re/im are real-valued (node inspection)." );
+
+    ImGui::SeparatorText( "Label" );
     ImGui::InputText( "Tag##topo", tag_, sizeof( tag_ ) );
+
+    const auto makeSpec = [&]( const std::string& tag ) {
+        PHOENIX::Analysis::TopologyTrackSpec spec;
+        spec.matrix     = ctx.matrices[matrix_].name;
+        spec.center_x   = ( scope_ == 1 ) ? center_x_ : 0.f;
+        spec.center_y   = ( scope_ == 1 ) ? center_y_ : 0.f;
+        spec.radius     = ( scope_ == 1 ) ? radius_ : 0.f;
+        spec.min_radius = min_radius_;
+        spec.min_size   = min_size_;
+        spec.threshold  = threshold_;
+        spec.min_dip    = min_dip_;
+        spec.core_local_min = local_min_;
+        spec.comp       = kProcessing[comp_];
+        spec.every      = 1;
+        spec.tag        = tag;
+        return spec;
+    };
 
     const bool can_add = ctx.matrices.count() > 0 && eng != nullptr;
     if ( !can_add ) ImGui::BeginDisabled();
-    if ( ImGui::Button( "Add topology track" ) ) {
-        PHOENIX::Analysis::TopologyTrackSpec spec;
-        spec.matrix     = ctx.matrices[matrix_].name;
-        spec.center_x   = center_x_;
-        spec.center_y   = center_y_;
-        spec.radius     = radius_;
-        spec.min_radius = min_radius_;
-        spec.threshold  = threshold_;
-        spec.every      = 1;
-        spec.tag        = tag_[0] ? std::string( tag_ )
-                                  : ( "topology" + std::to_string( eng->topologyCount() + 1 ) );
+    if ( ImGui::Button( "Add topology track##topo_addbtn" ) ) {
+        PHOENIX::Analysis::TopologyTrackSpec spec =
+            makeSpec( tag_[0] ? std::string( tag_ )
+                              : ( "topology" + std::to_string( eng->topologyCount() + 1 ) ) );
 
         ScopedSolverPause pause( ctx.solver_ctl );
         auto              lk = ctx.solver_ctl.displayLock();
@@ -100,14 +174,36 @@ void TopologyWindow::render( GuiContext& ctx ) {
         tt.matrix_idx = matrix_;
         tt.engine_idx = engine_idx;
         tt.matrix     = ctx.matrices[matrix_].name;
-        tt.label      = tag_[0] ? std::string( tag_ ) : ( ctx.matrices[matrix_].label + " topology" );
+        tt.label      = spec.tag;
+        tt.center_x   = spec.center_x;
+        tt.center_y   = spec.center_y;
+        tt.radius     = spec.radius;
         const std::string added_label = tt.label;
         ctx.tracked_topologies.add( std::move( tt ) );
+        ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
 
-        selected_ = engine_idx;
-        status_   = "Added track '" + added_label + "'.";
+        selected_        = engine_idx;
+        loaded_selected_ = engine_idx;
+        status_          = "Added track '" + added_label + "'.";
     }
     if ( !can_add ) ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    const bool can_apply = can_add && eng->topologyCount() > 0;
+    if ( !can_apply ) ImGui::BeginDisabled();
+    if ( ImGui::Button( "Apply to selected##topo_apply" ) ) {
+        PHOENIX::Analysis::TopologyTrackSpec spec =
+            makeSpec( tag_[0] ? std::string( tag_ )
+                              : ( "topology" + std::to_string( selected_ + 1 ) ) );
+        ScopedSolverPause pause( ctx.solver_ctl );
+        {
+            auto lk = ctx.solver_ctl.displayLock();
+            eng->updateTopology( selected_, spec );
+        }
+        ctx.tracked_topologies.updateMeta( selected_, spec.center_x, spec.center_y, spec.radius, spec.tag );
+        status_ = "Updated track '" + spec.tag + "'.";
+    }
+    if ( !can_apply ) ImGui::EndDisabled();
     if ( !status_.empty() ) ImGui::TextWrapped( "%s", status_.c_str() );
 
     if ( !eng ) { endWindow(); return; }
@@ -121,17 +217,36 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     // --- track list ---
     selected_ = std::clamp( selected_, 0, eng->topologyCount() - 1 );
+    int remove_row = -1;
     if ( ImGui::BeginListBox( "##topo_list", ImVec2( -1.f, 80.f ) ) ) {
         for ( int i = 0; i < eng->topologyCount(); ++i ) {
             PHOENIX::Analysis::TopologySeriesView v;
             if ( !eng->topologyAt( i, v ) ) continue;
             std::string row_label = v.matrix + " [" + ( v.tag.empty() ? "?" : v.tag ) + "]";
-            if ( v.has_region ) row_label += "  (region)";
-            const bool sel = ( i == selected_ );
-            if ( ImGui::Selectable( row_label.c_str(), sel ) ) selected_ = i;
+            row_label += v.has_region ? "  (region)" : "  (whole)";
+            ImGui::PushID( i );
+            const float  full = ImGui::GetContentRegionAvail().x;
+            const float  bw   = ImGui::GetFrameHeight();
+            const ImVec2 row0 = ImGui::GetCursorScreenPos();
+            const bool   sel  = ( i == selected_ );
+            if ( ImGui::Selectable( row_label.c_str(), sel, 0,
+                                    ImVec2( std::max( 40.f, full - bw - ImGui::GetStyle().ItemSpacing.x ), 0 ) ) )
+                selected_ = i;
             if ( sel ) ImGui::SetItemDefaultFocus();
+            ImGui::SameLine();
+            ImGui::SetCursorScreenPos( ImVec2( row0.x + full - bw, row0.y ) );
+            if ( ImGui::Button( "x##topodel", ImVec2( bw, 0 ) ) ) remove_row = i;
+            ImGui::PopID();
         }
         ImGui::EndListBox();
+    }
+    if ( remove_row >= 0 ) {
+        ctx.tracked_topologies.remove( ctx, remove_row );
+        selected_        = std::max( 0, selected_ - 1 );
+        loaded_selected_ = -2; // reload the (different) selected spec next frame
+        // The engine list shrank; the snapshot/plots below would be stale.
+        endWindow();
+        return;
     }
 
     // --- snapshot the selected track under the display lock ---
@@ -163,26 +278,33 @@ void TopologyWindow::render( GuiContext& ctx ) {
     if ( !have ) { ImGui::TextDisabled( "No samples yet." ); endWindow(); return; }
 
     // Plot 1: net charge and vortex count.
+    (void)autoscaleButtons( "##topo_charge_auto", charge_follow_ );
     if ( ImPlot::BeginPlot( "##topo_charge", ImVec2( -1.f, 200.f ) ) ) {
-        ImPlot::SetupAxis( ImAxis_X1, "Time (ps)" );
-        ImPlot::SetupAxis( ImAxis_Y1, "Charge / count" );
+        ImPlotAxisFlags xf = 0, yf = 0;
+        applyAxisFollow( charge_follow_, xf, yf );
+        ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
+        ImPlot::SetupAxis( ImAxis_Y1, "Charge / count", yf );
         const int n = (int)std::min( total_charge.size(), vortex_count.size() );
         if ( n >= 1 ) {
             ImPlot::PlotLine( "total charge", times.data(), total_charge.data(), n );
             ImPlot::PlotLine( "vortex count", times.data(), vortex_count.data(), n );
         }
+        breakFollowOnInteraction( charge_follow_ );
         ImPlot::EndPlot();
     }
 
-    // Plot 2: the region loop winding (only when a finite region was set).
-    if ( has_region ) {
-        if ( ImPlot::BeginPlot( "##topo_winding", ImVec2( -1.f, 160.f ) ) ) {
-            ImPlot::SetupAxis( ImAxis_X1, "Time (ps)" );
-            ImPlot::SetupAxis( ImAxis_Y1, "Winding number" );
-            const int n = (int)std::min( times.size(), winding.size() );
-            if ( n >= 1 ) ImPlot::PlotLine( "winding", times.data(), winding.data(), n );
-            ImPlot::EndPlot();
-        }
+    // Plot 2: the boundary-loop winding (region loop, or the whole grid's outer
+    // loop for a whole-matrix track).
+    (void)autoscaleButtons( "##topo_winding_auto", winding_follow_ );
+    if ( ImPlot::BeginPlot( "##topo_winding", ImVec2( -1.f, 150.f ) ) ) {
+        ImPlotAxisFlags xf = 0, yf = 0;
+        applyAxisFollow( winding_follow_, xf, yf );
+        ImPlot::SetupAxis( ImAxis_X1, "Time (ps)", xf );
+        ImPlot::SetupAxis( ImAxis_Y1, has_region ? "Winding number" : "Winding (whole grid)", yf );
+        const int n = (int)std::min( times.size(), winding.size() );
+        if ( n >= 1 ) ImPlot::PlotLine( "winding", times.data(), winding.data(), n );
+        breakFollowOnInteraction( winding_follow_ );
+        ImPlot::EndPlot();
     }
 
     // Latest-vortex table of the newest sample.
@@ -209,9 +331,13 @@ void TopologyWindow::render( GuiContext& ctx ) {
     // charge sign (positive red, negative blue).
     ImGui::Checkbox( "Show trajectories##topo_tracks", &show_tracks_ );
     if ( show_tracks_ ) {
+        ImGui::SameLine();
+        (void)autoscaleButtons( "##topo_traj_auto", traj_follow_ );
         if ( ImPlot::BeginPlot( "##topo_traj", ImVec2( -1.f, 220.f ) ) ) {
-            ImPlot::SetupAxis( ImAxis_X1, "x" );
-            ImPlot::SetupAxis( ImAxis_Y1, "y" );
+            ImPlotAxisFlags xf = 0, yf = 0;
+            applyAxisFollow( traj_follow_, xf, yf );
+            ImPlot::SetupAxis( ImAxis_X1, "x", xf );
+            ImPlot::SetupAxis( ImAxis_Y1, "y", yf );
             ImPlot::SetupAxisLimits( ImAxis_X1, -0.5 * (double)ctx.system().p.L_x,
                                      0.5 * (double)ctx.system().p.L_x, ImPlotCond_Once );
             ImPlot::SetupAxisLimits( ImAxis_Y1, -0.5 * (double)ctx.system().p.L_y,
@@ -230,6 +356,7 @@ void TopologyWindow::render( GuiContext& ctx ) {
                 std::snprintf( id, sizeof( id ), "T%d (%+d)", tr.id, tr.charge );
                 ImPlot::PlotScatter( id, tr.x.data(), tr.y.data(), (int)tr.x.size(), s );
             }
+            breakFollowOnInteraction( traj_follow_ );
             ImPlot::EndPlot();
         }
     }

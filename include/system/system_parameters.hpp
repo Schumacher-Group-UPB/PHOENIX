@@ -528,6 +528,16 @@ class SystemParameters {
 
     /** @brief True when the periodic output cycle runs (`--output every`, on by default). */
     bool outputCadenceEnabled() const { return output_schedule.global.enabled; }
+
+    /**
+     * @brief Give measurement channel @p ch a simulation-time cadence when the
+     *        schedule is still at its untouched wall-clock default.
+     *
+     * A fast or steady run can finish (or sit) before the wall-clock default
+     * ticks, so a GUI-defined analysis track would never sample. A no-op once
+     * the user set a global cadence or the channel has an explicit override.
+     */
+    void ensureAnalysisChannel( OutputChannel ch );
     /** @brief Effective cadence of an output/measurement channel. */
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 

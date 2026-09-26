@@ -223,11 +223,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "m_e", "me", "electron_mass" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--m_e has been removed. Set the system's effective mass instead, e.g. `--system gpscalar m_eff <value>`." );
 
-    // The radial-profile tracker was replaced by the topological (vortex)
-    // tracker. `--trackRadial` is a hard error naming the replacement.
-    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "trackRadial", "track-radial" }, argc, argv, 0, "--" ) != -1 )
-        throw std::runtime_error( "--trackRadial has been replaced by --trackTopology (topological charge / vortex tracking). Use `--trackTopology <matrix> tagname <label> [center <cx> <cy>] [radius <r>]`." );
-
     // Parse a `every <X> [it|ps|s]` cadence clause starting at `i`; returns the
     // index just past the clause. `found` reports whether `every` (or a bare
     // numeric value) was present. Defaults to the `it` unit.
@@ -876,7 +871,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             auto is_kw = []( const char* t ) {
                 const std::string s( t ? t : "" );
                 return s == "tagname" || s == "center" || s == "radius" || s == "min_radius" ||
-                       s == "threshold" || s == "every" || s == "out";
+                       s == "threshold" || s == "dip" || s == "localmin" || s == "min_size" ||
+                       s == "comp" || s == "every" || s == "out";
             };
             if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
             for ( ; i < block_end; ) {
@@ -886,6 +882,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "radius", spec.radius, "trackTopology" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "min_radius", spec.min_radius, "trackTopology" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "threshold", spec.threshold, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "dip", spec.min_dip, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "min_size", spec.min_size, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackTopology" ) ) continue;
+                if ( std::string( argv[i] ) == "localmin" && i + 1 < block_end ) {
+                    const std::string v = argv[i + 1];
+                    spec.core_local_min = ( v == "on" || v == "1" || v == "true" || v == "yes" );
+                    i += 2;
+                    continue;
+                }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackTopology" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackTopology" ) ) continue;
                 if ( std::string( argv[i] ) == "center" && i + 2 < block_end ) {
@@ -962,16 +967,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // requested trackers need a simulation-time cadence (a fixed number of
     // samples across the run) so a bare `--trackX` run always produces data.
     if ( analysis_requested && !output_cadence_given ) {
-        const double  span = std::max<double>( (double)t_max, 1e-3 );
-        const Cadence def{ (Type::real)( span / 200.0 ), CadenceUnit::Picoseconds, true };
-        const auto    enable = [&]( OutputChannel ch, bool used ) {
-            if ( used && !output_schedule.isOverridden( ch ) ) output_schedule.set( ch, def );
-        };
-        enable( OutputChannel::Stats,
-                !analysis_matrix_stats.empty() || !analysis_observables.empty()
-                    || !analysis_topology_tracks.empty() || !analysis_mode_tracks.empty() );
-        enable( OutputChannel::Points, !analysis_point_tracks.empty() );
-        enable( OutputChannel::Cuts,   !analysis_cut_tracks.empty() );
+        if ( !analysis_matrix_stats.empty() || !analysis_observables.empty()
+             || !analysis_topology_tracks.empty() || !analysis_mode_tracks.empty() )
+            ensureAnalysisChannel( OutputChannel::Stats );
+        if ( !analysis_point_tracks.empty() ) ensureAnalysisChannel( OutputChannel::Points );
+        if ( !analysis_cut_tracks.empty() )   ensureAnalysisChannel( OutputChannel::Cuts );
     }
 
     // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
@@ -1503,6 +1503,14 @@ void PHOENIX::SystemParameters::buildDtScheduleFromEnvelopes() {
     }
 }
 
+void PHOENIX::SystemParameters::ensureAnalysisChannel( OutputChannel ch ) {
+    const Cadence& g = output_schedule.global;
+    const bool wall_default = g.enabled && g.unit == CadenceUnit::Seconds && g.value == Type::real( 0.5 );
+    if ( !wall_default || output_schedule.isOverridden( ch ) ) return;
+    const double span = std::max<double>( (double)t_max, 1e-3 );
+    output_schedule.set( ch, Cadence{ (Type::real)( span / 200.0 ), CadenceUnit::Picoseconds, true } );
+}
+
 std::string PHOENIX::SystemParameters::toRunstring() const {
     std::ostringstream ss;
     constexpr int prec = std::numeric_limits<Type::real>::max_digits10;
@@ -1702,6 +1710,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
            << " radius " << spec.radius
            << " min_radius " << spec.min_radius
            << " threshold " << spec.threshold
+           << " dip " << spec.min_dip
+           << " min_size " << spec.min_size
+           << " comp " << spec.comp
+           << ( spec.core_local_min ? "" : " localmin off" )
            << " every " << spec.every
            << " out " << spec.out_suffix << "\n";
     }

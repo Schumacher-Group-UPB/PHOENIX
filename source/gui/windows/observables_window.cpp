@@ -61,21 +61,22 @@ void ObservablesWindow::render( GuiContext& ctx ) {
 
 void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
     ImGui::TextUnformatted( "Define an observable" );
-    ImGui::SetNextItemWidth( 180.f );
+    ImGui::SetNextItemWidth( 160.f );
     ImGui::InputText( "Name##obs_add", name_, sizeof( name_ ) );
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 120.f );
     ImGui::Combo( "Reducer##obs_add", &reducer_, kReducers, IM_ARRAYSIZE( kReducers ) );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 120.f );
+    ImGui::SetNextItemWidth( 110.f );
     ImGui::Combo( "Key##obs_add", &key_, kKeys, IM_ARRAYSIZE( kKeys ) );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
+    ImGui::SetNextItemWidth( 90.f );
     ImGui::InputInt( "Every##obs_add", &every_ );
     if ( every_ < 1 ) every_ = 1;
 
-    ImGui::SetNextItemWidth( -120.f );
-    ImGui::InputTextWithHint( "Expression##obs_add", "abs2(in(psi)) * gamma_c", expr_, sizeof( expr_ ) );
+    const float btn_w = 150.f;
+    ImGui::SetNextItemWidth( ImGui::GetContentRegionAvail().x - btn_w - ImGui::GetStyle().ItemSpacing.x );
+    ImGui::InputTextWithHint( "##obs_expr", "abs2(in(psi)) * gamma_c", expr_, sizeof( expr_ ) );
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Pointwise expression: matrices via in(<m>) / <m>, parameters by name,\n"
                            "coord_x / coord_y, helpers cabs2/abs/real/imag/conj/... .\n"
@@ -84,7 +85,7 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
 
     const bool can_add = ( name_[0] != '\0' ) && ( expr_[0] != '\0' );
     if ( !can_add ) ImGui::BeginDisabled();
-    const bool add = ImGui::Button( "Add observable" );
+    const bool add = ImGui::Button( "Add observable##obs_addbtn", ImVec2( btn_w, 0 ) );
     if ( !can_add ) ImGui::EndDisabled();
 
     if ( add ) {
@@ -107,6 +108,8 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
         } else {
             status_ = "Added '" + spec.name + "' (" + spec.key + ")";
             name_[0] = '\0';
+            // Make sure the stats channel samples on a short/steady run.
+            ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
         }
     }
     if ( !status_.empty() ) {
@@ -130,6 +133,7 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
     }
 
     struct ObsData {
+        int         index = -1;
         std::string name, reducer, key;
         std::vector<double> times, values;
     };
@@ -141,20 +145,23 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
             PHOENIX::Analysis::ObservableSeriesView v;
             if ( !eng->observableAt( i, v ) || !v.times || !v.values ) continue;
             ObsData d;
+            d.index = i;
             d.name = v.name; d.reducer = v.reducer; d.key = v.key;
             tailFloats( *v.times, kMaxPlotSamples, d.times );
             tailFloats( *v.values, kMaxPlotSamples, d.values );
             data.push_back( std::move( d ) );
         }
     }
-    if ( data.empty() ) { ImGui::TextDisabled( "No observable data yet." ); return; }
+    if ( data.empty() ) { ImGui::TextDisabled( "No observables defined yet." ); return; }
 
-    if ( ImGui::BeginTable( "##obs_table", 4,
+    int remove_obs = -1;
+    if ( ImGui::BeginTable( "##obs_table", 5,
                             ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp ) ) {
         ImGui::TableSetupColumn( "Name" );
         ImGui::TableSetupColumn( "Reducer" );
         ImGui::TableSetupColumn( "Key" );
         ImGui::TableSetupColumn( "Latest" );
+        ImGui::TableSetupColumn( "" );
         ImGui::TableHeadersRow();
         for ( const auto& d : data ) {
             ImGui::TableNextRow();
@@ -164,8 +171,18 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
             ImGui::TableSetColumnIndex( 3 );
             if ( !d.values.empty() ) ImGui::Text( "%.6g", d.values.back() );
             else                     ImGui::TextDisabled( "-" );
+            ImGui::TableSetColumnIndex( 4 );
+            ImGui::PushID( d.index );
+            if ( ImGui::SmallButton( "x##obsdel" ) ) remove_obs = d.index;
+            ImGui::PopID();
         }
         ImGui::EndTable();
+    }
+    if ( remove_obs >= 0 ) {
+        ScopedSolverPause pause( ctx.solver_ctl );
+        auto              lk = ctx.solver_ctl.displayLock();
+        eng->removeObservable( remove_obs );
+        return;
     }
 
     ImGui::Checkbox( "Overlay all", &show_all_ );

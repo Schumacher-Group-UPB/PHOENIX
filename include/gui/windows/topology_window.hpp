@@ -15,6 +15,8 @@
 
 #include <string>
 
+#include "gui/widgets/plot_controls.hpp" // AxisFollow
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
@@ -29,14 +31,24 @@ class TopologyWindow {
 
    private:
     int   matrix_     = 0;      ///< selected matrix registry row for the add controls
-    float center_x_   = 0.f;    ///< add-controls region centre x
-    float center_y_   = 0.f;    ///< add-controls region centre y
-    float radius_     = 0.f;    ///< add-controls region radius (0 = whole grid)
-    int   min_radius_ = 1;      ///< add-controls boundary exclusion (cells)
-    float threshold_  = 0.1f;   ///< add-controls min corner amplitude
-    char  tag_[64]    = "";     ///< add-controls output label
+    int   scope_      = 0;      ///< 0 = whole matrix, 1 = circle region
+    float center_x_   = 0.f;    ///< circle: region centre x
+    float center_y_   = 0.f;    ///< circle: region centre y
+    float radius_     = 0.f;    ///< circle: region radius
+    int   min_radius_ = 1;      ///< vortex: boundary exclusion (cells)
+    int   min_size_   = 0;      ///< vortex: reject clusters smaller than N cells (0/1 = off)
+    float threshold_  = 0.1f;   ///< vortex: core amplitude must be below this
+    float min_dip_    = 0.0f;   ///< vortex: core-dip fraction (0 = off)
+    bool  local_min_  = true;   ///< vortex: require the core to be a local amplitude minimum
+    int   comp_       = 0;      ///< vortex: processing (complex|abs|abs2|re|im|arg)
+    char  tag_[64]    = "";     ///< output label
     int   selected_   = 0;      ///< selected engine topology row
+    int   loaded_selected_ = -2; ///< selection whose spec is currently in the form
     bool  show_tracks_ = true;  ///< whether the trajectory scatter is shown
+
+    AxisFollow charge_follow_;  ///< charge/count plot autoscale
+    AxisFollow winding_follow_; ///< winding plot autoscale
+    AxisFollow traj_follow_;    ///< trajectory plot autoscale
 
     std::string status_;             ///< last add-track status text
     std::string export_status_;      ///< last export status text

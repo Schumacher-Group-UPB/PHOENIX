@@ -220,6 +220,22 @@ struct MatrixPanel {
     ImVec2 region_anchor{ 0, 0 };         ///< drag start (screen space)
     ImVec2 region_current{ 0, 0 };        ///< drag current (screen space)
 
+    /**
+     * @brief Topology picker: a click tracks the whole matrix, a drag places a
+     * circle whose enclosed charge is tracked.
+     */
+    bool   topology_tool     = false; ///< toolbar: arms the topology picker
+    bool   topology_dragging = false; ///< left button currently drawing the circle
+    ImVec2 topology_anchor{ 0, 0 };   ///< drag start = circle centre (screen space)
+    ImVec2 topology_current{ 0, 0 };  ///< drag current (screen space)
+
+    /** @brief Line-cut picker: hover previews the cut, click starts tracking it. */
+    bool line_tool = false; ///< toolbar: arms the line picker
+    int  line_axis = 0;     ///< 0 = fixed col (vertical line), 1 = fixed row (horizontal)
+
+    /** @brief Point picker: hover previews the crosshair, click starts tracking it. */
+    bool point_tool = false; ///< toolbar: arms the point picker
+
     bool show_colorbar   = true;  ///< draw a thin colorbar on the right edge
     bool show_axis_ticks = false; ///< draw physical coordinate tick marks
 
