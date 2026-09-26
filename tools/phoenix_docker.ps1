@@ -137,12 +137,6 @@
                     Name = "deltaLT"; 
                     Description = "TE/TM splitting energy difference.";
                 },
-                [FlagParameter]@{ 
-                    Keys = @("-tetm"); 
-                    Name = "tetm"; 
-                    Description = "Enable TE/TM splitting.";
-                },
-
                 # Initial State
                 [ValueParameter]@{ 
                     Keys = @("--initRandom", "--iR"); 

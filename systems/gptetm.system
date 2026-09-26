@@ -21,30 +21,32 @@ gamma_r : float64 | float32 = 0.225 [0, inf) description "Reservoir (excited-sta
 g_c     : float64 | float32 = 3.0e-6 description "Condensate-condensate interaction strength (cavity nonlinearity)." unit eV_mum2 live
 g_r     : float64 | float32 = 6.0e-6 description "Reservoir-reservoir interaction strength." unit eV_mum2 live
 R       : float64 | float32 = 0.01 [0, inf) description "Reservoir-to-condensate scattering rate feeding the pump term." unit ps^-1_mum2 live
-g_pm    : float64 | float32 = -6.0e-7 description "TE/TM cross-interaction strength (used only with -tetm)." unit eV_mum2 live
-delta_LT: float64 | float32 = 2.5e-5 description "TE/TM longitudinal-transverse energy splitting (used only with -tetm)." unit eV live
+g_pm    : float64 | float32 = -6.0e-7 description "TE/TM cross-interaction strength (twin systems only)." unit eV_mum2 live
+delta_LT: float64 | float32 = 2.5e-5 description "TE/TM longitudinal-transverse energy splitting (twin systems only)." unit eV live
 m_eff   : float64 | float32 = 5.6856e-4 description "Effective polariton mass in the solver's scaled units." live
 h_bar_s : float64 | float32 = 6.5821195e-4 description "Scaled reduced Planck constant (hbar * e * 1e12)." live
 stochastic_amplitude : float64 | float32 = 0.0 [0, inf) description "Amplitude of the stochastic noise term; 0 disables it." live
 
 -- Matrices --
-psi_plus : complex64 | complex32 & matrix & state & output wavefunction_plus & normalize & group psi & init envelope initial_state & default 0.0
-psi_minus : complex64 | complex32 & matrix & state & output wavefunction_minus & normalize & group psi & init envelope initial_state & default 0.0
-n_plus : complex64 | complex32 & matrix & state & output reservoir_plus & normalize & only_when PHOENIX_USE_RESERVOIR & group n & init envelope initial_reservoir & default 0.0
-n_minus : complex64 | complex32 & matrix & state & output reservoir_minus & normalize & only_when PHOENIX_USE_RESERVOIR & group n & init envelope initial_reservoir & default 0.0
-initial_state : complex64 | complex32 & matrix & input & envelope & output_name initial_state & default 0.0
-initial_reservoir : complex64 | complex32 & matrix & input & envelope & output_name initial_reservoir & default 0.0
-pump_plus : float64 | float32 | float16 & matrix & input & envelope & group pump & default 0.0
-pump_minus : float64 | float32 | float16 & matrix & input & envelope & group pump & default 0.0
-pulse_plus : complex64 | complex32 & matrix & input & envelope & group pulse & default 0.0
-pulse_minus : complex64 | complex32 & matrix & input & envelope & group pulse & default 0.0
-potential_plus : float64 | float32 | float16 & matrix & input & envelope & group potential & default 0.0
-potential_minus : float64 | float32 | float16 & matrix & input & envelope & group potential & default 0.0
-fft_plus : complex64 | complex32 & matrix & auxiliary & output fft_plus & fft filter_by fft_mask_plus
-fft_minus : complex64 | complex32 & matrix & auxiliary & output fft_minus & fft filter_by fft_mask_minus
-fft_mask_plus : float64 | float32 | float16 & matrix & input & envelope & group fft_mask & default 1.0
-fft_mask_minus : float64 | float32 | float16 & matrix & input & envelope & group fft_mask & default 1.0
-rk_error : float64 | float32 & matrix & auxiliary & default 0.0
+# `label` reproduces the historical GUI panel names. Each `psi_*` is marked
+# `& fft mask <mask>`; its spectrum lives in the parser-synthesized child slot
+# `psi_*_fft`. The `n_*` reservoirs are advanced by the solver but excluded
+# from the adaptive error norm (`& error_exclude`).
+psi_plus : complex64 | complex32 & matrix & state & output & normalize & label "Psi+" & group psi & fft mask fft_mask_plus & init envelope initial_state & default 0.0
+psi_minus : complex64 | complex32 & matrix & state & output & normalize & label "Psi-" & group psi & fft mask fft_mask_minus & init envelope initial_state & default 0.0
+n_plus : complex64 | complex32 & matrix & state & output & normalize & label "n+" & error_exclude & only_when PHOENIX_USE_RESERVOIR & group n & init envelope initial_reservoir & default 0.0
+n_minus : complex64 | complex32 & matrix & state & output & normalize & label "n-" & error_exclude & only_when PHOENIX_USE_RESERVOIR & group n & init envelope initial_reservoir & default 0.0
+initial_state : complex64 | complex32 & matrix & input & envelope & default 0.0
+initial_reservoir : complex64 | complex32 & matrix & input & envelope & default 0.0
+pump_plus : float64 | float32 | float16 & matrix & input & envelope & label "pump+" & group pump & default 0.0
+pump_minus : float64 | float32 | float16 & matrix & input & envelope & label "pump-" & group pump & default 0.0
+pulse_plus : complex64 | complex32 & matrix & input & envelope & label "pulse+" & group pulse & default 0.0
+pulse_minus : complex64 | complex32 & matrix & input & envelope & label "pulse-" & group pulse & default 0.0
+potential_plus : float64 | float32 | float16 & matrix & input & envelope & label "potential+" & group potential & default 0.0
+potential_minus : float64 | float32 | float16 & matrix & input & envelope & label "potential-" & group potential & default 0.0
+fft_mask_plus : float64 | float32 | float16 & matrix & input & envelope & label "FFT mask+" & group fft_mask & default 1.0
+fft_mask_minus : float64 | float32 | float16 & matrix & input & envelope & label "FFT mask-" & group fft_mask & default 1.0
+rk_error : float64 | float32 & matrix & auxiliary & label "Debug: RK error" & default 0.0
 dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
 
 -- Guards --

@@ -51,7 +51,7 @@ struct GuardEvalContext {
     /**
      * @brief True when the named matrix is declared and active (allocated). When left
      * empty, `evaluateGuards` derives it from the declaration + `only_when`
-     * (recursively, with cycle protection) and `dense`.
+     * (recursively, with cycle protection).
      */
     std::function<bool( const std::string& name )> matrix_present;
 };
@@ -64,12 +64,9 @@ struct GuardEvalContext {
  *
  * @param doc    the parsed system document.
  * @param ctx    leaf resolvers.
- * @param dense  forces every declared matrix "present" for the default
- *               `matrix_present` (the `-dense` allocation override).
  */
 std::map<std::string, int> evaluateGuards( const SystemDocument& doc,
-                                           const GuardEvalContext& ctx,
-                                           bool dense = false );
+                                           const GuardEvalContext& ctx );
 
 /**
  * @brief Evaluate one expression to a boolean.

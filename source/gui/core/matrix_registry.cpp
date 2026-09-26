@@ -7,34 +7,6 @@
 
 namespace PHOENIX::Gui {
 
-namespace {
-
-// Display label for a declared matrix name. The GP names reproduce the
-// historical panel labels exactly (so layouts saved by name keep resolving);
-// any other declared name is shown verbatim. The system grammar has no
-// `display` attribute yet, so the mapping lives here rather than in the
-// document.
-std::string matrixDisplayLabel( const std::string& name ) {
-    if ( name == "psi" || name == "psi_plus" )   return "Psi+";
-    if ( name == "psi_minus" )                   return "Psi-";
-    if ( name == "n" || name == "n_plus" )       return "n+";
-    if ( name == "n_minus" )                     return "n-";
-    if ( name == "pump" || name == "pump_plus" ) return "pump+";
-    if ( name == "pump_minus" )                  return "pump-";
-    if ( name == "potential" || name == "potential_plus" ) return "potential+";
-    if ( name == "potential_minus" )             return "potential-";
-    if ( name == "pulse" || name == "pulse_plus" ) return "pulse+";
-    if ( name == "pulse_minus" )                 return "pulse-";
-    if ( name == "fft" || name == "fft_plus" )   return "FFT+";
-    if ( name == "fft_minus" )                   return "FFT-";
-    if ( name == "fft_mask" || name == "fft_mask_plus" ) return "FFT mask+";
-    if ( name == "fft_mask_minus" )              return "FFT mask-";
-    if ( name == "rk_error" )                    return "Debug: RK error";
-    return name;
-}
-
-} // namespace
-
 void MatrixRegistry::build( Solver& solver ) {
     items_.clear();
 
@@ -53,7 +25,7 @@ void MatrixRegistry::build( Solver& solver ) {
 
         MatrixDescriptor d;
         d.name        = slot.name;
-        d.label       = matrixDisplayLabel( slot.name );
+        d.label       = slot.label.empty() ? slot.name : slot.label;
         d.group       = slot.group ? *slot.group : std::string();
         d.role        = (int)slot.role;
         d.complex_mat = h.complex_mat;

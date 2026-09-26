@@ -8,28 +8,13 @@
  *
  * The emitter binds `in(m)` as `in_<m>` and `out(m)` as `out_<m>`; the
  * dispatcher step verbs and the SSFM iterator use these helpers to build the
- * matching `KernelRuntime::MatrixBindings`. The component name carries the
- * plus/minus and wavefunction/reservoir identity.
+ * matching `KernelRuntime::MatrixBindings`. The component name is opaque; no
+ * name shape is special-cased.
  */
 
 #include <string>
 
 namespace PHOENIX::StateBindings {
-
-/**
- * @brief Whether the component name identifies the minus (TE) branch.
- */
-inline bool isMinus( const std::string& name ) {
-    return name.find( "minus" ) != std::string::npos;
-}
-
-/**
- * @brief `n`, `n_plus`, `n_minus` are the reservoir family; everything else a state
- * component is a wavefunction.
- */
-inline bool isReservoir( const std::string& name ) {
-    return name == "n" || name.rfind( "n_", 0 ) == 0;
-}
 
 /**
  * @brief The `in(<matrix>)` accessor binding name for a component.

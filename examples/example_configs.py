@@ -275,7 +275,7 @@ def example_3_config(base, m_plus: int, m_minus: int, pump_sigma: float,
         tmax=tmax,
         boundary=["zero", "zero"],
         # Coarse cadences: only the final state / k-space is needed.
-        output={"keys": ["psi_plus", "psi_minus", "fft_plus", "fft_minus"],
+        output={"keys": ["psi_plus", "psi_minus", "psi_plus_fft", "psi_minus_fft"],
                 "every": 50, "unit": "ps"},
         fft={"every": 5, "unit": "ps"},
         init=[1e-7, "random"],

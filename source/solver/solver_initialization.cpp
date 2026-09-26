@@ -126,22 +126,24 @@ void Solver::initialize() {
 void Solver::initializeMatricesFromSystem() {
     PHOENIX::print::info( "-------------------- Initializing Host and Device Matrices ------------------------", PHOENIX::print::Style::Bold );
 
-    // The FFT working buffers (fft_plus/fft_minus) are needed by the SSFM
-    // iterator on every step and by the FFT-filter path (applyFFTFilter) whenever
-    // `--fft` schedules it. use_fft gates their allocation.
+    // The FFT spectrum/mask buffers are needed by the SSFM iterator on every
+    // step and by the FFT-filter path (applyFFTFilter) whenever `--fft`
+    // schedules it. use_fft gates their allocation.
     const bool is_ssfm = system.iterator == "SSFM";
-    bool use_fft = system.fftScheduled() or is_ssfm;
-    if ( system.use_dense ) use_fft = true;
+    const bool use_fft = system.fftScheduled() or is_ssfm;
     // Each `& envelope` matrix's group count is its resolved envelope's group
-    // size. An unpopulated envelope allocates 0 groups; -dense forces one so
-    // every declared matrix exists.
+    // size; an unpopulated envelope allocates nothing. Extra groups are
+    // allocated on demand by Solver::ensureMatrix().
     std::map<std::string, int> envelope_groups;
-    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
-        int g = ( s.envelope ? s.envelope->groupSize() : 0 );
-        if ( system.use_dense && g == 0 ) g = 1;
-        envelope_groups[s.name] = g;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        envelope_groups[s.name] = ( s.envelope ? s.envelope->groupSize() : 0 );
+    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, use_fft, k_max_, envelope_groups, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
+    // Precompute the hot-path envelope handles (no per-launch string lookup).
+    {
+        std::vector<std::string> env_names;
+        for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
+        matrix.buildEnvelopeBindings( env_names );
     }
-    matrix.constructAll( dispatcher(), system.precision, system.p.N_c, system.p.N_r, system.use_twin_mode, use_fft, system.use_stochastic, system.use_reservoir, k_max_, envelope_groups, system.p.subgrids_columns, system.p.subgrids_rows, system.p.halo_size, not system.disableRender, system.guard_defines );
 
     // Report the resolved declared state component list. This is what
     // swap/drain/restore/normalize/FFT-filter iterate; the diagnostics make the
@@ -161,30 +163,21 @@ void Solver::initializeMatricesFromSystem() {
     // so the two paths can never diverge.
     reinitializeEnvelopeMatrices( *this );
 
-    // Then, check whether we should initialize the system randomly. Add that random value to the initial state.
+    // Then, check whether we should initialize the system randomly. Add that
+    // random value to each state component's initial-condition vector, then seed
+    // the device state from it. Driven by the declared state list, so a
+    // multi-component system (any number of states) is handled uniformly.
     if ( system.randomly_initialize_system ) {
-        host_rng_.fillUniform( matrix.initial_state_plus.data(), matrix.initial_state_plus.size(), system.random_system_amplitude, system.random_seed );
-        if ( system.use_twin_mode )
-            host_rng_.fillUniform( matrix.initial_state_minus.data(), matrix.initial_state_minus.size(), system.random_system_amplitude, system.random_seed + 1 );
-    }
-    matrix.wavefunction_plus.setTo( matrix.initial_state_plus );
-    matrix.wavefunction_plus.hostToDeviceSync();
-    dispatcher().synchronizeHalos( 0, matrix.wavefunction_plus.getSubgridDevicePtrs(), matrix.wavefunction_plus.deviceElemType() );
-    if ( system.use_reservoir ) {
-        matrix.reservoir_plus.setTo( matrix.initial_reservoir_plus );
-        matrix.reservoir_plus.hostToDeviceSync();
-        dispatcher().synchronizeHalos( 0, matrix.reservoir_plus.getSubgridDevicePtrs(), matrix.reservoir_plus.deviceElemType() );
-    }
-
-    if ( system.use_twin_mode ) {
-        matrix.wavefunction_minus.setTo( matrix.initial_state_minus );
-        matrix.wavefunction_minus.hostToDeviceSync();
-        dispatcher().synchronizeHalos( 0, matrix.wavefunction_minus.getSubgridDevicePtrs(), matrix.wavefunction_minus.deviceElemType() );
-        if ( system.use_reservoir ) {
-            matrix.reservoir_minus.setTo( matrix.initial_reservoir_minus );
-            matrix.reservoir_minus.hostToDeviceSync();
-            dispatcher().synchronizeHalos( 0, matrix.reservoir_minus.getSubgridDevicePtrs(), matrix.reservoir_minus.deviceElemType() );
+        Type::uint32 seed = system.random_seed;
+        for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+            host_rng_.fillUniform( c.initial->data(), c.initial->size(), system.random_system_amplitude, seed );
+            ++seed;
         }
+    }
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        c.current->setTo( *c.initial );
+        c.current->hostToDeviceSync();
+        dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
     }
 }
 
@@ -335,7 +328,7 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) {
             // A filter matrix whose `fft filter_by` names this slot has no mask.
             for ( const System::MatrixSlot& ms : solver.matrix.registry().slots() )
-                if ( ms.fft_filter_by && *ms.fft_filter_by == slot.name )
+                if ( ms.fft_mask && *ms.fft_mask == slot.name )
                     PHOENIX::print::debug( "No fft mask provided for '" + slot.name + "' — filter skipped.", PHOENIX::print::Style::Secondary );
             continue;
         }
@@ -354,6 +347,21 @@ void Solver::initializeHaloMap() {
     // Host copy first (its size drives the launch geometry), then upload.
     matrix.halo_map_host = halo_map;
     matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );
+}
+
+bool Solver::ensureMatrix( const std::string& name, int groups ) {
+    if ( !matrix.ensure( name, groups ) )
+        return false;
+
+    // The hot-path envelope binding list must reflect the new storage.
+    std::vector<std::string> env_names;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
+    matrix.buildEnvelopeBindings( env_names );
+
+    // The execution plan bound the old (or absent) storage; re-record it.
+    parameters_are_dirty.store( true );
+    PHOENIX::print::info( "Allocated matrix '" + name + "' on demand" );
+    return true;
 }
 
 } // namespace PHOENIX

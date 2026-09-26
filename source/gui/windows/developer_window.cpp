@@ -559,8 +559,8 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     auto& staged = ctx.setup.staged;
 
     ImGui::TextDisabled( "Fixed at startup: these change the allocation shape or the codegen flags." );
-    attachTooltip( "Grid, system size, subgrid layout, boundaries, TE/TM twin mode and dense\n"
-                   "allocation. Every matrix is allocated against them and every kernel is\n"
+    attachTooltip( "Grid, system size, subgrid layout and boundaries. Every matrix is\n"
+                   "allocated against them and every kernel is\n"
                    "code-generated with them baked in, so nothing on this tab can be applied to a\n"
                    "running solver. Edit the staging column, then copy or save the runstring below\n"
                    "and relaunch." );

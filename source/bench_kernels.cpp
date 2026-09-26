@@ -366,7 +366,9 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
         // the dispatcher's own reduce verbs use.
         std::vector<Row>& reduce_rows = out.reduce;
         try {
-            auto& wf = solver->matrix.wavefunction_plus;
+            if ( solver->matrix.components().empty() )
+                throw std::runtime_error( "system declares no state component" );
+            auto& wf = *solver->matrix.components().front().current;
             // One subgrid's worth, which is what is contiguous at getDevicePtr():
             // the wavefunction is stored per subgrid with halo, so a full-grid
             // count would run off the end of subgrid 0 whenever --solver subgrid > 1.

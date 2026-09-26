@@ -7,9 +7,14 @@
 void PHOENIX::Solver::cacheValues() {
     cache_map_scalar["t"].emplace_back( system.p.t );
 
-    auto [min_plus, max_plus] = matrix.wavefunction_plus.extrema();
-    cache_map_scalar["min_plus"].emplace_back( Math::abs( min_plus ) );
-    cache_map_scalar["max_plus"].emplace_back( Math::abs( max_plus ) );
+    // Per-state-component extrema, one `<name>_min` / `<name>_max` column pair
+    // for every active component (driven by the declared state list; no
+    // hardcoded component names).
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        const auto [lo, hi] = c.current->extrema();
+        cache_map_scalar[c.name + "_min"].emplace_back( Math::abs( lo ) );
+        cache_map_scalar[c.name + "_max"].emplace_back( Math::abs( hi ) );
+    }
 
     // Output every declared envelope's non-constant temporal buffers to
     // cache_map_scalar, one series per layer/buffer named
@@ -37,13 +42,6 @@ void PHOENIX::Solver::cacheValues() {
             cache_map_scalar[s.name + "_time_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( v ) );
         }
     }
-
-    if ( not system.use_twin_mode )
-        return;
-
-    const auto [min_minus, max_minus] = matrix.wavefunction_minus.extrema();
-    cache_map_scalar["min_minus"].emplace_back( Math::abs( min_minus ) );
-    cache_map_scalar["max_minus"].emplace_back( Math::abs( max_minus ) );
 }
 
 void PHOENIX::Solver::cacheToFiles() {
@@ -63,45 +61,35 @@ void PHOENIX::Solver::cacheToFiles() {
 }
 
 void PHOENIX::Solver::syncDisplayMatrices() {
-    matrix.wavefunction_plus.deviceToHostSync();
-    if ( system.use_twin_mode )
-        matrix.wavefunction_minus.deviceToHostSync();
-    if ( system.use_reservoir ) {
-        matrix.reservoir_plus.deviceToHostSync();
-        if ( system.use_twin_mode )
-            matrix.reservoir_minus.deviceToHostSync();
-    }
-    // The envelope matrices hold one full grid per temporal group, so a plain
-    // deviceToHostSync() would only refresh group 0 and the GUI would show a
-    // single group of a multi-group pump/pulse/potential. syncDisplayAggregate()
-    // pulls every group down and sums them into the display mirror.
-    if ( system.use_pumps ) {
-        matrix.pump_plus.syncDisplayAggregate();
-        if ( system.use_twin_mode )
-            matrix.pump_minus.syncDisplayAggregate();
-    }
-    if ( system.use_pulses ) {
-        matrix.pulse_plus.syncDisplayAggregate();
-        if ( system.use_twin_mode )
-            matrix.pulse_minus.syncDisplayAggregate();
-    }
-    if ( system.use_potentials ) {
-        matrix.potential_plus.syncDisplayAggregate();
-        if ( system.use_twin_mode )
-            matrix.potential_minus.syncDisplayAggregate();
-    }
-    matrix.rk_error.deviceToHostSync();
-    if ( matrix.use_fft ) {
-        matrix.fft_display_plus.toSubgrids( matrix.fft_plus.devicePtr() );
-        matrix.fft_display_plus.deviceToHostSync();
-        matrix.fft_mask_display_plus.toSubgrids( matrix.fft_mask_plus.devicePtr() );
-        matrix.fft_mask_display_plus.deviceToHostSync();
-        if ( matrix.use_twin_mode ) {
-            matrix.fft_display_minus.toSubgrids( matrix.fft_minus.devicePtr() );
-            matrix.fft_display_minus.deviceToHostSync();
-            matrix.fft_mask_display_minus.toSubgrids( matrix.fft_mask_minus.devicePtr() );
-            matrix.fft_mask_display_minus.deviceToHostSync();
+    // Procedural display sync: walk the declared slots and pull down whichever
+    // storage each resolves to. Host mirrors are kept only for matrices
+    // allocated with display persistence (compute-only scratch has none), so
+    // this never allocates a mirror it would then throw away.
+    for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
+        if ( !slot.active ) continue;
+        MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
+        if ( !h.bound ) continue;
+
+        // FFT spectrum/mask: gather the full-grid tagged buffer into the
+        // display mirror, then download that.
+        if ( h.tagged ) {
+            if ( h.complex_mat && h.complex_mat->persistentHost() ) {
+                h.complex_mat->toSubgrids( h.tagged->devicePtr() );
+                h.complex_mat->deviceToHostSync();
+            } else if ( h.real_mat && h.real_mat->persistentHost() ) {
+                h.real_mat->toSubgrids( h.tagged->devicePtr() );
+                h.real_mat->deviceToHostSync();
+            }
+            continue;
         }
+
+        // The envelope matrices hold one full grid per temporal group, so a
+        // plain deviceToHostSync() would only refresh group 0; a multi-group
+        // matrix is summed into the display mirror by syncDisplayAggregate().
+        if ( h.complex_mat && h.complex_mat->persistentHost() )
+            h.complex_mat->syncDisplayAggregate();
+        else if ( h.real_mat && h.real_mat->persistentHost() )
+            h.real_mat->syncDisplayAggregate();
     }
 }
 

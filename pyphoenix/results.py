@@ -188,11 +188,10 @@ def find(path, query, exact=False):
                 rank = 2
             else:
                 continue
-        # Prefer the `_plus` component on ties (the primary branch), then the
-        # shortest stem (so `X_wavefunction_plus` beats `X_initial_wavefunction_plus`
-        # for a `wavefunction_plus` query), then newest.
-        plus_pref = 0 if stem.endswith("_plus") else 1
-        scored.append((rank, plus_pref, len(stem), -os.path.getmtime(full), full))
+        # On ties prefer the shortest stem (so `X_psi` beats
+        # `X_initial_psi` for a `psi` query), then newest. Component identity is
+        # carried by the exact/prefix match, never by a hardcoded name suffix.
+        scored.append((rank, len(stem), -os.path.getmtime(full), full))
 
     if not scored:
         raise FileNotFoundError(_no_match_msg(root, query, files))
@@ -260,7 +259,7 @@ def load_all(path, query, exact=False):
     """Load every result matching *query* as ``{file_stem: parsed}``.
 
     Use this for systems with more than one component per name, e.g. gptetm's
-    ``wavefunction_plus`` / ``wavefunction_minus``.
+    ``psi_plus`` / ``psi_minus``.
     """
     root = latest_dir(path)
     files = list(_iter_files(root, recursive=True))

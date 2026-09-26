@@ -22,57 +22,43 @@ bool endsWith( const std::string& s, const std::string& suffix ) {
     return s.size() >= suffix.size() && s.compare( s.size() - suffix.size(), suffix.size(), suffix ) == 0;
 }
 
-// A 1-D buffer rather than an N_c x N_r grid matrix. The temporal-amplitude pair
-// (`<slot>_amp` / `<slot>_amp_next`) and the noise field `dW` are the only such
-// declared matrices; they are excluded from the `all` token.
+// A 1-D buffer rather than an N_c x N_r grid matrix: the parser-synthesized
+// temporal-amplitude pair (`<slot>_amp` / `<slot>_amp_next`) is the only such
+// declared matrix; it is excluded from the `all` output token. The noise field
+// is a normal grid matrix.
 bool isVectorBuffer( const std::string& name ) {
-    return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" )
-        || name == "dW" || name == "random_number";
+    return endsWith( name, "_amp" ) || endsWith( name, "_amp_next" );
 }
 
 // Group count for a declared matrix. An `& envelope` matrix takes its group
 // count from the envelope registry's resolved envelope size (absent => 0 groups,
-// so an unpopulated envelope allocates nothing). Any other matrix falls back to
-// the declared `count` / the name heuristic.
+// so an unpopulated envelope allocates nothing) — the count is a runtime
+// property, never declared. Any other matrix is single-group unless it opts in
+// with `& count N`.
 int resolveGroupCount( const MatrixDecl& d, const MatrixBuildOptions& opts ) {
     if ( d.envelope ) {
         const auto it = opts.envelope_groups.find( d.name );
         return it == opts.envelope_groups.end() ? 0 : std::max( 0, it->second );
     }
-    if ( d.group_count > 1 ) return d.group_count;
-    const bool minus = d.name.size() >= 6 && d.name.compare( d.name.size() - 6, 6, "_minus" ) == 0;
-    const bool plus = d.name.size() >= 5 && d.name.compare( d.name.size() - 5, 5, "_plus" ) == 0;
-    const bool envelope_like = d.name.find( "pump" ) != std::string::npos
-                            || d.name.find( "pulse" ) != std::string::npos
-                            || d.name.find( "potential" ) != std::string::npos;
-    if ( !envelope_like ) return 1;
-    if ( minus && !plus ) return opts.groups_minus;
-    return opts.groups_plus;
+    return std::max( 1, d.group_count );
 }
 
 } // namespace
 
 bool MatrixRegistry::evaluateGate( const MatrixSlot& slot, const MatrixBuildOptions& opts ) {
-    if ( opts.dense ) return true; // -dense equivalent forces every declared matrix
     if ( !slot.only_when ) return true;
 
     const std::string& g = *slot.only_when;
 
-    // A real evaluated guard wins when present. `evaluateGuards` always emits
-    // every declared guard, so a guard-gated slot is decided by the boolean
-    // expression rather than by name matching.
+    // The evaluated guard map is the single source of truth. `evaluateGuards`
+    // emits every declared guard, so a guard-gated slot is decided by its
+    // boolean expression — never by a hardcoded guard name.
     if ( const auto it = opts.guards.find( g ); it != opts.guards.end() )
         return it->second != 0;
 
-    // Boolean mapping: keeps the registry unit test and any caller that has not
-    // yet evaluated the guards working.
-    if ( g == "PHOENIX_USE_TETM" )       return opts.use_twin_mode;
-    if ( g == "PHOENIX_USE_RESERVOIR" )  return opts.use_reservoir;
-    if ( g == "PHOENIX_USE_STOCHASTIC" ) return opts.use_stochastic;
-    if ( g == "PHOENIX_USE_FFT" )        return opts.use_fft;
-    if ( g == "PHOENIX_USE_FFT_MASK" )   return opts.use_fft;
-    // Unknown guard with no evaluated value: a declared matrix is treated as
-    // present rather than silently dropped.
+    // Guard declared but not evaluated by the caller (e.g. the registry unit
+    // test): a declared matrix is treated as present rather than silently
+    // dropped.
     return true;
 }
 
@@ -93,12 +79,19 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slot.regen = d.regen;
         slot.normalize = d.normalize;
         slot.default_text = d.default_text;
-        slot.fft_filter_by = d.fft_filter_by;
+        slot.fft = d.fft;
+        slot.fft_mask = d.fft_mask;
+        slot.fft_target = d.fft_target;
+        slot.fft_scratch = d.fft_target.has_value();
+        slot.error_exclude = d.error_exclude;
+        slot.label = d.label;
         slot.only_when = d.only_when;
         slot.group = d.group;
         slot.init = d.init;
         slot.line = d.line;
         slot.grid = !isVectorBuffer( d.name );
+        for ( const InitLayer& l : d.init )
+            if ( l.kind == InitKind::Random ) slot.random = true;
 
         slot.complex_family = false;
         for ( DSL::VectorType t : d.types )
@@ -110,6 +103,26 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slot.active = evaluateGate( slot, opts );
         index_[slot.name] = (int)slots_.size();
         slots_.push_back( std::move( slot ) );
+    }
+
+    // A matrix is an FFT mask when another matrix's `& fft mask` names it. Its
+    // storage is the full-grid tagged mask buffer, not a subgrid grid matrix.
+    for ( MatrixSlot& s : slots_ )
+        for ( const MatrixSlot& o : slots_ )
+            if ( o.fft_mask && *o.fft_mask == s.name ) { s.is_fft_mask = true; break; }
+
+    // A slot named by a state's `& init envelope` / `& init copy` layer is an
+    // initial-condition HOST source: it feeds the state's initial vector and is
+    // not allocated as its own grid matrix (matching the historical behaviour
+    // where `initial_state` had no device buffer).
+    for ( const MatrixSlot& st : slots_ ) {
+        if ( st.role != MatrixRole::State ) continue;
+        for ( const InitLayer& l : st.init ) {
+            if ( l.kind != InitKind::Envelope && l.kind != InitKind::Copy ) continue;
+            if ( l.arg.empty() ) continue;
+            const auto it = index_.find( l.arg );
+            if ( it != index_.end() ) slots_[(std::size_t)it->second].init_source = true;
+        }
     }
 
     // No envelope init layers are synthesized — an `& envelope` matrix is

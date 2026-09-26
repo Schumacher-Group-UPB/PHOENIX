@@ -48,22 +48,12 @@ struct MatrixBuildOptions {
     Type::uint32 N_r = 0; ///< Grid rows.
     DSL::PrecisionCeiling ceiling = DSL::PrecisionCeiling::FP32; ///< Device precision ceiling.
 
-    int groups_plus = 1;  ///< pulse/pump/potential group counts (plus side).
-    int groups_minus = 1; ///< pulse/pump/potential group counts (minus side).
-
     /**
      * @brief Per-`& envelope`-matrix group counts, from the envelope registry's
      * envelope sizes (name -> groupSize()). A name absent from the map resolves
      * to 0 groups (an unpopulated envelope allocates nothing).
      */
     std::map<std::string, int> envelope_groups;
-
-    /** @brief Allocation gates, mapped from the `SystemParameters` booleans. */
-    bool use_twin_mode = false;   ///< TE/TM twin mode active.
-    bool use_reservoir = false;   ///< Reservoir enabled.
-    bool use_fft = false;         ///< FFT mask enabled.
-    bool use_stochastic = false;  ///< Stochastic term enabled.
-    bool dense = false; ///< Force every declared matrix to allocate.
 
     /**
      * @brief The evaluated guard map (`name -> 0|1`) from `evaluateGuards`. When a
@@ -92,7 +82,23 @@ struct MatrixSlot {
     bool regen = false;                 ///< Re-evaluate init layers per iteration.
     bool normalize = false;             ///< Imaginary-time normalization target.
     std::string default_text;           ///< Default fill literal.
-    std::optional<std::string> fft_filter_by; ///< FFT mask that filters this matrix.
+
+    bool fft = false;                            ///< Matrix is FFT'd each scheduled FFT step.
+    std::optional<std::string> fft_mask;         ///< Filter mask named by `& fft mask <matrix>`.
+    std::optional<std::string> fft_target;       ///< For a synthesized `<name>_fft` slot: the matrix it is the spectrum of.
+    bool fft_scratch = false;                    ///< True for a synthesized `<name>_fft` spectrum slot.
+    bool is_fft_mask = false;                    ///< True when another matrix's `& fft mask` names this slot.
+
+    bool error_exclude = false;         ///< Excluded from the adaptive error norm (state only).
+    bool random = false;                ///< True when an `init random` layer is declared (the regen noise field).
+    /**
+     * @brief A state's `& init envelope <slot>` / `& init copy <slot>` source. Such
+     * a slot feeds a state's initial-condition HOST vector and is not allocated
+     * as a grid matrix of its own.
+     */
+    bool init_source = false;
+    std::string label;                  ///< GUI display label (empty => matrix name).
+
     std::optional<std::string> only_when;     ///< Guard gating allocation.
     std::optional<std::string> group;         ///< Grouping tag (metadata only).
 

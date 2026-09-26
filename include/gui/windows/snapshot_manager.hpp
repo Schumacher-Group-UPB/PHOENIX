@@ -53,13 +53,20 @@ class SnapshotManager {
          */
         Type::uint32 N_c = 0, N_r = 0;
 
-        /** @brief RAM-backed wavefunction/reservoir (empty for pure disk snapshots). */
-        Type::host_vector<Type::complex> wf_plus, wf_minus;
-        Type::host_vector<Type::complex> rv_plus, rv_minus;
+        /**
+         * @brief RAM-backed state data, keyed by declared state-component name
+         * (empty for pure disk snapshots). Arbitrary component count.
+         */
+        std::map<std::string, Type::host_vector<Type::complex>> states;
 
-        /** @brief Disk file paths (empty for pure RAM snapshots). */
-        std::string path_wf_plus, path_wf_minus;
-        std::string path_rv_plus, path_rv_minus;
+        /** @brief Disk file paths, keyed by declared state-component name. */
+        std::map<std::string, std::string> state_paths;
+
+        /** @return the state vector for `name`, or nullptr when absent. */
+        const Type::host_vector<Type::complex>* state( const std::string& name ) const {
+            const auto it = states.find( name );
+            return it == states.end() || it->second.empty() ? nullptr : &it->second;
+        }
 
         /**
          * @brief Full-state capture: envelope runstrings (keyed by CLI key:

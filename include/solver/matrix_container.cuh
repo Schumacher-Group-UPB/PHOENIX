@@ -7,6 +7,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 #include "core/types.hpp"
 #include "solver/device_matrix.hpp"
 #include "solver/subgrid_geometry.hpp"
@@ -37,91 +38,51 @@ inline DSL::VectorType deviceElemFor( bool complex_family, DSL::PrecisionCeiling
 }
 
 /**
- * @brief Owns every compute matrix of a run: the state components, their
- *        buffers and K stages, the input envelope matrices, the FFT/FFT-mask
- *        buffers, the RNG noise buffer, the error matrix and the halo map.
+ * @brief Owns every compute matrix of a run. Storage is keyed by the declared
+ *        matrix name, built generically from the active system document — there
+ *        is no hardcoded matrix-name ladder.
  *
- * Allocation is document-driven: constructAll() builds the declared-slot
- * registry from the active system and allocates what it declares. The typed
- * DeviceMatrix members below are the handle cache the solver hot path reads.
- * Move-only: owns backend device allocations.
+ * A declared slot maps to exactly one storage family:
+ *   - a `state` slot: a current grid matrix + step buffer + k-stage matrix
+ *     (`k_max` groups) + host initial-condition vector, exposed as a
+ *     `StateComponent`;
+ *   - an `& fft` spectrum slot (`<matrix>_fft`): a full-grid tagged buffer +
+ *     display mirror;
+ *   - an FFT mask slot (`& fft mask <mask>`): a full-grid tagged buffer +
+ *     display mirror (only when the mask envelope is non-empty);
+ *   - a regen noise slot (`regen` + `init random`): a grid matrix + a full-grid
+ *     staging matrix;
+ *   - a state initial-condition source (`& init envelope/copy <slot>`): no grid
+ *     storage — it feeds the state's host initial vector;
+ *   - any other input/auxiliary slot: a grid matrix with the declared group
+ *     count.
+ *
+ * The typed handles the hot path reads (`components()`, `envelopeBindings()`,
+ * `regenFields()`) are precomputed once in constructAll(); the hot loop does no
+ * string hashing. `ensure()` allocates a missing slot (and derived storage) on
+ * demand, for live envelope edits / replay. Move-only: owns device allocations.
  */
 struct MatrixContainer {
-    bool use_twin_mode, use_fft, use_stochastic, use_reservoir; ///< feature flags cached from constructAll()
-
-    /** Current state matrices and their step buffers, plus/minus polarizations. */
-    PHOENIX::DeviceMatrix<Type::complex> wavefunction_plus, wavefunction_minus, reservoir_plus, reservoir_minus;
-    PHOENIX::DeviceMatrix<Type::complex> buffer_wavefunction_plus, buffer_wavefunction_minus, buffer_reservoir_plus, buffer_reservoir_minus;
-    /** Initial conditions, held on the host; the device state is uploaded from them. */
-    PHOENIX::Type::host_vector<Type::complex> initial_state_plus, initial_state_minus, initial_reservoir_plus, initial_reservoir_minus;
-
-    /** Input envelope matrices; one grid per declared group. */
-    PHOENIX::DeviceMatrix<Type::complex> pulse_plus, pulse_minus;
-    PHOENIX::DeviceMatrix<Type::real> pump_plus, pump_minus, potential_plus, potential_minus;
-
-    /** FFT buffers: tagged device buffers (runtime element type). */
-    PHOENIX::TaggedDeviceBuffer fft_plus, fft_minus;
-    PHOENIX::TaggedDeviceBuffer fft_mask_plus, fft_mask_minus;
-    /** Display mirrors for FFT matrices (host+device, used only for GUI sync). */
-    PHOENIX::DeviceMatrix<Type::complex> fft_display_plus, fft_display_minus;
-    PHOENIX::DeviceMatrix<Type::real> fft_mask_display_plus, fft_mask_display_minus;
-
-    /**
-     * Random Number generator and buffer. The per-step noise is generated on the
-     * FULL grid (so correlated noise stays continuous across subgrid boundaries)
-     * and scattered into `random_number` with toSubgrids(); its halos are then
-     * synchronized like any other matrix. `random_number_full` is the full-grid
-     * staging buffer the RNG fills.
-     */
-    PHOENIX::DeviceMatrix<Type::complex> random_number;
-    PHOENIX::TaggedDeviceBuffer random_number_full;
-
-    /** Adaptive-step error estimate. */
-    PHOENIX::DeviceMatrix<Type::real> rk_error;
-
-    /** K-stage storage for every state component. */
-    PHOENIX::DeviceMatrix<Type::complex> k_wavefunction_plus, k_wavefunction_minus, k_reservoir_plus, k_reservoir_minus;
-
-    /**
-     * The halo map is handed to a DSL kernel as a binding, so it must be
-     * allocated by the ACTIVE backend (a CUDA-only allocation would be passed to
-     * a Vulkan shader as an address belonging to no Vulkan buffer).
-     * `halo_map_host` keeps the host copy; its size is needed on the host.
-     */
-    TaggedDeviceBuffer halo_map;
-    std::vector<int> halo_map_host;
-
-    /**
-     * Description of what the active system owns (name, role, element family,
-     * group count, init layers, allocation gate), built in constructAll() and
-     * used to drive allocation.
-     */
-    PHOENIX::System::MatrixRegistry registry_;
-
     /**
      * @brief A resolved state component.
      *
      * Built once in constructAll() from the declared `state` slots in
      * declaration order, so solver operations (swap / drain / restore /
-     * normalize / FFT-filter) iterate handles instead of naming GP matrices.
+     * normalize / FFT-filter) iterate handles instead of naming matrices.
      */
     struct StateComponent {
         std::string name;    ///< declared matrix name
         int slot_index = -1; ///< index into registry_.slots()
         bool normalize = false; ///< `& normalize`: imaginary-time normalization target
-        /**
-         * @brief Reservoir components do not participate in the adaptive error
-         *        norm (the GP error estimate integrates the wavefunctions only).
-         */
-        bool reservoir = false;
+        bool error_exclude = false; ///< `& error_exclude`: not part of the adaptive error norm
 
         /**
-         * Optional FFT filter scratch (from an `fft filter_by <mask>` slot bound
+         * Optional FFT filter scratch (from an `& fft` / `& fft mask` slot bound
          * to this component). `has_fft` is false when the component has none.
          */
         bool has_fft = false;
-        TaggedDeviceBuffer* fft = nullptr;      ///< filter scratch buffer
-        TaggedDeviceBuffer* fft_mask = nullptr; ///< filter mask buffer
+        TaggedDeviceBuffer* fft = nullptr;      ///< spectrum scratch buffer
+        TaggedDeviceBuffer* fft_mask = nullptr; ///< filter mask buffer (null when no mask)
 
         /** Current/buffer/k-stage storage and the initial-condition host vector. */
         DeviceMatrix<Type::complex>* current = nullptr;
@@ -137,6 +98,21 @@ struct MatrixContainer {
         DeviceMatrix<Type::complex>& matrixFor( BufferRole role ) const {
             return role == BufferRole::Buffer ? *buffer : *current;
         }
+    };
+
+    /** One declared `& envelope` matrix resolved to its storage, for the hot
+     *  launch path (no per-launch string lookup). */
+    struct EnvelopeBinding {
+        std::string name;                       ///< declared matrix name
+        DeviceMatrix<Type::complex>* complex_mat = nullptr; ///< when the grid is complex
+        DeviceMatrix<Type::real>* real_mat = nullptr;       ///< when the grid is real
+    };
+
+    /** One regen noise field: its per-subgrid grid matrix and full-grid staging. */
+    struct RegenField {
+        std::string name;
+        DeviceMatrix<Type::complex>* grid = nullptr;
+        DeviceMatrix<Type::complex>* full = nullptr;
     };
 
     /** The ordered declared state components. Empty until constructAll() runs. */
@@ -179,20 +155,17 @@ struct MatrixContainer {
      * @brief Resolves a declared matrix slot name to the concrete typed storage
      *        it is bound to.
      *
-     * The same mapping constructAll() allocates by. The GUI registries use this
-     * to stay document-driven without duplicating the GP member names. `bound` is
-     * false for declared-but-unbound slots (the temporal-amplitude matrices,
-     * owned by the amplitude vector). `state` marks a state component and carries
-     * its `initial_state_*` host vector so the envelope registry can bind the
-     * initial-condition target.
+     * `bound` is false for declared-but-unbound slots (the temporal-amplitude
+     * matrices and the state initial-condition sources). `state` marks a state
+     * component and carries its initial-condition host vector.
      */
     struct SlotHandle {
         DeviceMatrix<Type::complex>*      complex_mat  = nullptr; ///< complex binding target
         DeviceMatrix<Type::real>*         real_mat     = nullptr; ///< real binding target
         Type::host_vector<Type::complex>* initial_host = nullptr; ///< initial-condition host vector (state slots)
         /**
-         * Raw FFT scratch/mask buffer (complex for `fft*`, real for `fft_mask*`).
-         * The display DeviceMatrix mirrors above are only synced while rendering;
+         * Raw FFT scratch/mask buffer (complex for a spectrum, real for a mask).
+         * The display DeviceMatrix mirror is only synced while rendering;
          * output/history must read the actual buffer, so it is carried here too.
          */
         TaggedDeviceBuffer*               tagged       = nullptr;
@@ -208,30 +181,60 @@ struct MatrixContainer {
      */
     SlotHandle handleFor( const std::string& name ) {
         SlotHandle h;
-        auto stateComplex = [&]( DeviceMatrix<Type::complex>& m, Type::host_vector<Type::complex>& init ) {
-            h.complex_mat  = &m;
-            h.initial_host = &init;
+        for ( const StateComponent& c : state_components_ ) {
+            if ( c.name != name ) continue;
+            h.complex_mat  = c.current;
+            h.initial_host = c.initial;
             h.state        = true;
             h.bound        = true;
-        };
-        if ( name == "psi" || name == "psi_plus" )        { stateComplex( wavefunction_plus, initial_state_plus ); return h; }
-        if ( name == "psi_minus" )                        { stateComplex( wavefunction_minus, initial_state_minus ); return h; }
-        if ( name == "n" || name == "n_plus" )            { stateComplex( reservoir_plus, initial_reservoir_plus ); return h; }
-        if ( name == "n_minus" )                          { stateComplex( reservoir_minus, initial_reservoir_minus ); return h; }
-        if ( name == "pump" || name == "pump_plus" )      { h.real_mat = &pump_plus;      h.bound = true; return h; }
-        if ( name == "pump_minus" )                       { h.real_mat = &pump_minus;     h.bound = true; return h; }
-        if ( name == "pulse" || name == "pulse_plus" )    { h.complex_mat = &pulse_plus;  h.bound = true; return h; }
-        if ( name == "pulse_minus" )                      { h.complex_mat = &pulse_minus; h.bound = true; return h; }
-        if ( name == "potential" || name == "potential_plus" ) { h.real_mat = &potential_plus;  h.bound = true; return h; }
-        if ( name == "potential_minus" )                  { h.real_mat = &potential_minus; h.bound = true; return h; }
-        if ( name == "fft" || name == "fft_plus" )        { h.complex_mat = &fft_display_plus;  h.tagged = &fft_plus; h.tagged_complex = true; h.bound = true; return h; }
-        if ( name == "fft_minus" )                        { h.complex_mat = &fft_display_minus; h.tagged = &fft_minus; h.tagged_complex = true; h.bound = true; return h; }
-        if ( name == "fft_mask" || name == "fft_mask_plus" ) { h.real_mat = &fft_mask_display_plus;  h.tagged = &fft_mask_plus; h.bound = true; return h; }
-        if ( name == "fft_mask_minus" )                   { h.real_mat = &fft_mask_display_minus; h.tagged = &fft_mask_minus; h.bound = true; return h; }
-        if ( name == "rk_error" )                         { h.real_mat = &rk_error;       h.bound = true; return h; }
-        if ( name == "dW" || name == "random_number" )    { h.complex_mat = &random_number; h.bound = true; return h; }
+            return h;
+        }
+        if ( auto t = tagged_mats_.find( name ); t != tagged_mats_.end() ) {
+            h.tagged = &t->second;
+            h.tagged_complex = complex_mats_.count( name ) != 0;
+            if ( auto cm = complex_mats_.find( name ); cm != complex_mats_.end() ) h.complex_mat = &cm->second;
+            if ( auto rm = real_mats_.find( name ); rm != real_mats_.end() ) h.real_mat = &rm->second;
+            h.bound = true;
+            return h;
+        }
+        if ( name == "rk_error" ) { h.real_mat = &rk_error; h.bound = true; return h; }
+        if ( auto cm = complex_mats_.find( name ); cm != complex_mats_.end() ) { h.complex_mat = &cm->second; h.bound = true; return h; }
+        if ( auto rm = real_mats_.find( name ); rm != real_mats_.end() ) { h.real_mat = &rm->second; h.bound = true; return h; }
         return h;
     }
+
+    /**
+     * @brief Resolve a matrix by its declared name or its on-disk output name.
+     *
+     * Cold-path lookup for the GUI, output and analysis (never the hot loop).
+     * @param raw  the declared name or `& output` name.
+     * @return     the handle; unbound when nothing matches.
+     */
+    SlotHandle handleForOutput( const std::string& raw ) {
+        if ( registry_.contains( raw ) ) return handleFor( raw );
+        for ( const System::MatrixSlot& s : registry_.slots() )
+            if ( s.output_name == raw ) return handleFor( s.name );
+        return SlotHandle{};
+    }
+
+    /** @return the declared slot whose name or output name is `raw`, or nullptr. */
+    const PHOENIX::System::MatrixSlot* slotByName( const std::string& raw ) const {
+        if ( const System::MatrixSlot* s = registry_.slot( raw ) ) return s;
+        for ( const System::MatrixSlot& s : registry_.slots() )
+            if ( s.output_name == raw ) return &s;
+        return nullptr;
+    }
+
+    /** @return every active regen noise field, for the solver's regenerate path. */
+    const std::vector<RegenField>& regenFields() const { return regen_fields_; }
+    /** @return the active regen field named `name`, or nullptr when inactive/absent. */
+    const RegenField* regenField( const std::string& name ) const {
+        for ( const RegenField& rf : regen_fields_ )
+            if ( rf.name == name ) return &rf;
+        return nullptr;
+    }
+    /** @return the active envelope bindings (hot launch path). */
+    const std::vector<EnvelopeBinding>& envelopeBindings() const { return envelope_bindings_; }
 
     /** @brief Construct an empty container (no matrices). */
     MatrixContainer() = default;
@@ -246,22 +249,12 @@ struct MatrixContainer {
     ~MatrixContainer() = default;
 
     /**
-     * @brief Allocate every matrix the active system document declares.
-     *
-     * Persistence: every matrix is persistent_device (device-resident compute).
-     * The GUI display set additionally keeps a host mirror (persistent_host)
-     * while rendering is active; headless runs keep only the device side (host
-     * mirror transient, freed after sync). The K (stage) matrices are pure
-     * compute scratch: device-only. `precision` is the runtime device-precision
-     * ceiling; it selects the device element type of every buffer.
+     * @brief Allocate every active matrix the active system document declares.
      *
      * @param dispatcher        the active backend's buffer factory.
      * @param precision         the runtime device-precision ceiling.
      * @param N_c,N_r           full-grid dimensions.
-     * @param use_twin_mode     enable the minus-polarization state components.
-     * @param use_fft           allocate the FFT scratch/mask buffers.
-     * @param use_stochastic    allocate the RNG noise buffer.
-     * @param use_reservoir     enable the reservoir state components.
+     * @param use_fft           allocate the FFT spectrum/mask buffers.
      * @param k_max             number of K stages to allocate.
      * @param envelope_groups   group count per declared envelope slot.
      * @param subgrids_columns  subgrid layout columns.
@@ -270,193 +263,51 @@ struct MatrixContainer {
      * @param render_active     keep host mirrors for the GUI display set.
      * @param guard_defines     the guard `#define` map driving slot activation.
      */
-    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_twin_mode, bool use_fft, bool use_stochastic, bool use_reservoir, int k_max, const std::map<std::string, int>& envelope_groups, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
-        this->use_twin_mode = use_twin_mode;
-        this->use_fft = use_fft;
-        this->use_stochastic = use_stochastic;
-        this->use_reservoir = use_reservoir;
+    void constructAll( Dispatcher& dispatcher, DSL::PrecisionCeiling precision, const int N_c, const int N_r, bool use_fft, int k_max, const std::map<std::string, int>& envelope_groups, const int subgrids_columns, const int subgrids_rows, const int halo_size, bool render_active, const std::map<std::string, int>& guard_defines = {} ) {
+        dispatcher_ = &dispatcher;
+        precision_ = precision;
+        render_active_ = render_active;
+        N_c_ = N_c;
+        N_r_ = N_r;
+        use_fft_ = use_fft;
+        subgrids_columns_ = subgrids_columns;
+        subgrids_rows_ = subgrids_rows;
+        halo_size_ = halo_size;
+        k_max_ = k_max;
+        complex_elem_ = deviceElemFor( true, precision );
+        real_elem_ = deviceElemFor( false, precision );
+        display_ = render_active ? BufferPersistence::PersistentBoth : BufferPersistence::PersistentDevice;
+        compute_ = BufferPersistence::PersistentDevice;
 
-        const BufferPersistence display = render_active ? BufferPersistence::PersistentBoth : BufferPersistence::PersistentDevice;
-        const BufferPersistence compute = BufferPersistence::PersistentDevice;
-
-        const DSL::VectorType complex_elem = deviceElemFor( true, precision );
-        const DSL::VectorType real_elem = deviceElemFor( false, precision );
-
-        // Build the declared-slot registry from the active system document and
-        // allocate what it declares. Slots whose storage is not bound here (the
-        // temporal-amplitude matrices and `dW`) are skipped; derived storage
-        // (buffers, k-stages, display mirrors, full-grid staging) is allocated
-        // alongside its slot.
         PHOENIX::System::MatrixBuildOptions build;
         build.N_c = (Type::uint32)N_c;
         build.N_r = (Type::uint32)N_r;
         build.ceiling = precision;
-        build.groups_plus = 1;
-        build.groups_minus = 1;
         build.envelope_groups = envelope_groups;
-        build.use_twin_mode = use_twin_mode;
-        build.use_reservoir = use_reservoir;
-        build.use_fft = use_fft;
-        build.use_stochastic = use_stochastic;
         build.guards = guard_defines;
         registry_.build( PHOENIX::System::activeDocument(), build );
+
         state_components_.clear();
         declared_state_names_.clear();
+        complex_mats_.clear();
+        real_mats_.clear();
+        tagged_mats_.clear();
+        initial_host_.clear();
+        regen_fields_.clear();
+        envelope_bindings_.clear();
         for ( int ci : registry_.stateComponents() )
             declared_state_names_.push_back( registry_.slot( (std::size_t)ci ).name );
 
-        // Append a declared state component to the ordered handle list as its
-        // storage is constructed. `normalize` is read from the declared slot.
-        auto addComponent = [&]( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
-                                 PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
-                                 PHOENIX::Type::host_vector<Type::complex>& init, bool reservoir ) {
-            StateComponent c;
-            c.name = name;
-            c.slot_index = registry_.find( name );
-            if ( c.slot_index >= 0 )
-                c.normalize = registry_.slot( (std::size_t)c.slot_index ).normalize;
-            c.reservoir = reservoir;
-            c.current = &cur;
-            c.buffer = &buf;
-            c.kstage = &k;
-            c.initial = &init;
-            state_components_.push_back( c );
-        };
-
-        // Bind a component's FFT scratch/mask (declared on an `fft filter_by`
-        // slot). Matched by name: gpscalar spells the component `psi`/`n`,
-        // gptetm `psi_plus`/`psi_minus`/... .
-        auto bindFft = [&]( const std::string& component_name, PHOENIX::TaggedDeviceBuffer& fft,
-                            PHOENIX::TaggedDeviceBuffer& mask ) {
-            for ( StateComponent& c : state_components_ ) {
-                if ( c.name != component_name ) continue;
-                c.has_fft = true;
-                c.fft = &fft;
-                c.fft_mask = &mask;
-            }
-        };
-
-        auto constructSubgridComplex = [&]( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
-            m.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, complex_elem, name, groups, p );
-        };
-        auto constructSubgridReal = [&]( PHOENIX::DeviceMatrix<Type::real>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
-            m.construct( dispatcher, N_r, N_c, subgrids_columns, subgrids_rows, halo_size, real_elem, name, groups, p );
-        };
-
-        bool constructed_rk_error = false;
-
         for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
             if ( !slot.active ) continue;
-            const std::string& n = slot.name;
-
-            if ( n == "psi" || n == "psi_plus" ) {
-                constructSubgridComplex( wavefunction_plus, "wavefunction_plus", 1, display );
-                constructSubgridComplex( buffer_wavefunction_plus, "buffer_wavefunction_plus", 1, display );
-                initial_state_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
-                constructSubgridComplex( k_wavefunction_plus, "k_wavefunction_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, wavefunction_plus, buffer_wavefunction_plus, k_wavefunction_plus, initial_state_plus, /*reservoir=*/false );
-                continue;
-            }
-            if ( n == "psi_minus" ) {
-                constructSubgridComplex( wavefunction_minus, "wavefunction_minus", 1, display );
-                constructSubgridComplex( buffer_wavefunction_minus, "buffer_wavefunction_minus", 1, display );
-                initial_state_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
-                constructSubgridComplex( k_wavefunction_minus, "k_wavefunction_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, wavefunction_minus, buffer_wavefunction_minus, k_wavefunction_minus, initial_state_minus, /*reservoir=*/false );
-                continue;
-            }
-            if ( n == "n" || n == "n_plus" ) {
-                constructSubgridComplex( reservoir_plus, "reservoir_plus", 1, display );
-                constructSubgridComplex( buffer_reservoir_plus, "buffer_reservoir_plus", 1, display );
-                initial_reservoir_plus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
-                constructSubgridComplex( k_reservoir_plus, "k_reservoir_plus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, reservoir_plus, buffer_reservoir_plus, k_reservoir_plus, initial_reservoir_plus, /*reservoir=*/true );
-                continue;
-            }
-            if ( n == "n_minus" ) {
-                constructSubgridComplex( reservoir_minus, "reservoir_minus", 1, display );
-                constructSubgridComplex( buffer_reservoir_minus, "buffer_reservoir_minus", 1, display );
-                initial_reservoir_minus = PHOENIX::Type::host_vector<Type::complex>( (size_t)N_c * N_r );
-                constructSubgridComplex( k_reservoir_minus, "k_reservoir_minus_" + std::to_string( k_max ), (Type::uint32)k_max, compute );
-                addComponent( n, reservoir_minus, buffer_reservoir_minus, k_reservoir_minus, initial_reservoir_minus, /*reservoir=*/true );
-                continue;
-            }
-
-            // Input envelope matrices
-            if ( n == "pump" || n == "pump_plus" ) {
-                constructSubgridReal( pump_plus, "pump_plus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-            if ( n == "pump_minus" ) {
-                constructSubgridReal( pump_minus, "pump_minus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-            if ( n == "pulse" || n == "pulse_plus" ) {
-                constructSubgridComplex( pulse_plus, "pulse_plus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-            if ( n == "pulse_minus" ) {
-                constructSubgridComplex( pulse_minus, "pulse_minus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-            if ( n == "potential" || n == "potential_plus" ) {
-                constructSubgridReal( potential_plus, "potential_plus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-            if ( n == "potential_minus" ) {
-                constructSubgridReal( potential_minus, "potential_minus", (Type::uint32)slot.group_count, display );
-                continue;
-            }
-
-            // Auxiliary matrices
-            if ( n == "fft" || n == "fft_plus" ) {
-                if ( !use_fft ) continue;
-                fft_plus.construct( dispatcher, complex_elem, N_c * N_r, "fft_plus", compute );
-                fft_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_plus", 1, display );
-                bindFft( "psi", fft_plus, fft_mask_plus );
-                bindFft( "psi_plus", fft_plus, fft_mask_plus );
-                continue;
-            }
-            if ( n == "fft_minus" ) {
-                if ( !use_fft ) continue;
-                fft_minus.construct( dispatcher, complex_elem, N_c * N_r, "fft_minus", compute );
-                fft_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, complex_elem, "fft_display_minus", 1, display );
-                bindFft( "psi_minus", fft_minus, fft_mask_minus );
-                continue;
-            }
-            if ( n == "fft_mask" || n == "fft_mask_plus" ) {
-                if ( !use_fft ) continue;
-                fft_mask_plus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_plus", compute );
-                fft_mask_display_plus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_plus", 1, display );
-                continue;
-            }
-            if ( n == "fft_mask_minus" ) {
-                if ( !use_fft ) continue;
-                fft_mask_minus.construct( dispatcher, real_elem, N_c * N_r, "fft_mask_minus", compute );
-                fft_mask_display_minus.construct( dispatcher, N_r, N_c, 1, 1, 0, real_elem, "fft_mask_display_minus", 1, display );
-                continue;
-            }
-            // The regen noise matrix `dW` reuses the per-subgrid
-            // `random_number` + full-grid `random_number_full` staging buffer
-            // the device RNG fills.
-            if ( n == "dW" || n == "random_number" ) {
-                constructSubgridComplex( random_number, "dW", 1, compute );
-                random_number_full.construct( dispatcher, complex_elem, size_t( N_c ) * size_t( N_r ), "dW_full", compute );
-                continue;
-            }
-            if ( n == "rk_error" ) {
-                constructSubgridReal( rk_error, "rk_error", 1, display );
-                constructed_rk_error = true;
-                continue;
-            }
-            // `dW` and the temporal-amplitude matrices are declared but bound
-            // elsewhere.
+            constructSlot( slot, slot.group_count );
         }
 
         // The adaptive-step error matrix is required by every RK iterator even
         // when the active system does not declare it.
-        if ( !constructed_rk_error )
-            constructSubgridReal( rk_error, "rk_error", 1, display );
+        constructRealAt( rk_error, "rk_error", 1, display_ );
+
+        attachFftToComponents();
 
         // The exact span count is 2*subgrid_N_r + 6*halo (buildHaloMap's
         // row-span form), not a full-grid perimeter.
@@ -468,105 +319,270 @@ struct MatrixContainer {
     }
 
     /**
-     * @brief Type-erased device addresses of the matrices one kernel launch
-     *        binds, gathered for a given subgrid.
+     * @brief Allocate a declared slot (and its derived storage) on demand.
      *
-     * Null entries mean the matrix is not allocated (feature off / gated slot);
-     * kernels guard their use behind the matching feature flag.
+     * Used to grow an envelope's group count or to materialise a matrix that
+     * was not allocated at startup (a guard-off slot, an FFT buffer). The caller
+     * must mark the plan dirty so kernels re-emit with the new arguments.
+     *
+     * @param name    the declared matrix name.
+     * @param groups  desired group count (<=0 => the slot's declared count, or 1).
+     * @return        true when new storage was allocated.
      */
-    struct Pointers {
-        void* wavefunction_plus = nullptr;         ///< plus wavefunction
-        void* wavefunction_minus = nullptr;        ///< minus wavefunction
-        void* reservoir_plus = nullptr;            ///< plus reservoir
-        void* reservoir_minus = nullptr;           ///< minus reservoir
-        void* buffer_wavefunction_plus = nullptr;  ///< step buffer of the plus wavefunction
-        void* buffer_wavefunction_minus = nullptr; ///< step buffer of the minus wavefunction
-        void* buffer_reservoir_plus = nullptr;     ///< step buffer of the plus reservoir
-        void* buffer_reservoir_minus = nullptr;    ///< step buffer of the minus reservoir
+    bool ensure( const std::string& name, int groups ) {
+        const System::MatrixSlot* slot = registry_.slot( name );
+        if ( !slot ) return false;
+        if ( groups <= 0 ) groups = slot->group_count > 0 ? slot->group_count : 1;
 
-        void* pump_plus = nullptr;       ///< plus pump
-        void* pump_minus = nullptr;      ///< minus pump
-        void* pulse_plus = nullptr;      ///< plus pulse
-        void* pulse_minus = nullptr;     ///< minus pulse
-        void* potential_plus = nullptr;  ///< plus potential
-        void* potential_minus = nullptr; ///< minus potential
+        // Already fully allocated with the desired group count?
+        const bool grew = ensureSlot( *slot, groups );
+        if ( grew ) attachFftToComponents();
+        return grew;
+    }
 
-        void* k_wavefunction_plus = nullptr;  ///< K stages of the plus wavefunction
-        void* k_wavefunction_minus = nullptr; ///< K stages of the minus wavefunction
-        void* k_reservoir_plus = nullptr;     ///< K stages of the plus reservoir
-        void* k_reservoir_minus = nullptr;    ///< K stages of the minus reservoir
+    /** @brief The active backend's dispatcher, cached for on-demand allocation. */
+    Dispatcher* dispatcher_ = nullptr;
+    /** @brief The runtime device-precision ceiling, cached for on-demand allocation. */
+    DSL::PrecisionCeiling precision_ = DSL::PrecisionCeiling::FP32;
+    /** @brief True while the GUI renders (display persistence), cached. */
+    bool render_active_ = false;
+    /** @brief Geometry, cached for on-demand allocation. */
+    int N_c_ = 0, N_r_ = 0, subgrids_columns_ = 1, subgrids_rows_ = 1, halo_size_ = 0, k_max_ = 1;
+    /** @brief True when FFT buffers are allocated this run. */
+    bool use_fft_ = false;
+    /** @brief Cached device element types / persistence. */
+    DSL::VectorType complex_elem_ = DSL::VectorType::Complex32;
+    DSL::VectorType real_elem_ = DSL::VectorType::Float32;
+    BufferPersistence display_ = BufferPersistence::PersistentDevice;
+    BufferPersistence compute_ = BufferPersistence::PersistentDevice;
 
-        void* fft_plus = nullptr;       ///< FFT scratch of the plus wavefunction
-        void* fft_minus = nullptr;      ///< FFT scratch of the minus wavefunction
-        void* fft_mask_plus = nullptr;  ///< FFT mask of the plus wavefunction
-        void* fft_mask_minus = nullptr; ///< FFT mask of the minus wavefunction
+    /** @brief Named grid storage (complex family). Keyed by declared name. */
+    std::map<std::string, PHOENIX::DeviceMatrix<Type::complex>> complex_mats_;
+    /** @brief Named grid storage (real family). Keyed by declared name. */
+    std::map<std::string, PHOENIX::DeviceMatrix<Type::real>> real_mats_;
+    /** @brief Full-grid tagged buffers (FFT spectrum/mask), keyed by declared name. */
+    std::map<std::string, PHOENIX::TaggedDeviceBuffer> tagged_mats_;
+    /** @brief State initial-condition host vectors, keyed by component name. */
+    std::map<std::string, PHOENIX::Type::host_vector<Type::complex>> initial_host_;
 
-        void* random_number = nullptr; ///< per-subgrid stochastic noise buffer
+    /** @brief Regen noise fields (grid + full staging). */
+    std::vector<RegenField> regen_fields_;
+    /** @brief Resolved envelope matrix handles (hot launch path). */
+    std::vector<EnvelopeBinding> envelope_bindings_;
 
-        void* rk_error = nullptr; ///< adaptive-step error estimate
-
-        int* halo_map = nullptr; ///< cross-subgrid halo copy map
-
-        std::nullptr_t discard = nullptr; ///< null placeholder for an unused binding
-    };
+    /** Adaptive-step error estimate (solver-internal scratch). */
+    PHOENIX::DeviceMatrix<Type::real> rk_error;
 
     /**
-     * @brief Gather the type-erased device addresses of the matrices one kernel
-     *        launch binds, for a given subgrid.
-     *
-     * Minus components stay null unless twin mode is enabled; the kernels test
-     * for null before using them.
+     * The halo map is handed to a DSL kernel as a binding, so it must be
+     * allocated by the ACTIVE backend. `halo_map_host` keeps the host copy; its
+     * size is needed on the host.
      */
-    Pointers pointers( const Type::uint32 subgrid ) {
-        Pointers ptrs;
+    TaggedDeviceBuffer halo_map;
+    std::vector<int> halo_map_host;
 
-        ptrs.wavefunction_plus = wavefunction_plus.getDevicePtr( subgrid );
-        ptrs.buffer_wavefunction_plus = buffer_wavefunction_plus.getDevicePtr( subgrid );
+    /** Description of what the active system owns, built in constructAll(). */
+    PHOENIX::System::MatrixRegistry registry_;
 
-        ptrs.reservoir_plus = reservoir_plus.getDevicePtr( subgrid );
-        ptrs.buffer_reservoir_plus = buffer_reservoir_plus.getDevicePtr( subgrid );
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
 
-        ptrs.pump_plus = pump_plus.getDevicePtr( subgrid );
-        ptrs.pulse_plus = pulse_plus.getDevicePtr( subgrid );
-        ptrs.potential_plus = potential_plus.getDevicePtr( subgrid );
+    /** @brief Construct a complex grid matrix at the cached geometry. */
+    void constructComplexAt( PHOENIX::DeviceMatrix<Type::complex>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
+        m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, complex_elem_, name, groups, p );
+    }
+    /** @brief Construct a real grid matrix at the cached geometry. */
+    void constructRealAt( PHOENIX::DeviceMatrix<Type::real>& m, const std::string& name, Type::uint32 groups, BufferPersistence p ) {
+        m.construct( *dispatcher_, N_r_, N_c_, subgrids_columns_, subgrids_rows_, halo_size_, real_elem_, name, groups, p );
+    }
+    /** @brief Construct a full-grid (1x1, halo-0) display matrix. */
+    void constructDisplayComplex( const std::string& name ) {
+        auto& m = complex_mats_[name];
+        m = PHOENIX::DeviceMatrix<Type::complex>{};
+        m.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, complex_elem_, name, 1, display_ );
+    }
+    void constructDisplayReal( const std::string& name ) {
+        auto& m = real_mats_[name];
+        m = PHOENIX::DeviceMatrix<Type::real>{};
+        m.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, real_elem_, name, 1, display_ );
+    }
 
-        ptrs.k_wavefunction_plus = k_wavefunction_plus.getDevicePtr( subgrid );
-        ptrs.k_reservoir_plus = k_reservoir_plus.getDevicePtr( subgrid );
+    /** @brief Append a state component for `name` after its storage exists. */
+    void addComponent( const std::string& name, PHOENIX::DeviceMatrix<Type::complex>& cur,
+                       PHOENIX::DeviceMatrix<Type::complex>& buf, PHOENIX::DeviceMatrix<Type::complex>& k,
+                       PHOENIX::Type::host_vector<Type::complex>& init ) {
+        StateComponent c;
+        c.name = name;
+        c.slot_index = registry_.find( name );
+        if ( c.slot_index >= 0 ) {
+            const System::MatrixSlot& s = registry_.slot( (std::size_t)c.slot_index );
+            c.normalize = s.normalize;
+            c.error_exclude = s.error_exclude;
+        }
+        c.current = &cur;
+        c.buffer = &buf;
+        c.kstage = &k;
+        c.initial = &init;
+        state_components_.push_back( c );
+    }
 
-        ptrs.fft_plus = fft_plus.devicePtr();
-        if ( use_fft ) {
-            ptrs.fft_mask_plus = fft_mask_plus.devicePtr();
+    /** @brief Construct every form of a declared slot (allocation path). */
+    void constructSlot( const PHOENIX::System::MatrixSlot& slot, int groups ) {
+        const std::string& n = slot.name;
+
+        // --- State component: current + buffer + k-stage + initial host. ---
+        if ( slot.role == PHOENIX::System::MatrixRole::State ) {
+            auto& cur = complex_mats_[n];
+            constructComplexAt( cur, n, 1, display_ );
+            auto& buf = complex_mats_[n + "#buffer"];
+            constructComplexAt( buf, n + "#buffer", 1, display_ );
+            auto& init = initial_host_[n];
+            init.assign( (size_t)N_c_ * N_r_, Type::complex( 0.0, 0.0 ) );
+            auto& k = complex_mats_[n + "#k"];
+            constructComplexAt( k, n + "#k_" + std::to_string( k_max_ ), (Type::uint32)k_max_, compute_ );
+            addComponent( n, cur, buf, k, init );
+            return;
         }
 
-        if ( use_stochastic ) {
-            ptrs.random_number = random_number.getDevicePtr( subgrid );
+        // --- A state's initial-condition source: no grid storage of its own. ---
+        if ( slot.init_source ) return;
+
+        // --- FFT spectrum scratch (`<matrix>_fft`). ---
+        if ( slot.fft_scratch ) {
+            if ( !use_fft_ ) return;
+            auto& t = tagged_mats_[n];
+            t.construct( *dispatcher_, complex_elem_, size_t( N_c_ ) * size_t( N_r_ ), n, compute_ );
+            constructDisplayComplex( n );
+            return;
         }
 
-        ptrs.rk_error = rk_error.getDevicePtr( subgrid );
-
-        ptrs.halo_map = static_cast<int*>( halo_map.devicePtr() );
-
-        if ( not use_twin_mode )
-            return ptrs;
-
-        ptrs.wavefunction_minus = wavefunction_minus.getDevicePtr( subgrid );
-        ptrs.reservoir_minus = reservoir_minus.getDevicePtr( subgrid );
-        ptrs.buffer_wavefunction_minus = buffer_wavefunction_minus.getDevicePtr( subgrid );
-        ptrs.buffer_reservoir_minus = buffer_reservoir_minus.getDevicePtr( subgrid );
-
-        ptrs.pump_minus = pump_minus.getDevicePtr( subgrid );
-        ptrs.pulse_minus = pulse_minus.getDevicePtr( subgrid );
-        ptrs.potential_minus = potential_minus.getDevicePtr( subgrid );
-
-        ptrs.k_wavefunction_minus = k_wavefunction_minus.getDevicePtr( subgrid );
-        ptrs.k_reservoir_minus = k_reservoir_minus.getDevicePtr( subgrid );
-
-        ptrs.fft_minus = fft_minus.devicePtr();
-        if ( use_fft ) {
-            ptrs.fft_mask_minus = fft_mask_minus.devicePtr();
+        // --- FFT mask (named by another matrix's `& fft mask`). ---
+        if ( slot.is_fft_mask ) {
+            if ( !use_fft_ || groups <= 0 ) return;
+            const DSL::VectorType elem = slot.complex_family ? complex_elem_ : real_elem_;
+            auto& t = tagged_mats_[n];
+            t.construct( *dispatcher_, elem, size_t( N_c_ ) * size_t( N_r_ ), n, compute_ );
+            if ( slot.complex_family ) constructDisplayComplex( n );
+            else constructDisplayReal( n );
+            return;
         }
 
-        return ptrs;
+        // --- Regen noise field (`regen` + `init random`): grid + full staging. ---
+        if ( slot.regen && slot.random ) {
+            auto& grid = complex_mats_[n];
+            constructComplexAt( grid, n, 1, compute_ );
+            auto& full = complex_mats_[n + "#full"];
+            full = PHOENIX::DeviceMatrix<Type::complex>{};
+            full.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, complex_elem_, n + "#full", 1, compute_ );
+            RegenField rf;
+            rf.name = n;
+            rf.grid = &grid;
+            rf.full = &full;
+            regen_fields_.push_back( rf );
+            return;
+        }
+
+        // --- The solver-internal adaptive-error scratch is allocated below. ---
+        if ( n == "rk_error" ) return;
+
+        // --- Any other input/auxiliary grid matrix. ---
+        const Type::uint32 g = (Type::uint32)( groups > 0 ? groups : 1 );
+        if ( slot.complex_family ) {
+            auto& m = complex_mats_[n];
+            m = PHOENIX::DeviceMatrix<Type::complex>{};
+            constructComplexAt( m, n, g, display_ );
+        } else {
+            auto& m = real_mats_[n];
+            m = PHOENIX::DeviceMatrix<Type::real>{};
+            constructRealAt( m, n, g, display_ );
+        }
+    }
+
+    /**
+     * @brief Allocate `slot` if missing (or if a grid matrix's group count
+     *        differs); no-op otherwise.
+     * @return true when new storage was allocated.
+     */
+    bool ensureSlot( const PHOENIX::System::MatrixSlot& slot, int groups ) {
+        const std::string& n = slot.name;
+
+        if ( slot.role == PHOENIX::System::MatrixRole::State ) {
+            if ( component( n ) ) return false;
+            constructSlot( slot, groups );
+            return true;
+        }
+        if ( slot.init_source ) return false;
+
+        if ( slot.fft_scratch ) {
+            if ( use_fft_ && tagged_mats_.count( n ) && tagged_mats_[n].count() > 0 ) return false;
+            use_fft_ = true;
+            constructSlot( slot, groups );
+            return true;
+        }
+        if ( slot.is_fft_mask ) {
+            if ( tagged_mats_.count( n ) && tagged_mats_[n].count() > 0 ) return false;
+            if ( groups <= 0 ) return false;
+            use_fft_ = true;
+            constructSlot( slot, groups );
+            return true;
+        }
+        if ( slot.regen && slot.random ) {
+            if ( regenField( n ) ) return false;
+            constructSlot( slot, groups );
+            return true;
+        }
+        if ( n == "rk_error" ) return false;
+
+        const Type::uint32 g = (Type::uint32)( groups > 0 ? groups : 1 );
+        if ( slot.complex_family ) {
+            auto it = complex_mats_.find( n );
+            if ( it != complex_mats_.end() && it->second.getTotalSize() > 0 && it->second.matrixCount() == g ) return false;
+            constructSlot( slot, groups );
+            return true;
+        }
+        auto it = real_mats_.find( n );
+        if ( it != real_mats_.end() && it->second.getTotalSize() > 0 && it->second.matrixCount() == g ) return false;
+        constructSlot( slot, groups );
+        return true;
+    }
+
+    /** @brief Attach FFT scratch/mask to the owning state components. */
+    void attachFftToComponents() {
+        for ( StateComponent& c : state_components_ ) {
+            const System::MatrixSlot* s = registry_.slot( c.name );
+            if ( !s || !s->fft ) continue;
+            auto it = tagged_mats_.find( c.name + "_fft" );
+            if ( it == tagged_mats_.end() || it->second.count() == 0 ) continue;
+            c.has_fft = true;
+            c.fft = &it->second;
+            c.fft_mask = nullptr;
+            if ( s->fft_mask ) {
+                auto mit = tagged_mats_.find( *s->fft_mask );
+                if ( mit != tagged_mats_.end() && mit->second.count() > 0 ) c.fft_mask = &mit->second;
+            }
+        }
+    }
+
+   public:
+    /**
+     * @brief Rebuild the hot-path envelope binding list from the declared
+     *        envelope slot names. Called once after constructAll(), and again
+     *        after an on-demand allocation changes the storage set.
+     * @param envelope_names  the active system's declared `& envelope` matrices.
+     */
+    void buildEnvelopeBindings( const std::vector<std::string>& envelope_names ) {
+        envelope_bindings_.clear();
+        for ( const std::string& n : envelope_names ) {
+            SlotHandle h = handleFor( n );
+            if ( !h.bound ) continue;
+            if ( !h.complex_mat && !h.real_mat ) continue;
+            EnvelopeBinding b;
+            b.name = n;
+            b.complex_mat = h.complex_mat;
+            b.real_mat = h.real_mat;
+            envelope_bindings_.push_back( b );
+        }
     }
 };
 

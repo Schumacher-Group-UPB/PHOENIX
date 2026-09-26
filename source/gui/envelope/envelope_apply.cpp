@@ -5,6 +5,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/envelope/envelope_model.hpp"
@@ -147,18 +148,37 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
 
     if ( !ctx.envelopes.validIndex( p.selected_target ) )
         return;
+
+    // Build the proposed envelope first: its group count decides how many matrix
+    // slots the target needs.
+    Envelope tmp = buildEnvelopeFromPanel( p );
+
+    // Allocate any missing storage on demand — a slot never populated at startup,
+    // or a temporal-group count that grew since launch. A no-op when the target
+    // already has enough slots. Done under the ScopedSolverPause taken above.
+    if ( Solver* solver = ctx.solverOrNull() ) {
+        const std::string slot_name = ctx.envelopes[p.selected_target].label;
+        const int need = std::max( 1, tmp.groupSize() );
+        if ( solver->ensureMatrix( slot_name, need ) ) {
+            // The GUI registries captured the old (or absent) targets; rebuild
+            // so the apply below sees the freshly allocated storage.
+            ctx.matrices.build( *solver );
+            ctx.envelopes.build( *solver );
+            if ( !ctx.envelopes.validIndex( p.selected_target ) )
+                return;
+        }
+    }
+
     auto& desc = ctx.envelopes[p.selected_target];
 
     if ( !desc.available ) {
-        p.last_apply_status = "Error: matrix not allocated (run with -dense)";
+        p.last_apply_status = "Error: matrix not allocated";
         return;
     }
 
     // No targets at all: the registry was rebuilt from parameters only, which is
-    // what happens after a run is stopped. `available` still describes the
-    // CONFIGURATION (use_pumps &c.), not the presence of device memory, so this
-    // is the check that catches it. Falling through would land in the host-size
-    // check below and report a misleading "buffer smaller than the grid".
+    // what happens after a run is stopped. Falling through would land in the
+    // host-size check below and report a misleading "buffer smaller than the grid".
     if ( !desc.host_target && !desc.real_target && !desc.cmplx_target ) {
         p.last_apply_status = "Error: no live run to apply to";
         return;
@@ -178,8 +198,6 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
         sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
     };
-
-    Envelope tmp = buildEnvelopeFromPanel( p );
 
     const size_t W = (size_t)sys.p.N_c, H = (size_t)sys.p.N_r;
     const size_t N_apply = W * H;

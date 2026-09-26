@@ -455,6 +455,21 @@ class Solver : public PHOENIX::Bench::Sink {
     /** @brief Evaluates the envelopes on the host and uploads them into the device matrices. */
     void initializeMatricesFromSystem();
 
+    /**
+     * @brief Allocate a declared matrix on demand (live envelope edit / replay).
+     *
+     * Constructs missing storage (and derived k-stage/buffer/FFT/regen storage),
+     * rebuilds the hot-path envelope bindings and marks the plan dirty so the
+     * kernels re-emit with the new arguments. A no-op when the matrix already
+     * exists with at least @p groups groups. Must be called with the solver
+     * parked.
+     *
+     * @param name    the declared matrix name.
+     * @param groups  desired group count (<=0 uses the declared count).
+     * @return        true when new storage was allocated.
+     */
+    bool ensureMatrix( const std::string& name, int groups = 0 );
+
     /** @brief Builds the halo map that the cross-subgrid exchange kernels index through. */
     void initializeHaloMap();
 

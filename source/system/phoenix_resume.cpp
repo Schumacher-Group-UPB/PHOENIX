@@ -222,7 +222,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
 
         // FFT scratch/mask: a full-grid tagged buffer, not a subgrid DeviceMatrix.
         if ( h.tagged ) {
-            if ( slot.fft_filter_by && !fft_scheduled ) continue;
+            if ( slot.fft_scratch && !fft_scheduled ) continue;
             if ( h.tagged->count() == 0 ) continue;
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( (std::size_t)system.p.N_c * system.p.N_r );

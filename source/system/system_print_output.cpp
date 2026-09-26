@@ -596,8 +596,6 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Calculated until t = " << p.t << "ps\n";
     if ( fftScheduled() )
         os << "Applying FFT every " << formatCadence( fft_cadence ) << "\n";
-    else if ( use_fft_mask )
-        os << "FFT filter mask configured but --fft not given (filter disabled)\n";
     os << "Output variables and plots every " << formatCadence( output_schedule.global ) << "\n";
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
         const auto ch = static_cast<OutputChannel>( c );
@@ -654,8 +652,11 @@ void PHOENIX::SystemParameters::printCMD( double complete_duration, double compl
     stats.ms_per_iter  = complete_iterations > 0.0 ? complete_duration / complete_iterations * 1e3 : 0.0;
     stats.memory_mb    = (double)DeviceMatrixBase::global_total_device_mb_max;
     stats.iterator     = iterator;
-    stats.system       = std::string( use_twin_mode ? "TE/TM" : "Scalar" )
-                       + ( evaluateStochastic() ? " +stoch" : "" );
+    {
+        const std::size_t ncomp = System::activeDocument().stateMatrices().size();
+        stats.system = ( ncomp > 1 ? std::to_string( ncomp ) + "-component" : "Scalar" )
+                     + ( evaluateStochastic() ? " +stoch" : "" );
+    }
     stats.precision    = DSL::precisionCeilingName( precision );
     stats.backend      = backend;
     stats.grid         = std::to_string( p.N_c ) + "x" + std::to_string( p.N_r );

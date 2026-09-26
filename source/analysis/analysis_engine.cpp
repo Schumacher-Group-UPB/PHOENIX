@@ -304,11 +304,18 @@ void AnalysisEngine::setObservables( std::vector<ObservableSpec> observables,
         ObservableState st;
         st.spec = std::move( spec );
         // A scalar-key observable appends a column to scalar.txt; a name that
-        // collides with a built-in scalar series would corrupt that column.
-        static const char* kReserved[] = { "t", "index", "min_plus", "max_plus", "min_minus", "max_minus" };
-        bool reserved = false;
-        for ( const char* r : kReserved )
-            if ( st.spec.name == r ) { reserved = true; break; }
+        // collides with a built-in scalar series would corrupt that column. The
+        // reserved set is `t`, `index` and each active state component's
+        // `<name>_min` / `<name>_max` extrema columns (derived from the
+        // document, not hardcoded).
+        bool reserved = ( st.spec.name == "t" || st.spec.name == "index" );
+        if ( !reserved ) {
+            const System::SystemDocument& doc = System::activeDocument();
+            for ( int ci : doc.stateMatrices() ) {
+                const std::string& n = doc.matrices[(std::size_t)ci].name;
+                if ( st.spec.name == n + "_min" || st.spec.name == n + "_max" ) { reserved = true; break; }
+            }
+        }
         if ( reserved ) {
             error += "observable '" + st.spec.name + "': name collides with a built-in scalar column\n";
             continue;

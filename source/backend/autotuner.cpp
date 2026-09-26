@@ -204,8 +204,6 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
 
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Nonlinear;
-        key.tetm = sys.use_twin_mode;
-        key.reservoir = sys.use_reservoir;
         jit.kernelSync( key );
 
         KernelRuntime::MatrixBindings m;
@@ -260,12 +258,6 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     phys.stage = 1;
     phys.ch = int( ch );
     phys.w = 0.0;
-    phys.tetm = sys.use_twin_mode;
-    phys.reservoir = sys.use_reservoir;
-    phys.pulse = sys.use_pulses;
-    phys.pump = sys.use_pumps;
-    phys.potential = sys.use_potentials;
-    phys.stochastic = sys.use_stochastic;
     jit.kernelSync( phys );
 
     KernelRuntime::MatrixBindings pm;
@@ -284,7 +276,14 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
         pm.emplace( s.name + "_amp", DSL::SlangBuffer{ cbase, g } );
         pm.emplace( s.name + "_amp_next", DSL::SlangBuffer{ cbase, g } );
     }
-    pm.emplace( "dW", DSL::SlangBuffer{ cbase, stage_stride } );
+    // Regen noise fields are referenced by their declared names.
+    for ( const System::MatrixDecl& m : System::activeDocument().matrices ) {
+        if ( !m.regen ) continue;
+        bool random = false;
+        for ( const System::InitLayer& l : m.init )
+            if ( l.kind == System::InitKind::Random ) { random = true; break; }
+        if ( random ) pm.emplace( m.name, DSL::SlangBuffer{ cbase, stage_stride } );
+    }
 
     const LaunchShape pshape = defaultLaunchShape( sys.block_size, sys.p.subgrid_N_c + 2 * ch, sys.p.subgrid_N_r + 2 * ch );
     const double physics_us =
@@ -296,8 +295,6 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     sum.stage = 1;
     sum.ch = int( ch );
     sum.complex_dt = sys.imag_time_amplitude != 0.0;
-    sum.stochastic = sys.use_stochastic;
-    sum.reservoir = sys.use_reservoir;
     sum.weights = { 1.0 };
     // Select the system summation hook for the primary wavefunction component so
     // the timed kernel includes the hook arithmetic. Derived from the active
@@ -305,10 +302,9 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     {
         const System::SystemDocument& doc = System::activeDocument();
         for ( int ci : doc.stateMatrices() ) {
-            const std::string& n = doc.matrices[(std::size_t)ci].name;
-            if ( n == "n" || n.rfind( "n_", 0 ) == 0 ) continue;
-            if ( n.find( "minus" ) != std::string::npos ) continue;
-            sum.hook_target = n;
+            const System::MatrixDecl& d = doc.matrices[(std::size_t)ci];
+            if ( d.error_exclude ) continue;
+            sum.hook_target = d.name;
             break;
         }
     }
@@ -318,12 +314,14 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     sm.emplace( "in", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "out", DSL::SlangBuffer{ cbase, stage_stride } );
     sm.emplace( "k", DSL::SlangBuffer{ cbase, stage_stride } );
-    if ( sys.use_stochastic )
-        sm.emplace( "dW", DSL::SlangBuffer{ rbase, stage_stride } );
-    if ( sys.use_reservoir ) {
-        sm.emplace( "in_n", DSL::SlangBuffer{ cbase, stage_stride } );
-        sm.emplace( "in_n_plus", DSL::SlangBuffer{ cbase, stage_stride } );
-        sm.emplace( "in_n_minus", DSL::SlangBuffer{ cbase, stage_stride } );
+    // Hook inputs: every declared state component's `in_<name>` plus any regen
+    // noise field, all bound as a superset (the hook declares only what it uses).
+    for ( const System::MatrixDecl& m : System::activeDocument().matrices ) {
+        if ( m.role == System::MatrixRole::State )
+            sm.emplace( "in_" + m.name, DSL::SlangBuffer{ cbase, stage_stride } );
+        if ( m.regen )
+            for ( const System::InitLayer& l : m.init )
+                if ( l.kind == System::InitKind::Random ) { sm.emplace( m.name, DSL::SlangBuffer{ rbase, stage_stride } ); break; }
     }
     // The summation kernel processes kSummationElementsPerThread elements per
     // thread, so it is launched over ceil(domain/ept) threads — NOT the physics
@@ -402,9 +400,9 @@ std::string Autotuner::cacheKey() const {
     // The number of declared state matrices sizes the fused kernel's shared tiles,
     // so a system with a different component count must not reuse this result.
     s += "|nc" + std::to_string( System::activeDocument().stateMatrices().size() );
-    s += "|f" + std::to_string( int( sys.use_twin_mode ) ) + std::to_string( int( sys.use_reservoir ) )
-         + std::to_string( int( sys.use_pulses ) ) + std::to_string( int( sys.use_pumps ) )
-         + std::to_string( int( sys.use_potentials ) ) + std::to_string( int( sys.use_stochastic ) );
+    // Feature identity: the evaluated guard define map, exactly what the
+    // emitters bake (no hardcoded guard names).
+    for ( const auto& [name, value] : sys.guard_defines ) s += "|" + name + std::to_string( value );
     s += "|ov" + std::to_string( int( sys.block_size_explicit ) ) + std::to_string( int( sys.subgrids_explicit ) );
     return DSL::hex64( DSL::fnv1a64( s ) );
 }
@@ -483,9 +481,9 @@ void Autotuner::writeReport( const Result& chosen, const std::vector<Timing>& ro
         out << "  precision          : " << DSL::precisionCeilingName( sys.precision ) << "\n";
         out << "  grid               : " << sys.p.N_c << " x " << sys.p.N_r << "  (halo " << sys.p.halo_size << ")\n";
         out << "  iterator           : " << sys.iterator << "  (k_max " << solver_.maximum_k_used() << ")\n";
-        out << "  features           : tetm=" << int( sys.use_twin_mode ) << " reservoir=" << int( sys.use_reservoir )
-            << " pulse=" << int( sys.use_pulses ) << " pump=" << int( sys.use_pumps )
-            << " potential=" << int( sys.use_potentials ) << " stochastic=" << int( sys.use_stochastic ) << "\n";
+        out << "  features           :";
+        for ( const auto& [name, value] : sys.guard_defines ) out << " " << name << "=" << value;
+        out << "\n";
         out << "  cache key          : " << cacheKey() << "\n\n";
 
         out << "Result\n";
@@ -625,12 +623,6 @@ KernelRuntime::Key fusedBaseKeyFor( Solver& solver ) {
     auto& sys = solver.system;
     KernelRuntime::Key base;
     base.family = KernelRuntime::Family::FusedRK;
-    base.tetm = sys.use_twin_mode;
-    base.reservoir = sys.use_reservoir;
-    base.pulse = sys.use_pulses;
-    base.pump = sys.use_pumps;
-    base.potential = sys.use_potentials;
-    base.stochastic = sys.use_stochastic;
     base.components = int( System::activeDocument().stateMatrices().size() );
     base.complex_dt = sys.use_imaginary_time && sys.imag_time_amplitude != 0.0;
     base.fused_plan = solver.fixedStepPlan();

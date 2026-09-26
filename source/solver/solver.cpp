@@ -402,7 +402,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
             fft_cached_t_ = system.p.t;
             fft_cached_iter_ = system.iteration;
             fft_cached_wall_ = std::chrono::steady_clock::now();
-            applyFFTFilter( system.use_fft_mask );
+            applyFFTFilter( true );
         }
     }
 
@@ -417,8 +417,10 @@ void Solver::regenerateRegenMatrices() {
     if ( !system.evaluateStochastic() ) return;
 
     // A `& regen` matrix re-evaluates its init layers every iteration, but only
-    // while its guard is active. Today the only bound regen matrix is the
-    // RNG-backed `dW`. Regeneration is deliberately outside the recorded plan.
+    // while its guard is active. The only bound regen matrices are the
+    // RNG-backed noise fields (the GP bodies call theirs `dW`). Regeneration is
+    // deliberately outside the recorded plan. Driven by the resolved regen
+    // field list, so the field's declared name is irrelevant.
     const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
 
     Compute::Device::NoiseRequest req;
@@ -429,27 +431,32 @@ void Solver::regenerateRegenMatrices() {
     req.dx                 = system.p.dx;
     req.dy                 = system.p.dy;
 
-    for ( const auto& slot : matrix.registry().slots() ) {
-        if ( !slot.regen || !slot.active ) continue;
-        if ( slot.name != "dW" && slot.name != "random_number" ) continue;
-
+    for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
+        if ( !rf.grid || !rf.full ) continue;
         // Generate the WHOLE-grid noise field, then scatter it into the
         // per-subgrid buffers. Generating on the full grid keeps correlated
         // noise continuous across subgrid boundaries, and the per-subgrid
         // scatter gives every subgrid an independent slice. Halos are
         // synchronized from neighbours afterwards, exactly like the
         // wavefunction.
-        rng_->generateNoise( matrix.random_number_full.devicePtr(), system.p.N2,
-                             matrix.random_number_full.elem(), amp, amp, req );
-        matrix.random_number.toSubgrids( matrix.random_number_full.devicePtr() );
+        rng_->generateNoise( rf.full->getDevicePtr( 0 ), system.p.N2,
+                             rf.full->deviceElemType(), amp, amp, req );
+        rf.grid->toSubgrids( rf.full->getDevicePtr( 0 ) );
         if ( system.p.halo_size > 0 )
-            dispatcher().synchronizeHalos( 0, matrix.random_number.getSubgridDevicePtrs(),
-                                           matrix.random_number.deviceElemType() );
+            dispatcher().synchronizeHalos( 0, rf.grid->getSubgridDevicePtrs(),
+                                           rf.grid->deviceElemType() );
     }
 }
 
 bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_steps ) {
-    Type::real normalization_factor = matrix.buffer_wavefunction_plus.norm();
+    // The error norm (errorK) accumulates over every non-excluded state
+    // component, so the denominator sums the same components' step buffers.
+    Type::real normalization_factor = 0.0;
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( c.error_exclude ) continue;
+        normalization_factor += c.buffer->norm();
+    }
+    if ( normalization_factor <= Type::real( 0 ) ) normalization_factor = Type::real( 1 );
     Type::real integrated_error = matrix.rk_error.sum();
 
     Type::real final_error = std::abs( integrated_error / normalization_factor );
@@ -494,10 +501,12 @@ void Solver::setRngStep( std::uint64_t step ) {
 }
 
 void Solver::clearRandomNumberBuffer() {
-    // The buffer is only constructed when the run launched with stochastic
-    // noise enabled; without one there is nothing to clear.
-    if ( system.use_stochastic )
-        matrix.random_number.zeroDevice();
+    // The buffers are only constructed for active regen noise fields; without
+    // one there is nothing to clear.
+    for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
+        if ( rf.grid ) rf.grid->zeroDevice();
+        if ( rf.full ) rf.full->zeroDevice();
+    }
 }
 
 void Solver::setRngEngine( const std::string& engine ) {
@@ -509,7 +518,7 @@ void Solver::setRngEngine( const std::string& engine ) {
 void Solver::drainMatricesToHost() {
     // Iterate the declared state components (current + buffer) instead of
     // naming GP matrices. The active slot set already encodes the
-    // reservoir/twin gating, so no `use_reservoir`/`use_twin_mode` branch here.
+    // component gating is already encoded in the resolved StateComponent list.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         c.current->deviceToHostSync( 0, /*keep_host=*/true );
         c.buffer->deviceToHostSync( 0, /*keep_host=*/true );

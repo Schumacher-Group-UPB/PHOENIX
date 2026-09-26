@@ -24,30 +24,24 @@ SSFM::SSFM( SystemParameters& system ) : Solver( system ) {
 // stays a library (cuFFT).
 void SSFM::step( bool variable_time_step ) {
     const LaunchShape shape = getLaunchParameters( system.p.N_c, system.p.N_r );
-    MatrixContainer::Pointers dp = matrix.pointers( 0 );
     auto& jit = dispatcher().jit();
     const size_t full = size_t( system.p.N_c ) * system.p.N_r;
 
     auto linearKey = [&]() {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::LinearFourier;
-        key.tetm = system.use_twin_mode;
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
     auto nonlinearKey = [&]() {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Nonlinear;
-        key.tetm = system.use_twin_mode;
-        key.reservoir = system.use_reservoir;
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
     auto independentKey = [&]() {
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Independent;
-        key.tetm = system.use_twin_mode;
-        key.reservoir = system.use_reservoir;
         key.components = int( matrix.declaredStateComponents().size() );
         return key;
     };
@@ -80,7 +74,7 @@ void SSFM::step( bool variable_time_step ) {
                 m.emplace( StateBindings::out( n ), DSL::SlangBuffer{ nullptr, full } );
             }
         }
-        bindEnvelopeInputs( m, *this, matrix, 0, full, dp.random_number, full );
+        bindEnvelopeInputs( m, *this, matrix, 0, full );
         return m;
     };
     auto linearBindings = [&]() { return ssfmBindings( BufferRole::Current, BufferRole::Current ); };

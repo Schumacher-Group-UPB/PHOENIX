@@ -27,25 +27,29 @@ void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
         return;
 
     auto& s = ctx.snapshots.snapshots[snapshot_index];
-    if ( s.wf_plus.empty() )
+    // Preview the first captured state component (the primary wavefunction).
+    const Type::host_vector<Type::complex>* wf = nullptr;
+    for ( const auto& [name, v] : s.states )
+        if ( !v.empty() ) { wf = &v; break; }
+    if ( !wf )
         return; // disk-only not yet loaded; nothing to show
 
     const int W = kPreviewSize, H = kPreviewSize;
     preview_.init( W, H );
 
-    // Downsample wf_plus abs2 into the preview pixels.
+    // Downsample the field abs2 into the preview pixels.
     const size_t Nc = ctx.system().p.N_c;
     const size_t Nr = ctx.system().p.N_r;
     if ( Nc == 0 || Nr == 0 ) return;
     // The snapshot may have been captured on a different grid — never index
     // beyond the loaded data.
-    if ( s.wf_plus.size() < Nc * Nr ) return;
+    if ( wf->size() < Nc * Nr ) return;
 
     // Value at the preview texel (r, c) for the current mode.
     const auto sampleValue = [&]( int r, int c ) -> double {
         const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
         const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
-        const auto&   z = s.wf_plus[sr * Nc + sc];
+        const auto&   z = (*wf)[sr * Nc + sc];
         if      ( preview_mode_ == 1 ) return (double)Math::real( z );
         else if ( preview_mode_ == 2 ) return (double)Math::imag( z );
         else                           return (double)Math::abs2( z );
@@ -110,7 +114,10 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             preview_dirty_ = true;
     }
 
-    if ( s.wf_plus.empty() ) {
+    bool has_data = false;
+    for ( const auto& [name, v] : s.states )
+        if ( !v.empty() ) { has_data = true; break; }
+    if ( !has_data ) {
         ImGui::TextWrapped( "Snapshot has no RAM matrix data (disk-only, not loaded). "
                             "Restore it first, or it will load on restore." );
     } else {

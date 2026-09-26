@@ -173,16 +173,6 @@ class KernelRuntime {
         int stage = 0;              ///< 1..k_max for physics/summation
         int ch = 0;                 ///< baked current halo (0 for full-grid kernels)
         double w = 0.0;             ///< baked RK stage abscissa (physics)
-        /**
-         * @brief Legacy feature flags: TE/TM twin mode, reservoir coupling, pulse,
-         * pump, potential and stochastic noise. They still drive physicsFlags()
-         * (the PHOENIX_USE_* defines a GP body gates on), but they are NO LONGER
-         * part of cacheKey(): since C1 the feature identity is the evaluated
-         * guard define map, which emitKernel() bakes into the source and folds
-         * into the variant group as a define-map digest.
-         */
-        bool tetm = false, reservoir = false, pulse = false, pump = false,
-             potential = false, stochastic = false;
         bool complex_dt = false;    ///< summation: -i*dt update
         bool reset = true;          ///< error only: overwrite (true) vs accumulate
         std::vector<double> weights;///< summation: Butcher coefficients

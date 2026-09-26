@@ -22,7 +22,7 @@ m : float64 | float32 = 1.0 description "Particle mass (in units where hbar = 1)
 
 -- Matrices --
 psi : complex64 | complex32 & matrix & state & output & init envelope initial_state & default 0.0
-initial_state : complex64 | complex32 & matrix & input & envelope & output_name initial_state & default 0.0
+initial_state : complex64 | complex32 & matrix & input & envelope & default 0.0
 
 -- Kernel --
     var wf = in(psi)[i];

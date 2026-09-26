@@ -294,9 +294,7 @@ class SystemParameters {
      */
     bool use_imaginary_time = false;
 
-    /** @brief Flags for the different system branches. These are set after the input is read. */
-    bool use_reservoir, use_pulses, use_pumps, use_potentials, use_stochastic, use_twin_mode, use_fft_mask;
-    bool use_dense = false; ///< When true, all matrices are allocated regardless of envelope presence.
+
     bool started_without_args = false; ///< True when the program was launched with no CLI arguments.
 
     /**
@@ -678,8 +676,6 @@ inline void SystemParameters::setSystemValue( const std::string& name, const Par
         if ( const auto* r = std::get_if<Type::real>( &v ) )
             kernel_parameters.*member = *r;
     }
-    if ( name == "stochastic_amplitude" )
-        use_stochastic = p.stochastic_amplitude > 0.0;
 }
 
 /**

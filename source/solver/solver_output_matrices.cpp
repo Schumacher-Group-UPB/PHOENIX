@@ -54,18 +54,16 @@ std::string outputName( const PHOENIX::System::MatrixSlot& slot ) {
     return slot.output_name.empty() ? slot.name : slot.output_name;
 }
 
-// `-dense` allocates every declared matrix, so `slot.active` alone would output
-// a guard-gated matrix (e.g. the reservoir) that the run does not actually use.
-// The evaluated guard map skips a guard-off matrix even when allocation was
-// forced.
+// A guard-gated matrix (e.g. the reservoir) is skipped when its guard is off,
+// even if it was allocated on demand. The evaluated guard map decides.
 bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System::MatrixSlot& slot ) {
     if ( !slot.only_when ) return true;
     const auto it = system.guard_defines.find( *slot.only_when );
     return it == system.guard_defines.end() ? true : it->second != 0;
 }
 
-// The FFT scratch is written only while the FFT filter is scheduled (`--fft`
-// given): an allocated-but-unscheduled FFT buffer (e.g. `-dense`) is not a
+// The FFT spectrum is written only while the FFT transform is scheduled
+// (`--fft` given or SSFM): an allocated-but-unscheduled buffer is not a
 // meaningful spectrum.
 bool fftScheduled( const PHOENIX::SystemParameters& system ) {
     return system.fftScheduled();
@@ -90,7 +88,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         // written with the FFT-space header. `count() == 0` means FFT is off and
         // the buffer was never allocated; an unscheduled filter is skipped.
         if ( h.tagged ) {
-            if ( slot.fft_filter_by && !fftScheduled( system ) ) continue;
+            if ( slot.fft_scratch && !fftScheduled( system ) ) continue;
             if ( h.tagged->count() == 0 ) continue;
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );

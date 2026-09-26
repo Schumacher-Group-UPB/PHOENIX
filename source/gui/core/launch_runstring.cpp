@@ -15,14 +15,10 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-bool truthy( const std::string& v ) {
-    return v == "true" || v == "1" || v == "on" || v == "yes";
-}
-
-// True when a runstring line sets one of the six structural parameters, so the
+// True when a runstring line sets one of the structural parameters, so the
 // staged values can replace it instead of appearing twice.
 bool lineIsStructural( const std::string& line ) {
-    static const char* kKeys[] = { "--N", "--L", "--solver", "--boundary", "-tetm", "-dense" };
+    static const char* kKeys[] = { "--N", "--L", "--solver", "--boundary" };
     const auto        end = line.find_first_of( " \t\r" );
     const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
     for ( const char* k : kKeys )
@@ -33,11 +29,11 @@ bool lineIsStructural( const std::string& line ) {
 } // namespace
 
 bool isStructuralFlagKey( const std::string& key ) {
-    return key == "-tetm" || key == "-dense";
+    (void)key;
+    return false; // no value-less structural flags remain
 }
 
 std::string structuralLine( const std::string& key, const std::string& value ) {
-    if ( isStructuralFlagKey( key ) ) return truthy( value ) ? key + "\n" : std::string();
     if ( value.empty() ) return {};
     return key + " " + value + "\n";
 }
@@ -96,7 +92,7 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
     // Lines whose first token names a system-specific resource cannot survive a
     // switch to a different system: the new document may not declare them. The
     // general settings (grid, time, iterator, backend, path, ...) are kept.
-    static const char* kSystemSpecific[] = { "--system", "--envelope", "-tetm", "--output",
+    static const char* kSystemSpecific[] = { "--system", "--envelope", "--output",
                                              "--trackPoint", "--trackCut", "--matrixStats",
                                              "--trackRadial", "--trackMode", "--trackEnergy" };
 
@@ -113,11 +109,8 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
     }
 
     // Re-apply the Setup's staged structural edits so a switch honours what the
-    // window shows. `-tetm` is deliberately excluded: the selected system's
-    // declared components decide twin mode, not the previous system's staging.
-    std::map<std::string, std::string> staged_no_tetm = staged;
-    staged_no_tetm.erase( "-tetm" );
-    return composeLaunchRunstringFromBase( base, staged_no_tetm );
+    // window shows.
+    return composeLaunchRunstringFromBase( base, staged );
 }
 
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {

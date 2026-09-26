@@ -84,7 +84,7 @@ filtermat_plus : float16 & matrix & input & default 1.0
 pump_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
 dW        : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC & init random gaussian
 copy_src  : complex64 & matrix & input & init copy psi_plus
-fft_plus  : complex64 | complex32 & matrix & auxiliary & fft filter_by filtermat_plus
+fft_plus  : complex64 | complex32 & matrix & auxiliary & fft mask filtermat_plus
 out_only  : float32 & matrix & output
 
 -- Guards --
@@ -146,8 +146,9 @@ static void testFull() {
                && mt->derived_formula->op == "/",
            "derived FORMULA parsed to an AST" );
 
-    // Matrices (nine declared + the two synthesized pump_plus amp buffers).
-    CHECK( d.matrices.size() == 11, "eleven matrices" );
+    // Matrices (nine declared + two synthesized pump_plus amp buffers + the
+    // synthesized fft_plus spectrum child).
+    CHECK( d.matrices.size() == 12, "twelve matrices" );
     const MatrixDecl* ps = d.matrix( "psi_plus" );
     CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi_plus state + output" );
     const MatrixDecl* pm = d.matrix( "psi_minus" );
@@ -158,7 +159,9 @@ static void testFull() {
     CHECK( dw && dw->init.size() == 1 && dw->init[0].kind == InitKind::Random && dw->init[0].arg == "gaussian",
            "dW random init layer" );
     const MatrixDecl* fp = d.matrix( "fft_plus" );
-    CHECK( fp && fp->fft_filter_by && *fp->fft_filter_by == "filtermat_plus", "fft filter_by" );
+    CHECK( fp && fp->fft && fp->fft_mask && *fp->fft_mask == "filtermat_plus", "fft + mask" );
+    const MatrixDecl* fps = d.matrix( "fft_plus_fft" );
+    CHECK( fps && fps->fft_target && *fps->fft_target == "fft_plus", "fft spectrum child synthesized" );
     const MatrixDecl* cs = d.matrix( "copy_src" );
     CHECK( cs && cs->init.size() == 1 && cs->init[0].kind == InitKind::Copy && cs->init[0].arg == "psi_plus",
            "copy init layer" );
@@ -257,8 +260,8 @@ static void testBuiltins() {
     CHECK( dWm && dWm->regen && dWm->only_when && *dWm->only_when == "PHOENIX_USE_STOCHASTIC",
            "dW regen + stochastic guard" );
     CHECK( dWm && dWm->init.size() == 1 && dWm->init[0].kind == InitKind::Random, "dW random init" );
-    const MatrixDecl* fp = d.matrix( "fft" );
-    CHECK( fp && fp->fft_filter_by && *fp->fft_filter_by == "fft_mask", "fft filter_by" );
+    CHECK( ps && ps->fft && ps->fft_mask && *ps->fft_mask == "fft_mask", "psi fft + mask" );
+    CHECK( d.matrix( "psi_fft" ) != nullptr, "psi_fft spectrum child synthesized" );
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 2, "two state components (psi, n)" );
 

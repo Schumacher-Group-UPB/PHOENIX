@@ -45,8 +45,8 @@ void applyKernelParamsFromJson( SystemParameters::KernelParameters& params, cons
 }
 
 // Adopt one matrix component of a live snapshot (empty vector = absent).
-template <typename Vec>
-void addSnapshotMatrix( PhoenixSnapshot& ph, const char* name, const Vec& v, Type::uint32 N_c,
+void addSnapshotMatrix( PhoenixSnapshot& ph, const std::string& name,
+                        const Type::host_vector<Type::complex>& v, Type::uint32 N_c,
                         Type::uint32 N_r ) {
     if ( v.empty() ) return;
     PhoenixMatrix m;
@@ -54,7 +54,7 @@ void addSnapshotMatrix( PhoenixSnapshot& ph, const char* name, const Vec& v, Typ
     m.rows     = N_r;
     m.cols     = N_c;
     m.is_complex = true;
-    m.complex_data.assign( v.begin(), v.end() );
+    m.complex_data = v;
     ph.matrices.push_back( std::move( m ) );
 }
 
@@ -68,10 +68,7 @@ PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s ) {
     ph.N_r        = s.N_r;
     ph.envelopes  = s.envelopes;
     ph.params_json = kernelParamsToJson( s.params );
-    addSnapshotMatrix( ph, "wavefunction_plus",  s.wf_plus,  s.N_c, s.N_r );
-    addSnapshotMatrix( ph, "wavefunction_minus", s.wf_minus, s.N_c, s.N_r );
-    addSnapshotMatrix( ph, "reservoir_plus",     s.rv_plus,  s.N_c, s.N_r );
-    addSnapshotMatrix( ph, "reservoir_minus",    s.rv_minus, s.N_c, s.N_r );
+    for ( const auto& [name, v] : s.states ) addSnapshotMatrix( ph, name, v, s.N_c, s.N_r );
     return ph;
 }
 
@@ -84,20 +81,15 @@ SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& ph ) {
     s.storage = SnapshotStorage::RAM;
     s.envelopes = ph.envelopes;
     applyKernelParamsFromJson( s.params, ph.params_json );
-    for ( const auto& m : ph.matrices ) {
-        if ( !m.is_complex ) continue;
-        if ( m.name == "wavefunction_plus" )        s.wf_plus  = m.complex_data;
-        else if ( m.name == "wavefunction_minus" )  s.wf_minus = m.complex_data;
-        else if ( m.name == "reservoir_plus" )      s.rv_plus  = m.complex_data;
-        else if ( m.name == "reservoir_minus" )     s.rv_minus = m.complex_data;
-    }
+    for ( const auto& m : ph.matrices )
+        if ( m.is_complex ) s.states[m.name] = m.complex_data;
     return s;
 }
 
 namespace {
 
 // Unique-ish file stem for one snapshot component, e.g. "snap_0001_t50_wf_plus".
-std::string snapshotStem( const std::string& label, const char* component ) {
+std::string snapshotStem( const std::string& label, const std::string& component ) {
     std::string stem;
     for ( char c : label ) stem += ( std::isalnum( (unsigned char)c ) ? c : '_' );
     return "snap_" + stem + "_" + component;
@@ -124,31 +116,30 @@ void writeSnapshotFile( const std::string& path, const Type::host_vector<Type::c
 }
 
 // Async disk save: copies the host vectors then writes them on a background
-// thread so the GUI thread never blocks on disk I/O.
-void saveSnapshotAsync( std::string dir, const std::string& label,
-                        const Type::host_vector<Type::complex> wf_plus, const Type::host_vector<Type::complex> wf_minus,
-                        const Type::host_vector<Type::complex> rv_plus, const Type::host_vector<Type::complex> rv_minus,
-                        Type::uint32 N_c, Type::uint32 N_r, double t,
-                        std::string& out_wf_plus, std::string& out_wf_minus,
-                        std::string& out_rv_plus, std::string& out_rv_minus ) {
-    const auto base = dir + "/" + snapshotStem( label, "" );
-    out_wf_plus = base + "wf_plus.txt";
-    out_wf_minus = base + "wf_minus.txt";
-    out_rv_plus = base + "rv_plus.txt";
-    out_rv_minus = base + "rv_minus.txt";
-
+// thread so the GUI thread never blocks on disk I/O. One file per state
+// component, keyed by its declared name; the returned `state_paths` map is the
+// same keying.
+std::map<std::string, std::string> saveSnapshotAsync(
+        const std::string& dir, const std::string& label,
+        std::map<std::string, Type::host_vector<Type::complex>> data,
+        Type::uint32 N_c, Type::uint32 N_r, double t ) {
+    std::map<std::string, std::string> paths;
+    for ( const auto& [name, v] : data ) {
+        if ( v.empty() ) continue;
+        paths[name] = dir + "/" + snapshotStem( label, name ) + ".txt";
+    }
     std::thread( [=]() {
-        if ( !wf_plus.empty() )  writeSnapshotFile( out_wf_plus, wf_plus, N_c, N_r, t );
-        if ( !wf_minus.empty() ) writeSnapshotFile( out_wf_minus, wf_minus, N_c, N_r, t );
-        if ( !rv_plus.empty() )  writeSnapshotFile( out_rv_plus, rv_plus, N_c, N_r, t );
-        if ( !rv_minus.empty() ) writeSnapshotFile( out_rv_minus, rv_minus, N_c, N_r, t );
+        for ( const auto& [name, v] : data ) {
+            const auto it = paths.find( name );
+            if ( it != paths.end() && !v.empty() ) writeSnapshotFile( it->second, v, N_c, N_r, t );
+        }
     } ).detach();
+    return paths;
 }
 
 void removeSnapshotFiles( const SnapshotManager::Snapshot& s ) {
-    for ( const std::string* p : { &s.path_wf_plus, &s.path_wf_minus, &s.path_rv_plus, &s.path_rv_minus } ) {
-        if ( !p->empty() ) std::filesystem::remove( *p );
-    }
+    for ( const auto& [name, path] : s.state_paths )
+        if ( !path.empty() ) std::filesystem::remove( path );
 }
 
 } // namespace
@@ -177,17 +168,10 @@ void SnapshotManager::take( Solver& solver ) {
     s.N_c = sys.p.N_c;
     s.N_r = sys.p.N_r;
 
-    // Always capture host-side (device -> host once, stored as host_vector).
-    s.wf_plus = mat.wavefunction_plus.getHostVector();
-    s.rv_plus = sys.use_reservoir
-        ? mat.reservoir_plus.getHostVector()
-        : Type::host_vector<Type::complex>{};
-    if ( sys.use_twin_mode ) {
-        s.wf_minus = mat.wavefunction_minus.getHostVector();
-        s.rv_minus = sys.use_reservoir
-            ? mat.reservoir_minus.getHostVector()
-            : Type::host_vector<Type::complex>{};
-    }
+    // Always capture host-side (device -> host once, stored as host_vector), one
+    // entry per active state component (arbitrary count).
+    for ( const MatrixContainer::StateComponent& c : mat.components() )
+        s.states[c.name] = c.current->getHostVector();
 
     // Full-state capture: envelope runstrings + kernel params so a restore
     // can reconstruct the declared `& envelope` layout and physics.
@@ -200,15 +184,11 @@ void SnapshotManager::take( Solver& solver ) {
     // Disk (or Both): async-write to <outputPath>/snapshots/.
     if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {
         std::filesystem::create_directories( sys.filehandler.outputPath + "snapshots" );
-        saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
-                           s.wf_plus, s.wf_minus, s.rv_plus, s.rv_minus,
-                           sys.p.N_c, sys.p.N_r, s.time,
-                           s.path_wf_plus, s.path_wf_minus, s.path_rv_plus, s.path_rv_minus );
+        s.state_paths = saveSnapshotAsync( sys.filehandler.outputPath + "snapshots", s.label,
+                                           s.states, sys.p.N_c, sys.p.N_r, s.time );
     }
     // RAM (or Both): keep the host vectors. Pure Disk: drop them (loaded on restore).
-    if ( storage_mode == SnapshotStorage::Disk ) {
-        s.wf_plus.clear(); s.wf_minus.clear(); s.rv_plus.clear(); s.rv_minus.clear();
-    }
+    if ( storage_mode == SnapshotStorage::Disk ) s.states.clear();
 
     snapshots.push_back( std::move( s ) );
     selected = (int)snapshots.size() - 1;
@@ -233,8 +213,7 @@ void SnapshotManager::take( Solver& solver ) {
 std::size_t SnapshotManager::storedBytes() const {
     std::size_t total = 0;
     for ( const auto& s : snapshots )
-        total += ( s.wf_plus.size() + s.wf_minus.size() + s.rv_plus.size() + s.rv_minus.size() ) *
-                 sizeof( Type::complex );
+        for ( const auto& [name, v] : s.states ) total += v.size() * sizeof( Type::complex );
     return total;
 }
 
@@ -247,16 +226,8 @@ SnapshotManager::Snapshot SnapshotManager::captureLive( Solver& solver ) {
     s.label = "live state";
     s.N_c   = sys.p.N_c;
     s.N_r   = sys.p.N_r;
-    s.wf_plus = mat.wavefunction_plus.getHostVector();
-    s.rv_plus = sys.use_reservoir
-        ? mat.reservoir_plus.getHostVector()
-        : Type::host_vector<Type::complex>{};
-    if ( sys.use_twin_mode ) {
-        s.wf_minus = mat.wavefunction_minus.getHostVector();
-        s.rv_minus = sys.use_reservoir
-            ? mat.reservoir_minus.getHostVector()
-            : Type::host_vector<Type::complex>{};
-    }
+    for ( const MatrixContainer::StateComponent& c : mat.components() )
+        s.states[c.name] = c.current->getHostVector();
     return s;
 }
 
@@ -308,18 +279,13 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     if ( reset_flags & PHOENIX::SystemParameters::ResetParams )
         sys.resetSimulationState( PHOENIX::SystemParameters::ResetParams );
 
-    // Always restore the wavefunction/reservoir host data to the device.
-    // Guard against empty data (e.g. disk load failed / grid mismatch) so a
-    // broken snapshot can't wipe the live matrices.
-    if ( !s.wf_plus.empty() )
-        mat.wavefunction_plus.setFromHost( s.wf_plus );
-    if ( sys.use_reservoir && !s.rv_plus.empty() )
-        mat.reservoir_plus.setFromHost( s.rv_plus );
-    if ( sys.use_twin_mode ) {
-        if ( !s.wf_minus.empty() )
-            mat.wavefunction_minus.setFromHost( s.wf_minus );
-        if ( sys.use_reservoir && !s.rv_minus.empty() )
-            mat.reservoir_minus.setFromHost( s.rv_minus );
+    // Always restore the state host data to the device, matched by component
+    // name. Guard against empty data (e.g. disk load failed / grid mismatch) so
+    // a broken snapshot can't wipe the live matrices.
+    for ( const MatrixContainer::StateComponent& c : mat.components() ) {
+        const auto it = s.states.find( c.name );
+        if ( it != s.states.end() && !it->second.empty() )
+            c.current->setFromHost( it->second );
     }
     sys.p.t = s.time;
     PHOENIX::print::info( "Restored snapshot: " + s.label );
@@ -355,52 +321,31 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     if ( do_envelopes )
         reinitializeEnvelopeMatrices( solver );
 
-    // 3. Simulation STATE: scratch zeroed, wavefunction/reservoir restored.
+    // 3. Simulation STATE: scratch zeroed, state restored, per declared
+    //    component (arbitrary count).
     if ( do_matrices ) {
-        auto zero = []( auto& m ) { m.zeroDevice(); };
-        // Zero SCRATCH matrices and transient buffers first. After an inf/NaN
-        // blow-up, stale values in the RK stage matrices, the error matrix, the
-        // FFT working buffers and the RNG buffer re-infect the first step.
-        // Deliberately NOT the envelope fields: pump/pulse/potential/fft_mask are
-        // INPUTS to the step, not state, and zeroing them would delete the pump
-        // the run needs. zeroDevice() covers halo padding and is a no-op on
-        // matrices never constructed (feature flag off).
-        zero( mat.k_wavefunction_plus );
-        zero( mat.rk_error );
-        if ( sys.use_reservoir )
-            zero( mat.k_reservoir_plus );
-        if ( mat.use_fft ) {
-            mat.fft_plus.zeroDevice();
-            mat.fft_display_plus.zeroDevice();
+        // Zero SCRATCH matrices first. After an inf/NaN blow-up, stale values in
+        // the RK stage matrices, the error matrix, the FFT working buffers and the
+        // RNG buffers re-infect the first step. Deliberately NOT the envelope
+        // fields: pump/pulse/potential/fft_mask are INPUTS to the step, not state,
+        // and zeroing them would delete the pump the run needs.
+        for ( const MatrixContainer::StateComponent& c : mat.components() ) {
+            if ( c.kstage ) c.kstage->zeroDevice();
+            if ( c.fft ) c.fft->zeroDevice();
         }
-        if ( sys.use_stochastic )
-            mat.random_number.zeroDevice();
-        if ( sys.use_twin_mode ) {
-            zero( mat.k_wavefunction_minus );
-            if ( sys.use_reservoir )
-                zero( mat.k_reservoir_minus );
-            if ( mat.use_fft ) {
-                mat.fft_minus.zeroDevice();
-                mat.fft_display_minus.zeroDevice();
-            }
+        mat.rk_error.zeroDevice();
+        for ( const MatrixContainer::RegenField& rf : mat.regenFields() ) {
+            if ( rf.grid ) rf.grid->zeroDevice();
+            if ( rf.full ) rf.full->zeroDevice();
         }
 
-        // Restore the wavefunction/reservoir into BOTH the current and the buffer
-        // matrices. The buffer copy matters: the next swapBuffers() would
-        // otherwise bring stale propagated data back as the active wavefunction.
-        mat.wavefunction_plus.setFromHost( mat.initial_state_plus );
-        mat.buffer_wavefunction_plus.setFromHost( mat.initial_state_plus );
-        if ( sys.use_reservoir ) {
-            mat.reservoir_plus.setFromHost( mat.initial_reservoir_plus );
-            mat.buffer_reservoir_plus.setFromHost( mat.initial_reservoir_plus );
-        }
-        if ( sys.use_twin_mode ) {
-            mat.wavefunction_minus.setFromHost( mat.initial_state_minus );
-            mat.buffer_wavefunction_minus.setFromHost( mat.initial_state_minus );
-            if ( sys.use_reservoir ) {
-                mat.reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-                mat.buffer_reservoir_minus.setFromHost( mat.initial_reservoir_minus );
-            }
+        // Restore each state into BOTH the current and the buffer matrices. The
+        // buffer copy matters: the next swapBuffers() would otherwise bring stale
+        // propagated data back as the active wavefunction.
+        for ( const MatrixContainer::StateComponent& c : mat.components() ) {
+            if ( !c.initial ) continue;
+            c.current->setFromHost( *c.initial );
+            c.buffer->setFromHost( *c.initial );
         }
     }
 
@@ -419,7 +364,7 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
 void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
     if ( s.storage != SnapshotStorage::Disk && s.storage != SnapshotStorage::Both )
         return; // already has RAM data
-    if ( !s.wf_plus.empty() )
+    if ( !s.states.empty() )
         return; // already loaded
 
     auto& fh   = solver.system.filehandler;
@@ -450,10 +395,11 @@ void SnapshotManager::loadToRam( Solver& solver, Snapshot& s ) {
         out.resize( N );
         fh.loadMatrixFromFile( path, out.data() );
     };
-    loadIfExists( s.path_wf_plus, s.wf_plus );
-    loadIfExists( s.path_wf_minus, s.wf_minus );
-    loadIfExists( s.path_rv_plus, s.rv_plus );
-    loadIfExists( s.path_rv_minus, s.rv_minus );
+    for ( const auto& [name, path] : s.state_paths ) {
+        Type::host_vector<Type::complex> v;
+        loadIfExists( path, v );
+        if ( !v.empty() ) s.states[name] = std::move( v );
+    }
 }
 
 } // namespace PHOENIX::Gui

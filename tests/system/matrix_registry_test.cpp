@@ -1,9 +1,5 @@
-// matrix_registry_test.cpp — host-only unit tests for the
-// MatrixRegistry: building the declared-slot list from a SystemDocument, the
-// ordered `state` component list, the synthesized `envelope` init layers and
-// the allocation gate.
-//
-// No CUDA, no Vulkan, no device.
+// Unit tests for the declared-matrix registry: slots, allocation gating,
+// state-component ordering and declarative output selection. Host-only.
 
 #include <cstdio>
 #include <string>
@@ -15,27 +11,26 @@
 using namespace PHOENIX;
 using namespace PHOENIX::System;
 
-static int g_failures = 0;
 static int g_checks = 0;
+static int g_failures = 0;
 
-#define CHECK( cond, msg )                                              \
-    do {                                                                \
-        ++g_checks;                                                     \
-        if ( !( cond ) ) {                                              \
-            ++g_failures;                                               \
-            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg ); \
-        }                                                               \
+#define CHECK( cond, msg )                                                 \
+    do {                                                                   \
+        ++g_checks;                                                        \
+        if ( !( cond ) ) {                                                 \
+            ++g_failures;                                                  \
+            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg );   \
+        }                                                                  \
     } while ( 0 )
 
-static MatrixBuildOptions gpscalarOptions( bool reservoir = true, bool stochastic = false, bool dense = false ) {
+// gpscalar's only_when guards are resolved via the evaluated guard map; the
+// test supplies them directly (the guard names are the system file's data).
+static MatrixBuildOptions gpscalarOptions( bool reservoir = true, bool stochastic = false ) {
     MatrixBuildOptions o;
     o.N_c = 64;
     o.N_r = 64;
-    o.use_reservoir = reservoir;
-    o.use_stochastic = stochastic;
-    o.use_fft = true;
-    o.use_twin_mode = false;
-    o.dense = dense;
+    o.guards["PHOENIX_USE_RESERVOIR"] = reservoir ? 1 : 0;
+    o.guards["PHOENIX_USE_STOCHASTIC"] = stochastic ? 1 : 0;
     return o;
 }
 
@@ -54,10 +49,12 @@ static void testGpscalarSlots() {
     CHECK( psi && psi->role == MatrixRole::State, "psi is state" );
     CHECK( psi && psi->complex_family, "psi is complex" );
     CHECK( psi && psi->active, "psi is unconditional" );
+    CHECK( psi && psi->fft && psi->fft_mask && *psi->fft_mask == "fft_mask", "psi fft + mask" );
 
     const MatrixSlot* n = reg.slot( "n" );
     CHECK( n && n->role == MatrixRole::State, "n is state" );
     CHECK( n && n->only_when && *n->only_when == "PHOENIX_USE_RESERVOIR", "n gated by reservoir" );
+    CHECK( n && n->error_exclude, "n excluded from the adaptive error norm" );
 
     const MatrixSlot* pump = reg.slot( "pump" );
     CHECK( pump && pump->role == MatrixRole::Input, "pump is input" );
@@ -65,6 +62,7 @@ static void testGpscalarSlots() {
 
     const MatrixSlot* dW = reg.slot( "dW" );
     CHECK( dW && dW->regen, "dW is regen" );
+    CHECK( dW && dW->random, "dW declares a random init" );
     CHECK( dW && !dW->active, "dW inactive while stochastic is off" );
 
     const std::vector<int> states = reg.stateComponents();
@@ -72,27 +70,20 @@ static void testGpscalarSlots() {
     CHECK( states.size() == 2 && reg.slot( states[0] ).name == "psi", "state[0] == psi" );
     CHECK( states.size() == 2 && reg.slot( states[1] ).name == "n", "state[1] == n" );
 
-    // Envelopes are `& envelope` matrices; the parser synthesizes
-    // their amp pair, and no envelope init layer is synthesized.
+    // Envelopes are `& envelope` matrices; the parser synthesizes their amp
+    // pair. The `& fft` on psi synthesizes the psi_fft spectrum child.
     CHECK( doc.matrix( "psi" ) && !doc.matrix( "psi" )->envelope, "psi is not an envelope" );
     CHECK( doc.matrix( "pump" ) && doc.matrix( "pump" )->envelope, "pump is an envelope matrix" );
     CHECK( reg.slot( "pump_amp" ) && !reg.slot( "pump_amp" )->grid, "pump_amp is a non-grid amplitude slot" );
-
-    // dW declares `init random gaussian`.
-    const MatrixSlot* dw = reg.slot( "dW" );
-    bool dw_random = false;
-    for ( const InitLayer& l : dw->init )
-        if ( l.kind == InitKind::Random ) dw_random = true;
-    CHECK( dw_random, "dW declares a random init layer" );
+    const MatrixSlot* fps = reg.slot( "psi_fft" );
+    CHECK( fps && fps->fft_scratch && fps->output, "psi_fft spectrum child synthesized + output" );
 }
 
 static void testGptetmStateOrder() {
     std::printf( "-- unit: gptetm state order --\n" );
     selectActiveSystem( "gptetm" );
     MatrixBuildOptions o;
-    o.use_twin_mode = true;
-    o.use_reservoir = true;
-    o.use_fft = true;
+    o.guards["PHOENIX_USE_RESERVOIR"] = 1;
     MatrixRegistry reg;
     reg.build( activeDocument(), o );
 
@@ -104,6 +95,8 @@ static void testGptetmStateOrder() {
 
     const MatrixSlot* minus = reg.slot( "psi_minus" );
     CHECK( minus && minus->complex_family, "psi_minus complex" );
+    CHECK( !minus->error_exclude, "psi_minus part of the error norm" );
+    CHECK( reg.slot( "n_plus" )->error_exclude, "n_plus excluded from the error norm" );
 }
 
 static void testGating() {
@@ -118,11 +111,6 @@ static void testGating() {
     on.build( activeDocument(), gpscalarOptions( /*reservoir=*/true, /*stochastic=*/true ) );
     CHECK( on.slot( "n" ) && on.slot( "n" )->active, "n active with reservoir" );
     CHECK( on.slot( "dW" ) && on.slot( "dW" )->active, "dW active with stochastic" );
-
-    MatrixRegistry dense;
-    dense.build( activeDocument(), gpscalarOptions( /*reservoir=*/false, /*stochastic=*/false, /*dense=*/true ) );
-    CHECK( dense.slot( "n" ) && dense.slot( "n" )->active, "-dense forces n active" );
-    CHECK( dense.slot( "dW" ) && dense.slot( "dW" )->active, "-dense forces dW active" );
 }
 
 static void testSyntheticDoc() {
@@ -164,42 +152,39 @@ static void testOutputSelection() {
         return false;
     };
 
-    // gpscalar: default `mat,scalar` reproduces the default file output keys.
+    // gpscalar: output names are the matrix names now (psi, n) plus the
+    // synthesized psi_fft spectrum child.
     selectActiveSystem( "gpscalar" );
     MatrixRegistry gp;
     gp.build( activeDocument(), gpscalarOptions( /*reservoir=*/true ) );
     const std::vector<std::string> gp_out = selected( gp, { "mat", "scalar" }, /*initial=*/false );
     CHECK( gp_out.size() == 3, "gpscalar runtime output has three matrices" );
-    CHECK( has( gp_out, "wavefunction_plus" ) && has( gp_out, "reservoir_plus" ) && has( gp_out, "fft_plus" ),
-           "gpscalar runtime output names match the old list" );
-    CHECK( gp.slot( "psi" ) && gp.slot( "psi" )->output_name == "wavefunction_plus", "psi on-disk name" );
-    CHECK( gp.slot( "pump" ) && !gp.slot( "pump" )->output && gp.slot( "pump" )->output_name == "pump_plus",
+    CHECK( has( gp_out, "psi" ) && has( gp_out, "n" ) && has( gp_out, "psi_fft" ),
+           "gpscalar runtime output names are the matrix names" );
+    CHECK( gp.slot( "psi" ) && gp.slot( "psi" )->output_name == "psi", "psi on-disk name" );
+    CHECK( gp.slot( "pump" ) && !gp.slot( "pump" )->output && gp.slot( "pump" )->output_name == "pump",
            "pump is named but not runtime-output" );
 
-    // gptetm: the full six-name list.
+    // gptetm: the declared states + spectra.
     selectActiveSystem( "gptetm" );
     MatrixBuildOptions o;
-    o.use_twin_mode = true;
-    o.use_reservoir = true;
-    o.use_fft = true;
+    o.guards["PHOENIX_USE_RESERVOIR"] = 1;
     MatrixRegistry tetm;
     tetm.build( activeDocument(), o );
     const std::vector<std::string> tetm_out = selected( tetm, { "mat", "scalar" }, /*initial=*/false );
     CHECK( tetm_out.size() == 6, "gptetm runtime output has six matrices" );
-    for ( const char* n : { "wavefunction_plus", "wavefunction_minus", "reservoir_plus", "reservoir_minus", "fft_plus", "fft_minus" } )
+    for ( const char* n : { "psi_plus", "psi_minus", "n_plus", "n_minus", "psi_plus_fft", "psi_minus_fft" } )
         CHECK( has( tetm_out, n ), "gptetm runtime output name present" );
 
     // Explicit name override: a declared name selects one matrix; `scalar`
     // selects none.
     CHECK( selected( gp, { "psi" }, false ).size() == 1, "explicit declared name selects one" );
-    CHECK( has( selected( gp, { "psi" }, false ), "wavefunction_plus" ), "explicit name resolves to on-disk name" );
-    CHECK( selected( gp, { "wavefunction_plus" }, false ).size() == 1, "explicit on-disk name selects one" );
     CHECK( selected( gp, { "scalar" }, false ).empty(), "scalar selects no matrices" );
 
     // Initial selection defaults to every matrix with a source (state + input).
     const std::vector<std::string> init = selected( gp, { "mat", "scalar" }, /*initial=*/true );
-    CHECK( has( init, "wavefunction_plus" ) && has( init, "reservoir_plus" ) && has( init, "pump_plus" )
-               && has( init, "pulse_plus" ) && has( init, "potential_plus" ) && has( init, "fft_mask_plus" ),
+    CHECK( has( init, "psi" ) && has( init, "n" ) && has( init, "pump" )
+               && has( init, "pulse" ) && has( init, "potential" ) && has( init, "fft_mask" ),
            "initial selection includes the envelope inputs" );
 
     // Keywords are recognized; arbitrary names are not.
@@ -207,26 +192,23 @@ static void testOutputSelection() {
            "output keywords recognized" );
     CHECK( !isOutputKeyword( "psi" ), "a matrix name is not a keyword" );
 
-    // `all`, globs, `not`, multi-group selection.
-
     // `all` selects every active grid matrix; 1-D amplitude buffers are excluded.
-    // Includes the initial_state / initial_reservoir envelope inputs.
     const std::vector<std::string> all_out = selected( gp, { "all" }, /*initial=*/false );
     CHECK( all_out.size() == 10, "`all` selects ten grid matrices" );
-    CHECK( has( all_out, "wavefunction_plus" ) && has( all_out, "reservoir_plus" ) && has( all_out, "pump_plus" )
-               && has( all_out, "pulse_plus" ) && has( all_out, "potential_plus" ) && has( all_out, "fft_plus" )
-               && has( all_out, "fft_mask_plus" ) && has( all_out, "rk_error" )
+    CHECK( has( all_out, "psi" ) && has( all_out, "n" ) && has( all_out, "pump" )
+               && has( all_out, "pulse" ) && has( all_out, "potential" ) && has( all_out, "fft_mask" )
+               && has( all_out, "psi_fft" ) && has( all_out, "rk_error" )
                && has( all_out, "initial_state" ) && has( all_out, "initial_reservoir" ),
            "`all` selects every grid matrix" );
     CHECK( !has( all_out, "pump_amp" ) && !has( all_out, "pump_amp_next" ) && !has( all_out, "dW" ),
-           "`all` excludes the 1-D amplitude/noise buffers" );
-    CHECK( !gp.slot( "pump_amp" )->grid && !gp.slot( "dW" )->grid, "amplitude/noise slots are non-grid" );
+           "`all` excludes the 1-D amplitude buffers and the inactive noise field" );
+    CHECK( !gp.slot( "pump_amp" )->grid, "amplitude slots are non-grid" );
 
     // `not <pattern>` subtracts from the current set (globs included).
     const std::vector<std::string> all_but_fft = selected( gp, { "all", "not", "fft*" }, /*initial=*/false );
-    CHECK( all_but_fft.size() == 8, "`all not fft*` drops the two FFT buffers" );
-    CHECK( !has( all_but_fft, "fft_plus" ) && !has( all_but_fft, "fft_mask_plus" ), "`not fft*` excludes both fft buffers" );
-    CHECK( has( all_but_fft, "wavefunction_plus" ), "`not fft*` keeps the other matrices" );
+    CHECK( all_but_fft.size() == 9, "`all not fft*` drops the fft_mask matrix" );
+    CHECK( !has( all_but_fft, "fft_mask" ), "`not fft*` excludes the mask" );
+    CHECK( has( all_but_fft, "psi" ), "`not fft*` keeps the other matrices" );
 
     // Whitespace/comma/`not` tokenization is equivalent.
     const auto names = []( const std::vector<std::string>& v ) {
@@ -242,16 +224,16 @@ static void testOutputSelection() {
 
     // `not` alone (nothing added) selects nothing; last match wins.
     CHECK( selected( gp, { "not", "pulse*" }, false ).empty(), "`not pulse*` with an empty start selects nothing" );
-    CHECK( has( selected( gp, { "not", "fft*", "all" }, false ), "fft_plus" ),
+    CHECK( has( selected( gp, { "not", "fft*", "all" }, false ), "fft_mask" ),
            "a later `all` re-adds what an earlier `not` removed" );
 
-    // Globs match the declared name and the on-disk alias.
+    // Globs match the declared name.
     const std::vector<std::string> amp_only = selected( gp, { "*_amp" }, false );
     CHECK( amp_only.size() == 6 && has( amp_only, "pump_amp" ) && has( amp_only, "pulse_amp" )
                && has( amp_only, "potential_amp" ) && has( amp_only, "fft_mask_amp" )
                && has( amp_only, "initial_state_amp" ) && has( amp_only, "initial_reservoir_amp" ),
            "glob `*_amp` matches the amplitude matrices" );
-    CHECK( has( selected( gp, { "wave*" }, false ), "wavefunction_plus" ), "glob matches the on-disk alias" );
+    CHECK( has( selected( gp, { "psi*" }, false ), "psi_fft" ), "glob matches a synthesized name" );
     CHECK( isGlobPattern( "fft*" ) && isGlobPattern( "p?mp" ) && !isGlobPattern( "psi" ), "glob detection" );
 
     // Multi-group: `all` still selects the matrix once; the writer iterates groups.
@@ -261,7 +243,7 @@ static void testOutputSelection() {
     MatrixRegistry gp_multi;
     gp_multi.build( activeDocument(), multi );
     CHECK( gp_multi.slot( "pump" ) && gp_multi.slot( "pump" )->group_count == 3, "pump carries three groups" );
-    CHECK( has( selected( gp_multi, { "all" }, false ), "pump_plus" ), "`all` selects a multi-group matrix once" );
+    CHECK( has( selected( gp_multi, { "all" }, false ), "pump" ), "`all` selects a multi-group matrix once" );
 
     // Token parser resolves `not` and the `all`-only keyword set.
     const std::vector<OutputToken> toks = parseOutputTokens( { "all", "not", "fft*" } );

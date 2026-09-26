@@ -372,7 +372,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     const std::string k = d.cli_key ? d.cli_key : "";
     if ( d.system_scoped || k == "--system" ) return HelpSection::System;
     if ( k == "--help" || k == "--helpVerbose" || k == "--markdown" ) return HelpSection::Help;
-    if ( k == "--N" || k == "--L" || k == "--boundary" || k == "-tetm" || k == "-dense" )
+    if ( k == "--N" || k == "--L" || k == "--boundary" )
         return HelpSection::Grid;
     if ( k == "--tstep" || k == "--tmax" || k == "--fft" || k == "--fftCadence" || k == "--fftCadenceUnit" ||
          k == "--rkvdt" || k == "--tol" || k == "--dt-adaptive" )
@@ -921,7 +921,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .aliases = "output fileoutput FO",
            .arg_signature = "[every <X> [it/ps/s]] [<channel> every <X> [it/ps/s]] <token...>",
-          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X> [it/ps/s]` is the global default (units: it = iterations, default; ps = simulation time; s = wall-clock time); default 0.5 s. `--output <channel> every <X> [it/ps/s]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (wavefunction_plus, reservoir_plus, fft_plus), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
+          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X> [it/ps/s]` is the global default (units: it = iterations, default; ps = simulation time; s = wall-clock time); default 0.5 s. `--output <channel> every <X> [it/ps/s]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
           .examples = "--output every 5 ps all (every 5 ps, all matrices + scalar)\n--output every 100 it psi n (every 100 iterations, psi and n)\n--output every 0.5 s all not fft* (every 0.5 wall seconds, everything except FFT buffers)\n--output every 5 ps gui every 0.5 s points every 1 ps cuts every 2 ps stats every 1 it history every 10 ps\n--output points every 1 ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
 
         { .cli_key = "--outputCadence",
@@ -1184,7 +1184,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .arg_signature = "<matrix> <col> <row> tagname <label> [fft] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]",
           .details = "Headless analogue of the GUI's Time Evolution window. Samples the complex value at (col,row) of <matrix> each output cadence and, when `fft` is given, recomputes the magnitude spectrum, detected peaks and their frequency-continuation tracks. Writes <outputPath>/analysis/<matrix>_<tag>_series.csv, _spectrum.csv and _peaks.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackPoint Psi+ 100 50 tagname center fft window 2048 comp abs peak 0.05\n--trackPoint wavefunction_plus 0 0 tagname origin\n--trackCut Psi+ 0 40 tagname vertical sfft tfft window 256",
+          .examples = "--trackPoint Psi+ 100 50 tagname center fft window 2048 comp abs peak 0.05\n--trackPoint psi 0 0 tagname origin\n--trackCut Psi+ 0 40 tagname vertical sfft tfft window 256",
           .sub_rows = "tagname <label>	Output-series label (file component)\nfft	Enable the spectral analysis (spectrum + peaks + tracks)\nwindow <n>	Samples shown / FFT'd (default 1024)\ncomp <c>	Primary component: abs / abs2 / re / im / arg / z (default abs)\npeak <thr>	Peak-detection threshold, relative to the spectrum maximum (default 0.05)\nmaxtracks <n>	Per-point track cap (default 8)\ntol <1/ps>	Frequency-continuation window; 0 = auto-seed 2.5·df (default 0)\ngap <n>	Frames a track survives unmatched before dropping (default 6)\nout <suffix>	CSV filename suffix (default point)" },
 
         { .cli_key = "--trackCut",
@@ -1337,29 +1337,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Sets the value of one envelope slot declared by the active system (its `-- Envelopes --` section). The first token is the slot name; the rest are the envelope arguments (amplitude, behaviour and optional named keywords — see the envelope syntax entry above). A slot may be given more than once to stack components. An undeclared slot name is an error.",
           .examples = "--envelope pulse 1 add width 10 10\n--envelope pump 0.5 add width 5 5 time cos 100 20 0.05\n--envelope initial_state 0.1 add width 7 7" },
 
-        { .cli_key = "-tetm",
-          .display_name = "TE/TM splitting",
-          .tooltip = "Enables TE/TM splitting (twin mode)",
-          .category = ParamCategory::Physics,
-          .type = ParamType::Real,
-          .requires_restart = true,
-          .structural = true,
-          .arg_signature = "no arguments",
-          .details = "Enables TE/TM splitting. This splits the wavefunction into TE and TM modes and activates g_pm and delta_LT.",
-          .examples = "-tetm",
-          .default_fn = []( S& s ) { return std::string( s.use_twin_mode ? "true" : "false" ); } },
-
-        { .cli_key = "-dense",
-          .display_name = "Dense mode",
-          .tooltip = "Allocate every matrix regardless of which envelopes were given",
-          .category = ParamCategory::Numerics,
-          .type = ParamType::Real,
-          .requires_restart = true,
-          .structural = true,
-          .arg_signature = "no arguments",
-          .details = "Forces allocation of all matrices (reservoir, pump, pulse, potential, FFT) whether or not the corresponding envelopes were given. Useful for enabling a feature later from the GUI without restarting.",
-          .examples = "-dense",
-          .default_fn = []( S& s ) { return std::string( s.use_dense ? "true" : "false" ); } },
     };
 
     return registry;

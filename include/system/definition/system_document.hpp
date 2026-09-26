@@ -25,10 +25,10 @@
  *   magic_timestep : FORMULA(2.0 * pi / N)
  *
  *   -- Matrices --
- *   psi_plus : complex64 | complex32 & matrix & state & default 0.0
- *   n_plus   : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR
+ *   psi_plus : complex64 | complex32 & matrix & state & default 0.0 & fft mask filtermat_plus
+ *   n_plus   : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR & error_exclude
  *   dW       : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC
- *   filtermat_plus : float16 & matrix & input & default 1.0 & fft filter_by filtermat_plus
+ *   filtermat_plus : float16 & matrix & input & default 1.0
  *   pulse_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
  *
  *   (There is no separate `-- Envelopes --` section: an `& envelope` on an
@@ -67,6 +67,13 @@
  *   - `& envelope` marks an input/auxiliary matrix as an envelope slot. It is
  *     mutually exclusive with `& state`. The slot name is the matrix name;
  *     `--envelope <name> ...` populates it.
+ *   - `& fft` marks a non-envelope matrix as FFT'd each scheduled FFT step; the
+ *     parser synthesizes a child spectrum slot `<name>_fft`. `& fft mask <m>`
+ *     additionally names `<m>` as the k-space filter mask. With no mask clause,
+ *     no mask buffer is ever allocated.
+ *   - `& error_exclude` (state matrices only) removes the component from the
+ *     adaptive-timestep error norm.
+ *   - `& label "<text>"` sets the GUI display label (default: the matrix name).
  *   - `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
  *     matrix, and they are legal for `state` matrices only.
  *   - Guards are boolean expressions over declared parameters, matrices and
@@ -245,7 +252,27 @@ struct MatrixDecl {
     bool envelope = false;
 
     std::string default_text;                        ///< Default fill literal.
-    std::optional<std::string> fft_filter_by;        ///< FFT mask that filters this matrix.
+
+    /**
+     * @brief This matrix is FFT'd each scheduled FFT step. The parser synthesizes
+     * a child spectrum slot `<name>_fft`; `fft_mask` optionally names a declared
+     * matrix used as the k-space filter mask. With no mask, no mask buffer is
+     * ever allocated.
+     */
+    bool fft = false;
+    std::optional<std::string> fft_mask;             ///< Filter mask named by `& fft mask <matrix>`.
+    std::optional<std::string> fft_target;           ///< For a synthesized `<name>_fft` slot: the matrix it holds the spectrum of.
+
+    /**
+     * @brief Excludes this state component from the adaptive-timestep error norm
+     * (e.g. a reservoir that is advanced but not part of the error estimate).
+     * Legal on `state` matrices only.
+     */
+    bool error_exclude = false;
+
+    /** @brief GUI/output display label (optional; empty => the matrix name). */
+    std::string label;
+
     std::optional<std::string> only_when;            ///< Guard gating allocation.
     std::optional<std::string> group;  ///< Grouping tag (display/normalization metadata only).
     std::vector<InitLayer> init;                     ///< Declared init layers.

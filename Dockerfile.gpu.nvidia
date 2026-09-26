@@ -46,13 +46,13 @@ WORKDIR /workspace
 # On Windows:
 #    winget install VcXsrv
 #    & "C:\Program Files\VcXsrv\vcxsrv.exe" :0 -multiwindow -clipboard -wgl -ac
-#    docker run --gpus all -e DISPLAY=host.docker.internal:0.0 phoenix -dense ...
+#    docker run --gpus all -e DISPLAY=host.docker.internal:0.0 phoenix ...
 # On Linux:
 #    xhost +local:docker
 #    docker run --gpus all \
 #      -e DISPLAY=$DISPLAY \
 #      -v /tmp/.X11-unix:/tmp/.X11-unix \
-#      phoenix -dense ...
+#      phoenix ...
 
 # Bare Metal:
 # On Windows:

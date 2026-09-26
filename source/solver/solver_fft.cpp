@@ -34,9 +34,12 @@ void PHOENIX::Solver::applyFFTFilter( bool apply_mask ) {
         dispatcher().jit().launch( key, m, 0, shape, name, 0, 0 );
     };
 
-    // Mask and transform back, one component at a time.
+    // Mask and transform back, one component at a time. A component with no
+    // mask (plain `& fft`, or a named mask whose envelope is empty) is left
+    // UNCHANGED in real space — the forward transform above is display-only, so
+    // no inverse runs for it. Only a masked component is filtered in place.
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        if ( !c.has_fft ) continue;
+        if ( !c.has_fft || !c.fft_mask ) continue;
         const std::string label = "FFT Mask " + c.name;
         mask( label.c_str(), c.fft->devicePtr(), c.fft_mask->devicePtr() );
         fft_->transform_2d( c.fft->devicePtr(), c.current->fullMatrixPointer(), system.p.N_c, system.p.N_r, FFTDirection::inverse );

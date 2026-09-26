@@ -49,21 +49,18 @@ inline LaunchShape summationLaunchShape( Type::uint32 block_size, Type::uint32 N
  * pair. Shared by the RK step verb and the SSFM iterator.
  */
 inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
-                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride,
-                                void* random_number, size_t random_count ) {
-    // Spatial envelope matrices: one binding per declared `& envelope` matrix.
-    // A kernel declares only the ones it references, so the extras are inert.
-    for ( const System::EnvelopeSlot& slot : solver.system.envelope_registry.slots() ) {
-        MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
-        if ( h.complex_mat ) {
-            const size_t groups = h.complex_mat->matrixCount();
-            m.emplace( slot.name, h.complex_mat->binding( h.complex_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
-        } else if ( h.real_mat ) {
-            const size_t groups = h.real_mat->matrixCount();
-            m.emplace( slot.name, h.real_mat->binding( h.real_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
+                                MatrixContainer& matrix, Type::uint32 subgrid, size_t stage_stride ) {
+    // Spatial envelope matrices: one binding per declared `& envelope` matrix,
+    // resolved once at construct time (no per-launch string lookup). A kernel
+    // declares only the ones it references, so the extras are inert.
+    for ( const MatrixContainer::EnvelopeBinding& b : matrix.envelopeBindings() ) {
+        if ( b.complex_mat ) {
+            const size_t groups = b.complex_mat->matrixCount();
+            m.emplace( b.name, b.complex_mat->binding( b.complex_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
+        } else if ( b.real_mat ) {
+            const size_t groups = b.real_mat->matrixCount();
+            m.emplace( b.name, b.real_mat->binding( b.real_mat->getDevicePtr( subgrid ), groups * stage_stride ) );
         }
-        // A tagged (fft_mask) or unbound (initial_state) slot is not a kernel
-        // input; nothing to bind.
     }
     // Every declared temporal slot binds its amplitude vectors as `<slot>_amp` /
     // `<slot>_amp_next`. The buffers are batch-sliced, so the block being
@@ -76,9 +73,18 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
         m.emplace( ta.slot + "_amp_next",
                    DSL::SlangBuffer{ ta.amp_next.devicePtr( off ), ta.group_count, ta.amp_next.elemSize() } );
     }
-    // The regen noise matrix is `dW`; the SSFM independent kernel and the GP
-    // summation hook both read it.
-    m.emplace( "dW", DSL::SlangBuffer{ random_number, random_count } );
+    // Regen noise fields are referenced by their declared name (the GP bodies
+    // call the field `dW`). Bind every DECLARED regen slot: an inactive field
+    // gets a null placeholder so the kernel's declared argument is satisfied
+    // while its guard's `#if` removes every use.
+    for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
+        if ( !( slot.regen && slot.random ) ) continue;
+        const MatrixContainer::RegenField* rf = matrix.regenField( slot.name );
+        if ( rf && rf->grid )
+            m.emplace( slot.name, rf->grid->binding( rf->grid->getDevicePtr( subgrid ), stage_stride ) );
+        else
+            m.emplace( slot.name, DSL::SlangBuffer{ nullptr, stage_stride } );
+    }
 }
 
 /**
@@ -89,11 +95,16 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
  * list, so a hook may read any component generically.
  */
 inline void bindSummationHookInputs( KernelRuntime::MatrixBindings& m, Solver& solver,
-                                     MatrixContainer& matrix, const MatrixContainer::Pointers& dp,
-                                     Type::uint32 subgrid, size_t stage_stride, size_t dW_count ) {
-    const auto& system = solver.system;
-    if ( system.use_stochastic )
-        m.emplace( "dW", DSL::SlangBuffer{ dp.random_number, dW_count } );
+                                     MatrixContainer& matrix,
+                                     Type::uint32 subgrid, size_t stage_stride ) {
+    for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
+        if ( !( slot.regen && slot.random ) ) continue;
+        const MatrixContainer::RegenField* rf = matrix.regenField( slot.name );
+        if ( rf && rf->grid )
+            m.emplace( slot.name, rf->grid->binding( rf->grid->getDevicePtr( subgrid ), stage_stride ) );
+        else
+            m.emplace( slot.name, DSL::SlangBuffer{ nullptr, stage_stride } );
+    }
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         DeviceMatrix<Type::complex>& cur = *c.current;
         m.emplace( StateBindings::in( c.name ), cur.binding( cur.getDevicePtr( subgrid ), stage_stride ) );
@@ -109,21 +120,14 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
-    // The gp_scalar DSL kernel, compiled once per (stage -> ch/w, feature flags).
+    // The compute DSL kernel, compiled once per (stage -> ch/w, guard defines).
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
-    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     KernelRuntime::Key key;
     key.family = KernelRuntime::Family::Physics;
     key.stage = Index;
     key.ch = int( current_halo );
     key.w = double( w );
-    key.tetm = system.use_twin_mode;
-    key.reservoir = system.use_reservoir;
-    key.pulse = system.use_pulses;
-    key.pump = system.use_pumps;
-    key.potential = system.use_potentials;
-    key.stochastic = system.use_stochastic;
     key.components = int( matrix.declaredStateComponents().size() );
 
     KernelRuntime::MatrixBindings m;
@@ -147,8 +151,7 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
         }
     }
     // Bare input/auxiliary matrices referenced by name in the body.
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride,
-                        dp.random_number, system.p.subgrid_N2_with_halo );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride );
 
     kernels_->launch( key, m, subgrid, shape, "K", Index, planStream() );
 }
@@ -173,7 +176,6 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
-    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     // One summation kernel per declared state component: `in` is
     // the component's current state, `out` its RK buffer, `k` its k-stage. The
@@ -185,8 +187,6 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
         key.stage = Index;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
-        key.stochastic = system.use_stochastic;
-        key.reservoir = system.use_reservoir;
         key.weights = weights;
         key.hook_target = hook_target;
         key.components = int( matrix.declaredStateComponents().size() );
@@ -201,7 +201,7 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
         m.emplace( "in", in.binding( in.getDevicePtr( subgrid ), stage_stride ) );
         m.emplace( "out", out.binding( out.getDevicePtr( subgrid ), stage_stride ) );
         m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
-        bindSummationHookInputs( m, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
+        bindSummationHookInputs( m, solver_, matrix, subgrid, stage_stride );
         sum( std::move( m ), c.name );
     }
 }
@@ -220,7 +220,6 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     const size_t stage_stride = system.p.subgrid_N2_with_halo;
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
-    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
 
     // One summation kernel per declared state component: `io` is
     // the component's current state, `k` its k-stage. The hook is selected by
@@ -231,8 +230,6 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
         key.stage = Index;
         key.ch = int( current_halo );
         key.complex_dt = use_imag;
-        key.stochastic = system.use_stochastic;
-        key.reservoir = system.use_reservoir;
         key.weights = weights;
         key.hook_target = hook_target;
         key.components = int( matrix.declaredStateComponents().size() );
@@ -245,7 +242,7 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
         KernelRuntime::MatrixBindings m;
         m.emplace( "io", io.binding( io.getDevicePtr( subgrid ), stage_stride ) );
         m.emplace( "k", k.binding( k.getDevicePtr( subgrid ), k_count ) );
-        bindSummationHookInputs( m, solver_, matrix, dp, subgrid, stage_stride, system.p.subgrid_N2_with_halo );
+        bindSummationHookInputs( m, solver_, matrix, subgrid, stage_stride );
         add( std::move( m ), c.name );
     }
 }
@@ -263,12 +260,13 @@ inline void Dispatcher::errorK( const std::vector<double>& weights ) {
     const size_t k_count = weights.size() * stage_stride;
     const bool use_imag = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
 
-    // One error kernel per wavefunction component (reservoir components are not
-    // part of the adaptive error norm). `reset` is true for the first component
-    // only, so later components accumulate. Driven by the declared state list.
+    // One error kernel per non-excluded component (`& error_exclude` components
+    // such as a reservoir are not part of the adaptive error norm). `reset` is
+    // true for the first component only, so later components accumulate.
+    // Driven by the declared state list.
     bool reset = true;
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-        if ( c.reservoir ) continue;
+        if ( c.error_exclude ) continue;
         KernelRuntime::Key key;
         key.family = KernelRuntime::Family::Error;
         key.ch = int( current_halo );
@@ -295,12 +293,6 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     // count) is fixed for the run.
     KernelRuntime::Key base;
     base.family = KernelRuntime::Family::FusedRK;
-    base.tetm = system.use_twin_mode;
-    base.reservoir = system.use_reservoir;
-    base.pulse = system.use_pulses;
-    base.pump = system.use_pumps;
-    base.potential = system.use_potentials;
-    base.stochastic = system.use_stochastic;
     base.components = int( matrix.declaredStateComponents().size() );
     base.complex_dt = system.use_imaginary_time && system.imag_time_amplitude != 0.0;
     base.fused_plan = plan;
@@ -358,7 +350,6 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
     key.fused_tile_c = fused_tile_c_;
     key.fused_tile_r = fused_tile_r_;
 
-    MatrixContainer::Pointers dp = matrix.pointers( subgrid );
     KernelRuntime::MatrixBindings m;
     for ( const std::string& n : matrix.declaredStateComponents() ) {
         const MatrixContainer::StateComponent* c = matrix.component( n );
@@ -373,7 +364,7 @@ inline bool Dispatcher::launchFusedRK( const StepPlan& plan ) {
         }
     }
     // Envelope / temporal-amplitude / noise inputs the body and hook read.
-    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride, dp.random_number, stage_stride );
+    bindEnvelopeInputs( m, solver_, matrix, subgrid, stage_stride );
 
     // One block per tile, `block_size` threads per block: the fused prologue
     // derives its tile from a linear thread id, so the launch must be EXACTLY

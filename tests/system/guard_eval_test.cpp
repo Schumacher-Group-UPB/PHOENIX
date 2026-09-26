@@ -4,7 +4,7 @@
 //
 // Covers the three leaf kinds (parameter comparison, envelope emptiness,
 // matrix presence), the and/or/not combinators, guard-to-guard references,
-// the `-dense` matrix-presence override, and the two built-in systems' guards.
+// the matrix-presence resolution, and the two built-in systems' guards.
 //
 // No CUDA, no Vulkan, no device.
 
@@ -105,13 +105,6 @@ void testLeafKinds() {
         CHECK( guard( m, "G_OR" ) == 1, "ea empty true or G_B" );
     }
 
-    // -dense forces a gated matrix present even when its guard is false.
-    {
-        const auto m = evaluateGuards( r.document,
-                                       makeCtx( { { "q", 0.0 } }, { { "ea", false } } ),
-                                       /*dense=*/true );
-        CHECK( guard( m, "G_MAT" ) == 1, "-dense forces gated matrix present" );
-    }
 }
 
 void testSingleExpr() {

@@ -115,9 +115,9 @@ mkdir -p $output_path
 # Use eval to properly split the arguments and redirect output to both console and file
 eval "${command[@]}" | tee "$output_path/output.log"
 
-# Check if "wavefunction_minus.txt" exists in the output_path directory.
+# Check if "psi_minus.txt" exists in the output_path directory.
 # If not, then plot the scalar model.
-if [ ! -f "${output_path}wavefunction_minus.txt" ]; then
+if [ ! -f "${output_path}psi_minus.txt" ]; then
     # FFT Plot
     echo "Plotting Scalar Model"
     gnuplot "-e" "set size square; 
@@ -125,98 +125,98 @@ if [ ! -f "${output_path}wavefunction_minus.txt" ]; then
     set term png size 1500,500; 
     set output '${output_path}fft.png'; 
     set multiplot layout 1,3; 
-    stats '${output_path}fft_mask_plus.txt' nooutput; 
+    stats '${output_path}fft_mask.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_y:STATS_max_y]; 
-    splot '${output_path}fft_mask_plus.txt' u 1:2:3 w pm3d t 'Mask'; 
-    stats '${output_path}fft_plus.txt' nooutput; 
+    splot '${output_path}fft_mask.txt' u 1:2:3 w pm3d t 'Mask'; 
+    stats '${output_path}psi_fft.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_y:STATS_max_y]; 
-    splot '${output_path}fft_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT';
-    splot '${output_path}fft_plus.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT Logscale';"
+    splot '${output_path}psi_fft.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT';
+    splot '${output_path}psi_fft.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT Logscale';"
     
     # History Plot
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 500,500; 
-    stats '${output_path}history_plus.txt' nooutput; 
+    stats '${output_path}history_psi.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_y:STATS_max_y]; 
     set output '${output_path}history.png'; 
     set multiplot layout 1,1; 
     set xlabel 'Output Ite';
     set ylabel 'Cut Coordinate';
-    splot '${output_path}history_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History';"
+    splot '${output_path}history_psi.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History';"
     
     # Initial Condition
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 1500,500; 
-    stats '${output_path}initial_condition_plus.txt' nooutput; 
+    stats '${output_path}initial_psi.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_x:STATS_max_x]; 
     set output '${output_path}initial_condition.png'; 
     set multiplot layout 1,3; 
-    splot '${output_path}initial_condition_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition';
-    splot '${output_path}initial_condition_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition';
+    splot '${output_path}initial_psi.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition';
+    splot '${output_path}initial_psi.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition';
     set view 50,30;
-    splot '${output_path}initial_condition_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition';"
+    splot '${output_path}initial_psi.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition';"
     
     # Pump
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 1500,500; 
-    stats '${output_path}pump_plus.txt' nooutput; 
+    stats '${output_path}pump.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_x:STATS_max_x]; 
     set output '${output_path}pump.png'; 
     set multiplot layout 1,3; 
-    splot '${output_path}pump_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Pump'; 
-    splot '${output_path}pump_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Pump';
+    splot '${output_path}pump.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Pump'; 
+    splot '${output_path}pump.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Pump';
     set view 50,30;
-    splot '${output_path}pump_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Pump';"
+    splot '${output_path}pump.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Pump';"
 
     # Wavefunction
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 1500,500; 
-    stats '${output_path}wavefunction_plus.txt' nooutput; 
+    stats '${output_path}psi.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_x:STATS_max_x]; 
     set output '${output_path}wavefunction.png'; 
     set multiplot layout 1,3; 
-    splot '${output_path}wavefunction_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction';
-    splot '${output_path}wavefunction_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction';
+    splot '${output_path}psi.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction';
+    splot '${output_path}psi.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction';
     set view 50,30;
-    splot '${output_path}wavefunction_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction';"
+    splot '${output_path}psi.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction';"
 
     # Reservoir
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 1920,1090; 
-    stats '${output_path}reservoir_plus.txt' nooutput; 
+    stats '${output_path}n.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_x:STATS_max_x]; 
     set output '${output_path}reservoir.png'; 
     set multiplot layout 1,3; 
-    splot '${output_path}reservoir_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir';
-    splot '${output_path}reservoir_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir';
+    splot '${output_path}n.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir';
+    splot '${output_path}n.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir';
     set view 50,30;
-    splot '${output_path}reservoir_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir';"
+    splot '${output_path}n.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir';"
 
 
     # Potential
     gnuplot "-e" "set size square; 
     set view map;
     set term png size 1500,500; 
-    stats '${output_path}potential_plus.txt' nooutput; 
+    stats '${output_path}potential.txt' nooutput; 
     set xrange[STATS_min_x:STATS_max_x]; 
     set yrange[STATS_min_x:STATS_max_x]; 
     set output '${output_path}potential.png'; 
     set multiplot layout 1,2; 
-    splot '${output_path}potential_plus.txt' u 1:2:3 w pm3d t 'Potential';
+    splot '${output_path}potential.txt' u 1:2:3 w pm3d t 'Potential';
     set view 50,30;
-    splot '${output_path}potential_plus.txt' u 1:2:3 w pm3d t 'Potential';"
+    splot '${output_path}potential.txt' u 1:2:3 w pm3d t 'Potential';"
 
     # Lines
     gnuplot "-e" "set size square; 
@@ -241,21 +241,21 @@ stats '${output_path}fft_mask_plus.txt' nooutput;
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
 splot '${output_path}fft_mask_plus.txt' u 1:2:3 w pm3d t 'Mask+'; 
-stats '${output_path}fft_plus.txt' nooutput; 
+stats '${output_path}psi_plus_fft.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
-splot '${output_path}fft_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT+';
-splot '${output_path}fft_plus.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT+ Logscale';
+splot '${output_path}psi_plus_fft.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT+';
+splot '${output_path}psi_plus_fft.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT+ Logscale';
 set view map;
 stats '${output_path}fft_mask_minus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
 splot '${output_path}fft_mask_minus.txt' u 1:2:3 w pm3d t 'Mask-'; 
-stats '${output_path}fft_minus.txt' nooutput; 
+stats '${output_path}psi_minus_fft.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
-splot '${output_path}fft_minus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT-';
-splot '${output_path}fft_minus.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT- Logscale';"
+splot '${output_path}psi_minus_fft.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'FFT-';
+splot '${output_path}psi_minus_fft.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT- Logscale';"
 
 # History Plot
 gnuplot "-e" "set size square; 
@@ -263,18 +263,18 @@ set view map;
 set term png size 1000,500; 
 set output '${output_path}history.png'; 
 set multiplot layout 1,2; 
-stats '${output_path}history_plus.txt' nooutput; 
+stats '${output_path}history_psi_plus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
 set xlabel 'Output Ite';
 set ylabel 'Cut Coordinate';
-splot '${output_path}history_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History+';
-stats '${output_path}history_minus.txt' nooutput; 
+splot '${output_path}history_psi_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History+';
+stats '${output_path}history_psi_minus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_y:STATS_max_y]; 
 set xlabel 'Output Ite';
 set ylabel 'Cut Coordinate';
-splot '${output_path}history_minus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History-';"
+splot '${output_path}history_psi_minus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History-';"
 
 # Initial Condition
 gnuplot "-e" "set size square; 
@@ -282,21 +282,21 @@ set view map;
 set term png size 1500,1000; 
 set output '${output_path}initial_condition.png'; 
 set multiplot layout 2,3; 
-stats '${output_path}initial_condition_plus.txt' nooutput; 
+stats '${output_path}initial_psi_plus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}initial_condition_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition+';
-splot '${output_path}initial_condition_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition+';
+splot '${output_path}initial_psi_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition+';
+splot '${output_path}initial_psi_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition+';
 set view 50,30;
 set view map;
-splot '${output_path}initial_condition_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition+';
-stats '${output_path}initial_condition_minus.txt' nooutput; 
+splot '${output_path}initial_psi_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition+';
+stats '${output_path}initial_psi_minus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}initial_condition_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition-';
-splot '${output_path}initial_condition_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition-';
+splot '${output_path}initial_psi_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition-';
+splot '${output_path}initial_psi_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Initial Condition-';
 set view 50,30;
-splot '${output_path}initial_condition_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition-';"
+splot '${output_path}initial_psi_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Initial Condition-';"
 
 # Pump
 gnuplot "-e" "set size square; 
@@ -326,21 +326,21 @@ set view map;
 set term png size 1500,1000; 
 set output '${output_path}wavefunction.png'; 
 set multiplot layout 2,3; 
-stats '${output_path}wavefunction_plus.txt' nooutput; 
+stats '${output_path}psi_plus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}wavefunction_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction+';
-splot '${output_path}wavefunction_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction+';
+splot '${output_path}psi_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction+';
+splot '${output_path}psi_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction+';
 set view 50,30;
-splot '${output_path}wavefunction_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction+';
+splot '${output_path}psi_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction+';
 set view map;
-stats '${output_path}wavefunction_minus.txt' nooutput; 
+stats '${output_path}psi_minus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}wavefunction_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction-';
-splot '${output_path}wavefunction_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction-';
+splot '${output_path}psi_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction-';
+splot '${output_path}psi_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Wavefunction-';
 set view 50,30;
-splot '${output_path}wavefunction_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction-';"
+splot '${output_path}psi_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Wavefunction-';"
 
 # Reservoir
 gnuplot "-e" "set size square; 
@@ -348,20 +348,20 @@ set view map;
 set term png size 1920,1090; 
 set output '${output_path}reservoir.png'; 
 set multiplot layout 1,3; 
-stats '${output_path}reservoir_plus.txt' nooutput; 
+stats '${output_path}n_plus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}reservoir_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir+';
-splot '${output_path}reservoir_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir+';
+splot '${output_path}n_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir+';
+splot '${output_path}n_plus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir+';
 set view 50,30;
-splot '${output_path}reservoir_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir+';
-stats '${output_path}reservoir_minus.txt' nooutput; 
+splot '${output_path}n_plus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir+';
+stats '${output_path}n_minus.txt' nooutput; 
 set xrange[STATS_min_x:STATS_max_x]; 
 set yrange[STATS_min_x:STATS_max_x]; 
-splot '${output_path}reservoir_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir-';
-splot '${output_path}reservoir_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir-';
+splot '${output_path}n_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir-';
+splot '${output_path}n_minus.txt' u 1:2:(arg(\$3*\$3+{0,1}*\$4*\$4)) w pm3d t 'Phase of Reservoir-';
 set view 50,30;
-splot '${output_path}reservoir_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir-';"
+splot '${output_path}n_minus.txt' u 1:2:(sqrt(\$3*\$3 + \$4*\$4)) w pm3d t 'Reservoir-';"
 
 
 # Potential

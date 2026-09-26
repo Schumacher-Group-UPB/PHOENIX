@@ -53,26 +53,13 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     explicit SolverMatrixSource( PHOENIX::Solver& solver ) : solver_( solver ) {}
 
     bool resolve( const std::string& name, PHOENIX::Analysis::MatrixSlice& out ) const override {
-        auto& m = solver_.matrix;
-        const bool minus = isMinus( name );
-        const std::string n = norm( name );
-
-        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
-            return fill( minus ? m.wavefunction_minus : m.wavefunction_plus, out );
-        if ( n.find( "reservoir" ) != std::string::npos || n == "n" )
-            return fill( minus ? m.reservoir_minus : m.reservoir_plus, out );
-        if ( n.find( "pump" ) != std::string::npos )
-            return fill( minus ? m.pump_minus : m.pump_plus, out );
-        if ( n.find( "potential" ) != std::string::npos )
-            return fill( minus ? m.potential_minus : m.potential_plus, out );
-        if ( n.find( "pulse" ) != std::string::npos )
-            return fill( minus ? m.pulse_minus : m.pulse_plus, out );
-        if ( n.find( "fftmask" ) != std::string::npos )
-            return fill( minus ? m.fft_mask_display_minus : m.fft_mask_display_plus, out );
-        if ( n.find( "fft" ) != std::string::npos )
-            return fill( minus ? m.fft_display_minus : m.fft_display_plus, out );
-        if ( n.find( "rkerror" ) != std::string::npos )
-            return fill( m.rk_error, out );
+        // Resolve by declared name or on-disk output name against the registry;
+        // no name-shape heuristics (works for any declared matrix and any number
+        // of state components).
+        MatrixContainer::SlotHandle h = solver_.matrix.handleForOutput( name );
+        if ( !h.bound ) return false;
+        if ( h.complex_mat ) return fill( *h.complex_mat, out );
+        if ( h.real_mat ) return fill( *h.real_mat, out );
         return false;
     }
 
@@ -140,20 +127,6 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     }
 
    private:
-    static std::string norm( const std::string& s ) {
-        std::string t;
-        for ( char c : s ) {
-            const char l = (char)std::tolower( (unsigned char)c );
-            if ( l == '_' || l == ' ' || l == '-' ) continue;
-            t += l;
-        }
-        return t;
-    }
-    static bool isMinus( const std::string& raw ) {
-        if ( norm( raw ).find( "minus" ) != std::string::npos ) return true;
-        const auto e = raw.find_last_not_of( " \t" );
-        return e != std::string::npos && raw[e] == '-';
-    }
     template <typename T>
     bool fill( const PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixSlice& out ) const {
         if ( dm.getTotalSize() == 0 ) return false;
@@ -179,37 +152,13 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
-    // Name ladder for the complex matrices (mirrors resolve()).
+    // Registry-driven resolution: the declared name (or on-disk output name)
+    // maps to its concrete typed storage. No name-shape heuristics.
     PHOENIX::DeviceMatrix<Type::complex>* pickComplex( const std::string& raw ) const {
-        auto& m = solver_.matrix;
-        const bool minus = isMinus( raw );
-        const std::string n = norm( raw );
-        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
-            return minus ? &m.wavefunction_minus : &m.wavefunction_plus;
-        if ( n.find( "reservoir" ) != std::string::npos || n == "n" )
-            return minus ? &m.reservoir_minus : &m.reservoir_plus;
-        if ( n.find( "pulse" ) != std::string::npos )
-            return minus ? &m.pulse_minus : &m.pulse_plus;
-        if ( n.find( "fftmask" ) != std::string::npos )
-            return nullptr; // real matrix
-        if ( n.find( "fft" ) != std::string::npos )
-            return minus ? &m.fft_display_minus : &m.fft_display_plus;
-        return nullptr;
+        return solver_.matrix.handleForOutput( raw ).complex_mat;
     }
-    // Name ladder for the real matrices (pump/potential are real in the GP docs).
     PHOENIX::DeviceMatrix<Type::real>* pickReal( const std::string& raw ) const {
-        auto& m = solver_.matrix;
-        const bool minus = isMinus( raw );
-        const std::string n = norm( raw );
-        if ( n.find( "pump" ) != std::string::npos )
-            return minus ? &m.pump_minus : &m.pump_plus;
-        if ( n.find( "potential" ) != std::string::npos )
-            return minus ? &m.potential_minus : &m.potential_plus;
-        if ( n.find( "fftmask" ) != std::string::npos )
-            return minus ? &m.fft_mask_display_minus : &m.fft_mask_display_plus;
-        if ( n.find( "rkerror" ) != std::string::npos )
-            return &m.rk_error;
-        return nullptr;
+        return solver_.matrix.handleForOutput( raw ).real_mat;
     }
     template <typename T>
     static bool fillStats( PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixStatsFrame& out ) {

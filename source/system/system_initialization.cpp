@@ -178,7 +178,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     started_without_args = ( argc <= 1 );
 
     // Defaults that CLI parsing may override (see applyParametersFromArgv below).
-    use_twin_mode = false;
     iterator = "RK4";
     execution_mode = ExecutionMode::Sequential;
     use_adaptive_timestep = false;
@@ -189,15 +188,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 #ifdef _OPENMP
     omp_set_num_threads( (int)omp_max_threads );
 #endif
-
-    if ( ( index = PHOENIX::CLIO::findInArgv( "-tetm", argc, argv ) ) != -1 )
-        use_twin_mode = true;
-
-    // The selected system declares whether it is a twin (TE/TM) system; a
-    // `psi_minus` state component is the marker. `--system gptetm` therefore
-    // needs no -tetm.
-    if ( System::activeDocument().findMatrix( "psi_minus" ) >= 0 )
-        use_twin_mode = true;
 
     if ( PHOENIX::CLIO::findInArgv( "--test-backend-migration", argc, argv ) != -1 )
         test_backend_migration = true;
@@ -690,28 +680,19 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     buildEnvelopeRegistry( argc, argv );
     parseEnvelopeSlots( argc, argv );
 
-    // Set evaluation flags. The pre-guard fallback is derived from the declared
-    // slots by name. The `-- Guards --` evaluation later overrides these from the
-    // guard map.
+    // An FFT filter mask is configured when some `& fft mask <m>` names an
+    // envelope slot that is non-empty. Derived from the document; no matrix or
+    // guard name is hardcoded.
     auto envNonempty = [&]( const std::string& n ) {
         const Envelope* e = envelopeSlot( n );
         return e && e->size() > 0;
     };
-    use_pumps = envNonempty( "pump" ) || envNonempty( "pump_plus" ) || envNonempty( "pump_minus" );
-    use_pulses = envNonempty( "pulse" ) || envNonempty( "pulse_plus" ) || envNonempty( "pulse_minus" );
-    use_potentials = envNonempty( "potential" ) || envNonempty( "potential_plus" ) || envNonempty( "potential_minus" );
-    use_stochastic = p.stochastic_amplitude > 0.0;
-    use_reservoir = use_pumps || envNonempty( "initial_reservoir" );
-    // The FFT mask is active when any declared filter matrix's `fft filter_by`
-    // names a non-empty envelope slot.
-    use_fft_mask = false;
-    for ( const System::MatrixDecl& m : System::activeDocument().matrices ) {
-        if ( !m.fft_filter_by ) continue;
-        if ( envNonempty( *m.fft_filter_by ) ) { use_fft_mask = true; break; }
-    }
+    bool fft_mask_configured = false;
+    for ( const System::MatrixDecl& m : System::activeDocument().matrices )
+        if ( m.fft_mask && envNonempty( *m.fft_mask ) ) { fft_mask_configured = true; break; }
     // `--fft` is off by default now. A configured mask with no `--fft` used to be
     // filtered every 1 ps; warn instead of silently ignoring the mask.
-    if ( use_fft_mask && !fftScheduled() )
+    if ( fft_mask_configured && !fftScheduled() )
         PHOENIX::print::warn( "An FFT filter mask is configured but `--fft` was not given; the FFT filter is disabled. Add e.g. `--fft every 10 it`." );
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
@@ -1398,22 +1379,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline-offset", argc, argv ) ) != -1 )
         timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
 
-    if ( PHOENIX::CLIO::findInArgv( "-dense", argc, argv ) != -1 ) {
-        // -dense is allocation-only. It forces every declared matrix to allocate
-        // (MatrixBuildOptions::dense) without changing the kernel variant: the
-        // feature booleans stay guard-derived. The FFT mask has no guard, so it
-        // keeps its force-on.
-        use_dense    = true;
-        use_fft_mask = true;
-        PHOENIX::print::info( "Dense mode: all declared matrices allocated at startup" );
-    }
-
-    PHOENIX::print::debug( "Using Reservoir: " + std::to_string( use_reservoir ) );
-    PHOENIX::print::debug( "Using Pumps: " + std::to_string( use_pumps ) );
-    PHOENIX::print::debug( "Using Pulses: " + std::to_string( use_pulses ) );
-    PHOENIX::print::debug( "Using Potentials: " + std::to_string( use_potentials ) );
-    PHOENIX::print::debug( "Using Stochastic: " + std::to_string( use_stochastic ) );
-
     // Backend preflight: an auto-selected CUDA backend falls back to Vulkan when
     // the CUDA runtime is missing, so a single cuda+vulkan binary works on a
     // machine that has only Vulkan. An explicit `--backend cuda` is left alone —
@@ -1573,14 +1538,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // System selection + its declared parameters. One line so the inline
     // `<param> <value>` grammar parses back exactly.
     ss << toSystemRunstring();
-
-    if ( use_twin_mode )
-        ss << "-tetm\n";
-
-    // Allocation shape: -dense forces every matrix to exist regardless of which
-    // envelopes were given, so a run that relied on it must keep it.
-    if ( use_dense )
-        ss << "-dense\n";
 
     // SI scalings, only when overridden. calculateAuto() builds the magic
     // timestep from m_e/e_e, so dropping these would change dt on any run that

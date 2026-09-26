@@ -64,26 +64,16 @@ class SnapshotCompareWindow {
         int        index = -1;               ///< snapshot-list / project-snapshot index
     };
 
-    /** @brief Which matrix field is compared (shared by both sides). */
-    enum class FieldId {
-        WfPlus = 0,  ///< wavefunction plus component.
-        WfMinus = 1, ///< wavefunction minus component.
-        RvPlus = 2,  ///< reservoir plus component.
-        RvMinus = 3, ///< reservoir minus component.
-    };
-
-    /** @brief One selectable field: a snapshot vector plus its declared-matrix label. */
+    /** @brief One selectable field: a declared state-component name + display label. */
     struct FieldEntry {
-        FieldId     id;    ///< field identifier
-        std::string label; ///< declared-matrix label
+        std::string name;  ///< declared state-component name (the snapshot key)
+        std::string label; ///< display label
     };
 
     /**
      * @brief Build the field list from the active system document's declared
-     *        `state` matrices (mapped onto the snapshot vectors).
-     *
-     * Falls back to the four standard fields when nothing maps, so the window
-     * stays usable for an unknown system.
+     *        `state` matrices. Each field is keyed by the declared name, so any
+     *        component count works.
      */
     std::vector<FieldEntry> buildFieldEntries() const;
 
@@ -94,7 +84,7 @@ class SnapshotCompareWindow {
      * snapshot, a field the source does not carry). Live is captured under a
      * solver pause.
      */
-    bool resolveSide( GuiContext& ctx, const Side& s, FieldId field,
+    bool resolveSide( GuiContext& ctx, const Side& s, const std::string& field,
                       Type::host_vector<Type::complex>& out,
                       std::size_t& N_c, std::size_t& N_r, std::string& label );
 
@@ -128,8 +118,7 @@ class SnapshotCompareWindow {
     bool renderSourceCombo( GuiContext& ctx, const char* id, Side& side );
 
     Side             side_a_, side_b_;        ///< source of the A and B sides
-    FieldId          field_ = FieldId::WfPlus; ///< compared field
-    int              field_int_ = 0;           ///< combo index (== FieldId)
+    std::string      field_;                  ///< compared state-component name (empty => first)
 
     int  colormap_idx_ = -1;     ///< -1 == auto
     int  display_mode_ = 0;      ///< DisplayMode int (Abs2/../Phase)

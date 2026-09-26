@@ -86,6 +86,35 @@ std::vector<std::string> splitWhitespace( const std::string& s ) {
     return out;
 }
 
+// Quote-aware whitespace split: a double/single-quoted token is kept whole
+// without its surrounding quotes, so `label "Debug: RK error"` survives.
+std::vector<std::string> splitAttrs( const std::string& raw ) {
+    std::vector<std::string> out;
+    const std::string s = trim( raw );
+    std::size_t i = 0;
+    while ( i < s.size() ) {
+        while ( i < s.size() && std::isspace( static_cast<unsigned char>( s[i] ) ) ) ++i;
+        if ( i >= s.size() ) break;
+        if ( s[i] == '"' || s[i] == '\'' ) {
+            const char quote = s[i++];
+            std::string v;
+            while ( i < s.size() && s[i] != quote ) {
+                if ( s[i] == '\\' && i + 1 < s.size() ) { v.push_back( s[i + 1] ); i += 2; continue; }
+                v.push_back( s[i] );
+                ++i;
+            }
+            if ( i < s.size() ) ++i;
+            out.push_back( std::move( v ) );
+        } else {
+            std::size_t j = i;
+            while ( j < s.size() && !std::isspace( static_cast<unsigned char>( s[j] ) ) ) ++j;
+            out.push_back( s.substr( i, j - i ) );
+            i = j;
+        }
+    }
+    return out;
+}
+
 // Collapse runs of whitespace to single spaces (section-name canonicalisation).
 std::string collapseWhitespace( const std::string& s ) {
     std::string out;
@@ -669,6 +698,7 @@ class Parser {
     // Synthesize `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
     // Run before buildIndexes()/validate().
     void synthesizeEnvelopeAmplitudes();
+    void synthesizeFftSpectra();
     bool symbolExists( const std::string& name ) const;
     void validateExprSymbols( const ExprAst& e, const std::string& where );
 
@@ -937,7 +967,7 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
     bool has_matrix_marker = false;
     bool role_set = false;
     for ( std::size_t s = 1; s < segments.size(); ++s ) {
-        const std::vector<std::string> toks = splitWhitespace( trim( segments[s] ) );
+        const std::vector<std::string> toks = splitAttrs( trim( segments[s] ) );
         if ( toks.empty() ) { error( line_no, 1, "empty '&' attribute on matrix '" + name + "'" ); return; }
         const std::string& key = toks[0];
 
@@ -979,11 +1009,24 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
             layer.line = line_no;
             d.init.push_back( std::move( layer ) );
         } else if ( key == "fft" ) {
-            if ( toks.size() != 3 || toks[1] != "filter_by" ) {
-                error( line_no, 1, "expected '& fft filter_by <matrix>' on matrix '" + name + "'" );
+            // `& fft` (spectrum only) or `& fft mask <matrix>` (with a filter mask).
+            d.fft = true;
+            if ( toks.size() == 2 && toks[1] == "mask" ) {
+                error( line_no, 1, "'& fft mask' needs a matrix name on '" + name + "'" );
                 return;
             }
-            d.fft_filter_by = toks[2];
+            if ( toks.size() >= 2 ) {
+                if ( toks.size() != 3 || toks[1] != "mask" ) {
+                    error( line_no, 1, "expected '& fft' or '& fft mask <matrix>' on matrix '" + name + "'" );
+                    return;
+                }
+                d.fft_mask = toks[2];
+            }
+        } else if ( key == "error_exclude" ) {
+            d.error_exclude = true;
+        } else if ( key == "label" ) {
+            if ( toks.size() != 2 ) { error( line_no, 1, "'label' needs exactly one value (quote it to include spaces)" ); return; }
+            d.label = toks[1];
         } else if ( key == "only_when" ) {
             if ( toks.size() != 2 ) { error( line_no, 1, "'only_when' needs exactly one guard name" ); return; }
             d.only_when = toks[1];
@@ -1210,8 +1253,14 @@ void Parser::validate() {
             error( m.line, 1, "matrix '" + m.name + "' cannot be both '& state' and '& envelope' (a state is never an envelope)" );
         if ( m.only_when && !doc.guard( *m.only_when ) )
             error( m.line, 1, "matrix '" + m.name + "' references unknown guard '" + *m.only_when + "'" );
-        if ( m.fft_filter_by && doc.findMatrix( *m.fft_filter_by ) < 0 )
-            error( m.line, 1, "matrix '" + m.name + "' references unknown filter matrix '" + *m.fft_filter_by + "'" );
+        if ( m.fft_mask && doc.findMatrix( *m.fft_mask ) < 0 )
+            error( m.line, 1, "matrix '" + m.name + "' references unknown fft mask '" + *m.fft_mask + "'" );
+        if ( m.fft_target && doc.findMatrix( *m.fft_target ) < 0 )
+            error( m.line, 1, "fft spectrum slot '" + m.name + "' references unknown matrix '" + *m.fft_target + "'" );
+        if ( m.error_exclude && m.role != MatrixRole::State )
+            error( m.line, 1, "matrix '" + m.name + "' uses '& error_exclude' but is not a '& state' matrix" );
+        if ( m.envelope && m.fft )
+            error( m.line, 1, "matrix '" + m.name + "' cannot be both '& envelope' and '& fft'" );
         for ( const InitLayer& l : m.init ) {
             if ( l.kind == InitKind::Copy && doc.findMatrix( l.arg ) < 0 )
                 error( l.line, 1, "matrix '" + m.name + "' copies from unknown matrix '" + l.arg + "'" );
@@ -1336,6 +1385,35 @@ void Parser::synthesizeEnvelopeAmplitudes() {
     for ( MatrixDecl& d : synth ) doc.matrices.push_back( std::move( d ) );
 }
 
+// Synthesize the child spectrum slot `<matrix>_fft` for every `& fft` matrix:
+// a complex auxiliary full-grid buffer, `& output` by default, holding the
+// owning matrix's k-space spectrum. Never hand-declared.
+void Parser::synthesizeFftSpectra() {
+    SystemDocument& doc = result_.document;
+    std::vector<MatrixDecl> synth;
+    for ( const MatrixDecl& owner : doc.matrices ) {
+        if ( !owner.fft ) continue;
+        const std::string name = owner.name + "_fft";
+        if ( matrix_line_.count( name ) ) {
+            error( owner.line, 1, "matrix '" + name + "' is synthesized from the '& fft' declaration of '"
+                                      + owner.name + "' and must not be declared by hand" );
+            continue;
+        }
+        MatrixDecl d;
+        d.name = name;
+        d.types = { DSL::VectorType::Complex64, DSL::VectorType::Complex32 };
+        d.role = MatrixRole::Auxiliary;
+        d.output = true;
+        d.fft_target = owner.name;
+        d.only_when = owner.only_when;
+        d.label = owner.label.empty() ? name : owner.label + " FFT";
+        d.line = owner.line;
+        synth.push_back( std::move( d ) );
+        matrix_line_[name] = owner.line;
+    }
+    for ( MatrixDecl& d : synth ) doc.matrices.push_back( std::move( d ) );
+}
+
 void Parser::buildIndexes() {
     SystemDocument& doc = result_.document;
     doc.param_index.clear();
@@ -1420,6 +1498,7 @@ SystemParseResult Parser::run() {
     if ( result_.document.name.empty() && source_ != "<system>" ) result_.document.name = source_;
 
     synthesizeEnvelopeAmplitudes();
+    synthesizeFftSpectra();
     buildIndexes();
     validate();
     return std::move( result_ );

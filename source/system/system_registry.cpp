@@ -209,7 +209,6 @@ void SystemParameters::resolveSystemParameters() {
         if ( const auto* r = std::get_if<Type::real>( &it->second ) )
             kernel_parameters.*member = *r;
     }
-    use_stochastic = p.stochastic_amplitude > 0.0;
 }
 
 void SystemParameters::syncSystemValuesFromKernelFields() {
@@ -264,22 +263,7 @@ void SystemParameters::evaluateSystemGuards() {
         return e && e->size() > 0;
     };
 
-    guard_defines = System::evaluateGuards( doc, ctx, use_dense );
-
-    // Cache the GP feature booleans from the guard map. The solver hot path and
-    // KernelRuntime::Key keep reading the bools, so no per-step guard lookup is
-    // introduced; an absent guard leaves the derivation from init() in place.
-    const auto apply = [&]( const char* guard, bool& flag ) {
-        const auto it = guard_defines.find( guard );
-        if ( it != guard_defines.end() ) flag = ( it->second != 0 );
-    };
-    apply( "PHOENIX_USE_TETM",       use_twin_mode );
-    apply( "PHOENIX_USE_RESERVOIR",  use_reservoir );
-    apply( "PHOENIX_USE_PUMP",       use_pumps );
-    apply( "PHOENIX_USE_PULSE",      use_pulses );
-    apply( "PHOENIX_USE_POTENTIAL",  use_potentials );
-    apply( "PHOENIX_USE_STOCHASTIC", use_stochastic );
-    apply( "PHOENIX_USE_FFT_MASK",   use_fft_mask );
+    guard_defines = System::evaluateGuards( doc, ctx );
 
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
 }

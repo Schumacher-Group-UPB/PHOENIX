@@ -14,7 +14,6 @@ namespace {
 // Allocation gate for a target matrix, from its declared `only_when` guard.
 // Mirrors MatrixRegistry's gate so the envelope rows agree with the matrix rows.
 bool matrixActive( const System::MatrixDecl& md, const SystemParameters& sys ) {
-    if ( sys.use_dense ) return true;
     if ( !md.only_when ) return true;
     const auto it = sys.guard_defines.find( *md.only_when );
     return it == sys.guard_defines.end() || it->second != 0;
@@ -40,7 +39,7 @@ void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
         d.is_complex   = slot.is_complex;
         d.polarization = Envelope::Polarization::Both;
         d.available    = md ? matrixActive( *md, sys ) : true;
-        d.unavail_reason = d.available ? "" : "Not allocated at startup. Re-run with -dense to enable.";
+        d.unavail_reason = d.available ? "" : "Not allocated yet. It will allocate on first use.";
         items_.push_back( std::move( d ) );
     }
 }
@@ -88,7 +87,7 @@ void EnvelopeRegistry::build( Solver& solver ) {
                                                : false;
         if ( !constructed && !d.host_target ) {
             d.available      = false;
-            d.unavail_reason = "Not allocated at startup. Re-run with -dense to enable.";
+            d.unavail_reason = "Not allocated yet. It will allocate on first use.";
         }
     }
 }

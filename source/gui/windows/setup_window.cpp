@@ -521,12 +521,6 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
     stagedInt2Row( "Grid size", "--N", "Nx Ny, e.g. 400 400.", staged, /*omit_if_zero=*/false );
     stagedReal2Row( "System size", "--L", "L_x L_y in micrometres, e.g. 40 40.", staged );
     stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
-    stagedFlagRow( "TE/TM splitting", "-tetm", "Twin mode: splits the wavefunction and activates g_pm / delta_LT.", staged );
-    stagedFlagRow( "Dense allocation", "-dense",
-                   "Allocate every matrix (reservoir, pump, pulse, potential, FFT) even when no "
-                   "corresponding envelope was given, so those features can be switched on later "
-                   "from the GUI without restarting. Costs memory.",
-                   staged );
 
     if ( ImGui::SmallButton( "Re-seed from current configuration##setup_reseed" ) )
         ctx.setup.seedFrom( sys );

@@ -174,12 +174,18 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         pr.median_us = medianOf( wall );
         pr.mean_us   = pr.steps > 0 ? std::accumulate( wall.begin(), wall.end(), 0.0 ) / pr.steps : 0.0;
 
-        pr.twin            = system.use_twin_mode;
-        pr.reservoir       = system.use_reservoir;
+        {
+            const auto& doc = System::activeDocument();
+            const std::size_t ncomp = doc.stateMatrices().size();
+            pr.twin = ncomp > 1;
+            pr.reservoir = false;
+            for ( int ci : doc.stateMatrices() )
+                if ( doc.matrices[(std::size_t)ci].error_exclude ) { pr.reservoir = true; break; }
+        }
         pr.meta            = BenchmarkExport::collectMetadata( system );
         pr.resolved_config = system.toRunstring();
         pr.label = std::to_string( system.p.N_c ) + "x" + std::to_string( system.p.N_r ) + " " + system.iterator +
-                   ( system.use_twin_mode ? " tetm" : "" ) + ( system.use_reservoir ? " res" : "" );
+                   ( pr.twin ? " multi" : "" ) + ( pr.reservoir ? " err-excl" : "" );
 
         if ( instrumented ) {
             // UNIT CONVERSION, and it is load-bearing: HarnessConfig::warmup counts

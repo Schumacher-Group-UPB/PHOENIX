@@ -174,17 +174,9 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
         if ( system.benchmarkingActive() )
             resetTimestamps();
 
-        if ( system.use_twin_mode ) {
-            synchronizeHalos( planStream(), solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
-            synchronizeHalos( planStream(), solver_.matrix.wavefunction_minus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_minus.deviceElemType() );
-            if ( system.use_reservoir ) {
-                synchronizeHalos( planStream(), solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
-                synchronizeHalos( planStream(), solver_.matrix.reservoir_minus.getSubgridDevicePtrs(), solver_.matrix.reservoir_minus.deviceElemType() );
-            }
-        } else {
-            synchronizeHalos( planStream(), solver_.matrix.wavefunction_plus.getSubgridDevicePtrs(), solver_.matrix.wavefunction_plus.deviceElemType() );
-            if ( system.use_reservoir )
-                synchronizeHalos( planStream(), solver_.matrix.reservoir_plus.getSubgridDevicePtrs(), solver_.matrix.reservoir_plus.deviceElemType() );
+        // Plan-head halo exchange for every active state component (any number).
+        for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
+            synchronizeHalos( planStream(), c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
         }
 
         runContent();

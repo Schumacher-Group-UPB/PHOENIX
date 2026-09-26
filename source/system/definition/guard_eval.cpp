@@ -134,8 +134,7 @@ bool evaluateGuardExpr( const SystemDocument& doc, const ExprAst& expr,
 }
 
 std::map<std::string, int> evaluateGuards( const SystemDocument& doc,
-                                           const GuardEvalContext& ctx,
-                                           bool dense ) {
+                                           const GuardEvalContext& ctx ) {
     std::map<std::string, int> values;
     std::set<std::string> in_progress;
 
@@ -148,7 +147,6 @@ std::map<std::string, int> evaluateGuards( const SystemDocument& doc,
         local.matrix_present = [&]( const std::string& name ) -> bool {
             const int mi = doc.findMatrix( name );
             if ( mi < 0 ) return false;
-            if ( dense ) return true;
             const MatrixDecl& m = doc.matrices[(std::size_t)mi];
             if ( !m.only_when ) return true;
             const int gi = doc.findGuard( *m.only_when );

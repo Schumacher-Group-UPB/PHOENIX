@@ -249,17 +249,6 @@ const char* haloElemTypes( KernelRuntime::Elem elem ) {
                                              : "complex64 | complex32";
 }
 
-std::map<std::string, std::string> physicsFlags( const KernelRuntime::Key& key ) {
-    return {
-        { "PHOENIX_USE_TETM", flagText( key.tetm ) },
-        { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) },
-        { "PHOENIX_USE_PULSE", flagText( key.pulse ) },
-        { "PHOENIX_USE_PUMP", flagText( key.pump ) },
-        { "PHOENIX_USE_POTENTIAL", flagText( key.potential ) },
-        { "PHOENIX_USE_STOCHASTIC", flagText( key.stochastic ) },
-    };
-}
-
 // Bake the active system's evaluated guard map into every physics/SSFM variant
 // as `#define <guard> 0|1`. Names already supplied live from the Key by
 // physicsFlags() are not overwritten, so arbitrary guard names become available
@@ -542,7 +531,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), key.ch,
                              int( system.p.subgrid_row_offset ) };
-            cfg.flag_defines = physicsFlags( key );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             cfg.bake_set["w"] = literal( key.w );
             const DSL::DslSource src = documentSource( System::KernelKind::Compute, "compute" );
@@ -560,7 +548,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             // for this component (text injected at codegen). The feature-flag
             // defines must be baked so the hook's `#if PHOENIX_USE_*` blocks
             // resolve exactly like the physics body.
-            cfg.flag_defines = physicsFlags( key );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             DSL::SummationOptions opts;
             opts.weights = key.weights;
@@ -577,8 +564,6 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             // without re-evaluating the guards, and a mismatch would emit a
             // reference to an undeclared matrix.
             std::map<std::string, int> hook_guards = system.guard_defines;
-            hook_guards["PHOENIX_USE_RESERVOIR"] = key.reservoir ? 1 : 0;
-            hook_guards["PHOENIX_USE_STOCHASTIC"] = key.stochastic ? 1 : 0;
             System::applySummationHook( System::activeDocument(), System::solverScalarCatalog(),
                                         hook_guards, key.hook_target, opts );
             cfg.elements_per_thread = opts.elements_per_thread;
@@ -597,12 +582,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), 0,
                              int( system.p.subgrid_row_offset ) };
-            cfg.flag_defines = physicsFlags( key );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
 
             std::map<std::string, int> hook_guards = system.guard_defines;
-            hook_guards["PHOENIX_USE_RESERVOIR"] = key.reservoir ? 1 : 0;
-            hook_guards["PHOENIX_USE_STOCHASTIC"] = key.stochastic ? 1 : 0;
 
             DSL::FusedOptions fo;
             fo.physics = documentSource( System::KernelKind::Compute, "compute" );
@@ -651,7 +633,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         case Family::LinearFourier: {
             cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
                              int( system.p.N_c ) };
-            cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmLinear, "SSFM linear" );
             bakeScalars( src, cfg );
@@ -661,8 +643,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         case Family::Nonlinear: {
             cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
                              int( system.p.N_c ) };
-            cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
-                                 { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmNonlinear, "SSFM nonlinear" );
             bakeScalars( src, cfg );
@@ -672,8 +653,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         case Family::Independent: {
             cfg.geometry = { int( system.p.N_c ), int( system.p.N_r ), 0, 0,
                              int( system.p.N_c ) };
-            cfg.flag_defines = { { "PHOENIX_USE_TETM", flagText( key.tetm ) },
-                                 { "PHOENIX_USE_RESERVOIR", flagText( key.reservoir ) } };
+            mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmIndependent, "SSFM independent" );
             bakeScalars( src, cfg );
@@ -886,25 +866,21 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
 // key's cacheKey() already carries the family/stage/weights/geometry selectors,
 // so this only adds the state emitKernel reads from the live system that the
 // key does not. The feature/guard define map is fingerprinted GENERICALLY (the
-// same physicsFlags(key) merged with the system's own evaluated guards that
-// emitKernel bakes), not as a hardcoded list of the legacy PHOENIX_USE_* names —
-// a custom system's arbitrary guards must invalidate the memo too, and the
-// legacy booleans ride inside the map. Also covered: block size, precision,
-// target, active system document, solver geometry, periodic-boundary flags and
-// the halo-map size. Conservative by construction: any extra field only causes
-// a redundant re-emit, never a stale kernel.
-std::string KernelRuntime::emitContextFingerprint( const Key& key ) const {
+// system's evaluated guard map, exactly what emitKernel bakes), not as a
+// hardcoded list of PHOENIX_USE_* names — a custom system's arbitrary guards
+// must invalidate the memo too. Also covered: block size, precision, target,
+// active system document, solver geometry, periodic-boundary flags and the
+// halo-map size. Conservative by construction: any extra field only causes a
+// redundant re-emit, never a stale kernel.
+std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
     const auto& system = solverSystem( solver_ );
     const auto& p = system.p;
     std::string fp = "defs";
-    // Exactly the map the physics/summation/fused emitters bake: the six legacy
-    // PHOENIX_USE_* live toggles, then every remaining evaluated guard define.
-    std::map<std::string, std::string> defs = physicsFlags( key );
-    mergeGuardDefines( defs, system.guard_defines );
-    for ( const auto& [name, value] : defs ) {
+    // Exactly the map the physics/summation/fused emitters bake.
+    for ( const auto& [name, value] : system.guard_defines ) {
         fp += name;
         fp += '=';
-        fp += value;
+        fp += std::to_string( value );
         fp += ';';
     }
     fp += "|bs" + std::to_string( system.block_size );
@@ -1255,12 +1231,6 @@ void KernelRuntime::prewarm() {
     key.family = Family::Physics;
     key.stage = 1;
     key.ch = int( sys.p.halo_size ) - 1; // currentHaloFor(halo_size, 1)
-    key.tetm = sys.use_twin_mode;
-    key.reservoir = sys.use_reservoir;
-    key.pulse = sys.use_pulses;
-    key.pump = sys.use_pumps;
-    key.potential = sys.use_potentials;
-    key.stochastic = sys.use_stochastic;
 
     Emitted em = emitKernel( key, key.cacheKey() );
     {
@@ -1402,10 +1372,7 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
 std::string KernelRuntime::compileNote( const Key& key, bool baked ) const {
     std::ostringstream note;
     note << "JIT compiled " << familyName( key.family ) << " (stage " << key.stage
-         << ", baked=" << ( baked ? "yes" : "no" )
-         << ", flags: tetm=" << key.tetm << " reservoir=" << key.reservoir
-         << " pulse=" << key.pulse << " pump=" << key.pump
-         << " potential=" << key.potential << " stochastic=" << key.stochastic << ")";
+         << ", baked=" << ( baked ? "yes" : "no" ) << ")";
     return note.str();
 }
 

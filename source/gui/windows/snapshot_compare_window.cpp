@@ -28,50 +28,21 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// One snapshot's field vector by FieldId (nullptr when absent).
+// One snapshot's field vector by its declared state-component name (nullptr
+// when absent).
 const Type::host_vector<Type::complex>* snapshotField( const SnapshotManager::Snapshot& s,
-                                                       int field ) {
-    switch ( field ) {
-        case 0: return &s.wf_plus;
-        case 1: return &s.wf_minus;
-        case 2: return &s.rv_plus;
-        case 3: return &s.rv_minus;
-    }
-    return nullptr;
+                                                       const std::string& field ) {
+    return s.state( field );
 }
 
 } // namespace
 
 std::vector<SnapshotCompareWindow::FieldEntry> SnapshotCompareWindow::buildFieldEntries() const {
     std::vector<FieldEntry> out;
-
     const System::SystemDocument& doc = System::activeDocument();
-
-    // Map a declared state-matrix name onto the snapshot vector it corresponds
-    // to. The Snapshot struct is still GP-shaped, so this is the one place the
-    // declared names meet the fixed storage.
-    auto classify = []( const std::string& raw ) -> std::optional<FieldId> {
-        std::string n;
-        for ( char c : raw ) {
-            const char l = (char)std::tolower( (unsigned char)c );
-            if ( l == '_' || l == ' ' || l == '-' ) continue;
-            n += l;
-        }
-        const bool minus = raw.size() >= 6 && raw.compare( raw.size() - 6, 6, "_minus" ) == 0;
-        if ( n.find( "psi" ) != std::string::npos || n.find( "wavefunction" ) != std::string::npos )
-            return minus ? FieldId::WfMinus : FieldId::WfPlus;
-        if ( n == "n" || n.find( "reservoir" ) != std::string::npos )
-            return minus ? FieldId::RvMinus : FieldId::RvPlus;
-        return std::nullopt;
-    };
-
     for ( int mi : doc.stateMatrices() ) {
-        const std::string& name = doc.matrices[(std::size_t)mi].name;
-        if ( auto f = classify( name ) ) out.push_back( { *f, name } );
-    }
-    if ( out.empty() ) {
-        out = { { FieldId::WfPlus, "wavefunction +" }, { FieldId::WfMinus, "wavefunction -" },
-                { FieldId::RvPlus, "reservoir +" },    { FieldId::RvMinus, "reservoir -" } };
+        const System::MatrixDecl& d = doc.matrices[(std::size_t)mi];
+        out.push_back( { d.name, d.label.empty() ? d.name : d.label } );
     }
     return out;
 }
@@ -81,25 +52,23 @@ void SnapshotCompareWindow::openCompareSnapshot( GuiContext& ctx, int snapshot_i
     // Default the right side to the live state when a solver exists; otherwise
     // leave it empty so the user picks intentionally.
     side_b_    = ctx.hasSolver() ? Side{ SourceType::Live, -1 } : Side{ SourceType::None, -1 };
-    field_     = FieldId::WfPlus;
-    field_int_ = 0;
+    field_.clear(); // empty => first declared state component
     dirty_     = true;
     open       = true;
 }
 
-bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, FieldId field,
+bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, const std::string& field,
                                          Type::host_vector<Type::complex>& out,
                                          std::size_t& N_c, std::size_t& N_r, std::string& label ) {
     out.clear();
     N_c = N_r = 0;
     label.clear();
-    const int f = (int)field;
 
     if ( s.type == SourceType::Snapshot ) {
         auto& list = ctx.snapshots.snapshots;
         if ( s.index < 0 || s.index >= (int)list.size() ) return false;
         const auto& snap = list[s.index];
-        const auto* v    = snapshotField( snap, f );
+        const auto* v    = snapshotField( snap, field );
         if ( !v || v->empty() ) return false;
         out   = *v;
         N_c   = snap.N_c ? snap.N_c : ctx.system().p.N_c;
@@ -112,7 +81,7 @@ bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, FieldId
         auto& list = ctx.setup.imported.snapshots;
         if ( s.index < 0 || s.index >= (int)list.size() ) return false;
         const auto  snap = fromPhoenixSnapshot( list[s.index] );
-        const auto* v    = snapshotField( snap, f );
+        const auto* v    = snapshotField( snap, field );
         if ( !v || v->empty() ) return false;
         out   = *v;
         N_c   = snap.N_c ? snap.N_c : ctx.system().p.N_c;
@@ -131,7 +100,7 @@ bool SnapshotCompareWindow::resolveSide( GuiContext& ctx, const Side& s, FieldId
             ScopedSolverPause pause( ctx.solver_ctl );
             return ctx.snapshots.captureLive( *solver );
         }();
-        const auto* v = snapshotField( snap, f );
+        const auto* v = snapshotField( snap, field );
         if ( !v || v->empty() ) return false;
         out   = *v;
         N_c   = ctx.system().p.N_c;
@@ -443,18 +412,18 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         const std::vector<FieldEntry> fields = buildFieldEntries();
         int cur = 0;
         for ( int i = 0; i < (int)fields.size(); ++i )
-            if ( fields[i].id == field_ ) { cur = i; break; }
-        field_int_ = cur;
+            if ( fields[i].name == field_ ) { cur = i; break; }
+        if ( !fields.empty() && field_.empty() ) field_ = fields[cur].name;
 
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Field" );
         ImGui::SameLine();
         ImGui::SetNextItemWidth( 150.f );
-        if ( ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
+        if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
             for ( int i = 0; i < (int)fields.size(); ++i ) {
                 const bool sel = ( i == cur );
                 if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
-                    field_  = fields[i].id;
+                    field_  = fields[i].name;
                     changed = true;
                 }
                 if ( sel ) ImGui::SetItemDefaultFocus();
