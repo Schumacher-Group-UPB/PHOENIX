@@ -237,6 +237,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     // Subgrid halo rings are exchanged once at the plan head, so only a
     // single-subgrid run can chain steps (the fused default is 1x1).
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return 1;
+    if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return 1;
     if ( documentReferencesTime() ) return 1;
 
     // Nearest boundary, in STEPS from the current state, across both time-valued
