@@ -77,6 +77,12 @@ class SnapshotManager {
          */
         std::map<std::string, std::string> envelopes;
         SystemParameters::KernelParameters params; ///< kernel parameters at capture time
+
+        /**
+         * @brief The declared (non-derived) system parameters at capture time,
+         *        keyed by declaration name (the snapshot JSON key).
+         */
+        std::map<std::string, ParamValue> system_values;
     };
 
     std::vector<Snapshot> snapshots; ///< all captured snapshots

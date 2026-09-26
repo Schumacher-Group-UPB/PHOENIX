@@ -137,7 +137,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         if ( std::strcmp( d.cli_key, "--noiseType" ) == 0 ) {
             renderParamLabel( d );
             ImGui::SameLine();
-            const bool noise_off = sys.p.stochastic_amplitude == 0.0;
+            const bool noise_off = !sys.evaluateStochastic();
             if ( noise_off ) ImGui::BeginDisabled();
             renderNoiseTypeCombo( ctx, d );
             if ( noise_off ) ImGui::EndDisabled();
@@ -150,11 +150,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
         // The seed only matters while noise is active (or the initial state is random);
         // the perlin correlation length only matters while perlin noise is selected.
+        const bool noise_active = sys.evaluateStochastic();
         const bool seed_disabled = std::strcmp( d.cli_key, "--seed" ) == 0 &&
-                                   sys.p.stochastic_amplitude == 0.0 &&
+                                   !noise_active &&
                                    !sys.randomly_initialize_system;
         const bool corr_disabled = std::strcmp( d.cli_key, "--noiseCorrLength" ) == 0 &&
-                                   ( sys.p.stochastic_amplitude == 0.0 || sys.noise_type != "perlin" );
+                                   ( !noise_active || sys.noise_type != "perlin" );
         // The amplitude only matters once the Imaginary Time checkbox is on.
         const bool imag_disabled = std::strcmp( d.cli_key, "--imagTime" ) == 0 &&
                                    !sys.use_imaginary_time;
@@ -177,6 +178,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     d.set( sys, *newval );
                 } else {
                     ScopedSolverPause pause( ctx.solver_ctl );
+                    const bool noise_was_active = sys.evaluateStochastic();
                     d.set( sys, *newval );
                     // Debounced: rapid edits / slider drags coalesce into a
                     // single re-bake + recompile + graph re-capture.
@@ -187,14 +189,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     // when the RNG is first created.
                     if ( std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
                         ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
-                    // Turning the stochastic amplitude off must also clear the
-                    // RNG noise buffer, or the last generated noise field stays
-                    // in the matrix a later re-enable would read. The amplitude
-                    // is a system parameter, hence the name.
-                    if ( std::strcmp( d.cli_key, "stochastic_amplitude" ) == 0 && ctx.hasSolver() ) {
-                        if ( auto* amp = std::get_if<Type::real>( &*newval ); amp && *amp == 0.0 )
-                            ctx.solver().clearRandomNumberBuffer();
-                    }
+                    // Turning the noise off (e.g. a regen field's `scale`
+                    // parameter set to 0) must also clear the RNG noise buffer,
+                    // or the last generated noise field stays in the matrix a
+                    // later re-enable would read.
+                    if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
+                        ctx.solver().clearRandomNumberBuffer();
                     ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
                                                   paramValueToString( *newval ),
                                                   sys.iteration, sys.p.t );

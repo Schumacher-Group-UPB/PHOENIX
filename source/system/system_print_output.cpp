@@ -554,6 +554,8 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
         else if ( const auto* i = std::get_if<int>( &v ) ) text = std::to_string( *i );
         else if ( const auto* b = std::get_if<bool>( &v ) ) text = *b ? "true" : "false";
         else if ( const auto* s = std::get_if<std::string>( &v ) ) text = *s;
+        else if ( const auto* c = std::get_if<Type::complex>( &v ) )
+            text = "(" + PHOENIX::CLIO::to_str( c->real() ) + ", " + PHOENIX::CLIO::to_str( c->imag() ) + ")";
         os << PHOENIX::print::unifyLength( d.name, text, d.unit, l, l, l, " " ) << "\n";
     }
 

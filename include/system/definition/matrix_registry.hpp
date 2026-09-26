@@ -73,12 +73,11 @@ struct MatrixSlot {
     bool output = false;                ///< True when flagged for per-step output.
 
     /**
-     * @brief On-disk output name; never empty — resolves to the matrix name when the
-     * declaration gives none.
+     * @brief On-disk output name (MatrixDecl::fileName()); never empty — resolves to
+     * the matrix name when the declaration gives no `& file_name`.
      */
     std::string output_name;
 
-    bool optional = false;              ///< True when the matrix may be absent.
     bool regen = false;                 ///< Re-evaluate init layers per iteration.
     bool normalize = false;             ///< Imaginary-time normalization target.
     std::string default_text;           ///< Default fill literal.

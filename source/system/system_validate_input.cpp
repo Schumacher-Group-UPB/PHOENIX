@@ -79,8 +79,7 @@ void PHOENIX::SystemParameters::validateInputs() {
             bool known = doc.findMatrix( key ) >= 0;
             if ( !known ) {
                 for ( const System::MatrixDecl& m : doc.matrices ) {
-                    const std::string oname = m.output_name.empty() ? m.name : m.output_name;
-                    if ( oname == key ) { known = true; break; }
+                    if ( m.fileName() == key ) { known = true; break; }
                 }
             }
             if ( !known )

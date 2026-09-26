@@ -230,9 +230,18 @@ void SnapshotCompareWindow::rebuild( GuiContext& ctx ) {
         const bool has_energy = doc.findParameter( "h_bar_s" ) >= 0
                              && doc.findParameter( "m_eff" )   >= 0
                              && doc.findParameter( "g_c" )     >= 0;
+        // The energy functional works in the solver's scaled units: h_bar_s,
+        // m_eff and g_c are the declared system values the kernels integrate
+        // with (deliberately not the SI built-in `h_bar`, which the old code
+        // passed alongside the scaled mass).
+        const auto sysReal = [&]( const char* name ) {
+            const ParamValue v = sys.systemValue( name );
+            const auto* r = std::get_if<Type::real>( &v );
+            return r ? (double)*r : 0.0;
+        };
         metrics_ = Analysis::compareFields( a_data_, b_data_, a_N_, a_Nr_,
                                             has_energy ? dx : 0.0, has_energy ? dy : 0.0,
-                                            sys.p.h_bar, sys.p.m_eff, sys.p.g_c );
+                                            sysReal( "h_bar_s" ), sysReal( "m_eff" ), sysReal( "g_c" ) );
         metrics_valid_ = metrics_.valid;
     }
 }

@@ -18,7 +18,8 @@
  *   - per-kernel scalar buffers: the unbaked scalars each kernel declares are
  *     materialized into per-kernel device vectors (vector-loads) in the kernel's
  *     own declaration order. Values come from a single name -> value provider
- *     over KernelParameters + time + envelope counts, so kernels stay
+ *     over the built-in scalars, the declared system values and the envelope
+ *     counts, so kernels stay
  *     independent of any shared param-vector layout.
  *   - per-(kernel, subgrid) KernelArgList storage: the void** arrays a recorded
  *     CUDA graph re-reads on replay must outlive the capture.

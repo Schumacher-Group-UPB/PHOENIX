@@ -5,7 +5,7 @@
 #include "solver/solver.hpp"
 
 // Forward-FFTs every declared state component that carries an FFT filter (a
-// `fft filter_by <mask>` slot bound to it), saves the result in the component's
+// `fft mask <mask>` slot bound to it), saves the result in the component's
 // fft scratch buffer, applies the cached k-space mask and transforms back. The
 // forward transform happens unconditionally because the fft buffers are also
 // the GUI's k-space display; only the mask/inverse half is conditional.

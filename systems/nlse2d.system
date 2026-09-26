@@ -1,28 +1,30 @@
-# systems/nlse2d.system -- plain 2D nonlinear Schrodinger equation.
-#
-# Physics (hbar = 1):
-#
-#     i dpsi/dt = -(1 / 2m) laplacian(psi) + g |psi|^2 psi
-#
-# Rearranged into the RK right-hand side the solver integrates:
-#
-#     dpsi/dt = i/(2m) laplacian(psi) - i g |psi|^2 psi
-#
-# One complex `state` component, no reservoir/pump/potential, and no SSFM
-# kernel blocks -- so operator-split (SSFM) is unavailable for this system.
+// systems/nlse2d.system -- plain 2D nonlinear Schrodinger equation.
+//
+// Physics (hbar = 1):
+//
+//     i dpsi/dt = -(1 / 2m) laplacian(psi) + g |psi|^2 psi
+//
+// Rearranged into the RK right-hand side the solver integrates:
+//
+//     dpsi/dt = i/(2m) laplacian(psi) - i g |psi|^2 psi
+//
+// One complex `state` component, no reservoir/pump/potential, and no SSFM
+// kernel blocks -- so operator-split (SSFM) is unavailable for this system.
+// No `dt_default` is declared, so the default timestep is the generic
+// 0.5 * dx * dy.
 
 -- System --
-name : nlse2d
-version : 1
+name      : nlse2d
+version   : 1
 generator : phoenix-c1
 
 -- Parameters --
-g : float64 | float32 = 1.0 description "Nonlinear self-interaction strength." unit eV_mum2 live
-m : float64 | float32 = 1.0 description "Particle mass (in units where hbar = 1)." live
+g : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction strength (units where hbar = 1)."
+m : float64 | float32 = 1.0 & live & description "Particle mass (units where hbar = 1)."
 
 -- Matrices --
-psi : complex64 | complex32 & matrix & state & output & init envelope initial_state & default 0.0
-initial_state : complex64 | complex32 & matrix & input & envelope & default 0.0
+psi           : complex64 | complex32 = 0.0 & state & output & init envelope initial_state
+initial_state : complex64 | complex32 = 0.0 & input & envelope
 
 -- Kernel --
     var wf = in(psi)[i];

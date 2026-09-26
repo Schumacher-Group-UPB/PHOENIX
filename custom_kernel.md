@@ -71,8 +71,8 @@ my_state : complex64 | complex32 & matrix & state & only_when MY_GUARD & default
 ```
 
 - **role**: `state` (integrated by the solver), `input`, `output` or `auxiliary`;
-- **attributes**: `& default <v>`, `& output [<name>]`, `& fft filter_by <mask>`, `& regen`,
-  `& only_when <guard>`, `& normalize`, `& init <layer> …`.
+- **attributes**: `& default <v>`, `& output [<name>]`, `& fft [mask <mask>]`, `& error_exclude`,
+  `& label "<text>"`, `& regen`, `& only_when <guard>`, `& normalize`, `& init <layer> …`.
 
 `state` matrices are the ones the iterator integrates, and their number is arbitrary. Initialize them
 with the declared `& init` layers (`envelope` / `file` / `empty` / `random` / `copy <matrix>`) rather

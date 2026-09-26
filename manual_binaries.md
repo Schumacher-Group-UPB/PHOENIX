@@ -107,12 +107,12 @@ ph.list_results()             # [(relative_path, size_bytes, mtime), ...]
 ph.latest()                   # path of the newest file
 ph.latest("wavefunction")     # newest file matching that name
 
-# Best-effort loading: exact -> "wavefunction_*" -> "*wavefunction*"
-psi    = ph.load("wavefunction")         # (N, N) complex array (txt/npy/ash all handled)
+# Best-effort loading: exact -> "psi*" -> "*psi*"
+psi    = ph.load("psi")                  # (N, N) complex array (txt/npy/ash all handled)
 scalar = ph.load("scalar")               # {column_name: ndarray}
-plus   = ph.load("wavefunction_plus")    # an exact component
-both   = ph.load_all("wavefunction")     # {"wavefunction_plus": ..., "wavefunction_minus": ...}
-init   = ph.load("initial_wavefunction") # initial-state dump
+plus   = ph.load("psi_plus")             # an exact component (gptetm)
+both   = ph.load_all("psi")              # {"psi_plus": ..., "psi_minus": ...} on gptetm
+init   = ph.load("initial_psi")          # initial-state dump
 proj   = ph.load("run.phoenix")          # a .phoenix archive -> PhoenixProject
 ```
 
@@ -120,5 +120,5 @@ proj   = ph.load("run.phoenix")          # a .phoenix archive -> PhoenixProject
 available when nothing matches. Matrix `.txt` files are returned as reconstructed complex (or
 real) arrays; `.npy`/`.ash` are read directly; headerful tables return `{column: ndarray}`.
 
-> `gpscalar` has a single state (`psi` -> `wavefunction_plus`); `gptetm` has two
-> (`wavefunction_plus` / `wavefunction_minus`), so use `load_all("wavefunction")` there.
+> Output names are the declared matrix names: `gpscalar` writes `psi` / `n`; `gptetm` writes
+> `psi_plus` / `psi_minus` / `n_plus` / `n_minus`, so use `load_all("psi")` there.

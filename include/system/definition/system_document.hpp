@@ -5,42 +5,42 @@
  * @brief System-file data model and parser entry point.
  *
  * A *system file* is a self-contained, DSL-like text document that declares a
- * solver's parameters, matrices, envelope slots, guards and kernels. The two
- * built-in systems (`gpscalar`/`gptetm`) are the same text embedded in the
- * binary; one parser (source/system/definition/system_parser.cpp) turns both an
- * embedded string and an external file into an immutable `SystemDocument`.
+ * solver's parameters, matrices, envelope slots, guards and kernels. The
+ * built-in systems (`gpscalar`, `gptetm`, `nlse2d`; systems/*.system) are the
+ * same text embedded in the binary; one parser
+ * (source/system/definition/system_parser.cpp) turns both an embedded string
+ * and an external file into an immutable `SystemDocument`.
  *
- * Grammar (line-oriented; `#` and `//` start comments outside kernel bodies):
+ * Grammar (v2, line-oriented):
  *
  * ```
  *   -- System --                       (optional metadata)
- *   name : gpscalar
+ *   name    : gpscalar
  *   version : 1
  *
  *   -- Parameters --
- *   gamma_c : float64 = 0.15 [0, inf)
- *   gamma_r : float64 = 1.0
- *   n_pulses : int32 = 1
- *   use_fft : bool = false
- *   magic_timestep : FORMULA(2.0 * pi / N)
+ *   gamma_c  : float64 | float32 = 0.15 & range [0, inf) & unit ps^-1 & live
+ *            & description "Cavity photon loss rate."
+ *   n_pulses : int32 = 1 & set {1, 2, 4}
+ *   use_fft  : bool = false
+ *   omega    : float64 | float32 = FORMULA(2.0 * pi / N_c)
+ *   minus_i_over_h : complex64 | complex32 = FORMULA(minus_i / h_bar_s)
  *
  *   -- Matrices --
- *   psi_plus : complex64 | complex32 & matrix & state & default 0.0 & fft mask filtermat_plus
- *   n_plus   : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR & error_exclude
- *   dW       : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC
- *   filtermat_plus : float16 & matrix & input & default 1.0
- *   pulse_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
- *
- *   (There is no separate `-- Envelopes --` section: an `& envelope` on an
- *    input/auxiliary matrix is the single envelope declaration. The parser
- *    synthesizes `<name>_amp` / `<name>_amp_next` auxiliary matrices and the
- *    Int32 `n_<name>` scalar from it, and `--envelope <name> ...` populates it.
- *    `& envelope` is illegal on a `state` matrix — states are never envelopes.)
+ *   psi_plus : complex64 | complex32 = 0.0 & state & output & fft mask mask_plus
+ *   n_plus   : complex64 | complex32 = 0.0 & state & error_exclude
+ *            & only_when GUARD_RESERVOIR
+ *   dW       : complex64 | complex32 & auxiliary & regen & only_when GUARD_STOCHASTIC
+ *            & init random gaussian scale amp
+ *   mask_plus  : float64 | float32 | float16 = 1.0 & input & envelope
+ *   pulse_plus : complex64 | complex32 = 0.0 & input & envelope & file_name pulse
  *
  *   -- Guards --
- *   GUARD_TETM       : psi_minus not empty
  *   GUARD_RESERVOIR  : n_plus not empty or pump not empty
- *   GUARD_STOCHASTIC : dW != 0
+ *   GUARD_STOCHASTIC : amp > 0.0
+ *
+ *   -- Observables --                  (optional)
+ *   norm : sum cabs2(in(psi_plus)) & unit 1 & key analysis & every 2
  *
  *   -- Kernel --                       (required; the compute kernel)
  *       var wf = in(psi_plus)[i];
@@ -53,33 +53,73 @@
  *       out(psi_plus)[i] += ...;
  * ```
  *
- * Surface rules:
- *   - Type alternatives use `|`, attributes use `&`.
- *   - Parameters declare `name : <type-list> = <default> [range | {set}]
- *     [unit <u>] [description "<text>"] [example "<cmd>"] [live] [restart]
- *     [structural]`, or the derived form `name : FORMULA(<expr>)`. The
- *     `description` text feeds `--help` / the GUI hover; `example` may repeat.
- *   - Matrix roles are `state` / `input` / `output` / `auxiliary`; `& output`
- *     additionally marks the matrix for disk output (default role becomes
- *     `output` when no state/input role is given). `& output <file>` also sets
- *     the on-disk name; the name-only `& output_name <file>` sets it without
- *     enabling per-step output (the initial-matrix dump uses it).
- *   - `& envelope` marks an input/auxiliary matrix as an envelope slot. It is
- *     mutually exclusive with `& state`. The slot name is the matrix name;
+ * Declarations (`-- Parameters --` and `-- Matrices --` share one form):
+ *
+ * ```
+ *   <name> : <type> { | <type> } [ = <literal> | = FORMULA(<expr>) ] { & <attribute> [<args>] }
+ * ```
+ *
+ *   - Type alternatives use `|` (highest precision first), attributes use `&`.
+ *     The attribute tail is split on `&` outside quotes and outside `( )`,
+ *     `[ ]` and `{ }`, so a quoted description may contain `&`.
+ *   - A line whose first non-blank character is `&` continues the previous
+ *     declaration of the same section; a blank or comment line ends it.
+ *   - Comments outside kernel and hook bodies are `//` only (full-line or
+ *     trailing; a `//` inside a quoted string is kept). `#` is reserved for the
+ *     kernel preprocessor, so a `#` line outside a body is an error. Kernel and
+ *     Summation Hook bodies are verbatim Slang.
+ *   - Removed v1 forms (`& matrix`, `& default <v>`, `& optional`,
+ *     `& output <file>`, `& output_name`, the untyped `name : FORMULA(...)`,
+ *     space-separated parameter/observable attributes, `desc`/`examples`, `#`
+ *     comments) are rejected with a diagnostic naming the replacement.
+ *
+ * Parameter attributes: `& range [a, b)` (any bracket pair; `inf` allowed),
+ * `& set {a, b}`, `& unit <u>`, `& description "<text>"` (feeds `--help` / the
+ * GUI hover), `& example "<cmd>"` (repeatable), and at most one of `& live` /
+ * `& restart` / `& structural`.
+ *   - A base parameter needs `= <literal>`. Complex types are allowed for
+ *     derived parameters only.
+ *   - `= FORMULA(<expr>)` declares a derived parameter; it needs a numeric type
+ *     and takes no range or set. A formula may reference the built-in scalars
+ *     (builtin_scalars.hpp: grid geometry such as `dx` / `dV`, `pi`,
+ *     `imag_unit` / `minus_i` / `half_i`, and the fixed SI constants `h_bar`,
+ *     `m_e`, `e_e`) except the time-varying `t` / `dt` / `t_max` / `w`, and
+ *     parameters declared EARLIER; formulas evaluate in declaration order at
+ *     setup and after every edit, never per step. A parameter may not shadow a
+ *     built-in. `dt_default` is reserved: when declared it is the default
+ *     timestep (else 0.5 * dx * dy).
+ *
+ * Matrix attributes:
+ *   - exactly one role: `& state` (integrated by the solver), `& input` or
+ *     `& auxiliary`.
+ *   - flags: `& output` (per-step disk output), `& envelope` (an input/auxiliary
+ *     envelope slot; illegal on a state), `& normalize`, `& error_exclude`
+ *     (state only: left out of the adaptive error norm), `& regen`.
+ *   - `& file_name <name>`: the on-disk name (default: the matrix name).
+ *   - `& fft` / `& fft mask <matrix>`: FFT'd each scheduled FFT step; the parser
+ *     synthesizes the spectrum slot `<name>_fft`, and `mask` names the k-space
+ *     filter. Without a mask no mask buffer is allocated.
+ *   - `& label "<text>"` (GUI label), `& group <tag>`, `& count <n>` (group
+ *     count), `& only_when <guard>` (allocated only when the guard holds).
+ *   - `& init envelope <m>` | `& init file "<path>"` | `& init copy <m>` |
+ *     `& init random <flavour> [scale <param>]` | `& init empty` (repeatable,
+ *     layered). `scale` names the parameter scaling a `& regen` noise field.
+ *   - `= <literal>` after the type is the fill default; it becomes the first
+ *     (`default`) init layer.
+ *   - An `& envelope` matrix IS the envelope slot: the parser synthesizes
+ *     `<name>_amp` / `<name>_amp_next` and the Int32 `n_<name>` scalar, and
  *     `--envelope <name> ...` populates it.
- *   - `& fft` marks a non-envelope matrix as FFT'd each scheduled FFT step; the
- *     parser synthesizes a child spectrum slot `<name>_fft`. `& fft mask <m>`
- *     additionally names `<m>` as the k-space filter mask. With no mask clause,
- *     no mask buffer is ever allocated.
- *   - `& error_exclude` (state matrices only) removes the component from the
- *     adaptive-timestep error norm.
- *   - `& label "<text>"` sets the GUI display label (default: the matrix name).
- *   - `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
- *     matrix, and they are legal for `state` matrices only.
- *   - Guards are boolean expressions over declared parameters, matrices and
+ *
+ * Other sections:
+ *   - `-- System --` lines are `key : value` (name / version / generator).
+ *   - Guards are `NAME : <boolean expr>` over declared parameters, matrices and
  *     envelope slots: comparisons (`== != < <= > >=`), presence (`x empty`,
  *     `x not empty`, bare `x`), combined with `and` / `or` / `not` and
  *     parentheses.
+ *   - Observables are `<name> : <reducer> <expression>` with `& unit <u>`,
+ *     `& every <n>` and `& key scalar|analysis`.
+ *   - `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
+ *     matrix, and they are legal for `state` matrices only.
  *
  * Diagnostics are collected (not thrown per line) so one run reports every error
  * with its line number. A result with a non-empty `diagnostics` vector is
@@ -118,15 +158,18 @@ struct TypeDecl {
     }
 };
 
-/** @brief Matrix roles. `State` matrices are the ones the solver integrates. */
-enum class MatrixRole { State, Input, Output, Auxiliary };
+/**
+ * @brief Matrix roles. `State` matrices are the ones the solver integrates.
+ *
+ * Disk output is the independent `& output` flag (MatrixDecl::output), not a role.
+ */
+enum class MatrixRole { State, Input, Auxiliary };
 
 /** @brief Human-readable name of a matrix role. */
 inline const char* matrixRoleName( MatrixRole r ) {
     switch ( r ) {
         case MatrixRole::State:     return "state";
         case MatrixRole::Input:     return "input";
-        case MatrixRole::Output:    return "output";
         case MatrixRole::Auxiliary: return "auxiliary";
     }
     return "?";
@@ -136,7 +179,6 @@ inline const char* matrixRoleName( MatrixRole r ) {
 inline bool matrixRoleFromString( const std::string& s, MatrixRole& out ) {
     if ( s == "state" ) { out = MatrixRole::State; return true; }
     if ( s == "input" ) { out = MatrixRole::Input; return true; }
-    if ( s == "output" ) { out = MatrixRole::Output; return true; }
     if ( s == "auxiliary" ) { out = MatrixRole::Auxiliary; return true; }
     return false;
 }
@@ -177,6 +219,12 @@ struct InitLayer {
     std::string arg;    ///< Copy source / file path / rng flavour / default literal.
     std::string detail; ///< Reserved for future parameters.
     int line = 0;       ///< Source line.
+
+    /**
+     * @brief Random layers only: the declared parameter scaling the regenerated
+     * noise amplitude (`& init random <flavour> scale <param>`); empty => 1.0.
+     */
+    std::string scale;
 };
 
 /** @brief A half-open numeric range. `inf`/`-inf` are allowed for either bound. */
@@ -215,12 +263,12 @@ struct ParameterDecl {
     std::optional<Range> range;        ///< Declared numeric range, if any.
     std::vector<std::string> set;      ///< Non-empty when declared `{a, b, c}`.
     std::string unit;                  ///< Physical unit.
-    std::string description;           ///< Human help text (`description "..."`).
-    std::vector<std::string> examples; ///< Example invocations (`example "..."`), repeatable.
+    std::string description;           ///< Human help text (`& description "..."`).
+    std::vector<std::string> examples; ///< Example invocations (`& example "..."`), repeatable.
     std::optional<ExprAst> derived_formula; ///< Derived-formula AST, when declared `FORMULA(...)`.
-    bool live = false;                 ///< Runtime-updatable.
-    bool restart = false;              ///< Requires a restart to apply.
-    bool structural = false;           ///< Fixed at startup.
+    bool live = false;                 ///< Runtime-updatable (`& live`).
+    bool restart = false;              ///< Requires a restart to apply (`& restart`).
+    bool structural = false;           ///< Fixed at startup (`& structural`). At most one of the three is set.
     int line = 0;                      ///< Source line.
 };
 
@@ -233,14 +281,13 @@ struct MatrixDecl {
     bool output = false;                ///< True when flagged for per-step output.
 
     /**
-     * @brief On-disk name for output/history. Empty => the matrix name is used. Set by
-     * `& output <file>` (runtime output + name) or the name-only
-     * `& output_name <file>` (naming without enabling per-step output, e.g. an
-     * input envelope dumped only at initialization).
+     * @brief On-disk name for output/history, set by `& file_name <name>`. Empty =>
+     * the matrix name is used; read it through fileName(). Independent of the
+     * `& output` flag (an input envelope dumped only at initialization still
+     * uses it).
      */
-    std::string output_name;
+    std::string file_name;
 
-    bool optional = false;  ///< True when the matrix may be absent.
     bool regen = false;     ///< Re-evaluate init layers per iteration.
     bool normalize = false; ///< Imaginary-time normalization target.
 
@@ -251,7 +298,7 @@ struct MatrixDecl {
      */
     bool envelope = false;
 
-    std::string default_text;                        ///< Default fill literal.
+    std::string default_text;                        ///< Default fill literal (`name : <types> = <literal>`).
 
     /**
      * @brief This matrix is FFT'd each scheduled FFT step. The parser synthesizes
@@ -273,10 +320,13 @@ struct MatrixDecl {
     /** @brief GUI/output display label (optional; empty => the matrix name). */
     std::string label;
 
-    std::optional<std::string> only_when;            ///< Guard gating allocation.
+    std::optional<std::string> only_when;            ///< Guard gating allocation (implies the matrix is optional).
     std::optional<std::string> group;  ///< Grouping tag (display/normalization metadata only).
-    std::vector<InitLayer> init;                     ///< Declared init layers.
+    std::vector<InitLayer> init;                     ///< Declared init layers (a `= <literal>` default first).
     int line = 0;                                    ///< Source line.
+
+    /** @brief The effective on-disk name: `file_name`, or the matrix name when none is declared. */
+    const std::string& fileName() const { return file_name.empty() ? name : file_name; }
 };
 
 /** @brief One declared guard: a name bound to a boolean expression. */
@@ -336,9 +386,9 @@ struct ObservableDecl {
     std::string name;       ///< Observable name (the scalar column / CSV stem).
     std::string reducer;    ///< sum | mean | max | min | absmax.
     std::string expression; ///< Pointwise real-valued expression text (accessor/params/coords).
-    std::string unit;       ///< Optional unit annotation.
-    int every = 1;          ///< Sample every Nth cadence hit (analysis key only).
-    std::string key = "scalar"; ///< scalar | analysis.
+    std::string unit;       ///< Optional unit annotation (`& unit <u>`).
+    int every = 1;          ///< Sample every Nth cadence hit (`& every <n>`; analysis key only).
+    std::string key = "scalar"; ///< scalar | analysis (`& key <k>`).
     int line = 0;           ///< Source line.
 };
 

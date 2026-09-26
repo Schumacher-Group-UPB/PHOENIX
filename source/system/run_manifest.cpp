@@ -91,7 +91,7 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
             for ( const auto& m : System::activeDocument().matrices ) {
                 if ( !m.output ) continue;
                 if ( m.only_when && system.guardValue( *m.only_when ) == 0 ) continue;
-                matrices.push_back( m.output_name.empty() ? m.name : m.output_name );
+                matrices.push_back( m.fileName() );
             }
             // Scalar series actually accumulated (t plus every envelope group).
             if ( solver ) {

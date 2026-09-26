@@ -3,6 +3,7 @@ if(ENABLE_TESTS)
 add_executable(PHOENIX_system_parser_test
     "${PROJECT_SOURCE_DIR}/tests/system/system_parser_test.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/system_parser.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
 )
 
 target_include_directories(PHOENIX_system_parser_test PRIVATE

@@ -14,6 +14,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "system/parameter_registry.hpp"
+#include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
 #include <nlohmann/json.hpp>
 
@@ -21,19 +22,28 @@ namespace PHOENIX::Gui {
 
 namespace {
 
-// KernelParameters is a plain POD handed to the kernels; the only portable,
-// registry-backed view of it is the set of real fields the descriptors expose
-// via kernel_member. Serialise exactly those (the same set the snapshot-preview
-// table reads), so save/restore can never drift from what the registry owns.
-std::string kernelParamsToJson( const SystemParameters::KernelParameters& params ) {
+// The snapshot's parameter JSON is one flat object: the general keys whose
+// descriptors expose a KernelParameters field via kernel_member (keyed by CLI
+// key, e.g. "--tstep"), plus the declared non-derived system parameters (keyed
+// by declaration name, e.g. "gamma_c" — the same keys older snapshots used).
+// Derived values are recomputed from the base values, so they are not stored.
+std::string kernelParamsToJson( const SystemParameters::KernelParameters& params,
+                                const std::map<std::string, ParamValue>& system_values ) {
     nlohmann::json j = nlohmann::json::object();
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( d.kernel_member && d.cli_key ) j[d.cli_key] = params.*( d.kernel_member );
     }
+    for ( const auto& [name, v] : system_values ) {
+        if ( const auto* r = std::get_if<Type::real>( &v ) ) j[name] = *r;
+        else if ( const auto* i = std::get_if<int>( &v ) ) j[name] = *i;
+        else if ( const auto* b = std::get_if<bool>( &v ) ) j[name] = *b;
+        else if ( const auto* s = std::get_if<std::string>( &v ) ) j[name] = *s;
+    }
     return j.dump();
 }
 
-void applyKernelParamsFromJson( SystemParameters::KernelParameters& params, const std::string& json ) {
+void applyKernelParamsFromJson( SystemParameters::KernelParameters& params,
+                                std::map<std::string, ParamValue>& system_values, const std::string& json ) {
     if ( json.empty() ) return;
     auto j = nlohmann::json::parse( json, nullptr, false );
     if ( j.is_discarded() || !j.is_object() ) return;
@@ -42,6 +52,26 @@ void applyKernelParamsFromJson( SystemParameters::KernelParameters& params, cons
         const auto it = j.find( d.cli_key );
         if ( it != j.end() && it->is_number() ) params.*( d.kernel_member ) = it->get<Type::real>();
     }
+    // Declared system parameters of the ACTIVE system (a key the active system
+    // does not declare is ignored).
+    for ( const System::ParameterDecl& d : System::activeDocument().params ) {
+        if ( d.derived_formula ) continue;
+        const auto it = j.find( d.name );
+        if ( it == j.end() ) continue;
+        if ( it->is_number() ) system_values[d.name] = ParamValue{ it->get<Type::real>() };
+        else if ( it->is_boolean() ) system_values[d.name] = ParamValue{ it->get<bool>() };
+        else if ( it->is_string() ) system_values[d.name] = ParamValue{ it->get<std::string>() };
+    }
+}
+
+// The declared (non-derived) system parameters of the active system.
+std::map<std::string, ParamValue> captureSystemValues( const SystemParameters& sys ) {
+    std::map<std::string, ParamValue> out;
+    for ( const System::ParameterDecl& d : System::activeDocument().params ) {
+        if ( d.derived_formula || !sys.hasSystemValue( d.name ) ) continue;
+        out[d.name] = sys.systemValue( d.name );
+    }
+    return out;
 }
 
 // Adopt one matrix component of a live snapshot (empty vector = absent).
@@ -67,7 +97,7 @@ PhoenixSnapshot toPhoenixSnapshot( const SnapshotManager::Snapshot& s ) {
     ph.N_c        = s.N_c;
     ph.N_r        = s.N_r;
     ph.envelopes  = s.envelopes;
-    ph.params_json = kernelParamsToJson( s.params );
+    ph.params_json = kernelParamsToJson( s.params, s.system_values );
     for ( const auto& [name, v] : s.states ) addSnapshotMatrix( ph, name, v, s.N_c, s.N_r );
     return ph;
 }
@@ -80,7 +110,7 @@ SnapshotManager::Snapshot fromPhoenixSnapshot( const PhoenixSnapshot& ph ) {
     s.N_r     = ph.N_r;
     s.storage = SnapshotStorage::RAM;
     s.envelopes = ph.envelopes;
-    applyKernelParamsFromJson( s.params, ph.params_json );
+    applyKernelParamsFromJson( s.params, s.system_values, ph.params_json );
     for ( const auto& m : ph.matrices )
         if ( m.is_complex ) s.states[m.name] = m.complex_data;
     return s;
@@ -180,6 +210,7 @@ void SnapshotManager::take( Solver& solver ) {
         s.envelopes[slot.name] = slot.envelope->toRunstring( slot.name );
     }
     s.params = sys.kernel_parameters;
+    s.system_values = captureSystemValues( sys );
 
     // Disk (or Both): async-write to <outputPath>/snapshots/.
     if ( storage_mode == SnapshotStorage::Disk || storage_mode == SnapshotStorage::Both ) {

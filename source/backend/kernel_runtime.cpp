@@ -44,6 +44,7 @@
 #include "solver/solver_access.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "system/definition/active_system.hpp"
+#include "system/definition/builtin_scalars.hpp"
 #include "system/definition/kernel_binding.hpp"
 #include "kernels_gen.hpp"
 
@@ -1465,39 +1466,24 @@ void KernelRuntime::dumpKernelAsm( const Key& key, const DSL::DslKernel& meta,
 
 KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name ) const {
     const auto& sys = solverSystem( solver_ );
-    const auto& p = sys.kernel_parameters;
     ScalarValue v;
     auto re = [&]( double x ) { v.re = x; return v; };
-    auto cx = [&]( const Type::complex& c ) { v.re = c.real(); v.im = c.imag(); return v; };
+    // A ParamValue as a kernel scalar: complex -> (re, im), bool -> 0/1.
+    auto fromParam = [&]( const ParamValue& value, ScalarValue& out ) -> bool {
+        if ( const auto* r = std::get_if<Type::real>( &value ) ) { out.re = (double)*r; return true; }
+        if ( const auto* c = std::get_if<Type::complex>( &value ) ) { out.re = c->real(); out.im = c->imag(); return true; }
+        if ( const auto* i = std::get_if<int>( &value ) ) { out.re = (double)*i; return true; }
+        if ( const auto* b = std::get_if<bool>( &value ) ) { out.re = *b ? 1.0 : 0.0; return true; }
+        return false;
+    };
 
-    if ( name == "m_eff_scaled" ) return re( p.m_eff_scaled );
-    if ( name == "m2_over_dx2_p_dy2" ) return re( p.m2_over_dx2_p_dy2 );
-    if ( name == "one_over_dy2" ) return re( p.one_over_dy2 );
-    if ( name == "one_over_dx2" ) return re( p.one_over_dx2 );
-    if ( name == "one_over_h_bar_s" ) return re( p.one_over_h_bar_s );
-    if ( name == "g_c" ) return re( p.g_c );
-    if ( name == "gamma_c" ) return re( p.gamma_c );
-    if ( name == "g_r" ) return re( p.g_r );
-    if ( name == "R" ) return re( p.R );
-    if ( name == "gamma_r" ) return re( p.gamma_r );
-    if ( name == "g_pm" ) return re( p.g_pm );
-    if ( name == "delta_LT" ) return re( p.delta_LT );
-    if ( name == "dx" ) return re( p.dx );
-    if ( name == "dy" ) return re( p.dy );
-    if ( name == "dV" ) return re( p.dV );
-    if ( name == "stochastic_amplitude" ) return re( p.stochastic_amplitude );
-    if ( name == "L_x" ) return re( p.L_x );
-    if ( name == "L_y" ) return re( p.L_y );
-    if ( name == "h_bar_s" ) return re( p.h_bar_s );
-    if ( name == "m_eff" ) return re( p.m_eff );
-    if ( name == "dt" ) return re( p.dt );
-    if ( name == "t" ) return re( p.t );
-    if ( name == "t_max" ) return re( sys.t_max );
-
-    if ( name == "half_i" ) return cx( p.half_i );
-    if ( name == "minus_i" ) return cx( p.minus_i );
-    if ( name == "minus_i_over_h_bar_s" ) return cx( p.minus_i_over_h_bar_s );
-    if ( name == "imag_unit" ) return cx( p.i );
+    // The system-agnostic built-ins (grid geometry, time, constants) come from
+    // the one built-in table the scalar catalog is derived from. `w` has no
+    // getter: it is baked per stage and never resolved here.
+    if ( const System::BuiltinScalar* b = System::findBuiltinScalar( name ); b && b->get ) {
+        fromParam( b->get( sys ), v );
+        return v;
+    }
 
     if ( name == "n_pumps" ) return re( double( solverPumpCount( solver_ ) ) );
     if ( name == "n_pulses" ) return re( double( solverPulseCount( solver_ ) ) );
@@ -1524,15 +1510,10 @@ KernelRuntime::ScalarValue KernelRuntime::scalarValue( const std::string& name )
         return re( ceiling() == DSL::PrecisionCeiling::FP64 ? std::numeric_limits<double>::lowest()
                                                             : std::numeric_limits<float>::lowest() );
 
-    // A system-declared parameter that the fixed solver set does not carry
-    // resolves from the generic system-value store, so a new system's own scalars
+    // Every system-declared parameter (base or derived, real or complex)
+    // resolves from the generic system-value store, so a system's own scalars
     // reach the emitted kernel without a core-code change.
-    if ( sys.hasSystemValue( name ) ) {
-        const ParamValue value = sys.systemValue( name );
-        if ( const auto* r = std::get_if<Type::real>( &value ) ) return re( (double)*r );
-        if ( const auto* i = std::get_if<int>( &value ) ) return re( (double)*i );
-        if ( const auto* b = std::get_if<bool>( &value ) ) return re( *b ? 1.0 : 0.0 );
-    }
+    if ( sys.hasSystemValue( name ) && fromParam( sys.systemValue( name ), v ) ) return v;
 
     throw std::runtime_error( "KernelRuntime: unknown scalar parameter '" + name + "'" );
 }

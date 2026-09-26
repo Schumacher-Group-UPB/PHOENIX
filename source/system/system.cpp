@@ -23,24 +23,11 @@ PHOENIX::SystemParameters::SystemParameters() {
     // Vulkan-only build (no CUDA backend compiled in) that omits --backend.
     backend = BackendRegistry::defaultBackend().name;
 
-    p.m_e = 9.10938356E-31;
-    p.h_bar = 1.0545718E-34;
-    p.e_e = 1.60217662E-19;
-    // h_bar_scaled will be calculated in the calculateAuto() function
-    p.h_bar_s = -1; // = hbar*e*1E12 == 6.582119514E-4;
-
-    // System Variables
-    p.m_eff = -1; // = 1E-4 * m_e / e * 1E12  = 0.00056856;
-    p.m_eff_scaled = 0;
-    p.gamma_c = 0.15;            // ps^-1
-    p.gamma_r = 1.5 * p.gamma_c; // ps^-1
-    p.g_c = 3.E-6;               // meV mum^2
-    p.g_r = 2. * p.g_c;          // meV mum^2
-    p.R = 0.01;                  // ps^-1 mum^2
-    p.L_x = 100.;                // mum
-    p.L_y = 100.;                // mum
-    p.g_pm = -p.g_c / 5;         // meV mum^2
-    p.delta_LT = 0.025E-3;       // meV
+    // Physics parameters are declared (with their defaults) by the active
+    // system document and live in `system_values`; only the system-agnostic
+    // grid/time state is initialised here.
+    p.L_x = 100.; // mum
+    p.L_y = 100.; // mum
 
     p.N_c = 400;
     p.N_r = 400;
@@ -49,6 +36,7 @@ PHOENIX::SystemParameters::SystemParameters() {
     t_max = 1000;
     iteration = 0;
     p.t = 1000;
+    p.dt = 0.0; // resolved by resolveTimestep() unless --tstep sets it
     output_schedule.global = { 0.5, CadenceUnit::Seconds, true };
     dt_max = 3;
     dt_min = 0.0001; // also dt_delta
@@ -64,8 +52,6 @@ PHOENIX::SystemParameters::SystemParameters() {
     iterator = "rk4";
 
     output_keys = { "mat", "scalar" };
-
-    p.stochastic_amplitude = 0.0;
 
     randomly_initialize_system = false;
     random_system_amplitude = 1.0;
@@ -98,16 +84,6 @@ std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t tota
 }
 
 void PHOENIX::SystemParameters::calculateAuto() {
-    if ( p.h_bar_s < 0 ) {
-        p.h_bar_s = p.h_bar / p.e_e * 1E12;
-    }
-    if ( p.m_eff < 0 ) {
-        p.m_eff = p.m_e / p.e_e * 1E8;
-    }
-
-    // SI scaling factor for the magic timestep. If the user choses a custom
-    // effective mass, the magic timestep will be scaled accordingly.
-    const auto dt_scaling_factor = p.m_e / p.e_e * 1E8 / p.m_eff;
     p.dx = p.L_x / ( p.N_c - 1 );
     p.dy = p.L_y / ( p.N_r - 1 );
     p.dV = p.dx * p.dy; // Volume element
@@ -170,15 +146,19 @@ void PHOENIX::SystemParameters::calculateAuto() {
                          + "  subgrids=" + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows )
                          + "  dx=" + PHOENIX::CLIO::to_str( p.dx ) + "  dy=" + PHOENIX::CLIO::to_str( p.dy ) );
 
-    p.m_eff_scaled = -0.5 * p.h_bar_s * p.h_bar_s / p.m_eff;
-    magic_timestep = 0.5 * p.dx * p.dy / dt_scaling_factor;
+}
+
+void PHOENIX::SystemParameters::resolveTimestep() {
+    // `dt_default` is a reserved parameter name: a system that declares it
+    // (the GP systems derive it from m_eff) supplies its own default timestep.
+    // Otherwise the generic 0.5 * dx * dy applies.
+    const auto it = system_values.find( "dt_default" );
+    const Type::real* declared = it != system_values.end() ? std::get_if<Type::real>( &it->second ) : nullptr;
+    magic_timestep = declared ? *declared : 0.5 * p.dx * p.dy;
     if ( do_overwrite_dt ) {
         PHOENIX::print::info( "Set dt to magic time step: " + std::to_string( magic_timestep ) );
         p.dt = magic_timestep;
     }
-    p.one_over_h_bar_s = 1.0 / p.h_bar_s;
-    p.minus_i_over_h_bar_s = Type::complex( 0.0, -Type::real( 1.0 ) / p.h_bar_s );
-    p.i_h_bar_s = Type::complex( 0.0, p.h_bar_s );
     // Snapshot the final dt as the restore baseline for envelope ads schedule entries
     base_dt = p.dt;
 }
@@ -221,6 +201,8 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         }
 
         calculateAuto();
+        evaluateDerivedFormulas();
+        resolveTimestep();
         printHelp( options );
         exit( 0 );
     }
@@ -245,16 +227,19 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     init( argc, argv );
 
-    // Copy the resolved system parameters into the typed kernel fields before
-    // the derived quantities are computed from them.
-    resolveSystemParameters();
-
-    // Calculate or scale variables (also sets base_dt)
+    // Grid spacing and (sub)grid layout from --N / --L / --solver.
     calculateAuto();
 
-    // Derived system parameters may reference the solver-computed base
-    // quantities (dx/dy/dV, one_over_h_bar_s, ...), so they evaluate last.
+    // Derived system parameters may reference the grid built-ins (dx/dy/dV, ...),
+    // so they evaluate after calculateAuto(). From here on every
+    // setSystemValue() re-evaluates them.
     evaluateDerivedFormulas();
+    derived_formulas_ready_ = true;
+
+    // Default timestep (the system's `dt_default`, if declared) and base_dt.
+    // The parser rejects a formula over `t` / `dt` / `t_max`, so the derived
+    // values above do not depend on the resolved timestep.
+    resolveTimestep();
 
     // Evaluate the `-- Guards --` boolean expressions exactly once, after the
     // system values, envelopes and derived formulas are all resolved. The
@@ -262,7 +247,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // `#define`s; the `use_*` booleans are cached from it here.
     evaluateSystemGuards();
 
-    // Translate envelope ads settings into dt_schedule entries (needs base_dt from calculateAuto)
+    // Translate envelope ads settings into dt_schedule entries (needs base_dt from resolveTimestep)
     buildDtScheduleFromEnvelopes();
 
     validateInputs();
@@ -271,6 +256,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     // Snapshot the resolved startup parameters so "Reset to Initial" can restore them.
     initial_kernel_parameters = kernel_parameters;
+    initial_system_values_ = system_values;
 
     // Capture the startup envelope state (as runstrings) so "Reset to Initial"
     // can rebuild envelopes exactly as launched. Keyed by the declared slot name
@@ -324,9 +310,10 @@ void PHOENIX::SystemParameters::resetSimulationState( int flags ) {
 
     if ( flags & ResetParams ) {
         kernel_parameters = initial_kernel_parameters;
-        // Keep the generic system-parameter store in step with the restored
-        // typed fields, so the GUI shows the restored values.
-        syncSystemValuesFromKernelFields();
+        // Every declared system parameter (not only a fixed GP subset), then
+        // the derived values recomputed from the restored base values.
+        system_values = initial_system_values_;
+        evaluateDerivedFormulas();
     }
 
     if ( flags & ResetEnvelopes ) {
@@ -344,8 +331,4 @@ void PHOENIX::SystemParameters::resetSimulationState( int flags ) {
     kernel_parameters.subgrid_N2          = saved_subgrid_N2;
     kernel_parameters.subgrid_N2_with_halo = saved_subgrid_N2_halo;
     kernel_parameters.subgrid_row_offset  = saved_subgrid_row_off;
-}
-
-bool PHOENIX::SystemParameters::evaluateStochastic() {
-    return p.stochastic_amplitude != 0.0;
 }

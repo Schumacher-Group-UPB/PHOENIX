@@ -2384,14 +2384,14 @@ static void unitDocumentKernel() {
     {
         const std::string one =
             "-- Matrices --\n"
-            "a : complex32 & matrix & state\n"
+            "a : complex32 & state\n"
             "-- Kernel --\n"
             "    out(a)[i] = in(a)[i];\n";
         const std::string three =
             "-- Matrices --\n"
-            "a : complex32 & matrix & state\n"
-            "b : complex32 & matrix & state\n"
-            "c : complex32 & matrix & state\n"
+            "a : complex32 & state\n"
+            "b : complex32 & state\n"
+            "c : complex32 & state\n"
             "-- Kernel --\n"
             "    out(a)[i] = in(a)[i] + in(b)[i] + in(c)[i];\n"
             "    out(b)[i] = in(b)[i];\n"
@@ -2435,8 +2435,8 @@ static void unitDocumentKernel() {
     {
         const std::string bad =
             "-- Matrices --\n"
-            "psi : complex32 & matrix & state\n"
-            "aux : complex32 & matrix & auxiliary\n"
+            "psi : complex32 & state\n"
+            "aux : complex32 & auxiliary\n"
             "-- Kernel --\n"
             "    out(aux)[i] = in(psi)[i];\n";
         const SystemParseResult r = parseSystemSource( bad, "bad" );

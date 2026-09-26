@@ -74,8 +74,7 @@ void MatrixRegistry::build( const SystemDocument& doc, const MatrixBuildOptions&
         slot.types = d.types;
         slot.group_count = resolveGroupCount( d, opts );
         slot.output = d.output;
-        slot.output_name = d.output_name.empty() ? d.name : d.output_name;
-        slot.optional = d.optional;
+        slot.output_name = d.fileName();
         slot.regen = d.regen;
         slot.normalize = d.normalize;
         slot.default_text = d.default_text;

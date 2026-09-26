@@ -105,7 +105,14 @@ struct HelpOptions {
  */
 class SystemParameters {
    public:
-    /** @brief Kernel-visible parameters. These are also passed to the kernels. */
+    /**
+     * @brief Solver-owned, system-agnostic state: grid and subgrid geometry, time,
+     *        and boundary flags.
+     *
+     * The kernel-visible subset is served through the built-in scalar table
+     * (system/definition/builtin_scalars.hpp). Every physics value is a declared
+     * system parameter held in `system_values`, never a field here.
+     */
     struct KernelParameters {
         /**
          * @brief User-provided default constructor.
@@ -114,29 +121,21 @@ class SystemParameters {
          * envelope.hpp). Prevents MSVC Release from treating KernelParameters as
          * an aggregate POD and bulk-initialising SystemParameters via memset,
          * which would corrupt the std::vector members of the neighbouring
-         * Envelope objects.
+         * Envelope objects. The default member initializers below still apply
+         * (they run before its empty body), so a `--help` render before init()
+         * reads zeros instead of indeterminate values.
          */
         KernelParameters() {}
 
-        Type::uint32 N_c, N_r, N2; ///< Grid dimensions and their product.
-        Type::uint32 halo_size;    ///< Halo-ring width for subgrid exchange.
-        Type::uint32 subgrid_N_c, subgrid_N_r, subgrid_N2, subgrid_N2_with_halo, subgrid_row_offset; ///< Subgrid tile geometry.
-        Type::uint32 subgrids_columns, subgrids_rows; ///< Independent per axis: any c x r layout that divides N_c x N_r is allowed.
-        Type::real t, dt; ///< Current simulation time and timestep.
+        Type::uint32 N_c = 0, N_r = 0, N2 = 0; ///< Grid dimensions and their product.
+        Type::uint32 halo_size = 0;    ///< Halo-ring width for subgrid exchange.
+        Type::uint32 subgrid_N_c = 0, subgrid_N_r = 0, subgrid_N2 = 0, subgrid_N2_with_halo = 0, subgrid_row_offset = 0; ///< Subgrid tile geometry.
+        Type::uint32 subgrids_columns = 0, subgrids_rows = 0; ///< Independent per axis: any c x r layout that divides N_c x N_r is allowed.
+        Type::real t = 0, dt = 0; ///< Current simulation time and timestep.
 
-        Type::real m_e, h_bar, e_e, h_bar_s, m_eff, m_eff_scaled; ///< SI rescaling units.
+        Type::real L_x = 0, L_y = 0, dx = 0, dy = 0, dV = 0, one_over_dx2 = 0, one_over_dy2 = 0, m2_over_dx2_p_dy2 = 0; ///< System geometry and derived spacing terms.
 
-        Type::real L_x, L_y, dx, dy, dV, stochastic_amplitude, one_over_dx2, one_over_dy2, m2_over_dx2_p_dy2; ///< System geometry and derived spacing terms.
-        Type::real gamma_c, gamma_r, g_c, g_r, R, g_pm, delta_LT; ///< GP physics constants.
-
-        Type::real one_over_h_bar_s; ///< 1 / h_bar_s.
-        Type::complex minus_i_over_h_bar_s, i_h_bar_s; ///< Pre-scaled imaginary constants.
-        Type::complex i = { 0.0, 1.0 };             ///< The imaginary unit.
-        Type::complex half_i = { 0.0, 0.5 };        ///< i/2.
-        Type::complex minus_half_i = { 0.0, -0.5 }; ///< -i/2.
-        Type::complex minus_i = { 0.0, -1.0 };      ///< -i.
-
-        bool periodic_boundary_x, periodic_boundary_y; ///< Per-axis boundary condition (true = periodic).
+        bool periodic_boundary_x = false, periodic_boundary_y = false; ///< Per-axis boundary condition (true = periodic).
 
     } kernel_parameters;
     /** @brief Truncated alias for the kernel parameters so we can use p. instead of kernel_parameters. */
@@ -145,14 +144,20 @@ class SystemParameters {
     Type::uint32 iteration;  ///< Current iteration index.
     bool disableRender;      ///< True when live rendering is disabled.
 
-    Type::real t_max, dt_max, dt_min, tolerance, random_system_amplitude, magic_timestep; ///< RK solver limits and derived timestep constants.
+    Type::real t_max, dt_max, dt_min, tolerance, random_system_amplitude; ///< RK solver limits.
+    /**
+     * @brief The default timestep when `--tstep` is not given: the active
+     *        system's reserved parameter `dt_default` when it declares one, else
+     *        the generic `0.5 * dx * dy`. Set by resolveTimestep().
+     */
+    Type::real magic_timestep;
 
     /**
      * @brief FFT-filter cadence (`--fft [every <X> [it|ps|s]]`).
      *
      * Controls how often `applyFFTFilter` runs (and, consequently, whether the
      * FFT scratch/mask is considered scheduled output). OFF by default: the old
-     * `--fftEvery 1` default is gone, so a configured `fft filter_by` mask is
+     * `--fftEvery 1` default is gone, so a configured `& fft mask <matrix>` filter is
      * inert unless `--fft` is given.
      */
     Cadence fft_cadence;
@@ -204,7 +209,7 @@ class SystemParameters {
      * sequential, so every legacy runstring/project is unaffected.
      */
     ExecutionMode execution_mode = ExecutionMode::Sequential;
-    bool use_adaptive_timestep;   ///< True when adaptive timestepping is requested (the `adaptive` keyword).
+    bool use_adaptive_timestep = false; ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
     /**
      * @brief Step batching for the recorded plan (`--solver ... batch ...`).
@@ -281,7 +286,7 @@ class SystemParameters {
      * At each trigger_time, p.dt is changed to new_dt.
      */
     std::vector<std::pair<Type::real, Type::real>> dt_schedule;
-    Type::real base_dt = 0.0; ///< dt after calculateAuto(); used as restore target by envelope ads.
+    Type::real base_dt = 0.0; ///< dt after resolveTimestep(); used as restore target by envelope ads.
 
     Type::real imag_time_amplitude = 0.0; ///< Amplitude of the imaginary-time propagation.
     /**
@@ -425,6 +430,13 @@ class SystemParameters {
     KernelParameters initial_kernel_parameters;
 
     /**
+     * @brief Snapshot of `system_values` taken alongside initial_kernel_parameters,
+     * so "Reset to Initial" restores every declared system parameter (not only a
+     * fixed GP subset). Derived values are re-evaluated after the restore.
+     */
+    std::unordered_map<std::string, ParamValue> initial_system_values_;
+
+    /**
      * @brief Startup envelope runstrings, captured at end of the argv ctor so
      * "Reset to Initial" can rebuild pulse/pump/potential/... exactly as
      * launched. Keyed by the envelope CLI key ("pulse", "pump", ...).
@@ -434,15 +446,27 @@ class SystemParameters {
     std::vector<std::string> output_keys; ///< Requested output keys.
 
     /**
-     * @brief Generic per-system parameter store.
+     * @brief Generic per-system parameter store: the single store for every
+     *        declared system parameter.
      *
      * The active system document declares the system's parameters (name, type,
-     * default, range). Their values live here, keyed by declaration name; the
+     * default, range, or a `FORMULA(...)`). Their values live here, keyed by
+     * declaration name: base values from the declared default, the
+     * `--system <name> <param> <value>` pairs and the registry setters; derived
+     * values (real or complex) from evaluateDerivedFormulas(). The
      * ParameterRegistry's system descriptors get/set route through this store,
-     * and `resolveSystemParameters()` copies the kernel-visible ones into the
-     * typed `kernel_parameters` fields the JIT reads (no per-step lookup).
+     * and KernelRuntime::scalarValue() resolves kernel scalars from it.
      */
     std::unordered_map<std::string, ParamValue> system_values;
+
+    /**
+     * @brief True once the argv constructor has evaluated the derived formulas
+     *        for the first time.
+     *
+     * Before that the grid built-ins are not resolved, so setSystemValue() only
+     * stores the value; afterwards every set re-evaluates the derived formulas.
+     */
+    bool derived_formulas_ready_ = false;
 
     /**
      * @brief Selected system: the name (built-in) or path (external) passed to
@@ -507,8 +531,22 @@ class SystemParameters {
     /** @brief Effective cadence of an output/measurement channel. */
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
 
-    /** @brief True when the stochastic term is enabled. */
-    bool evaluateStochastic();
+    /**
+     * @brief True when any declared `& regen` noise field is active.
+     *
+     * A field whose `& init random <flavour> scale <param>` layer names a scale
+     * parameter is active while that parameter's live value is non-zero (its
+     * allocation guard was decided at startup). A field without a scale
+     * parameter is active while its `only_when` guard is (or when it has none).
+     */
+    bool evaluateStochastic() const;
+
+    /**
+     * @brief Amplitude scale of the `& regen` matrix `matrix`: the value of the
+     *        parameter its `& init random ... scale <param>` layer names, or 1.0
+     *        when it names none.
+     */
+    Type::real regenScale( const std::string& matrix ) const;
 
     /**
      * @brief What resetSimulationState() / "Reset to Initial" should restore.
@@ -537,8 +575,14 @@ class SystemParameters {
 
     /** @brief Initialize the system from argv. */
     void init( int argc, char** argv );
-    /** @brief Derive the auto-computed solver quantities. */
+    /** @brief Derive the grid spacing and the (sub)grid layout from --N / --L / --solver. */
     void calculateAuto();
+    /**
+     * @brief Resolve the default timestep (`magic_timestep`), apply it to dt when
+     *        `--tstep` was not given, and record `base_dt`. Runs after
+     *        evaluateDerivedFormulas(), since the system may declare `dt_default`.
+     */
+    void resolveTimestep();
     /** @brief Validate the parsed inputs. */
     void validateInputs();
     /** @brief Build the pseudo-adaptive dt schedule from the temporal envelopes. */
@@ -552,15 +596,21 @@ class SystemParameters {
      * resolveActiveSystem() selects the document named by `--system` (default
      * gpscalar) and fills the store with the declared defaults.
      * applySystemParameterValues() applies the inline `<param> <value>` pairs.
-     * resolveSystemParameters() copies the store into the typed kernel fields;
-     * evaluateDerivedFormulas() runs after calculateAuto() so formulas can use
-     * the solver-computed base quantities.
+     * evaluateDerivedFormulas() evaluates every `FORMULA(...)` in declaration
+     * order into the store; it first runs after calculateAuto() (formulas may
+     * use the grid built-ins), then again after every setSystemValue().
      */
     void resolveActiveSystem( int argc, char** argv );
     void applySystemParameterValues( int argc, char** argv );
     void initializeSystemValues();
-    void resolveSystemParameters();
     void evaluateDerivedFormulas();
+
+    /**
+     * @brief Value of a derived-formula / guard identifier: a built-in scalar
+     *        (builtin_scalars.hpp) first, then a declared system value. Throws
+     *        std::runtime_error for an unknown identifier.
+     */
+    ParamValue resolveIdentifier( const std::string& name ) const;
     /**
      * @brief Evaluate the active document's `-- Guards --` into `guard_defines` and
      * cache the `use_*` booleans from the corresponding guard names. Called once
@@ -597,14 +647,13 @@ class SystemParameters {
         return it == guard_defines.end() ? 0 : it->second;
     }
     /**
-     * @brief Re-read the typed kernel fields into the store, for paths that restore
-     * kernel_parameters wholesale (Reset to Initial / snapshot restore).
-     */
-    void syncSystemValuesFromKernelFields();
-
-    /**
      * @brief Generic store access, used by the registry's system descriptors (GUI,
      * timeline replay) and by kernel-scalar resolution.
+     *
+     * Once the system is resolved (derived_formulas_ready_), setSystemValue()
+     * re-evaluates the derived formulas, so a live edit of a base parameter
+     * reaches every value derived from it through the same dirty / re-sync
+     * (or -bake recompile) path as the edited value itself.
      */
     ParamValue systemValue( const std::string& name ) const;
     void setSystemValue( const std::string& name, const ParamValue& v );
@@ -612,12 +661,6 @@ class SystemParameters {
 
     /** @brief `--system <name> <param> <value> ...` line for toRunstring(). */
     std::string toSystemRunstring() const;
-
-    /**
-     * @brief Typed kernel field a declared system scalar maps onto (nullptr when the
-     * scalar is not kernel-visible).
-     */
-    static Type::real KernelParameters::* kernelScalarMember( const std::string& name );
 
     /** @brief Print the parameter help (filtered by HelpOptions::filters). */
     void printHelp( const HelpOptions& options );
@@ -636,47 +679,6 @@ class SystemParameters {
     /** @brief Finalize the command-line output. */
     void finishCMD();
 };
-
-// Inline generic-store accessors.
-//
-// Inline so a host-only consumer (the registry test) can build the system
-// descriptors without linking the whole SystemParameters translation unit; the
-// store is plain data and the kernel bridge is a fixed member-pointer table.
-inline Type::real SystemParameters::KernelParameters::* SystemParameters::kernelScalarMember( const std::string& name ) {
-    using K = KernelParameters;
-    static const std::unordered_map<std::string, Type::real K::*> kBridge = {
-        { "gamma_c",              &K::gamma_c },
-        { "gamma_r",              &K::gamma_r },
-        { "g_c",                  &K::g_c },
-        { "g_r",                  &K::g_r },
-        { "R",                    &K::R },
-        { "g_pm",                 &K::g_pm },
-        { "delta_LT",             &K::delta_LT },
-        { "m_eff",                &K::m_eff },
-        { "h_bar_s",              &K::h_bar_s },
-        { "stochastic_amplitude", &K::stochastic_amplitude },
-    };
-    const auto it = kBridge.find( name );
-    return it == kBridge.end() ? nullptr : it->second;
-}
-
-inline ParamValue SystemParameters::systemValue( const std::string& name ) const {
-    const auto it = system_values.find( name );
-    if ( it != system_values.end() ) return it->second;
-    return ParamValue{ Type::real( 0 ) };
-}
-
-inline bool SystemParameters::hasSystemValue( const std::string& name ) const {
-    return system_values.find( name ) != system_values.end();
-}
-
-inline void SystemParameters::setSystemValue( const std::string& name, const ParamValue& v ) {
-    system_values[name] = v;
-    if ( Type::real KernelParameters::* member = kernelScalarMember( name ) ) {
-        if ( const auto* r = std::get_if<Type::real>( &v ) )
-            kernel_parameters.*member = *r;
-    }
-}
 
 /**
  * @brief Developer hook behind --test-runstring-roundtrip.

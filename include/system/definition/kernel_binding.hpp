@@ -15,7 +15,8 @@
  *   - `in(m)`  -> input matrix binding `in_<m>`;
  *   - `out(m)` -> output matrix binding `out_<m>`;
  *   - a bare matrix reference stays bound under the matrix's own name;
- *   - every catalog scalar the body references is declared with its type union.
+ *   - every catalog scalar and every declared system parameter the body
+ *     references is declared with its type union.
  *
  * The binding-name convention (`in_<m>` / `out_<m>`) is what lets the dispatcher
  * resolve the SAME declared state matrix to two different concrete buffers: the
@@ -43,9 +44,10 @@ struct ScalarTypeEntry {
 /**
  * @brief The host-provided catalog of solver scalars.
  *
- * Mirrors `KernelRuntime::scalarValue()`: every name here must be resolvable by
- * that function (or be baked, like `w`), and every scalar a kernel body
- * references must appear here or the emitted source leaves it undefined.
+ * Derived from the built-in table (builtin_scalars.hpp), so it mirrors
+ * `KernelRuntime::scalarValue()` by construction: every name here is resolvable
+ * by that function (or baked, like `w`). System-declared parameters are not in
+ * the catalog; the kernel binding declares them from the document.
  */
 struct ScalarCatalog {
     std::vector<ScalarTypeEntry> entries; ///< The catalog entries.
@@ -59,10 +61,8 @@ struct ScalarCatalog {
 };
 
 /**
- * @brief The solver's scalar catalog.
- *
- * Ordered so the GP compute kernel's scalars come first, in the order
- * `kernels/dsl/gp_scalar.dsl` declares them.
+ * @brief The solver's scalar catalog: the kernel-visible built-ins in table
+ *        order, followed by the legacy `n_pumps` / `n_pulses` / `n_potentials`.
  */
 const ScalarCatalog& solverScalarCatalog();
 

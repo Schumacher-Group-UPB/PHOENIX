@@ -1,5 +1,7 @@
 #include "system/definition/kernel_binding.hpp"
 
+#include "system/definition/builtin_scalars.hpp"
+
 #include <cctype>
 #include <unordered_set>
 
@@ -17,47 +19,19 @@ bool isIdentChar( unsigned char c ) {
 } // namespace
 
 const ScalarCatalog& solverScalarCatalog() {
-    // The first block is the GP compute kernel's scalar set in the exact order
-    // `kernels/dsl/gp_scalar.dsl` declares it (so the emitted Arguments layout
-    // matches). The tail is the SSFM-only set. `w` is always baked per stage;
-    // the rest are vector-loaded (or baked under -bake).
+    // The kernel-visible built-ins (builtin_scalars.hpp) in table order, then
+    // the legacy envelope-count tail the retired `kernels/dsl/*.dsl` copies
+    // still reference. Every physics scalar is declared by the system document
+    // and added per kernel by dslSourceFromKernelBlock(). `w` is always baked
+    // per stage; the rest are vector-loaded (or baked under -bake).
     static const ScalarCatalog catalog = [] {
         ScalarCatalog c;
-        const std::vector<DSL::VectorType> f = { DSL::VectorType::Float64, DSL::VectorType::Float32 };
-        const std::vector<DSL::VectorType> cx = { DSL::VectorType::Complex64, DSL::VectorType::Complex32 };
+        for ( const BuiltinScalar& b : builtinScalars() )
+            if ( b.kernel ) c.entries.push_back( { b.name, b.types } );
         const std::vector<DSL::VectorType> i = { DSL::VectorType::Int32 };
-        auto add = [&]( const char* n, const std::vector<DSL::VectorType>& t ) {
-            c.entries.push_back( { n, t } );
-        };
-        add( "m_eff_scaled", f );
-        add( "m2_over_dx2_p_dy2", f );
-        add( "one_over_dy2", f );
-        add( "one_over_dx2", f );
-        add( "one_over_h_bar_s", f );
-        add( "g_c", f );
-        add( "gamma_c", f );
-        add( "g_r", f );
-        add( "R", f );
-        add( "gamma_r", f );
-        add( "g_pm", f );
-        add( "delta_LT", f );
-        add( "dx", f );
-        add( "dy", f );
-        add( "dV", f );
-        add( "stochastic_amplitude", f );
-        add( "half_i", cx );
-        add( "w", f );
-        add( "n_pumps", i );
-        add( "n_pulses", i );
-        add( "n_potentials", i );
-        add( "L_x", f );
-        add( "L_y", f );
-        add( "h_bar_s", f );
-        add( "m_eff", f );
-        add( "dt", f );
-        add( "minus_i", cx );
-        add( "imag_unit", cx );
-        add( "minus_i_over_h_bar_s", cx );
+        c.entries.push_back( { "n_pumps", i } );
+        c.entries.push_back( { "n_pulses", i } );
+        c.entries.push_back( { "n_potentials", i } );
         return c;
     }();
     return catalog;
@@ -155,12 +129,12 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         if ( ids.count( e.name ) && scalar_added.insert( e.name ).second )
             src.scalars.push_back( { e.name, e.types } );
 
-    // System-declared parameters are kernel-visible too. A declared scalar the
-    // body references that the host catalog does not carry (a new system's own
-    // parameter, e.g. nlse2d's `g`/`m`) is declared from the document with its
-    // declared precision union; KernelRuntime::scalarValue() resolves its value
-    // from the generic system-value store. Catalog names win (they carry
-    // solver-computed values, not declared ones).
+    // Every system-declared parameter the body references (base or derived,
+    // e.g. gpscalar's `g_c` / `m_eff_scaled`, nlse2d's `g` / `m`) is declared
+    // from the document with its declared precision union, in declaration
+    // order; KernelRuntime::scalarValue() resolves its value from the generic
+    // system-value store. The parser rejects a parameter that shadows a
+    // built-in, so the two sets never collide.
     for ( const ParameterDecl& p : doc.params ) {
         if ( p.type.kind != ScalarKind::Numeric ) continue;
         if ( !ids.count( p.name ) ) continue;
@@ -223,11 +197,20 @@ void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog
         opts.hook_inputs.push_back( { name, m->types } );
     }
 
-    // Scalars: every catalog entry the hook body references, in catalog order.
+    // Scalars: every catalog entry the hook body references, in catalog order,
+    // then every declared numeric parameter it references, in declaration order
+    // (the same rule dslSourceFromKernelBlock() applies to a kernel body).
     std::unordered_set<std::string> ids( hook.identifiers.begin(), hook.identifiers.end() );
+    std::unordered_set<std::string> scalar_added;
     for ( const ScalarTypeEntry& e : catalog.entries )
-        if ( ids.count( e.name ) )
+        if ( ids.count( e.name ) && scalar_added.insert( e.name ).second )
             opts.hook_scalars.push_back( { e.name, e.types } );
+    for ( const ParameterDecl& p : doc.params ) {
+        if ( p.type.kind != ScalarKind::Numeric ) continue;
+        if ( !ids.count( p.name ) ) continue;
+        if ( !scalar_added.insert( p.name ).second ) continue;
+        opts.hook_scalars.push_back( { p.name, p.type.numeric } );
+    }
 }
 
 } // namespace PHOENIX::System

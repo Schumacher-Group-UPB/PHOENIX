@@ -137,14 +137,25 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
             ImGui::TableHeadersRow();
             for ( const auto& d : ParameterRegistry::all() ) {
                 if ( !d.runtime_updatable ) continue;
-                if ( !d.kernel_member ) continue; // system-level params not captured in snapshot
-                const double v = (double)( s.params.*( d.kernel_member ) );
+                // General keys carry a KernelParameters field; system parameters
+                // are captured by name from the system-value store.
+                char buf[64];
+                if ( d.kernel_member ) {
+                    snprintf( buf, sizeof( buf ), "%.6g", (double)( s.params.*( d.kernel_member ) ) );
+                } else if ( d.system_scoped && d.cli_key ) {
+                    const auto it = s.system_values.find( d.cli_key );
+                    if ( it == s.system_values.end() ) continue;
+                    if ( const auto* r = std::get_if<Type::real>( &it->second ) )
+                        snprintf( buf, sizeof( buf ), "%.6g", (double)*r );
+                    else
+                        snprintf( buf, sizeof( buf ), "%s", paramValueToString( it->second ).c_str() );
+                } else {
+                    continue; // not captured in the snapshot
+                }
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
                 ImGui::TextUnformatted( d.display_name );
                 ImGui::TableSetColumnIndex( 1 );
-                char buf[64];
-                snprintf( buf, sizeof( buf ), "%.6g", v );
                 ImGui::TextUnformatted( buf );
             }
             ImGui::EndTable();

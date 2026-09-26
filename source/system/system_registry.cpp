@@ -13,7 +13,6 @@
 
 #include "system/system_parameters.hpp"
 #include "system/definition/active_system.hpp"
-#include "system/definition/formula_eval.hpp"
 #include "system/definition/guard_eval.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -103,35 +102,12 @@ std::string formatValue( const ParamValue& v ) {
         ss << ( *b ? "true" : "false" );
     } else if ( const auto* s = std::get_if<std::string>( &v ) ) {
         ss << *s;
+    } else if ( const auto* c = std::get_if<PHOENIX::Type::complex>( &v ) ) {
+        // Derived-only (never emitted to a runstring); `(re, im)` for display.
+        ss << std::setprecision( std::numeric_limits<PHOENIX::Type::real>::max_digits10 )
+           << "(" << c->real() << ", " << c->imag() << ")";
     }
     return ss.str();
-}
-
-double lookupIdentifier( const std::string& name, const PHOENIX::SystemParameters& sys ) {
-    // Declared system parameters (including already-evaluated derived ones).
-    const auto it = sys.system_values.find( name );
-    if ( it != sys.system_values.end() )
-        if ( const auto* r = std::get_if<PHOENIX::Type::real>( &it->second ) )
-            return (double)*r;
-
-    // Solver-computed / general quantities the base parameters resolve to.
-    if ( name == "pi" )  return 3.14159265358979323846;
-    if ( name == "e" )   return 2.71828182845904523536;
-    if ( name == "N_c" ) return (double)sys.p.N_c;
-    if ( name == "N_r" ) return (double)sys.p.N_r;
-    if ( name == "N2" )  return (double)sys.p.N2;
-    if ( name == "dx" )  return (double)sys.p.dx;
-    if ( name == "dy" )  return (double)sys.p.dy;
-    if ( name == "dV" )  return (double)sys.p.dV;
-    if ( name == "L_x" ) return (double)sys.p.L_x;
-    if ( name == "L_y" ) return (double)sys.p.L_y;
-    if ( name == "m_eff_scaled" )     return (double)sys.p.m_eff_scaled;
-    if ( name == "one_over_h_bar_s" ) return (double)sys.p.one_over_h_bar_s;
-    if ( name == "t" )   return (double)sys.p.t;
-    if ( name == "dt" )  return (double)sys.p.dt;
-    if ( name == "t_max" ) return (double)sys.t_max;
-
-    throw std::runtime_error( "derived formula: unknown identifier '" + name + "'" );
 }
 
 } // namespace
@@ -198,65 +174,29 @@ void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
     }
 }
 
-void SystemParameters::resolveSystemParameters() {
-    const System::SystemDocument& doc = System::activeDocument();
-    for ( const System::ParameterDecl& d : doc.params ) {
-        if ( d.derived_formula ) continue;
-        Type::real KernelParameters::* member = kernelScalarMember( d.name );
-        if ( !member ) continue;
-        const auto it = system_values.find( d.name );
-        if ( it == system_values.end() ) continue;
-        if ( const auto* r = std::get_if<Type::real>( &it->second ) )
-            kernel_parameters.*member = *r;
-    }
-}
-
-void SystemParameters::syncSystemValuesFromKernelFields() {
-    const System::SystemDocument& doc = System::activeDocument();
-    for ( const System::ParameterDecl& d : doc.params ) {
-        if ( d.derived_formula ) continue;
-        if ( Type::real KernelParameters::* member = kernelScalarMember( d.name ) )
-            system_values[d.name] = ParamValue{ kernel_parameters.*member };
-    }
-}
-
-void SystemParameters::evaluateDerivedFormulas() {
-    const System::SystemDocument& doc = System::activeDocument();
-    for ( const System::ParameterDecl& d : doc.params ) {
-        if ( !d.derived_formula ) continue;
-        try {
-            const double value = System::evaluateFormula(
-                *d.derived_formula,
-                [&]( const std::string& name ) { return lookupIdentifier( name, *this ); } );
-            system_values[d.name] = ParamValue{ (Type::real)value };
-            if ( Type::real KernelParameters::* member = kernelScalarMember( d.name ) )
-                kernel_parameters.*member = (Type::real)value;
-        } catch ( const std::exception& ex ) {
-            throw std::runtime_error( "Cannot evaluate derived parameter '" + d.name + "': " + ex.what() );
-        }
-    }
-}
-
 void SystemParameters::evaluateSystemGuards() {
     const System::SystemDocument& doc = System::activeDocument();
 
     System::GuardEvalContext ctx;
     ctx.parameter = [this]( const std::string& name, double& out ) -> bool {
+        // Declared system values first (a guard compares against its own
+        // parameters), then the built-ins (dx/dV/...) like a derived formula
+        // can. A complex or string value is not comparable.
+        ParamValue v;
         const auto it = system_values.find( name );
         if ( it != system_values.end() ) {
-            if ( const auto* r = std::get_if<Type::real>( &it->second ) ) { out = (double)*r; return true; }
-            if ( const auto* i = std::get_if<int>( &it->second ) ) { out = (double)*i; return true; }
-            if ( const auto* b = std::get_if<bool>( &it->second ) ) { out = *b ? 1.0 : 0.0; return true; }
-            return false;
+            v = it->second;
+        } else {
+            try {
+                v = resolveIdentifier( name );
+            } catch ( const std::exception& ) {
+                return false;
+            }
         }
-        // Solver-computed base quantities (dx/dV/one_over_h_bar_s/...) so a
-        // guard may compare against them like a derived formula can.
-        try {
-            out = lookupIdentifier( name, *this );
-            return true;
-        } catch ( const std::exception& ) {
-            return false;
-        }
+        if ( const auto* r = std::get_if<Type::real>( &v ) ) { out = (double)*r; return true; }
+        if ( const auto* i = std::get_if<int>( &v ) ) { out = (double)*i; return true; }
+        if ( const auto* b = std::get_if<bool>( &v ) ) { out = *b ? 1.0 : 0.0; return true; }
+        return false;
     };
     ctx.envelope_nonempty = [this]( const std::string& name ) -> bool {
         const Envelope* e = envelopeSlot( name );

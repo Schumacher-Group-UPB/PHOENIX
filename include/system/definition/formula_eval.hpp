@@ -7,29 +7,49 @@
  * `ParameterDecl::derived_formula` is an arithmetic AST produced by the system
  * parser. This header evaluates it against an identifier resolver, so the caller
  * (SystemParameters) can supply the declared system parameters plus the
- * solver-computed base quantities without the evaluator knowing about either.
+ * system-agnostic built-in scalars (builtin_scalars.hpp) without the evaluator
+ * knowing about either. The result is real, or complex once a complex operand
+ * (e.g. the built-in `minus_i`) is involved.
  * Host-only and backend-neutral; header-only so a host test can exercise it
  * without linking the solver.
  */
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "system/definition/system_document.hpp"
 
 namespace PHOENIX::System {
 
-/** @brief Maps an identifier referenced by a derived formula to its numeric value. */
-using FormulaResolver = std::function<double( const std::string& )>;
+/**
+ * @brief The value of a formula (sub)expression: real, or complex once a complex
+ *        operand is involved.
+ *
+ * Real operands stay plain `double` arithmetic, so a formula over real inputs is
+ * bit-identical to the same expression written in C++. A real operand combined
+ * with a complex one acts component-wise (like `std::complex<double>` with a
+ * scalar), never through a promotion to `(x, 0)` followed by a full complex op.
+ */
+using FormulaValue = std::variant<double, std::complex<double>>;
+
+/** @brief Maps an identifier referenced by a derived formula to its value. */
+using FormulaResolver = std::function<FormulaValue( const std::string& )>;
+
+/** @brief True when `v` holds the complex alternative. */
+inline bool isComplex( const FormulaValue& v ) {
+    return std::holds_alternative<std::complex<double>>( v );
+}
 
 namespace detail {
 
-/** @brief Apply a named arithmetic function to `args`. */
+/** @brief Apply a named arithmetic function to `args` (real arguments only). */
 inline double evalFormulaCall( const std::string& fn, const std::vector<double>& args ) {
     const auto need = [&]( std::size_t n ) {
         if ( args.size() != n )
@@ -51,8 +71,53 @@ inline double evalFormulaCall( const std::string& fn, const std::vector<double>&
     throw std::runtime_error( "unknown function '" + fn + "'" );
 }
 
+/**
+ * @brief One binary arithmetic operation.
+ *
+ * Real (op) real is plain double arithmetic. With one complex operand, `+ - *`
+ * and a division BY a real act component-wise; complex (op) complex and
+ * real / complex use `std::complex<double>`. `^` is real-only.
+ */
+inline FormulaValue evalFormulaBinary( const std::string& op, const FormulaValue& a, const FormulaValue& b ) {
+    using C = std::complex<double>;
+    if ( !isComplex( a ) && !isComplex( b ) ) {
+        const double x = std::get<double>( a );
+        const double y = std::get<double>( b );
+        if ( op == "+" ) return x + y;
+        if ( op == "-" ) return x - y;
+        if ( op == "*" ) return x * y;
+        if ( op == "/" ) return x / y;
+        if ( op == "^" ) return std::pow( x, y );
+        throw std::runtime_error( "unsupported operator '" + op + "'" );
+    }
+    if ( op == "^" ) throw std::runtime_error( "operator '^' does not accept complex operands" );
+    if ( isComplex( a ) && !isComplex( b ) ) {
+        const C x = std::get<C>( a );
+        const double y = std::get<double>( b );
+        if ( op == "+" ) return C( x.real() + y, x.imag() );
+        if ( op == "-" ) return C( x.real() - y, x.imag() );
+        if ( op == "*" ) return C( x.real() * y, x.imag() * y );
+        if ( op == "/" ) return C( x.real() / y, x.imag() / y );
+    } else if ( !isComplex( a ) && isComplex( b ) ) {
+        const double x = std::get<double>( a );
+        const C y = std::get<C>( b );
+        if ( op == "+" ) return C( x + y.real(), y.imag() );
+        if ( op == "-" ) return C( x - y.real(), -y.imag() );
+        if ( op == "*" ) return C( x * y.real(), x * y.imag() );
+        if ( op == "/" ) return C( x, 0.0 ) / y;
+    } else {
+        const C x = std::get<C>( a );
+        const C y = std::get<C>( b );
+        if ( op == "+" ) return x + y;
+        if ( op == "-" ) return x - y;
+        if ( op == "*" ) return x * y;
+        if ( op == "/" ) return x / y;
+    }
+    throw std::runtime_error( "unsupported operator '" + op + "'" );
+}
+
 /** @brief Recursively evaluate one AST node. */
-inline double evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve ) {
+inline FormulaValue evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve ) {
     switch ( e.kind ) {
         case ExprAst::Kind::Number:
             return std::strtod( e.text.c_str(), nullptr );
@@ -60,26 +125,30 @@ inline double evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve 
             return resolve( e.text );
         case ExprAst::Kind::Unary: {
             if ( e.children.empty() ) throw std::runtime_error( "malformed unary" );
-            const double v = evalFormulaNode( e.children[0], resolve );
-            if ( e.op == "-" ) return -v;
+            const FormulaValue v = evalFormulaNode( e.children[0], resolve );
             if ( e.op == "+" ) return v;
+            if ( e.op == "-" ) {
+                if ( const auto* c = std::get_if<std::complex<double>>( &v ) )
+                    return std::complex<double>( -c->real(), -c->imag() );
+                return -std::get<double>( v );
+            }
             throw std::runtime_error( "unsupported unary operator '" + e.op + "'" );
         }
         case ExprAst::Kind::Binary: {
             if ( e.children.size() != 2 ) throw std::runtime_error( "malformed binary" );
-            const double a = evalFormulaNode( e.children[0], resolve );
-            const double b = evalFormulaNode( e.children[1], resolve );
-            if ( e.op == "+" ) return a + b;
-            if ( e.op == "-" ) return a - b;
-            if ( e.op == "*" ) return a * b;
-            if ( e.op == "/" ) return a / b;
-            if ( e.op == "^" ) return std::pow( a, b );
-            throw std::runtime_error( "unsupported operator '" + e.op + "'" );
+            const FormulaValue a = evalFormulaNode( e.children[0], resolve );
+            const FormulaValue b = evalFormulaNode( e.children[1], resolve );
+            return evalFormulaBinary( e.op, a, b );
         }
         case ExprAst::Kind::Call: {
             std::vector<double> args;
             args.reserve( e.children.size() );
-            for ( const ExprAst& c : e.children ) args.push_back( evalFormulaNode( c, resolve ) );
+            for ( const ExprAst& c : e.children ) {
+                const FormulaValue v = evalFormulaNode( c, resolve );
+                if ( isComplex( v ) )
+                    throw std::runtime_error( "function '" + e.text + "' does not accept complex arguments" );
+                args.push_back( std::get<double>( v ) );
+            }
             return evalFormulaCall( e.text, args );
         }
         case ExprAst::Kind::Empty:
@@ -95,11 +164,21 @@ inline double evalFormulaNode( const ExprAst& e, const FormulaResolver& resolve 
 /**
  * @brief Evaluate a derived formula.
  * @param expr     the parsed arithmetic AST.
- * @param resolve  maps an identifier to its numeric value; an unknown identifier
- *                 is the resolver's responsibility to reject.
+ * @param resolve  maps an identifier to its value; an unknown identifier is the
+ *                 resolver's responsibility to reject.
+ * @return a real value while every operand is real, else a complex value.
  */
-inline double evaluateFormula( const ExprAst& expr, const FormulaResolver& resolve ) {
+inline FormulaValue evaluateFormula( const ExprAst& expr, const FormulaResolver& resolve ) {
     return detail::evalFormulaNode( expr, resolve );
+}
+
+/**
+ * @brief Visit every identifier a formula references (function names excluded),
+ *        in evaluation order.
+ */
+inline void forEachFormulaIdentifier( const ExprAst& e, const std::function<void( const ExprAst& )>& fn ) {
+    if ( e.kind == ExprAst::Kind::Identifier ) fn( e );
+    for ( const ExprAst& c : e.children ) forEachFormulaIdentifier( c, fn );
 }
 
 } // namespace PHOENIX::System

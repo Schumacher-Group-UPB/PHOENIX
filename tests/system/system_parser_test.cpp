@@ -42,7 +42,7 @@ static void testMinimal() {
         "-- Parameters --\n"
         "gamma_c : float64 = 0.15\n"
         "-- Matrices --\n"
-        "psi : complex64 | complex32 & matrix & state\n"
+        "psi : complex64 | complex32 & state\n"
         "-- Kernel --\n"
         "    out(psi)[i] = in(psi)[i];\n";
 
@@ -68,24 +68,24 @@ name : gpscalar
 version : 1
 
 -- Parameters --
-gamma_c : float64 = 0.15 [0, inf)
+gamma_c : float64 = 0.15 & range [0, inf)
 gamma_r : float64 = 1.0
-g_c     : float64 = 0.01 unit ps^-1 description "Cavity interaction strength." example "--system gpscalar g_c 0.01" live
+g_c     : float64 = 0.01 & unit ps^-1 & description "Cavity interaction strength." & example "--system gpscalar g_c 0.01" & live
 n_pulses : int32 = 1
 use_fft : bool = false
 mode : string = "default"
-magic_timestep : FORMULA(2.0 * pi / N)
+magic_timestep : float64 | float32 = FORMULA(2.0 * pi / N_c)
 
 -- Matrices --
-psi_plus  : complex64 | complex32 & matrix & state & output & default 0.0
-psi_minus : complex64 | complex32 & matrix & state & only_when GUARD_TETM
-n_plus    : complex64 | complex32 & matrix & state & only_when GUARD_RESERVOIR
-filtermat_plus : float16 & matrix & input & default 1.0
-pump_plus : complex64 | complex32 & matrix & input & envelope & default 0.0
-dW        : float64 | float32 & matrix & regen & only_when GUARD_STOCHASTIC & init random gaussian
-copy_src  : complex64 & matrix & input & init copy psi_plus
-fft_plus  : complex64 | complex32 & matrix & auxiliary & fft mask filtermat_plus
-out_only  : float32 & matrix & output
+psi_plus  : complex64 | complex32 = 0.0 & state & output
+psi_minus : complex64 | complex32 & state & only_when GUARD_TETM
+n_plus    : complex64 | complex32 & state & only_when GUARD_RESERVOIR
+filtermat_plus : float16 = 1.0 & input
+pump_plus : complex64 | complex32 = 0.0 & input & envelope
+dW        : float64 | float32 & auxiliary & regen & only_when GUARD_STOCHASTIC & init random gaussian
+copy_src  : complex64 & input & init copy psi_plus
+fft_plus  : complex64 | complex32 & auxiliary & fft mask filtermat_plus
+out_only  : float32 & auxiliary & output
 
 -- Guards --
 GUARD_TETM       : psi_minus not empty
@@ -151,8 +151,11 @@ static void testFull() {
     CHECK( d.matrices.size() == 12, "twelve matrices" );
     const MatrixDecl* ps = d.matrix( "psi_plus" );
     CHECK( ps && ps->role == MatrixRole::State && ps->output, "psi_plus state + output" );
+    CHECK( ps && ps->default_text == "0.0" && ps->init.size() == 1 && ps->init[0].kind == InitKind::Default
+               && ps->init[0].arg == "0.0",
+           "'= 0.0' after the type is the default (a default init layer)" );
     const MatrixDecl* pm = d.matrix( "psi_minus" );
-    CHECK( pm && pm->role == MatrixRole::State && pm->only_when && *pm->only_when == "GUARD_TETM" && pm->optional,
+    CHECK( pm && pm->role == MatrixRole::State && pm->only_when && *pm->only_when == "GUARD_TETM",
            "psi_minus only_when guard" );
     const MatrixDecl* dw = d.matrix( "dW" );
     CHECK( dw && dw->regen && dw->only_when && *dw->only_when == "GUARD_STOCHASTIC", "dW regen + guard" );
@@ -169,7 +172,7 @@ static void testFull() {
     CHECK( pp && pp->envelope, "pump_plus is an & envelope matrix" );
     CHECK( d.matrix( "pump_plus_amp" ) && d.matrix( "pump_plus_amp_next" ), "amp pair synthesized" );
     const MatrixDecl* oo = d.matrix( "out_only" );
-    CHECK( oo && oo->role == MatrixRole::Output && oo->output, "& output only => output role + flag" );
+    CHECK( oo && oo->role == MatrixRole::Auxiliary && oo->output, "'& output' is a flag, not a role" );
     const std::vector<int> states = d.stateMatrices();
     CHECK( states.size() == 3 && states[0] == 0 && states[1] == 1 && states[2] == 2, "ordered state list" );
 
@@ -235,8 +238,15 @@ static void testBuiltins() {
     const SystemDocument& d = gs.document;
     CHECK( d.name == "gpscalar" && d.version == "1", "gpscalar metadata" );
 
-    // Parameters: the GP physics set, with faithful defaults.
-    CHECK( d.params.size() == 10, "gpscalar has ten parameters" );
+    // Parameters: the scalar-GP physics set, with faithful defaults, plus the
+    // three derived values (m_eff_scaled, one_over_h_bar_s, dt_default). The
+    // TE/TM-only g_pm / delta_LT / minus_i_over_h_bar_s are gptetm's alone.
+    CHECK( d.params.size() == 11, "gpscalar has eleven parameters" );
+    CHECK( !d.parameter( "g_pm" ) && !d.parameter( "delta_LT" ) && !d.parameter( "minus_i_over_h_bar_s" ),
+           "gpscalar declares no TE/TM-only parameter" );
+    const ParameterDecl* dtd = d.parameter( "dt_default" );
+    CHECK( dtd && dtd->derived_formula && dtd->type.primary() == PHOENIX::DSL::VectorType::Float64,
+           "dt_default is a real derived parameter" );
     const ParameterDecl* gc = d.parameter( "gamma_c" );
     CHECK( gc && gc->type.primary() == PHOENIX::DSL::VectorType::Float64 && gc->default_text == "0.15",
            "gamma_c default/type" );
@@ -244,8 +254,9 @@ static void testBuiltins() {
                && std::isinf( gc->range->max ) && !gc->range->max_inclusive,
            "gamma_c range [0, inf)" );
     CHECK( gc && gc->unit == "ps^-1" && gc->live, "gamma_c unit + live" );
-    const ParameterDecl* gpm = d.parameter( "g_pm" );
-    CHECK( gpm && gpm->default_text == "-6.0e-7", "negative default preserved" );
+    const ParameterDecl* mes = d.parameter( "m_eff_scaled" );
+    CHECK( mes && mes->derived_formula && mes->description.find( "Kinetic prefactor" ) != std::string::npos,
+           "derived parameter takes its description from a continuation line" );
     const ParameterDecl* dw = d.parameter( "stochastic_amplitude" );
     CHECK( dw && dw->default_text == "0.0", "stochastic_amplitude default" );
 
@@ -260,6 +271,8 @@ static void testBuiltins() {
     CHECK( dWm && dWm->regen && dWm->only_when && *dWm->only_when == "PHOENIX_USE_STOCHASTIC",
            "dW regen + stochastic guard" );
     CHECK( dWm && dWm->init.size() == 1 && dWm->init[0].kind == InitKind::Random, "dW random init" );
+    CHECK( dWm && dWm->init.size() == 1 && dWm->init[0].scale == "stochastic_amplitude",
+           "dW noise scaled by stochastic_amplitude" );
     CHECK( ps && ps->fft && ps->fft_mask && *ps->fft_mask == "fft_mask", "psi fft + mask" );
     CHECK( d.matrix( "psi_fft" ) != nullptr, "psi_fft spectrum child synthesized" );
     const std::vector<int> states = d.stateMatrices();
@@ -311,12 +324,20 @@ static void testBuiltins() {
     }
     CHECK( gt.ok(), "gptetm parses" );
     CHECK( gt.document.name == "gptetm", "gptetm metadata" );
-    CHECK( gt.document.params.size() == 10, "gptetm has ten parameters" );
+    CHECK( gt.document.params.size() == 14, "gptetm has fourteen parameters" );
+    const ParameterDecl* gpm = gt.document.parameter( "g_pm" );
+    CHECK( gpm && gpm->default_text == "-6.0e-7", "negative default preserved" );
+    const ParameterDecl* mis = gt.document.parameter( "minus_i_over_h_bar_s" );
+    CHECK( mis && mis->derived_formula && mis->type.primary() == PHOENIX::DSL::VectorType::Complex64,
+           "minus_i_over_h_bar_s is a complex derived parameter" );
+    const MatrixDecl* gdw = gt.document.matrix( "dW" );
+    CHECK( gdw && gdw->init.size() == 1 && gdw->init[0].scale == "stochastic_amplitude",
+           "gptetm dW noise scaled by stochastic_amplitude" );
     CHECK( gt.document.matrices.size() == 38, "gptetm has the plus/minus matrix set + synthesized amps" );
     const MatrixDecl* gtm = gt.document.matrix( "psi_minus" );
     CHECK( gtm && gtm->role == MatrixRole::State && !gtm->only_when, "gptetm psi_minus unconditional" );
     CHECK( gt.document.stateMatrices().size() == 4, "gptetm four state components" );
-    CHECK( gt.document.guard( "PHOENIX_USE_TETM" ) != nullptr, "gptetm declares TETM guard" );
+    CHECK( gt.document.guard( "PHOENIX_USE_TETM" ) == nullptr, "gptetm declares no (dead) TETM guard" );
     const KernelBlock* gtk = gt.document.kernel( KernelKind::Compute );
     CHECK( gtk && gtk->body.find( "out(psi_plus)[i] = result;" ) != std::string::npos
                && gtk->body.find( "out(psi_minus)[i] = result;" ) != std::string::npos,
@@ -333,8 +354,8 @@ static void testKindNamespaces() {
     // a hard error.
     const std::string ok_src =
         "-- Matrices --\n"
-        "psi : complex64 & matrix & state\n"
-        "pulse : complex64 & matrix & input & envelope\n"
+        "psi : complex64 & state\n"
+        "pulse : complex64 & input & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = 0;\n";
     const SystemParseResult r = parseSystemSource( ok_src, "names.system" );
@@ -344,7 +365,7 @@ static void testKindNamespaces() {
 
     const std::string bad_src =
         "-- Matrices --\n"
-        "psi : complex64 & matrix & state & envelope\n"
+        "psi : complex64 & state & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = 0;\n";
     const SystemParseResult rb = parseSystemSource( bad_src, "bad.system" );
@@ -353,9 +374,9 @@ static void testKindNamespaces() {
 
     const std::string dup_amp =
         "-- Matrices --\n"
-        "psi : complex64 & matrix & state\n"
-        "pulse : complex64 & matrix & input & envelope\n"
-        "pulse_amp : complex64 & matrix & auxiliary\n"
+        "psi : complex64 & state\n"
+        "pulse : complex64 & input & envelope\n"
+        "pulse_amp : complex64 & auxiliary\n"
         "-- Kernel --\n"
         "    out(psi)[i] = 0;\n";
     const SystemParseResult rd = parseSystemSource( dup_amp, "dup.system" );
@@ -363,46 +384,50 @@ static void testKindNamespaces() {
            "hand-declared synthesized amp rejected" );
 }
 
-// Declarative output naming
+// Declarative on-disk naming (`& file_name`), independent of `& output`
 
-static void testOutputNaming() {
-    std::printf( "-- unit: output naming --\n" );
+static void testFileNaming() {
+    std::printf( "-- unit: file naming --\n" );
     const std::string src =
         "-- Matrices --\n"
-        "psi : complex64 & matrix & state & output wavefunction_plus\n"
-        "n   : complex64 & matrix & state & output_name reservoir_plus\n"
-        "pump : complex64 & matrix & input & output_name pump_plus\n"
+        "psi : complex64 & state & output & file_name wavefunction_plus\n"
+        "n   : complex64 & state & file_name reservoir_plus\n"
+        "pump : complex64 & input & file_name pump_plus\n"
+        "aux : complex64 & auxiliary\n"
         "-- Kernel --\n"
         "    out(psi)[i] = in(psi)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "out.system" );
     if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "out.system" ).c_str() );
-    CHECK( r.ok(), "output naming parses" );
+    CHECK( r.ok(), "file naming parses" );
 
     const MatrixDecl* psi = r.document.matrix( "psi" );
-    CHECK( psi && psi->output && psi->output_name == "wavefunction_plus", "& output <name> sets flag + name" );
+    CHECK( psi && psi->output && psi->file_name == "wavefunction_plus" && psi->fileName() == "wavefunction_plus",
+           "& output & file_name sets flag + name" );
     const MatrixDecl* n = r.document.matrix( "n" );
-    CHECK( n && !n->output && n->output_name == "reservoir_plus", "& output_name is name-only" );
+    CHECK( n && !n->output && n->fileName() == "reservoir_plus", "& file_name alone is name-only" );
     const MatrixDecl* pump = r.document.matrix( "pump" );
-    CHECK( pump && !pump->output && pump->output_name == "pump_plus", "input output_name" );
+    CHECK( pump && !pump->output && pump->fileName() == "pump_plus", "input file_name" );
+    const MatrixDecl* aux = r.document.matrix( "aux" );
+    CHECK( aux && aux->file_name.empty() && aux->fileName() == "aux", "fileName() falls back to the matrix name" );
 
     // Duplicate on-disk names are rejected.
     const std::string dup =
         "-- Matrices --\n"
-        "a : complex64 & matrix & state & output same\n"
-        "b : complex64 & matrix & state & output same\n"
+        "a : complex64 & state & output & file_name same\n"
+        "b : complex64 & state & output & file_name same\n"
         "-- Kernel --\n"
         "    out(a)[i] = in(a)[i];\n";
     const SystemParseResult rd = parseSystemSource( dup, "dup.system" );
-    CHECK( !rd.ok() && hasMessage( rd, "more than one matrix" ), "duplicate output name rejected" );
+    CHECK( !rd.ok() && hasMessage( rd, "more than one matrix" ), "duplicate file name rejected" );
 
-    // `& output` takes at most one name.
+    // `& file_name` takes exactly one name.
     const std::string too_many =
         "-- Matrices --\n"
-        "a : complex64 & matrix & state & output one two\n"
+        "a : complex64 & state & file_name one two\n"
         "-- Kernel --\n"
         "    out(a)[i] = in(a)[i];\n";
     const SystemParseResult rt = parseSystemSource( too_many, "many.system" );
-    CHECK( !rt.ok() && hasMessage( rt, "at most one file name" ), "& output rejects extra tokens" );
+    CHECK( !rt.ok() && hasMessage( rt, "needs exactly one file name" ), "& file_name rejects extra tokens" );
 }
 
 // Malformed fixtures
@@ -434,11 +459,11 @@ static void testInvalid() {
                  "already declared" );
 
     expectError( "unknown guard reference",
-                 "-- Matrices --\nm : complex64 & matrix & state & only_when NOPE\n-- Kernel --\nout(m)[i] = 0;\n",
+                 "-- Matrices --\nm : complex64 & state & only_when NOPE\n-- Kernel --\nout(m)[i] = 0;\n",
                  "unknown guard 'NOPE'" );
 
     expectError( "in()/out() on a non-state matrix",
-                 "-- Matrices --\nm : complex64 & matrix & input\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "-- Matrices --\nm : complex64 & input\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "only valid for a state matrix" );
 
     expectError( "retired Envelopes section",
@@ -446,15 +471,15 @@ static void testInvalid() {
                  "retired" );
 
     expectError( "unknown matrix attribute",
-                 "-- Matrices --\nm : complex64 & matrix & bogus\n-- Kernel --\nx\n",
+                 "-- Matrices --\nm : complex64 & bogus\n-- Kernel --\nx\n",
                  "unknown matrix attribute 'bogus'" );
 
     expectError( "unknown parameter attribute",
-                 "-- Parameters --\np : float64 = 1.0 bogus\n-- Kernel --\nx\n",
+                 "-- Parameters --\np : float64 = 1.0 & bogus\n-- Kernel --\nx\n",
                  "unknown parameter attribute 'bogus'" );
 
     expectError( "description needs a value",
-                 "-- Parameters --\np : float64 = 1.0 description\n-- Kernel --\nx\n",
+                 "-- Parameters --\np : float64 = 1.0 & description\n-- Kernel --\nx\n",
                  "'description' needs a value" );
 
     expectError( "partial SSFM set",
@@ -473,12 +498,8 @@ static void testInvalid() {
                  "-- Bogus --\n-- Kernel --\nx\n",
                  "unknown section" );
 
-    expectError( "missing & matrix",
-                 "-- Matrices --\nm : complex64 & state\n-- Kernel --\nx\n",
-                 "must be declared with '& matrix'" );
-
     expectError( "unterminated range",
-                 "-- Parameters --\np : float64 = 1.0 [0\n-- Kernel --\nx\n",
+                 "-- Parameters --\np : float64 = 1.0 & range [0\n-- Kernel --\nx\n",
                  "unterminated range" );
 
     expectError( "precision not highest-first",
@@ -494,7 +515,7 @@ static void testInvalid() {
         "-- Parameters --\n"
         "a : quantum = 1.0\n"
         "-- Matrices --\n"
-        "m : complex64 & matrix & state & only_when NOPE\n"
+        "m : complex64 & state & only_when NOPE\n"
         "-- Kernel --\n"
         "out(m)[i] = 0;\n";
     const SystemParseResult r = parseSystemSource( multi, "multi.system" );
@@ -520,12 +541,13 @@ static void testObservables() {
         "-- Parameters --\n"
         "g_c : float64 = 0.1\n"
         "-- Matrices --\n"
-        "psi : complex64 | complex32 & matrix & state\n"
-        "n   : complex64 | complex32 & matrix & state\n"
+        "psi : complex64 | complex32 & state\n"
+        "n   : complex64 | complex32 & state\n"
         "-- Observables --\n"
         "norm     : sum cabs2(in(psi))\n"
-        "max_dens : absmax cabs2(in(psi)) unit 1/mum^2\n"
-        "left     : sum cabs2(in(psi)) * step(0.0 - coord_x) key analysis every 3\n"
+        "max_dens : absmax cabs2(in(psi)) & unit 1/mum^2\n"
+        "left     : sum cabs2(in(psi)) * step(0.0 - coord_x)\n"
+        "         & key analysis & every 3\n"
         "-- Kernel --\n"
         "out(psi)[i] = in(psi)[i];\n";
 
@@ -548,27 +570,330 @@ static void testObservables() {
 
     // Errors.
     expectError( "unknown reducer",
-                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : median cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "-- Matrices --\nm : complex64 & state\n-- Observables --\no : median cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "unknown reducer" );
     expectError( "unbalanced parentheses",
-                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m)\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "-- Matrices --\nm : complex64 & state\n-- Observables --\no : sum cabs2(in(m)\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "unbalanced parentheses" );
     expectError( "bad observable key",
-                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m)) key bogus\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "-- Matrices --\nm : complex64 & state\n-- Observables --\no : sum cabs2(in(m)) & key bogus\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "key must be" );
     expectError( "duplicate observable",
-                 "-- Matrices --\nm : complex64 & matrix & state\n-- Observables --\no : sum cabs2(in(m))\no : mean cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
+                 "-- Matrices --\nm : complex64 & state\n-- Observables --\no : sum cabs2(in(m))\no : mean cabs2(in(m))\n-- Kernel --\nout(m)[i] = in(m)[i];\n",
                  "already declared as a observable" );
+}
+
+// Typed / complex derived parameters and their declaration-order rules.
+
+static void testDerivedFormulas() {
+    std::printf( "-- unit: typed and complex derived parameters --\n" );
+    const std::string src =
+        "-- Parameters --\n"
+        "h : float64 | float32 = 2.0\n"
+        "k : float64 | float32 = FORMULA(-0.5 * h * h / dx)\n"
+        "  & description \"Typed real.\" & unit ps\n"
+        "c : complex64 | complex32 = FORMULA(minus_i / h)\n"
+        "u : float64 | float32 = FORMULA(k + pi + m_e / e_e)\n"
+        "-- Matrices --\n"
+        "psi : complex64 | complex32 & state\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i];\n";
+    const SystemParseResult r = parseSystemSource( src, "derived" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "derived" ).c_str() );
+    CHECK( r.ok(), "typed/complex formula file parses" );
+
+    const ParameterDecl* k = r.document.parameter( "k" );
+    CHECK( k && k->derived_formula && k->type.primary() == PHOENIX::DSL::VectorType::Float64,
+           "typed real formula keeps its declared type" );
+    CHECK( k && k->description == "Typed real." && k->unit == "ps",
+           "typed formula takes its attributes from a continuation line" );
+    // `-0.5` is the literal negated: (-0.5 * h * h) / dx, left-associative.
+    CHECK( k && k->derived_formula->kind == ExprAst::Kind::Binary && k->derived_formula->op == "/",
+           "typed formula AST root is the division" );
+    const ParameterDecl* c = r.document.parameter( "c" );
+    CHECK( c && c->derived_formula && c->type.primary() == PHOENIX::DSL::VectorType::Complex64,
+           "complex formula parameter" );
+    const ParameterDecl* u = r.document.parameter( "u" );
+    CHECK( u && u->derived_formula && u->type.numeric.size() == 2
+               && u->type.numeric[0] == PHOENIX::DSL::VectorType::Float64
+               && u->type.numeric[1] == PHOENIX::DSL::VectorType::Float32,
+           "typed float64 | float32 formula over the SI built-ins" );
+}
+
+static void testDerivedFormulaErrors() {
+    std::printf( "-- unit: derived-parameter diagnostics --\n" );
+    const std::string tail = "-- Matrices --\npsi : complex64 & state\n-- Kernel --\nout(psi)[i] = in(psi)[i];\n";
+
+    expectError( "formula forward reference",
+                 "-- Parameters --\na : float64 = FORMULA(b * 2.0)\nb : float64 = 1.0\n" + tail,
+                 "'b' is declared later" );
+    expectError( "formula unknown identifier",
+                 "-- Parameters --\na : float64 = FORMULA(nope * dx)\n" + tail,
+                 "unknown identifier 'nope'" );
+    expectError( "formula unknown identifier (not a built-in)",
+                 "-- Parameters --\na : float64 = FORMULA(N * 2.0)\n" + tail,
+                 "unknown identifier 'N'" );
+    for ( const char* tv : { "t", "dt", "t_max" } )
+        expectError( "formula over a per-step time built-in",
+                     "-- Parameters --\na : float64 = FORMULA(2.0 * " + std::string( tv ) + ")\n" + tail,
+                     "'" + std::string( tv ) + "' changes during a run; derived parameters are evaluated at setup" );
+    expectError( "formula takes no range",
+                 "-- Parameters --\na : float64 = FORMULA(2.0 * dx) & range [0, 1]\n" + tail,
+                 "a FORMULA parameter takes no range or value set" );
+    expectError( "parameter shadows an SI built-in",
+                 "-- Parameters --\nm_e : float64 = 1.0\n" + tail,
+                 "'m_e' is a built-in scalar" );
+    expectError( "complex base parameter",
+                 "-- Parameters --\nz : complex64 = 1.0\n" + tail,
+                 "complex types are only allowed for derived parameters" );
+    expectError( "bool formula",
+                 "-- Parameters --\nz : bool = FORMULA(1.0)\n" + tail,
+                 "must be numeric" );
+    expectError( "parameter shadows a built-in",
+                 "-- Parameters --\ndx : float64 = 1.0\n" + tail,
+                 "'dx' is a built-in scalar" );
+    expectError( "complex dt_default",
+                 "-- Parameters --\ndt_default : complex64 | complex32 = FORMULA(minus_i)\n" + tail,
+                 "'dt_default' is the reserved default-timestep parameter" );
+}
+
+// `& init random <flavour> [scale <param>]`.
+
+static void testInitRandomScale() {
+    std::printf( "-- unit: init random scale --\n" );
+    const std::string ok_src =
+        "-- Parameters --\n"
+        "amp : float64 | float32 = 0.5\n"
+        "-- Matrices --\n"
+        "psi : complex64 & state\n"
+        "noise : complex64 | complex32 & auxiliary & regen & init random gaussian scale amp\n"
+        "plain : complex64 | complex32 & auxiliary & regen & init random uniform\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i] + noise[i] + plain[i];\n";
+    const SystemParseResult r = parseSystemSource( ok_src, "scale" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "scale" ).c_str() );
+    CHECK( r.ok(), "init random scale parses" );
+    const MatrixDecl* n = r.document.matrix( "noise" );
+    CHECK( n && n->init.size() == 1 && n->init[0].kind == InitKind::Random && n->init[0].arg == "gaussian"
+               && n->init[0].scale == "amp",
+           "scale parameter recorded on the random layer" );
+    const MatrixDecl* p = r.document.matrix( "plain" );
+    CHECK( p && p->init.size() == 1 && p->init[0].scale.empty(), "no scale => empty" );
+
+    const std::string tail = "-- Kernel --\nout(psi)[i] = in(psi)[i];\n";
+    expectError( "scale names an unknown parameter",
+                 "-- Matrices --\npsi : complex64 & state\n"
+                 "noise : complex64 & auxiliary & regen & init random gaussian scale nope\n" + tail,
+                 "scales its noise by unknown parameter 'nope'" );
+    expectError( "scale names a string parameter",
+                 "-- Parameters --\nlbl : string = x\n-- Matrices --\npsi : complex64 & state\n"
+                 "noise : complex64 & auxiliary & regen & init random gaussian scale lbl\n" + tail,
+                 "non-numeric parameter 'lbl'" );
+    expectError( "malformed scale clause",
+                 "-- Matrices --\npsi : complex64 & state\n"
+                 "noise : complex64 & auxiliary & regen & init random gaussian amp\n" + tail,
+                 "expected '& init random <flavour> [scale <parameter>]'" );
+}
+
+// Grammar v2: one `&`-separated declaration form, continuation lines and `//`
+// comments.
+
+static const char* kV2Src = R"SRC(// full-line comment before any section
+-- Parameters --
+h     : float64 | float32 = 2.0      // trailing comment
+      & range (0, 10]                // range via '&'
+      & unit "ps^-1"
+      & description "Uses & and // inside quotes" & example "--system x h 2"
+      & example "--system x h 3"
+      & live
+mode  : string = "x // y" & set {"x // y", z} & structural
+k     : float64 | float32 = FORMULA(-0.5 * h * h / dx)
+      & description "A typed FORMULA with its attributes on a continuation line." & unit ps
+
+-- Matrices --
+psi   : complex64 | complex32 = 0.0 & state & output & file_name wavefunction
+      & fft mask mask
+      & init envelope seed
+seed  : complex64 | complex32 = 0.0 & input & envelope
+mask  : float64 | float32 = 1.0 & input & envelope
+noise : complex64 | complex32 & auxiliary & regen & init random gaussian scale h
+aux   : float32 & auxiliary & count 3 & group g & label "A & B"
+
+-- Observables --
+norm  : sum cabs2(in(psi)) & unit 1
+edge  : max cabs2(in(psi)) * step(coord_x)   // trailing comment
+      & key analysis & every 4
+
+-- Kernel --
+    // Bodies stay verbatim: '#' is the preprocessor here.
+    #if 1
+    out(psi)[i] = in(psi)[i] + noise[i] + aux[i];
+    #endif
+)SRC";
+
+static void testGrammarV2() {
+    std::printf( "-- unit: grammar v2 --\n" );
+    const SystemParseResult r = parseSystemSource( kV2Src, "v2.system" );
+    if ( !r.ok() ) std::printf( "%s\n", formatDiagnostics( r.diagnostics, "v2.system" ).c_str() );
+    CHECK( r.ok(), "v2 file parses" );
+    const SystemDocument& d = r.document;
+
+    // Continuation lines, trailing comments, range via '&'.
+    const ParameterDecl* h = d.parameter( "h" );
+    CHECK( h && h->default_text == "2.0", "default survives a trailing comment" );
+    CHECK( h && h->range && h->range->min == 0.0 && !h->range->min_inclusive && h->range->max == 10.0
+               && h->range->max_inclusive,
+           "'& range (0, 10]' on a continuation line" );
+    CHECK( h && h->unit == "ps^-1", "quoted unit" );
+    CHECK( h && h->description == "Uses & and // inside quotes", "'&' and '//' inside a quoted description kept" );
+    CHECK( h && h->examples.size() == 2 && h->examples[1] == "--system x h 3", "repeatable example" );
+    CHECK( h && h->live && !h->restart && !h->structural, "live" );
+
+    // Set via '&', with a quoted member containing '//'.
+    const ParameterDecl* mode = d.parameter( "mode" );
+    CHECK( mode && mode->default_text == "x // y", "'//' inside a quoted default kept" );
+    CHECK( mode && mode->set.size() == 2 && mode->set[0] == "x // y" && mode->set[1] == "z", "'& set {...}'" );
+    CHECK( mode && mode->structural && !mode->live, "structural" );
+
+    // A typed FORMULA with attributes on a continuation line.
+    const ParameterDecl* k = d.parameter( "k" );
+    CHECK( k && k->derived_formula && k->unit == "ps"
+               && k->description == "A typed FORMULA with its attributes on a continuation line.",
+           "typed FORMULA + continuation attributes" );
+
+    // Matrices: default after the type, required role, file_name, fft mask,
+    // init layers in order (the default first).
+    const MatrixDecl* psi = d.matrix( "psi" );
+    CHECK( psi && psi->role == MatrixRole::State && psi->output, "state + output" );
+    CHECK( psi && psi->file_name == "wavefunction" && psi->fileName() == "wavefunction", "file_name" );
+    CHECK( psi && psi->fft && psi->fft_mask && *psi->fft_mask == "mask", "fft mask on a continuation line" );
+    CHECK( psi && psi->default_text == "0.0" && psi->init.size() == 2 && psi->init[0].kind == InitKind::Default
+               && psi->init[1].kind == InitKind::Envelope && psi->init[1].arg == "seed",
+           "default layer first, then the declared init layers" );
+    const MatrixDecl* seed = d.matrix( "seed" );
+    CHECK( seed && seed->role == MatrixRole::Input && seed->envelope, "input envelope" );
+    const MatrixDecl* noise = d.matrix( "noise" );
+    CHECK( noise && noise->role == MatrixRole::Auxiliary && noise->regen && noise->default_text.empty()
+               && noise->init.size() == 1 && noise->init[0].kind == InitKind::Random
+               && noise->init[0].arg == "gaussian" && noise->init[0].scale == "h",
+           "init random <flavour> scale <param>" );
+    const MatrixDecl* aux = d.matrix( "aux" );
+    CHECK( aux && aux->group_count == 3 && aux->group && *aux->group == "g" && aux->label == "A & B",
+           "count / group / quoted label with '&'" );
+
+    // Observables with '&' attributes (one on a continuation line).
+    const int ni = d.findObservable( "norm" );
+    const int ei = d.findObservable( "edge" );
+    CHECK( ni >= 0 && d.observables[(std::size_t)ni].unit == "1" && d.observables[(std::size_t)ni].key == "scalar",
+           "observable '& unit'" );
+    CHECK( ei >= 0 && d.observables[(std::size_t)ei].key == "analysis" && d.observables[(std::size_t)ei].every == 4
+               && d.observables[(std::size_t)ei].expression == "cabs2(in(psi)) * step(coord_x)",
+           "observable '& key' / '& every' on a continuation line; trailing comment stripped" );
+
+    // Kernel body verbatim, `#if` included.
+    const KernelBlock* kc = d.kernel( KernelKind::Compute );
+    CHECK( kc && kc->body.find( "#if 1" ) != std::string::npos, "'#' inside a body is kept" );
+
+    // Diagnostics on a continuation line carry that line.
+    const SystemParseResult rl = parseSystemSource( "-- Parameters --\n"
+                                                    "p : float64 = 1.0\n"
+                                                    "  & bogus\n"
+                                                    "-- Kernel --\nx\n",
+                                                    "line.system" );
+    bool line_ok = false;
+    for ( const Diagnostic& dg : rl.diagnostics )
+        if ( dg.message.find( "unknown parameter attribute 'bogus'" ) != std::string::npos )
+            line_ok = dg.line == 3 && dg.source_line.find( "& bogus" ) != std::string::npos;
+    CHECK( line_ok, "a continuation-line error reports the continuation line" );
+}
+
+// Every removed v1 form is rejected with a diagnostic naming its replacement.
+
+static void testRemovedForms() {
+    std::printf( "-- unit: removed v1 forms --\n" );
+    const std::string kernel = "-- Kernel --\nout(psi)[i] = in(psi)[i];\n";
+    const std::string mats = "-- Matrices --\npsi : complex64 & state\n";
+
+    expectError( "'& matrix'",
+                 "-- Matrices --\npsi : complex64 & matrix & state\n" + kernel,
+                 "'& matrix' was removed: every declaration in -- Matrices -- is a matrix; delete it" );
+    expectError( "'& default <v>'",
+                 "-- Matrices --\npsi : complex64 & state & default 0.0\n" + kernel,
+                 "write the default after the type: 'name : <types> = <v>'" );
+    expectError( "'& optional'",
+                 "-- Matrices --\npsi : complex64 & state & optional\n" + kernel,
+                 "removed: '& only_when <guard>' already makes a matrix optional" );
+    expectError( "'& output <file>'",
+                 "-- Matrices --\npsi : complex64 & state & output wf\n" + kernel,
+                 "use '& output & file_name <file>'" );
+    expectError( "'& output_name <f>'",
+                 "-- Matrices --\npsi : complex64 & state & output_name wf\n" + kernel,
+                 "renamed to '& file_name <f>'" );
+    expectError( "matrix without a role",
+                 mats + "aux : complex64 & output\n" + kernel,
+                 "needs exactly one role: '& state', '& input' or '& auxiliary'" );
+    expectError( "matrix with two roles",
+                 mats + "aux : complex64 & input & auxiliary\n" + kernel,
+                 "needs exactly one role: '& state', '& input' or '& auxiliary'" );
+    expectError( "untyped FORMULA",
+                 "-- Parameters --\nname : FORMULA(2.0 * dx)\n" + mats + kernel,
+                 "give the derived parameter a type: 'name : float64 | float32 = FORMULA(...)'" );
+    expectError( "parameter attributes without '&'",
+                 "-- Parameters --\ng : float64 = 0.15 [0, inf) description \"x\" live\n" + mats + kernel,
+                 "parameter attributes are '&'-separated, e.g. '= 0.15 & range [0, inf) & description \"...\"'" );
+    expectError( "bare range",
+                 "-- Parameters --\ng : float64 = 0.15 [0, inf)\n" + mats + kernel,
+                 "parameter attributes are '&'-separated" );
+    expectError( "bare set",
+                 "-- Parameters --\ng : string = a {a, b}\n" + mats + kernel,
+                 "parameter attributes are '&'-separated" );
+    expectError( "FORMULA with a bare attribute tail",
+                 "-- Parameters --\ng : float64 = FORMULA(2.0 * dx) unit ps\n" + mats + kernel,
+                 "parameter attributes are '&'-separated" );
+    expectError( "'desc'",
+                 "-- Parameters --\ng : float64 = 1.0 & desc \"x\"\n" + mats + kernel,
+                 "use 'description' / 'example'" );
+    expectError( "'examples'",
+                 "-- Parameters --\ng : float64 = 1.0 & examples \"x\"\n" + mats + kernel,
+                 "use 'description' / 'example'" );
+    expectError( "observable attributes without '&'",
+                 mats + "-- Observables --\no : sum cabs2(in(psi)) unit 1 key analysis\n" + kernel,
+                 "observable attributes are '&'-separated" );
+    expectError( "'#' comment line",
+                 "# old-style comment\n" + mats + kernel,
+                 "'#' is reserved for the kernel preprocessor; use '//' for comments" );
+
+    // Other v2 rules.
+    expectError( "continuation with no open declaration",
+                 "-- Parameters --\ng : float64 = 1.0\n\n& live\n" + mats + kernel,
+                 "continuation line with no declaration to continue" );
+    expectError( "continuation after a guard",
+                 mats + "-- Guards --\nG : psi not empty\n  & live\n" + kernel,
+                 "continuation line with no declaration to continue" );
+    expectError( "more than one lifecycle attribute",
+                 "-- Parameters --\ng : float64 = 1.0 & live & restart\n" + mats + kernel,
+                 "more than one of '& live', '& restart', '& structural'" );
+    expectError( "empty '&' segment",
+                 "-- Parameters --\ng : float64 = 1.0 & & live\n" + mats + kernel,
+                 "empty '&' attribute" );
+    expectError( "flag with arguments",
+                 "-- Matrices --\npsi : complex64 & state & normalize yes\n" + kernel,
+                 "'& normalize' takes no arguments" );
 }
 
 int main() {
     testMinimal();
     testFull();
     testBuiltins();
+    testDerivedFormulas();
+    testDerivedFormulaErrors();
+    testInitRandomScale();
     testKindNamespaces();
-    testOutputNaming();
+    testFileNaming();
     testObservables();
     testInvalid();
+    testGrammarV2();
+    testRemovedForms();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;

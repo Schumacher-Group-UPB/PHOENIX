@@ -1,47 +1,65 @@
-# systems/gpscalar.system -- built-in GP system definition.
-#
-# Authored in the system-file grammar (see include/system/definition/
-# system_document.hpp). The kernel bodies are the GP physics; the
-# scalar/TETM branch selection is baked into the system:
-# scalar GP only (no `_minus` state, no `_plus` suffix).
-#
-# Envelopes are declared with `& envelope` on an input matrix. The parser
-# synthesizes `<name>_amp` / `<name>_amp_next` and the `n_<name>` scalar;
-# `--envelope <name> ...` populates the slot. The state initial conditions
-# are input envelope matrices copied by `& init envelope`.
+// systems/gpscalar.system -- built-in scalar Gross-Pitaevskii system.
+//
+// Grammar: include/system/definition/system_document.hpp. A declaration is
+// `name : <type> [| <type>...] [= <default>] & <attribute> ...`; a line whose
+// first non-blank character is `&` continues the previous declaration.
+//
+// Envelopes are `& envelope` input matrices. The parser synthesizes
+// `<name>_amp` / `<name>_amp_next` and the `n_<name>` count scalar, and
+// `--envelope <name> ...` populates the slot. The state initial conditions are
+// envelope matrices copied in by `& init envelope`.
 
 -- System --
-name : gpscalar
-version : 1
+name      : gpscalar
+version   : 1
 generator : phoenix-c1
 
 -- Parameters --
-gamma_c : float64 | float32 = 0.15 [0, inf) description "Cavity photon loss rate." unit ps^-1 live
-gamma_r : float64 | float32 = 0.225 [0, inf) description "Reservoir (excited-state) decay rate." unit ps^-1 live
-g_c     : float64 | float32 = 3.0e-6 description "Condensate-condensate interaction strength (cavity nonlinearity)." unit eV_mum2 live
-g_r     : float64 | float32 = 6.0e-6 description "Reservoir-reservoir interaction strength." unit eV_mum2 live
-R       : float64 | float32 = 0.01 [0, inf) description "Reservoir-to-condensate scattering rate feeding the pump term." unit ps^-1_mum2 live
-g_pm    : float64 | float32 = -6.0e-7 description "TE/TM cross-interaction strength (twin systems only)." unit eV_mum2 live
-delta_LT: float64 | float32 = 2.5e-5 description "TE/TM longitudinal-transverse energy splitting (twin systems only)." unit eV live
-m_eff   : float64 | float32 = 5.6856e-4 description "Effective polariton mass in the solver's scaled units." live
-h_bar_s : float64 | float32 = 6.5821195e-4 description "Scaled reduced Planck constant (hbar * e * 1e12)." live
-stochastic_amplitude : float64 | float32 = 0.0 [0, inf) description "Amplitude of the stochastic noise term; 0 disables it." live
+gamma_c  : float64 | float32 = 0.15         & range [0, inf) & unit ps^-1 & live
+         & description "Cavity photon loss rate."
+gamma_r  : float64 | float32 = 0.225        & range [0, inf) & unit ps^-1 & live
+         & description "Reservoir (excited-state) decay rate."
+g_c      : float64 | float32 = 3.0e-6       & unit eV*mum^2 & live
+         & description "Condensate-condensate interaction strength (cavity nonlinearity)."
+g_r      : float64 | float32 = 6.0e-6       & unit eV*mum^2 & live
+         & description "Reservoir-reservoir interaction strength."
+R        : float64 | float32 = 0.01         & range [0, inf) & unit ps^-1*mum^2 & live
+         & description "Reservoir-to-condensate scattering rate feeding the pump term."
+m_eff    : float64 | float32 = 5.6856e-4    & live
+         & description "Effective polariton mass in the solver's scaled units."
+h_bar_s  : float64 | float32 = 6.5821195e-4 & live
+         & description "Scaled reduced Planck constant (hbar * e * 1e12)."
+stochastic_amplitude : float64 | float32 = 0.0 & range [0, inf) & live
+         & description "Amplitude of the stochastic noise term; 0 disables it."
+
+// Derived: evaluated on the host, re-evaluated after every live edit.
+m_eff_scaled     : float64 | float32 = FORMULA(-0.5 * h_bar_s * h_bar_s / m_eff)
+                 & description "Kinetic prefactor -h_bar_s^2 / (2 m_eff)."
+one_over_h_bar_s : float64 | float32 = FORMULA(1.0 / h_bar_s)
+                 & description "1 / h_bar_s."
+// Reserved name: the default timestep when --tstep is not given (the "magic"
+// step, scaled by the free-electron-to-effective mass ratio; m_e and e_e are the
+// built-in SI electron mass and elementary charge).
+dt_default       : float64 = FORMULA(0.5 * dx * dy / (m_e / e_e * 1e8 / m_eff))
+                 & unit ps & description "Default timestep."
 
 -- Matrices --
-# `label` reproduces the historical GUI panel names (saved dock layouts key on
-# them). The `& fft mask fft_mask` clause marks `psi` for FFT and makes the
-# `fft_mask` envelope its k-space filter; the spectrum lives in the parser-
-# synthesized child slot `psi_fft`.
-psi : complex64 | complex32 & matrix & state & output & normalize & label "Psi+" & fft mask fft_mask & init envelope initial_state & default 0.0
-n : complex64 | complex32 & matrix & state & output & normalize & label "n+" & error_exclude & init envelope initial_reservoir & only_when PHOENIX_USE_RESERVOIR & default 0.0
-initial_state : complex64 | complex32 & matrix & input & envelope & default 0.0
-initial_reservoir : complex64 | complex32 & matrix & input & envelope & default 0.0
-pump : float64 | float32 | float16 & matrix & input & envelope & label "pump+" & default 0.0
-pulse : complex64 | complex32 & matrix & input & envelope & label "pulse+" & default 0.0
-potential : float64 | float32 | float16 & matrix & input & envelope & label "potential+" & default 0.0
-fft_mask : float64 | float32 | float16 & matrix & input & envelope & label "FFT mask+" & default 1.0
-rk_error : float64 | float32 & matrix & auxiliary & label "Debug: RK error" & default 0.0
-dW : complex64 | complex32 & matrix & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC & init random gaussian
+// `label` keeps the historical GUI panel names (saved dock layouts key on them).
+// `& fft mask fft_mask` FFTs `psi` each scheduled FFT step with `fft_mask` as its
+// k-space filter; the spectrum lives in the synthesized child slot `psi_fft`.
+psi               : complex64 | complex32 = 0.0 & state & output & normalize & label "Psi+"
+                  & fft mask fft_mask & init envelope initial_state
+n                 : complex64 | complex32 = 0.0 & state & output & normalize & label "n+"
+                  & error_exclude & only_when PHOENIX_USE_RESERVOIR & init envelope initial_reservoir
+initial_state     : complex64 | complex32 = 0.0 & input & envelope
+initial_reservoir : complex64 | complex32 = 0.0 & input & envelope
+pump              : float64 | float32 | float16 = 0.0 & input & envelope & label "pump+"
+pulse             : complex64 | complex32       = 0.0 & input & envelope & label "pulse+"
+potential         : float64 | float32 | float16 = 0.0 & input & envelope & label "potential+"
+fft_mask          : float64 | float32 | float16 = 1.0 & input & envelope & label "FFT mask+"
+rk_error          : float64 | float32 = 0.0 & auxiliary & label "Debug: RK error"
+dW                : complex64 | complex32 & auxiliary & regen & only_when PHOENIX_USE_STOCHASTIC
+                  & init random gaussian scale stochastic_amplitude
 
 -- Guards --
 PHOENIX_USE_RESERVOIR  : pump not empty or initial_reservoir not empty
@@ -49,16 +67,6 @@ PHOENIX_USE_PUMP       : pump not empty
 PHOENIX_USE_PULSE      : pulse not empty
 PHOENIX_USE_POTENTIAL  : potential not empty
 PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
-
--- Observables --
-# Reduced scalars evaluated each stats cadence. `key scalar` appends a column to
-# scalar.txt; `key analysis` writes analysis/observable_<name>.csv. Expressions are
-# pointwise over in(<matrix>), parameters and coord_x/coord_y (see
-# include/analysis/observable_expr.hpp).
-# TODO: not usefull. remove?
-# norm        : sum    cabs2(in(psi))                          unit 1
-# max_dens    : absmax cabs2(in(psi))                          unit 1/mum^2
-# left_weight : sum    cabs2(in(psi)) * step(0.0 - coord_x) key analysis
 
 -- Kernel --
     var wf = in(psi)[i];
@@ -190,10 +198,10 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #endif
 
 -- Summation Hook --
-#if PHOENIX_USE_STOCHASTIC
-    #if PHOENIX_USE_RESERVOIR
-        out(psi)[i] = out(psi)[i] + w_sum * dW[i] * csqrt((R * in(n)[i] + gamma_c) / (4.0 * dV));
-    #else
-        out(psi)[i] = out(psi)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
+    #if PHOENIX_USE_STOCHASTIC
+        #if PHOENIX_USE_RESERVOIR
+            out(psi)[i] = out(psi)[i] + w_sum * dW[i] * csqrt((R * in(n)[i] + gamma_c) / (4.0 * dV));
+        #else
+            out(psi)[i] = out(psi)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
+        #endif
     #endif
-#endif

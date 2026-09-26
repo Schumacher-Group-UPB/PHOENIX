@@ -51,9 +51,9 @@ static void testPerMatrixSlots() {
     std::printf( "-- unit: per-matrix slots --\n" );
     const std::string src =
         "-- Matrices --\n"
-        "psi : complex64 | complex32 & matrix & state\n"
-        "pulse : complex64 | complex32 & matrix & input & envelope\n"
-        "mask : float64 | float32 & matrix & input & envelope\n"
+        "psi : complex64 | complex32 & state\n"
+        "pulse : complex64 | complex32 & input & envelope\n"
+        "mask : float64 | float32 & input & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = in(psi)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "slots" );
@@ -85,8 +85,8 @@ static void testEvaluation() {
     std::printf( "-- unit: per-slot evaluation --\n" );
     const std::string src =
         "-- Matrices --\n"
-        "psi : complex64 | complex32 & matrix & state\n"
-        "a : complex64 | complex32 & matrix & input & envelope\n"
+        "psi : complex64 | complex32 & state\n"
+        "a : complex64 | complex32 & input & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = in(psi)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "eval" );
@@ -112,7 +112,7 @@ static void testStateEnvelopeRejected() {
     std::printf( "-- unit: state + envelope rejected --\n" );
     const std::string src =
         "-- Matrices --\n"
-        "psi : complex64 | complex32 & matrix & state & envelope\n"
+        "psi : complex64 | complex32 & state & envelope\n"
         "-- Kernel --\n"
         "    out(psi)[i] = in(psi)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "bad" );

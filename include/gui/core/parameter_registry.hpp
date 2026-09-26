@@ -30,8 +30,8 @@ namespace PHOENIX::Gui {
  * Running - only what can be applied to a live solver (`runtime_updatable`).
  * Setup   - anything the registry can actually write. `requires_restart` is
  *           vacuous before there is anything to restart, and the ~30
- *           documentation-only descriptors (envelope syntax, SI scalings,
- *           --benchmark, ...) have no setter, so `d.set != nullptr` already
+ *           documentation-only descriptors (envelope syntax, --benchmark,
+ *           ...) have no setter, so `d.set != nullptr` already
  *           excludes them. The six STRUCTURAL parameters also have no setter,
  *           on purpose (see launch_runstring.hpp) — they are staged as text in
  *           the Setup window rather than written into a live SystemParameters.

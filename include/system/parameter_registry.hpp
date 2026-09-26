@@ -49,7 +49,7 @@ namespace PHOENIX {
  * `System` is the section for parameters declared by the active system document;
  * its rows are rendered under "System: <name>".
  */
-enum class ParamCategory { Files, Time, Numerics, Physics, SIScaling, Solver, Output, Envelope, Modes, Misc, System };
+enum class ParamCategory { Files, Time, Numerics, Physics, Solver, Output, Envelope, Modes, Misc, System };
 /** @brief The CLI/editor value kind of a parameter. */
 enum class ParamType { Real, Int, Bool, String };
 
@@ -67,7 +67,6 @@ inline const char* categoryTitle( ParamCategory c ) {
         // lives in these, so they appear in --help only.
         case ParamCategory::Files:     return "Files & Paths";
         case ParamCategory::Numerics:  return "Numerical parameters";
-        case ParamCategory::SIScaling: return "SI Scalings";
         case ParamCategory::Envelope:  return "Envelopes";
         case ParamCategory::Modes:     return "Benchmarking & Modes";
         case ParamCategory::System:    return "System parameters";
@@ -97,7 +96,6 @@ enum class HelpSection {
     Benchmark, ///< Benchmarking and harness run modes.
     Runtime,   ///< Console policy, JIT, autotune, I/O pool, launch directives.
     Project,   ///< .phoenix project persistence.
-    Constants, ///< SI scaling constants.
 };
 
 /** @brief Human-readable help-section header. */
@@ -116,7 +114,6 @@ inline const char* helpSectionTitle( HelpSection s ) {
         case HelpSection::Benchmark: return "Benchmarking";
         case HelpSection::Runtime:   return "Runtime & Modes";
         case HelpSection::Project:   return "Projects";
-        case HelpSection::Constants: return "Physical Constants";
     }
     return "Other";
 }
@@ -137,7 +134,6 @@ inline const char* helpSectionKey( HelpSection s ) {
         case HelpSection::Benchmark: return "benchmark";
         case HelpSection::Runtime:   return "runtime";
         case HelpSection::Project:   return "project";
-        case HelpSection::Constants: return "constants";
     }
     return "other";
 }
@@ -148,7 +144,7 @@ inline const std::vector<HelpSection>& helpSectionOrder() {
         HelpSection::Help,    HelpSection::System,   HelpSection::Grid,     HelpSection::Time,
         HelpSection::Solver,  HelpSection::Hardware, HelpSection::Random,   HelpSection::Envelope,
         HelpSection::Output,  HelpSection::Analysis, HelpSection::Benchmark, HelpSection::Runtime,
-        HelpSection::Project, HelpSection::Constants,
+        HelpSection::Project,
     };
     return order;
 }
@@ -187,6 +183,9 @@ inline std::string paramValueToString( const ParamValue& v ) {
     if ( const auto* i = std::get_if<int>( &v ) )           return std::to_string( *i );
     if ( const auto* b = std::get_if<bool>( &v ) )          return *b ? "true" : "false";
     if ( const auto* s = std::get_if<std::string>( &v ) )   return *s;
+    // Derived-only (never a descriptor value); display form.
+    if ( const auto* c = std::get_if<Type::complex>( &v ) )
+        return "(" + std::to_string( (double)c->real() ) + ", " + std::to_string( (double)c->imag() ) + ")";
     return "";
 }
 
@@ -267,7 +266,7 @@ struct ParameterDescriptor {
      *  allocation shape (grid, subgrids, which matrices exist) or the feature
      *  flags the kernels are code-generated against. Deliberately a separate flag
      *  from `runtime_updatable == false`, which is also true for the ~30
-     *  documentation-only entries (envelopes, --benchmark, --harness, SI scalings)
+     *  documentation-only entries (envelopes, --benchmark, --harness)
      *  that are not structural at all. */
     bool structural = false;
 
@@ -301,9 +300,10 @@ struct ParameterDescriptor {
     const char* aliases = nullptr; ///< Space-separated alternative CLI keys.
 
     /**
-     * @brief Read-only display annotation: raw real field of KernelParameters captured
-     * by snapshots (snapshot-preview table). Never used for editing — KernelParameters
-     * stays a plain POD handed to the kernels; live edits go through get/set.
+     * @brief Read-only annotation: the raw real KernelParameters field a GENERAL key
+     * edits (e.g. `--tstep` -> dt), captured by snapshots (snapshot-preview table,
+     * snapshot JSON). Never set for system parameters, which snapshots capture from
+     * `system_values`. Never used for editing — live edits go through get/set.
      */
     Type::real SystemParameters::KernelParameters::*kernel_member = nullptr;
 
@@ -355,8 +355,8 @@ struct ParameterDescriptor {
      *
      * Note the useful middle case: an entry with `get` but no `set` prints a live
      * default and is documented, yet is NOT parsed by applyParametersFromArgv
-     * (which requires `set`). That is how the SI scalings are wired — they have
-     * dedicated parsing in system_initialization.cpp.
+     * (which requires `set`). Use it for a key with dedicated parsing in
+     * system_initialization.cpp.
      */
     std::function<std::string( SystemParameters& )> default_fn;
 };
@@ -397,7 +397,6 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" || k == "--runs" )
         return HelpSection::Benchmark;
     if ( k == "--project" ) return HelpSection::Project;
-    if ( k == "--hbar" || k == "--m_e" || k == "--e" ) return HelpSection::Constants;
     return HelpSection::Runtime;
 }
 
@@ -431,7 +430,7 @@ namespace ParameterRegistry {
 /**
  * @brief The built-in, system-independent descriptors.
  *
- * Files/paths, time control, numerics (grid), solver, output, SI scalings,
+ * Files/paths, time control, numerics (grid), solver, output,
  * envelope grammar and the benchmarking/mode keyword blocks. System physics
  * parameters are NOT here — they come from the active system document via
  * systemParameters().
@@ -593,7 +592,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Time,
           .type = ParamType::String,
           .arg_signature = "[every <X> [it/ps/s]]",
-          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. Units: `it` iterations (default), `ps` simulation time, `s` wall-clock time. Bare `--fft` enables it every iteration. Off by default: a configured `fft filter_by` mask does nothing unless --fft is given.",
+          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. Units: `it` iterations (default), `ps` simulation time, `s` wall-clock time. Bare `--fft` enables it every iteration. Off by default: a configured `& fft mask <matrix>` filter does nothing unless --fft is given.",
           .examples = "--fft\n--fft every 10 it\n--fft every 0.5 ps",
           .sub_rows = "every <X>	Apply the FFT filter every X units\nit/ps/s	Iterations (default) / simulation time / wall-clock time",
           .default_fn = []( S& s ) { return s.fftScheduled() ? formatCadence( s.fft_cadence ) : std::string( "off" ); } },
@@ -662,39 +661,6 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         // Physics parameters are declared by the active system document
         // (systemParameters() below) and set via --system <name> <param> <value>.
-
-        // SI Scalings (documentation-only: applied in calculateAuto)
-        { .cli_key = "--hbar",
-          .display_name = "SI hbar",
-          .tooltip = "SI value of the reduced Planck constant",
-          .category = ParamCategory::SIScaling,
-          .type = ParamType::Real,
-          .get = getK( &K::h_bar ),
-          .arg_signature = "<double>",
-          .details = "SI hbar value. Changing it rescales the whole system; leave at the default unless you know why you are changing it.",
-          .examples = "--hbar 1 (sets the SI hbar value to 1)" },
-
-        { .cli_key = "--m_e",
-          .display_name = "Electron mass",
-          .tooltip = "SI electron mass",
-          .category = ParamCategory::SIScaling,
-          .type = ParamType::Real,
-          .get = getK( &K::m_e ),
-          .aliases = "me electron_mass",
-          .arg_signature = "<double>",
-          .details = "SI electron mass value.",
-          .examples = "--m_e 1 (sets the electron mass to 1)" },
-
-        { .cli_key = "--e",
-          .display_name = "Electron charge",
-          .tooltip = "SI electron charge",
-          .category = ParamCategory::SIScaling,
-          .type = ParamType::Real,
-          .get = getK( &K::e_e ),
-          .aliases = "electron_charge",
-          .arg_signature = "<double>",
-          .details = "SI electron charge value.",
-          .examples = "--e 1 (sets the electron charge to 1)" },
 
         // Solver
         // --solver carries a scheme token followed by keyword/argument tokens, so
@@ -1375,9 +1341,9 @@ inline ParamType paramTypeForDecl( const System::ParameterDecl& d ) {
 
 /**
  * @brief One descriptor per declared (non-derived) system parameter. `get`/`set` route
- * through the generic store on SystemParameters, so the registry content is
- * runtime-derived while the hot loop still reads typed fields (the kernel
- * bridge copies store values into `kernel_parameters`).
+ * through the generic store on SystemParameters (`system_values`), the single
+ * store the kernels resolve their scalars from; a set re-evaluates the derived
+ * formulas.
  */
 inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDocument& doc ) {
     std::vector<ParameterDescriptor> out;
@@ -1423,8 +1389,6 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
         // Fallback default (the live getter wins in --help), and the metadata a
         // host test asserts the declared defaults against.
         p.default_text = detail::intern( d.default_text );
-        // Snapshot/restore and the JIT scalar resolver both key off this.
-        p.kernel_member = SystemParameters::kernelScalarMember( name );
         p.get = [name]( SystemParameters& s ) { return s.systemValue( name ); };
         p.set = [name]( SystemParameters& s, const ParamValue& v ) { s.setSystemValue( name, v ); };
         out.push_back( std::move( p ) );

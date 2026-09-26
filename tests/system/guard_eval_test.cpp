@@ -58,9 +58,9 @@ const char* kFixture =
     "p : float64 = 0.0\n"
     "q : float64 = 2.0\n"
     "-- Matrices --\n"
-    "a : complex64 & matrix & state\n"
-    "b : complex64 & matrix & state & only_when G_B\n"
-    "ea : complex64 & matrix & input & envelope\n"
+    "a : complex64 & state\n"
+    "b : complex64 & state & only_when G_B\n"
+    "ea : complex64 & input & envelope\n"
     "-- Guards --\n"
     "G_B   : q > 1.0\n"
     "G_AND : ea not empty and G_B\n"
@@ -150,7 +150,7 @@ void testBuiltinGuards() {
     {
         const auto m = evaluateGuards( activeDocument(),
                                        makeCtx( { { "stochastic_amplitude", 0.0 } }, {} ) );
-        CHECK( guard( m, "PHOENIX_USE_TETM" ) == 1, "gptetm TETM on (psi_minus is unconditional)" );
+        CHECK( guard( m, "PHOENIX_USE_TETM" ) == -1, "gptetm declares no TETM guard (its bodies are twin-only)" );
         CHECK( guard( m, "PHOENIX_USE_RESERVOIR" ) == 0, "gptetm reservoir off without pump/initial" );
     }
 }

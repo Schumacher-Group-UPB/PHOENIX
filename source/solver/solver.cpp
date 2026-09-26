@@ -420,8 +420,9 @@ void Solver::regenerateRegenMatrices() {
     // while its guard is active. The only bound regen matrices are the
     // RNG-backed noise fields (the GP bodies call theirs `dW`). Regeneration is
     // deliberately outside the recorded plan. Driven by the resolved regen
-    // field list, so the field's declared name is irrelevant.
-    const Type::real amp = system.p.stochastic_amplitude * std::sqrt( system.p.dt );
+    // field list, so the field's declared name is irrelevant; each field's
+    // amplitude is its declared `scale <param>` (1.0 without one) times sqrt(dt).
+    const Type::real sqrt_dt = std::sqrt( system.p.dt );
 
     Compute::Device::NoiseRequest req;
     req.type               = Compute::Device::noiseTypeFromString( system.noise_type );
@@ -433,6 +434,7 @@ void Solver::regenerateRegenMatrices() {
 
     for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
         if ( !rf.grid || !rf.full ) continue;
+        const Type::real amp = system.regenScale( rf.name ) * sqrt_dt;
         // Generate the WHOLE-grid noise field, then scatter it into the
         // per-subgrid buffers. Generating on the full grid keeps correlated
         // noise continuous across subgrid boundaries, and the per-subgrid

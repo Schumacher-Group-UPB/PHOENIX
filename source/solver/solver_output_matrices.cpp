@@ -17,7 +17,7 @@
 // method) before doing so.
 
 // Output is driven by the declared matrix registry. A slot is written under its
-// declared `output_name` (the matrix name unless the declaration overrides it)
+// resolved `output_name` (the declared `& file_name`, else the matrix name)
 // when the `--output` token list selects it (`System::selectedForRuntimeOutput`
 // / `selectedForInitialOutput`) — by name, on-disk alias, glob, `all`, or the
 // `& output` flag, with `not <pattern>` exclusions. Every allocated group of a
@@ -50,10 +50,6 @@ bool hasInitialSource( const PHOENIX::System::MatrixSlot& slot, const PHOENIX::E
     return false;
 }
 
-std::string outputName( const PHOENIX::System::MatrixSlot& slot ) {
-    return slot.output_name.empty() ? slot.name : slot.output_name;
-}
-
 // A guard-gated matrix (e.g. the reservoir) is skipped when its guard is off,
 // even if it was allocated on demand. The evaluated guard map decides.
 bool guardAllows( const PHOENIX::SystemParameters& system, const PHOENIX::System::MatrixSlot& slot ) {
@@ -80,7 +76,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         if ( !guardAllows( system, slot ) ) continue;
         if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
 
-        const std::string base = prefix + outputName( slot ) + suffix;
+        const std::string base = prefix + slot.output_name + suffix;
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
 
@@ -124,7 +120,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
-                const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
+                const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
                 Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
                 if ( buffer.empty() ) continue;
                 filehandler.queueComplexMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
@@ -132,7 +128,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
-                const std::string name = g == 0 ? base : prefix + outputName( slot ) + "_" + std::to_string( g ) + suffix;
+                const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
                 Type::host_vector<Type::real> buffer = h.real_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
                 if ( buffer.empty() ) continue;
                 filehandler.queueRealMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
@@ -153,7 +149,7 @@ void PHOENIX::Solver::outputInitialMatrices() {
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
 
-        const std::string key = outputName( slot );
+        const std::string key = slot.output_name;
 
         // State components: the initial-condition host vector is the source of
         // truth, written under the `initial_<output-name>` name.

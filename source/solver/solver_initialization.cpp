@@ -186,7 +186,7 @@ namespace {
 // Upload one declared envelope slot. The slot is its own matrix: an
 // `& envelope` input matrix is evaluated per group into that matrix; a state
 // component that declares `& init envelope <slot>` / `& init copy <slot>` takes
-// the envelope as its initial-condition host vector; an `fft filter_by` target is
+// the envelope as its initial-condition host vector; an `fft mask` target is
 // evaluated into its full-grid tagged buffer and shifted.
 void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
                          std::set<std::string>& cleared ) {
@@ -326,7 +326,7 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
     std::set<std::string> cleared;
     for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
         if ( !slot.envelope || slot.envelope->size() == 0 ) {
-            // A filter matrix whose `fft filter_by` names this slot has no mask.
+            // A filter matrix whose `fft mask` names this slot has no mask.
             for ( const System::MatrixSlot& ms : solver.matrix.registry().slots() )
                 if ( ms.fft_mask && *ms.fft_mask == slot.name )
                     PHOENIX::print::debug( "No fft mask provided for '" + slot.name + "' — filter skipped.", PHOENIX::print::Style::Secondary );

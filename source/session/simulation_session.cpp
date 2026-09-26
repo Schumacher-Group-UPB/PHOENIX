@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <type_traits>
+#include <variant>
 
 #include "core/types.hpp"
 #include "compute/device.hpp"
@@ -249,12 +251,19 @@ bool SimulationSession::initializeSolver() {
 
         // M6.2/M6.5: observables (from the system document) + radial/mode tracks
         // (from the CLI), plus the scalar/parameter lookup their expressions use.
+        // Scalars resolve exactly like derived formulas and guards (built-ins
+        // such as dx / dV first, then the declared system values). The lookup
+        // feeds a real scalar, so a complex derived value or an unknown name is
+        // an error (it fails the run with the message) rather than a silently
+        // dropped imaginary part or a 0.
         analysis_.setScalarLookup( [this]( const std::string& name ) -> double {
-            const PHOENIX::ParamValue v = system_.systemValue( name );
+            const PHOENIX::ParamValue v = system_.resolveIdentifier( name );
             if ( const auto* r = std::get_if<Type::real>( &v ) ) return (double)*r;
             if ( const auto* i = std::get_if<int>( &v ) ) return (double)*i;
             if ( const auto* b = std::get_if<bool>( &v ) ) return *b ? 1.0 : 0.0;
-            return 0.0;
+            throw std::runtime_error( "observable: '" + name + "' is "
+                                      + ( std::holds_alternative<Type::complex>( v ) ? "complex" : "a string" )
+                                      + "; observable expressions read real scalars only" );
         } );
         std::string obs_err;
         analysis_.setObservables( system_.analysis_observables, system_.analysis_radial_tracks,

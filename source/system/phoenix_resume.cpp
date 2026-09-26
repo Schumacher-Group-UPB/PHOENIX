@@ -28,8 +28,7 @@ namespace {
 void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     auto& mc = solver.matrix;
     for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
-        const std::string on = slot.output_name.empty() ? slot.name : slot.output_name;
-        if ( on != m.name && slot.name != m.name ) continue;
+        if ( slot.output_name != m.name && slot.name != m.name ) continue;
         MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
         if ( h.state && h.complex_mat ) h.complex_mat->setFromHost( m.complex_data );
         return;
@@ -218,7 +217,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
         if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
         MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
         if ( !h.bound ) continue;
-        const std::string base = slot.output_name.empty() ? slot.name : slot.output_name;
+        const std::string& base = slot.output_name;
 
         // FFT scratch/mask: a full-grid tagged buffer, not a subgrid DeviceMatrix.
         if ( h.tagged ) {

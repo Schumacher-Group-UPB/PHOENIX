@@ -6,11 +6,15 @@
 
 #include "system/definition/system_document.hpp"
 
+#include "system/definition/builtin_scalars.hpp"
+#include "system/definition/formula_eval.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -166,9 +170,52 @@ std::vector<Line> splitLines( const std::string& text ) {
     return out;
 }
 
-bool isCommentOrBlank( const std::string& line ) {
-    const std::string t = trim( line );
-    return t.empty() || t[0] == '#' || t.rfind( "//", 0 ) == 0;
+// Outside kernel/hook bodies `//` is the only comment: a full-line comment or a
+// trailing one. Quote-aware, so a `//` inside a quoted string is kept.
+std::string stripTrailingComment( const std::string& s ) {
+    char quote = 0;
+    for ( std::size_t i = 0; i < s.size(); ++i ) {
+        const char c = s[i];
+        if ( quote ) {
+            if ( c == '\\' && i + 1 < s.size() ) { ++i; continue; }
+            if ( c == quote ) quote = 0;
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) quote = c;
+        else if ( c == '/' && i + 1 < s.size() && s[i + 1] == '/' ) return s.substr( 0, i );
+    }
+    return s;
+}
+
+// The one attribute splitter shared by parameters, matrices and observables:
+// split on a top-level `delim`, i.e. not inside quotes and not inside ( ), [ ]
+// or { }. The bracket depth is kind-agnostic, so a half-open range `[0, inf)`
+// still balances.
+std::vector<std::string> splitTopLevel( const std::string& s, char delim ) {
+    std::vector<std::string> out;
+    std::string cur;
+    int depth = 0;
+    char quote = 0;
+    for ( std::size_t i = 0; i < s.size(); ++i ) {
+        const char c = s[i];
+        if ( quote ) {
+            cur.push_back( c );
+            if ( c == '\\' && i + 1 < s.size() ) { cur.push_back( s[++i] ); continue; }
+            if ( c == quote ) quote = 0;
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) quote = c;
+        else if ( c == '(' || c == '[' || c == '{' ) ++depth;
+        else if ( ( c == ')' || c == ']' || c == '}' ) && depth > 0 ) --depth;
+        else if ( c == delim && depth == 0 ) {
+            out.push_back( std::move( cur ) );
+            cur.clear();
+            continue;
+        }
+        cur.push_back( c );
+    }
+    out.push_back( std::move( cur ) );
+    return out;
 }
 
 // `-- Name --` -> "name" (lowercased, whitespace-collapsed). Returns false when
@@ -641,6 +688,26 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
 
 enum class Section { None, System, Parameters, Matrices, Guards, Observables };
 
+// One `&` attribute segment: its keyword, the raw remainder after it (range/set
+// parse that), the quote-aware remainder tokens, and the physical line it is on.
+struct Attribute {
+    std::string key;
+    std::string rest;
+    std::vector<std::string> args;
+    int line = 0;
+};
+
+// One declaration of the Parameters / Matrices / Observables sections: the head
+// (`name : ...` up to the first top-level `&`) plus every attribute segment,
+// including those on `&` continuation lines.
+struct Declaration {
+    Section section = Section::None;
+    std::string head;
+    int line = 0;
+    std::vector<Attribute> attrs;
+    bool poisoned = false; ///< A malformed segment was reported; swallow the rest silently.
+};
+
 class Parser {
    public:
     Parser( std::string text, std::string source_name )
@@ -674,26 +741,35 @@ class Parser {
         return true;
     }
 
+    // Declaration assembly (head line + `&` continuation lines)
+    void beginDeclaration( Section section, const std::string& code, int line_no );
+    void continueDeclaration( const std::string& code, int line_no );
+    void flushDeclaration();
+    bool appendAttributes( Declaration& d, const std::vector<std::string>& segments, std::size_t first, int line_no );
+
     // Section line handlers
-    void parseSystemLine( const Line& line, int line_no );
-    void parseParameter( const Line& line, int line_no );
-    void parseMatrix( const Line& line, int line_no );
-    void parseGuard( const Line& line, int line_no );
-    void parseObservable( const Line& line, int line_no );
+    void parseSystemLine( const std::string& code, int line_no );
+    void parseParameter( const Declaration& decl );
+    void parseMatrix( const Declaration& decl );
+    void parseGuard( const std::string& code, int line_no );
+    void parseObservable( const Declaration& decl );
 
     // Kernel / hook blocks
     void addKernel( KernelKind kind, const std::string& body, int line_no );
     void addSummation( const std::string& body, int line_no );
 
     // Helpers
-    bool parseTypeList( const std::string& type_text, int line_no, TypeDecl& out );
-    bool parseMatrixTypes( const std::string& type_text, int line_no, std::vector<DSL::VectorType>& out );
+    bool parseTypeList( const std::string& type_text, int line_no, TypeDecl& out, bool matrix );
     bool parseRange( std::string& s, int line_no, Range& out );
     bool parseSet( std::string& s, int line_no, std::vector<std::string>& out );
     bool parseGuardExpr( const std::string& text, int line_no, ExprAst& out );
     bool parseFormulaExpr( const std::string& text, int line_no, ExprAst& out );
 
     void validate();
+    void validateKernelSet();
+    void validateParameters();
+    void validateMatrices();
+    void validateBodies();
     void buildIndexes();
     // Synthesize `<name>_amp` / `<name>_amp_next` for every `& envelope` matrix.
     // Run before buildIndexes()/validate().
@@ -706,6 +782,7 @@ class Parser {
     std::string source_;
     SystemParseResult result_;
     std::vector<std::string> raw_lines_;
+    std::optional<Declaration> pending_; ///< The open declaration `&` lines continue.
     // Per-kind namespaces (see declare()).
     std::map<std::string, int> param_line_;
     std::map<std::string, int> matrix_line_;
@@ -713,7 +790,7 @@ class Parser {
     std::map<std::string, int> observable_line_;
 };
 
-bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl& out ) {
+bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl& out, bool matrix ) {
     out = TypeDecl{};
     const std::vector<std::string> toks = splitChar( type_text, '|' );
     bool has_bool = false, has_string = false;
@@ -730,6 +807,10 @@ bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl&
             return false;
         }
         numeric.push_back( vt );
+    }
+    if ( matrix && ( has_bool || has_string ) ) {
+        error( line_no, 1, "matrix datatype must be numeric (got bool/string)" );
+        return false;
     }
     if ( ( has_bool || has_string ) && ( !numeric.empty() || ( has_bool && has_string ) ) ) {
         error( line_no, 1, "bool/string parameters must be declared alone (no precision union)" );
@@ -751,17 +832,6 @@ bool Parser::parseTypeList( const std::string& type_text, int line_no, TypeDecl&
         }
     out.kind = ScalarKind::Numeric;
     out.numeric = std::move( numeric );
-    return true;
-}
-
-bool Parser::parseMatrixTypes( const std::string& type_text, int line_no, std::vector<DSL::VectorType>& out ) {
-    TypeDecl td;
-    if ( !parseTypeList( type_text, line_no, td ) ) return false;
-    if ( td.kind != ScalarKind::Numeric ) {
-        error( line_no, 1, "matrix datatype must be numeric (got bool/string)" );
-        return false;
-    }
-    out = std::move( td.numeric );
     return true;
 }
 
@@ -834,12 +904,71 @@ bool Parser::parseFormulaExpr( const std::string& text, int line_no, ExprAst& ou
     return true;
 }
 
-void Parser::parseSystemLine( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
+// --- declaration assembly --------------------------------------------------
+
+// Append the attribute segments `segments[first..]` (already split on the
+// top-level `&`) to `d`. An empty segment (`& &`, a trailing `&`) is an error.
+bool Parser::appendAttributes( Declaration& d, const std::vector<std::string>& segments, std::size_t first,
+                               int line_no ) {
+    for ( std::size_t k = first; k < segments.size(); ++k ) {
+        const std::string seg = trim( segments[k] );
+        if ( seg.empty() ) { error( line_no, 1, "empty '&' attribute" ); return false; }
+        Attribute a;
+        a.line = line_no;
+        std::size_t e = 0;
+        while ( e < seg.size() && !std::isspace( static_cast<unsigned char>( seg[e] ) ) ) ++e;
+        a.key = seg.substr( 0, e );
+        a.rest = trim( seg.substr( e ) );
+        a.args = splitAttrs( a.rest );
+        d.attrs.push_back( std::move( a ) );
+    }
+    return true;
+}
+
+void Parser::beginDeclaration( Section section, const std::string& code, int line_no ) {
+    const std::vector<std::string> segments = splitTopLevel( code, '&' );
+    Declaration d;
+    d.section = section;
+    d.head = trim( segments[0] );
+    d.line = line_no;
+    // A malformed segment poisons the whole declaration: one diagnostic, no
+    // half-built declaration, and its continuation lines are swallowed.
+    d.poisoned = !appendAttributes( d, segments, 1, line_no );
+    pending_ = std::move( d );
+}
+
+void Parser::continueDeclaration( const std::string& code, int line_no ) {
+    if ( !pending_ ) {
+        error( line_no, 1, "'&' continuation line with no declaration to continue (a blank or comment line, "
+                           "a section marker, or a -- Guards -- / -- System -- line ends a declaration)" );
+        return;
+    }
+    if ( pending_->poisoned ) return;
+    // `code` starts with `&`, so the first segment is empty.
+    const std::vector<std::string> segments = splitTopLevel( code, '&' );
+    pending_->poisoned = !appendAttributes( *pending_, segments, 1, line_no );
+}
+
+void Parser::flushDeclaration() {
+    if ( !pending_ ) return;
+    const Declaration d = std::move( *pending_ );
+    pending_.reset();
+    if ( d.poisoned ) return;
+    switch ( d.section ) {
+        case Section::Parameters:  parseParameter( d ); break;
+        case Section::Matrices:    parseMatrix( d ); break;
+        case Section::Observables: parseObservable( d ); break;
+        default: break;
+    }
+}
+
+// --- section line handlers -------------------------------------------------
+
+void Parser::parseSystemLine( const std::string& code, int line_no ) {
+    const std::size_t colon = code.find( ':' );
     if ( colon == std::string::npos ) { error( line_no, 1, "expected 'key : value'" ); return; }
-    const std::string key = toLower( trim( t.substr( 0, colon ) ) );
-    const std::string value = stripQuotes( trim( t.substr( colon + 1 ) ) );
+    const std::string key = toLower( trim( code.substr( 0, colon ) ) );
+    const std::string value = stripQuotes( trim( code.substr( colon + 1 ) ) );
     SystemDocument& doc = result_.document;
     if ( key == "name" ) doc.name = value;
     else if ( key == "version" ) doc.version = value;
@@ -847,112 +976,158 @@ void Parser::parseSystemLine( const Line& line, int line_no ) {
     else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/generator)" );
 }
 
-void Parser::parseParameter( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
+void Parser::parseParameter( const Declaration& decl ) {
+    const int line_no = decl.line;
+    const std::size_t colon = decl.head.find( ':' );
     if ( colon == std::string::npos ) {
         error( line_no, 1, "expected 'name : <type> = <default>'" );
         return;
     }
-    const std::string name = trim( t.substr( 0, colon ) );
-    std::string rhs = trim( t.substr( colon + 1 ) );
+    const std::string name = trim( decl.head.substr( 0, colon ) );
+    const std::string rhs = trim( decl.head.substr( colon + 1 ) );
     if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid parameter name '" + name + "'" ); return; }
     if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
+    if ( isBuiltinScalar( name ) ) {
+        error( line_no, 1, "'" + name + "' is a built-in scalar (see builtin_scalars.hpp) and cannot be declared as a parameter" );
+        return;
+    }
+    // The removed untyped derived form `name : FORMULA(<expr>)`.
+    if ( toUpper( rhs ).rfind( "FORMULA", 0 ) == 0 ) {
+        error( line_no, 1, "give the derived parameter a type: '" + name + " : float64 | float32 = FORMULA(...)'" );
+        return;
+    }
 
     ParameterDecl d;
     d.name = name;
     d.line = line_no;
 
-    // Derived formula: `name : FORMULA(<expr>)`.
-    if ( toUpper( rhs ).rfind( "FORMULA", 0 ) == 0 ) {
-        std::string expr = trim( rhs.substr( 7 ) );
-        if ( !expr.empty() && expr.front() == '(' ) {
-            if ( expr.back() != ')' ) error( line_no, 1, "unbalanced parentheses in FORMULA(...)" );
-            else expr = trim( expr.substr( 1, expr.size() - 2 ) );
-        }
-        if ( expr.empty() ) { error( line_no, 1, "FORMULA(...) needs an expression" ); return; }
-        ExprAst ast;
-        if ( !parseFormulaExpr( expr, line_no, ast ) ) return;
-        d.derived_formula = std::move( ast );
-        if ( !declare( param_line_, name, line_no, "parameter" ) ) return;
-        result_.document.params.push_back( std::move( d ) );
-        return;
-    }
-
     const std::size_t eq = rhs.find( '=' );
     if ( eq == std::string::npos ) { error( line_no, 1, "expected '=' before the default value" ); return; }
     const std::string type_text = trim( rhs.substr( 0, eq ) );
-    std::string rest = trim( rhs.substr( eq + 1 ) );
-    if ( !parseTypeList( type_text, line_no, d.type ) ) return;
+    const std::string value = trim( rhs.substr( eq + 1 ) );
+    if ( !parseTypeList( type_text, line_no, d.type, false ) ) return;
+    const bool complex_typed = d.type.kind == ScalarKind::Numeric && !d.type.numeric.empty()
+                            && ( d.type.primary() == DSL::VectorType::Complex64
+                                 || d.type.primary() == DSL::VectorType::Complex32 );
 
-    std::string remaining;
-    d.default_text = takeValueToken( rest, remaining );
-    if ( d.default_text.empty() ) { error( line_no, 1, "missing default value for '" + name + "'" ); return; }
-    remaining = trim( remaining );
-
-    if ( !remaining.empty() && ( remaining[0] == '[' || remaining[0] == '(' ) ) {
-        Range r;
-        if ( !parseRange( remaining, line_no, r ) ) return;
-        d.range = r;
-    } else if ( !remaining.empty() && remaining[0] == '{' ) {
-        if ( !parseSet( remaining, line_no, d.set ) ) return;
-    }
-
-    // Attribute tail, tokenized quote-aware so a `description "..."` may contain
-    // spaces (splitWhitespace would tear it apart). A quoted token is kept whole
-    // without its surrounding quotes.
-    std::vector<std::string> attrs;
-    {
-        const std::string s = trim( remaining );
-        std::size_t i = 0;
-        while ( i < s.size() ) {
-            while ( i < s.size() && std::isspace( static_cast<unsigned char>( s[i] ) ) ) ++i;
-            if ( i >= s.size() ) break;
-            if ( s[i] == '"' || s[i] == '\'' ) {
-                const char quote = s[i++];
-                std::string v;
-                while ( i < s.size() && s[i] != quote ) {
-                    if ( s[i] == '\\' && i + 1 < s.size() ) { v.push_back( s[i + 1] ); i += 2; continue; }
-                    v.push_back( s[i] );
-                    ++i;
-                }
-                if ( i < s.size() ) ++i;
-                attrs.push_back( std::move( v ) );
-            } else {
-                std::size_t j = i;
-                while ( j < s.size() && !std::isspace( static_cast<unsigned char>( s[j] ) ) ) ++j;
-                attrs.push_back( s.substr( i, j - i ) );
-                i = j;
-            }
+    // Whatever follows the default (or the FORMULA) is a v1 attribute tail. It is
+    // reported, and the declaration still registers (with the tail ignored) so a
+    // v1 file gets one migration diagnostic per form instead of a cascade of
+    // unknown-identifier errors.
+    const auto reject_bare_tail = [&]( const std::string& tail ) {
+        error( line_no, 1, "unexpected '" + tail + "' after the default value: parameter attributes are "
+                           "'&'-separated, e.g. '= 0.15 & range [0, inf) & description \"...\"'" );
+    };
+    if ( toUpper( value ).rfind( "FORMULA", 0 ) == 0 ) {
+        // Derived: `name : <type-list> = FORMULA(<expr>)`; the balanced
+        // parentheses delimit the expression.
+        if ( d.type.kind != ScalarKind::Numeric ) {
+            error( line_no, 1, "a FORMULA parameter must be numeric (float or complex), not bool/string" );
+            return;
         }
+        std::size_t open = 7;
+        while ( open < value.size() && std::isspace( static_cast<unsigned char>( value[open] ) ) ) ++open;
+        if ( open >= value.size() || value[open] != '(' ) { error( line_no, 1, "expected '(' after FORMULA" ); return; }
+        int depth = 0;
+        std::size_t close = std::string::npos;
+        for ( std::size_t k = open; k < value.size(); ++k ) {
+            if ( value[k] == '(' ) ++depth;
+            else if ( value[k] == ')' && --depth == 0 ) { close = k; break; }
+        }
+        if ( close == std::string::npos ) { error( line_no, 1, "unbalanced parentheses in FORMULA(...)" ); return; }
+        const std::string expr = trim( value.substr( open + 1, close - open - 1 ) );
+        if ( expr.empty() ) { error( line_no, 1, "FORMULA(...) needs an expression" ); return; }
+        const std::string tail = trim( value.substr( close + 1 ) );
+        if ( !tail.empty() ) reject_bare_tail( tail );
+        ExprAst ast;
+        if ( !parseFormulaExpr( expr, line_no, ast ) ) return;
+        d.derived_formula = std::move( ast );
+    } else {
+        if ( complex_typed ) {
+            error( line_no, 1, "complex types are only allowed for derived parameters ('" + name
+                                   + " : complex64 | complex32 = FORMULA(...)')" );
+            return;
+        }
+        std::string remaining;
+        d.default_text = takeValueToken( value, remaining );
+        if ( d.default_text.empty() ) { error( line_no, 1, "missing default value for '" + name + "'" ); return; }
+        remaining = trim( remaining );
+        if ( !remaining.empty() ) reject_bare_tail( remaining );
     }
-    for ( std::size_t i = 0; i < attrs.size(); ++i ) {
-        const std::string& a = attrs[i];
-        if ( a == "unit" ) {
-            if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'unit' needs a value" ); return; }
-            d.unit = attrs[++i];
-        } else if ( a == "description" || a == "desc" ) {
-            if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'description' needs a value" ); return; }
-            d.description = attrs[++i];
-        } else if ( a == "example" || a == "examples" ) {
-            if ( i + 1 >= attrs.size() ) { error( line_no, 1, "'example' needs a value" ); return; }
-            d.examples.push_back( attrs[++i] );
-        } else if ( a == "live" ) d.live = true;
-        else if ( a == "restart" ) d.restart = true;
-        else if ( a == "structural" ) d.structural = true;
-        else { error( line_no, 1, "unknown parameter attribute '" + a + "'" ); return; }
+
+    int lifecycle = 0; // live / restart / structural seen
+    for ( const Attribute& a : decl.attrs ) {
+        const int ln = a.line;
+        const auto one_value = [&]( const char* what ) -> bool {
+            if ( a.args.empty() ) { error( ln, 1, std::string( "'" ) + what + "' needs a value" ); return false; }
+            if ( a.args.size() > 1 ) {
+                error( ln, 1, std::string( "'" ) + what + "' takes one value (quote it to include spaces)" );
+                return false;
+            }
+            return true;
+        };
+        if ( a.key == "range" || a.key == "set" ) {
+            if ( d.derived_formula ) { error( ln, 1, "a FORMULA parameter takes no range or value set" ); return; }
+            if ( d.range || !d.set.empty() ) {
+                error( ln, 1, "parameter '" + name + "' declares more than one range/set" );
+                return;
+            }
+            std::string s = a.rest;
+            const std::size_t before = result_.diagnostics.size();
+            bool ok = false;
+            if ( a.key == "range" ) {
+                Range r;
+                ok = parseRange( s, ln, r );
+                if ( ok ) d.range = r;
+            } else {
+                ok = parseSet( s, ln, d.set );
+            }
+            if ( !ok ) {
+                if ( result_.diagnostics.size() == before )
+                    error( ln, 1, a.key == "range" ? "'range' expects an interval, e.g. '& range [0, inf)'"
+                                                   : "'set' expects a value set, e.g. '& set {a, b}'" );
+                return;
+            }
+            if ( !trim( s ).empty() ) {
+                error( ln, 1, "unexpected '" + trim( s ) + "' after the " + a.key + " of '" + name + "'" );
+                return;
+            }
+        } else if ( a.key == "unit" ) {
+            if ( !one_value( "unit" ) ) return;
+            d.unit = a.args[0];
+        } else if ( a.key == "description" ) {
+            if ( !one_value( "description" ) ) return;
+            d.description = a.args[0];
+        } else if ( a.key == "example" ) {
+            if ( !one_value( "example" ) ) return;
+            d.examples.push_back( a.args[0] );
+        } else if ( a.key == "live" || a.key == "restart" || a.key == "structural" ) {
+            if ( !a.args.empty() ) { error( ln, 1, "'" + a.key + "' takes no value" ); return; }
+            if ( ++lifecycle > 1 ) {
+                error( ln, 1, "parameter '" + name + "' declares more than one of '& live', '& restart', '& structural'" );
+                return;
+            }
+            if ( a.key == "live" ) d.live = true;
+            else if ( a.key == "restart" ) d.restart = true;
+            else d.structural = true;
+        } else if ( a.key == "desc" || a.key == "examples" ) {
+            error( ln, 1, "'" + a.key + "' was removed: use 'description' / 'example'" );
+        } else {
+            error( ln, 1, "unknown parameter attribute '" + a.key + "'" );
+            return;
+        }
     }
 
     if ( !declare( param_line_, name, line_no, "parameter" ) ) return;
     result_.document.params.push_back( std::move( d ) );
 }
 
-void Parser::parseMatrix( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
-    if ( colon == std::string::npos ) { error( line_no, 1, "expected 'name : <type> & matrix & ...'" ); return; }
-    const std::string name = trim( t.substr( 0, colon ) );
-    const std::string rhs = trim( t.substr( colon + 1 ) );
+void Parser::parseMatrix( const Declaration& decl ) {
+    const int line_no = decl.line;
+    const std::size_t colon = decl.head.find( ':' );
+    if ( colon == std::string::npos ) { error( line_no, 1, "expected 'name : <type> [= <default>] & <role> ...'" ); return; }
+    const std::string name = trim( decl.head.substr( 0, colon ) );
+    const std::string rhs = trim( decl.head.substr( colon + 1 ) );
     if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid matrix name '" + name + "'" ); return; }
     if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
 
@@ -960,137 +1135,164 @@ void Parser::parseMatrix( const Line& line, int line_no ) {
     d.name = name;
     d.line = line_no;
 
-    const std::vector<std::string> segments = splitChar( rhs, '&' );
-    if ( segments.empty() ) { error( line_no, 1, "missing datatype for matrix '" + name + "'" ); return; }
-    if ( !parseMatrixTypes( trim( segments[0] ), line_no, d.types ) ) return;
+    // Head: `<types> [= <literal>]`. The default is the first init layer.
+    const std::size_t eq = rhs.find( '=' );
+    const std::string type_text = trim( eq == std::string::npos ? rhs : rhs.substr( 0, eq ) );
+    if ( type_text.empty() ) { error( line_no, 1, "missing datatype for matrix '" + name + "'" ); return; }
+    TypeDecl td;
+    if ( !parseTypeList( type_text, line_no, td, true ) ) return;
+    d.types = std::move( td.numeric );
+    if ( eq != std::string::npos ) {
+        std::string remaining;
+        d.default_text = takeValueToken( rhs.substr( eq + 1 ), remaining );
+        if ( d.default_text.empty() ) { error( line_no, 1, "missing default value after '=' for matrix '" + name + "'" ); return; }
+        remaining = trim( remaining );
+        if ( !remaining.empty() ) {
+            error( line_no, 1, "unexpected '" + remaining + "' after the default of matrix '" + name
+                                   + "': matrix attributes are '&'-separated, e.g. 'name : complex64 | complex32 = 0.0 & state'" );
+            return;
+        }
+        InitLayer layer;
+        layer.kind = InitKind::Default;
+        layer.arg = d.default_text;
+        layer.line = line_no;
+        d.init.push_back( std::move( layer ) );
+    }
 
-    bool has_matrix_marker = false;
-    bool role_set = false;
-    for ( std::size_t s = 1; s < segments.size(); ++s ) {
-        const std::vector<std::string> toks = splitAttrs( trim( segments[s] ) );
-        if ( toks.empty() ) { error( line_no, 1, "empty '&' attribute on matrix '" + name + "'" ); return; }
-        const std::string& key = toks[0];
+    // A removed v1 form is reported and skipped, and the declaration still
+    // registers, so a v1 file gets one migration diagnostic per form instead of
+    // a cascade of unknown-matrix errors from the kernel bodies.
+    int roles = 0;
+    for ( const Attribute& a : decl.attrs ) {
+        const int ln = a.line;
+        const std::vector<std::string>& args = a.args;
+        const auto no_args = [&]() -> bool {
+            if ( args.empty() ) return true;
+            error( ln, 1, "'& " + a.key + "' takes no arguments on matrix '" + name + "'" );
+            return false;
+        };
+        const auto one_arg = [&]( const char* what ) -> bool {
+            if ( args.size() == 1 ) return true;
+            error( ln, 1, std::string( "'" ) + a.key + "' needs exactly one " + what + " on matrix '" + name + "'" );
+            return false;
+        };
 
-        if ( key == "matrix" ) {
-            has_matrix_marker = true;
-        } else if ( key == "envelope" ) {
-            d.envelope = true;
-        } else if ( key == "state" || key == "input" || key == "auxiliary" ) {
-            if ( role_set ) { error( line_no, 1, "matrix '" + name + "' declares more than one role" ); return; }
-            MatrixRole role = MatrixRole::Auxiliary;
-            matrixRoleFromString( key, role );
-            d.role = role;
-            role_set = true;
-        } else if ( key == "output" ) {
+        if ( a.key == "state" || a.key == "input" || a.key == "auxiliary" ) {
+            if ( !no_args() ) return;
+            matrixRoleFromString( a.key, d.role );
+            ++roles;
+        } else if ( a.key == "output" ) {
+            if ( !args.empty() ) error( ln, 1, "'& output <file>' was removed: use '& output & file_name <file>'" );
             d.output = true;
-            if ( toks.size() == 2 ) {
-                d.output_name = toks[1];
-            } else if ( toks.size() > 2 ) {
-                error( line_no, 1, "'output' takes at most one file name on matrix '" + name + "'" );
-                return;
-            }
-        } else if ( key == "output_name" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'output_name' needs exactly one file name" ); return; }
-            d.output_name = toks[1];
-        } else if ( key == "optional" ) {
-            d.optional = true;
-        } else if ( key == "regen" ) {
-            d.regen = true;
-        } else if ( key == "normalize" ) {
+        } else if ( a.key == "envelope" ) {
+            if ( !no_args() ) return;
+            d.envelope = true;
+        } else if ( a.key == "normalize" ) {
+            if ( !no_args() ) return;
             d.normalize = true;
-        } else if ( key == "default" ) {
-            if ( toks.size() < 2 ) { error( line_no, 1, "'default' needs a value on matrix '" + name + "'" ); return; }
-            std::string value = toks[1];
-            for ( std::size_t k = 2; k < toks.size(); ++k ) value += " " + toks[k];
-            d.default_text = value;
-            InitLayer layer;
-            layer.kind = InitKind::Default;
-            layer.arg = value;
-            layer.line = line_no;
-            d.init.push_back( std::move( layer ) );
-        } else if ( key == "fft" ) {
+        } else if ( a.key == "error_exclude" ) {
+            if ( !no_args() ) return;
+            d.error_exclude = true;
+        } else if ( a.key == "regen" ) {
+            if ( !no_args() ) return;
+            d.regen = true;
+        } else if ( a.key == "file_name" ) {
+            if ( !one_arg( "file name" ) ) return;
+            d.file_name = args[0];
+        } else if ( a.key == "fft" ) {
             // `& fft` (spectrum only) or `& fft mask <matrix>` (with a filter mask).
             d.fft = true;
-            if ( toks.size() == 2 && toks[1] == "mask" ) {
-                error( line_no, 1, "'& fft mask' needs a matrix name on '" + name + "'" );
+            if ( args.size() == 1 && args[0] == "mask" ) {
+                error( ln, 1, "'& fft mask' needs a matrix name on '" + name + "'" );
                 return;
             }
-            if ( toks.size() >= 2 ) {
-                if ( toks.size() != 3 || toks[1] != "mask" ) {
-                    error( line_no, 1, "expected '& fft' or '& fft mask <matrix>' on matrix '" + name + "'" );
+            if ( !args.empty() ) {
+                if ( args.size() != 2 || args[0] != "mask" ) {
+                    error( ln, 1, "expected '& fft' or '& fft mask <matrix>' on matrix '" + name + "'" );
                     return;
                 }
-                d.fft_mask = toks[2];
+                d.fft_mask = args[1];
             }
-        } else if ( key == "error_exclude" ) {
-            d.error_exclude = true;
-        } else if ( key == "label" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'label' needs exactly one value (quote it to include spaces)" ); return; }
-            d.label = toks[1];
-        } else if ( key == "only_when" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'only_when' needs exactly one guard name" ); return; }
-            d.only_when = toks[1];
-        } else if ( key == "init" ) {
-            if ( toks.size() < 2 ) { error( line_no, 1, "'init' needs a kind" ); return; }
-            InitLayer layer;
-            layer.line = line_no;
-            const std::string& kind = toks[1];
-            if ( kind == "envelope" ) {
-                layer.kind = InitKind::Envelope;
-                if ( toks.size() >= 3 ) layer.arg = toks[2];
-            } else if ( kind == "file" ) {
-                layer.kind = InitKind::File;
-                for ( std::size_t k = 2; k < toks.size(); ++k ) layer.arg += ( k == 2 ? "" : " " ) + toks[k];
-                if ( layer.arg.empty() ) { error( line_no, 1, "'init file' needs a path" ); return; }
-            } else if ( kind == "empty" ) {
-                layer.kind = InitKind::Empty;
-            } else if ( kind == "random" ) {
-                layer.kind = InitKind::Random;
-                if ( toks.size() >= 3 ) layer.arg = toks[2];
-            } else if ( kind == "copy" ) {
-                layer.kind = InitKind::Copy;
-                if ( toks.size() != 3 ) { error( line_no, 1, "'init copy' needs exactly one matrix name" ); return; }
-                layer.arg = toks[2];
-            } else {
-                error( line_no, 1, "unknown init kind '" + kind + "'" );
-                return;
-            }
-            d.init.push_back( std::move( layer ) );
-        } else if ( key == "group" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'group' needs exactly one tag" ); return; }
-            d.group = toks[1];
-        } else if ( key == "count" ) {
-            if ( toks.size() != 2 ) { error( line_no, 1, "'count' needs exactly one integer" ); return; }
+        } else if ( a.key == "label" ) {
+            if ( args.size() != 1 ) { error( ln, 1, "'label' needs exactly one value (quote it to include spaces)" ); return; }
+            d.label = args[0];
+        } else if ( a.key == "group" ) {
+            if ( !one_arg( "tag" ) ) return;
+            d.group = args[0];
+        } else if ( a.key == "count" ) {
+            if ( !one_arg( "integer" ) ) return;
             char* end = nullptr;
-            const long v = std::strtol( toks[1].c_str(), &end, 10 );
-            if ( end == toks[1].c_str() || *end != '\0' || v < 1 ) {
-                error( line_no, 1, "'count' must be a positive integer" );
+            const long v = std::strtol( args[0].c_str(), &end, 10 );
+            if ( end == args[0].c_str() || *end != '\0' || v < 1 ) {
+                error( ln, 1, "'count' must be a positive integer" );
                 return;
             }
             d.group_count = (int)v;
+        } else if ( a.key == "only_when" ) {
+            if ( !one_arg( "guard name" ) ) return;
+            d.only_when = args[0];
+        } else if ( a.key == "init" ) {
+            if ( args.empty() ) { error( ln, 1, "'init' needs a kind" ); return; }
+            InitLayer layer;
+            layer.line = ln;
+            const std::string& kind = args[0];
+            if ( kind == "envelope" ) {
+                layer.kind = InitKind::Envelope;
+                if ( args.size() >= 2 ) layer.arg = args[1];
+            } else if ( kind == "file" ) {
+                layer.kind = InitKind::File;
+                for ( std::size_t k = 1; k < args.size(); ++k ) layer.arg += ( k == 1 ? "" : " " ) + args[k];
+                if ( layer.arg.empty() ) { error( ln, 1, "'init file' needs a path" ); return; }
+            } else if ( kind == "empty" ) {
+                layer.kind = InitKind::Empty;
+            } else if ( kind == "random" ) {
+                // `& init random <flavour> [scale <param>]`: the optional scale
+                // parameter multiplies the regenerated noise amplitude.
+                layer.kind = InitKind::Random;
+                if ( args.size() >= 2 ) layer.arg = args[1];
+                if ( args.size() > 2 ) {
+                    if ( args.size() != 4 || args[2] != "scale" ) {
+                        error( ln, 1, "expected '& init random <flavour> [scale <parameter>]' on matrix '" + name + "'" );
+                        return;
+                    }
+                    layer.scale = args[3];
+                }
+            } else if ( kind == "copy" ) {
+                layer.kind = InitKind::Copy;
+                if ( args.size() != 2 ) { error( ln, 1, "'init copy' needs exactly one matrix name" ); return; }
+                layer.arg = args[1];
+            } else {
+                error( ln, 1, "unknown init kind '" + kind + "'" );
+                return;
+            }
+            d.init.push_back( std::move( layer ) );
+        } else if ( a.key == "matrix" ) {
+            error( ln, 1, "'& matrix' was removed: every declaration in -- Matrices -- is a matrix; delete it" );
+        } else if ( a.key == "default" ) {
+            error( ln, 1, "'& default' was removed: write the default after the type: 'name : <types> = <v>'" );
+        } else if ( a.key == "optional" ) {
+            error( ln, 1, "'& optional' was removed: '& only_when <guard>' already makes a matrix optional" );
+        } else if ( a.key == "output_name" ) {
+            error( ln, 1, "'& output_name' was renamed to '& file_name <f>'" );
         } else {
-            error( line_no, 1, "unknown matrix attribute '" + key + "'" );
+            error( ln, 1, "unknown matrix attribute '" + a.key + "'" );
             return;
         }
     }
 
-    if ( !has_matrix_marker ) {
-        error( line_no, 1, "matrix '" + name + "' must be declared with '& matrix'" );
-        return;
-    }
-    if ( !role_set ) d.role = d.output ? MatrixRole::Output : MatrixRole::Auxiliary;
-    if ( d.only_when ) d.optional = true;
+    // Reported, but still registered (as the last role given, else auxiliary).
+    if ( roles != 1 )
+        error( line_no, 1, "matrix '" + name + "' needs exactly one role: '& state', '& input' or '& auxiliary'" );
 
     if ( !declare( matrix_line_, name, line_no, "matrix" ) ) return;
     result_.document.matrices.push_back( std::move( d ) );
 }
 
-void Parser::parseGuard( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
+void Parser::parseGuard( const std::string& code, int line_no ) {
+    const std::size_t colon = code.find( ':' );
     if ( colon == std::string::npos ) { error( line_no, 1, "expected 'NAME : <boolean expression>'" ); return; }
-    const std::string name = trim( t.substr( 0, colon ) );
-    const std::string rhs = trim( t.substr( colon + 1 ) );
+    const std::string name = trim( code.substr( 0, colon ) );
+    const std::string rhs = trim( code.substr( colon + 1 ) );
     if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid guard name '" + name + "'" ); return; }
     if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
     if ( rhs.empty() ) { error( line_no, 1, "guard '" + name + "' has no expression" ); return; }
@@ -1104,22 +1306,20 @@ void Parser::parseGuard( const Line& line, int line_no ) {
     result_.document.guards.push_back( std::move( g ) );
 }
 
-void Parser::parseObservable( const Line& line, int line_no ) {
-    const std::string t = trim( line.text );
-    const std::size_t colon = t.find( ':' );
+void Parser::parseObservable( const Declaration& decl ) {
+    const int line_no = decl.line;
+    const std::size_t colon = decl.head.find( ':' );
     if ( colon == std::string::npos ) {
-        error( line_no, 1, "expected 'NAME : <reducer> <expression> [unit <u>] [every <n>] [key <scalar|analysis>]'" );
+        error( line_no, 1, "expected 'NAME : <reducer> <expression> [& unit <u>] [& every <n>] [& key <scalar|analysis>]'" );
         return;
     }
-    const std::string name = trim( t.substr( 0, colon ) );
-    const std::string rhs  = trim( t.substr( colon + 1 ) );
+    const std::string name = trim( decl.head.substr( 0, colon ) );
+    const std::string rhs  = trim( decl.head.substr( colon + 1 ) );
     if ( !isIdentifier( name ) ) { error( line_no, 1, "invalid observable name '" + name + "'" ); return; }
     if ( isReservedName( name ) ) { error( line_no, 1, "'" + name + "' is a reserved name" ); return; }
     if ( rhs.empty() ) { error( line_no, 1, "observable '" + name + "' has no definition" ); return; }
 
     const std::vector<std::string> toks = splitWhitespace( rhs );
-    if ( toks.empty() ) { error( line_no, 1, "observable '" + name + "' has no reducer" ); return; }
-
     static const char* kReducers[] = { "sum", "mean", "max", "min", "absmax" };
     const std::string reducer = toLower( toks[0] );
     bool reducer_ok = false;
@@ -1139,19 +1339,11 @@ void Parser::parseObservable( const Line& line, int line_no ) {
     int paren = 0;
     for ( std::size_t k = 1; k < toks.size(); ++k ) {
         const std::string& tok = toks[k];
-        if ( tok == "unit" && k + 1 < toks.size() ) { o.unit = toks[++k]; continue; }
-        if ( tok == "every" && k + 1 < toks.size() ) {
-            o.every = std::atoi( toks[++k].c_str() );
-            if ( o.every < 1 ) o.every = 1;
-            continue;
-        }
-        if ( tok == "key" && k + 1 < toks.size() ) {
-            o.key = toLower( toks[++k] );
-            if ( o.key != "scalar" && o.key != "analysis" ) {
-                error( line_no, 1, "observable '" + name + "': key must be 'scalar' or 'analysis'" );
-                return;
-            }
-            continue;
+        // A v1 attribute tail (`... unit 1/mum^2 key analysis`) left in the expression.
+        if ( paren == 0 && k + 1 < toks.size() && ( tok == "unit" || tok == "every" || tok == "key" ) ) {
+            error( line_no, 1, "observable '" + name + "': observable attributes are '&'-separated, e.g. "
+                               "'sum cabs2(in(psi)) & unit 1 & key analysis & every 2'" );
+            return;
         }
         expr += ( expr.empty() ? "" : " " ) + tok;
         for ( char c : tok ) {
@@ -1162,6 +1354,34 @@ void Parser::parseObservable( const Line& line, int line_no ) {
     if ( expr.empty() ) { error( line_no, 1, "observable '" + name + "' has no expression" ); return; }
     if ( paren != 0 ) { error( line_no, 1, "observable '" + name + "': unbalanced parentheses" ); return; }
     o.expression = expr;
+
+    for ( const Attribute& a : decl.attrs ) {
+        const int ln = a.line;
+        if ( a.args.size() != 1 ) {
+            error( ln, 1, "observable '" + name + "': '" + a.key + "' needs exactly one value" );
+            return;
+        }
+        if ( a.key == "unit" ) {
+            o.unit = a.args[0];
+        } else if ( a.key == "every" ) {
+            char* end = nullptr;
+            const long v = std::strtol( a.args[0].c_str(), &end, 10 );
+            if ( end == a.args[0].c_str() || *end != '\0' || v < 1 ) {
+                error( ln, 1, "observable '" + name + "': 'every' must be a positive integer" );
+                return;
+            }
+            o.every = (int)v;
+        } else if ( a.key == "key" ) {
+            o.key = toLower( a.args[0] );
+            if ( o.key != "scalar" && o.key != "analysis" ) {
+                error( ln, 1, "observable '" + name + "': key must be 'scalar' or 'analysis'" );
+                return;
+            }
+        } else {
+            error( ln, 1, "observable '" + name + "': unknown attribute '" + a.key + "' (expected unit|every|key)" );
+            return;
+        }
+    }
 
     if ( !declare( observable_line_, name, line_no, "observable" ) ) return;
     result_.document.observables.push_back( std::move( o ) );
@@ -1230,9 +1450,16 @@ void Parser::validateExprSymbols( const ExprAst& e, const std::string& where ) {
 }
 
 void Parser::validate() {
-    SystemDocument& doc = result_.document;
+    validateKernelSet();
+    validateParameters();
+    validateMatrices();
+    for ( const GuardDecl& g : result_.document.guards ) validateExprSymbols( g.expr, "guard '" + g.name + "'" );
+    validateBodies();
+}
 
-    // Kernel set: a compute block is required; SSFM blocks are all-or-nothing.
+// Kernel set: a compute block is required; SSFM blocks are all-or-nothing.
+void Parser::validateKernelSet() {
+    const SystemDocument& doc = result_.document;
     bool has_compute = false;
     int ssfm_count = 0;
     int first_ssfm_line = 0;
@@ -1246,8 +1473,11 @@ void Parser::validate() {
     if ( !has_compute ) error( 1, 1, "missing required '-- Kernel --' (compute) block" );
     if ( ssfm_count > 0 && ssfm_count < 3 )
         error( first_ssfm_line, 1, "SSFM blocks must be declared all three (Linear/Nonlinear/Independent) or none" );
+}
 
-    // Matrix cross-references.
+// Matrix cross-references and on-disk name uniqueness.
+void Parser::validateMatrices() {
+    const SystemDocument& doc = result_.document;
     for ( const MatrixDecl& m : doc.matrices ) {
         if ( m.envelope && m.role == MatrixRole::State )
             error( m.line, 1, "matrix '" + m.name + "' cannot be both '& state' and '& envelope' (a state is never an envelope)" );
@@ -1266,29 +1496,67 @@ void Parser::validate() {
                 error( l.line, 1, "matrix '" + m.name + "' copies from unknown matrix '" + l.arg + "'" );
             if ( l.kind == InitKind::Envelope && !l.arg.empty() && !doc.isEnvelopeMatrix( l.arg ) )
                 error( l.line, 1, "matrix '" + m.name + "' initializes from unknown envelope slot '" + l.arg + "'" );
+            if ( l.kind == InitKind::Random && !l.scale.empty() ) {
+                const ParameterDecl* sp = doc.parameter( l.scale );
+                if ( !sp )
+                    error( l.line, 1, "matrix '" + m.name + "' scales its noise by unknown parameter '" + l.scale + "'" );
+                else if ( sp->type.kind != ScalarKind::Numeric )
+                    error( l.line, 1, "matrix '" + m.name + "' scales its noise by non-numeric parameter '" + l.scale + "'" );
+            }
         }
     }
 
-    // Output names must be unique: they are on-disk file names, so two matrices
+    // File names must be unique: they are on-disk names, so two matrices
     // resolving to the same name would overwrite each other.
-    {
-        std::vector<std::pair<std::string, int>> seen; // name -> first line
-        for ( const MatrixDecl& m : doc.matrices ) {
-            const std::string name = m.output_name.empty() ? m.name : m.output_name;
-            bool dup = false;
-            for ( const auto& [n, line] : seen )
-                if ( n == name ) { dup = true; break; }
-            if ( dup )
-                error( m.line, 1, "output name '" + name + "' is declared by more than one matrix" );
-            else
-                seen.emplace_back( name, m.line );
-        }
+    std::vector<std::pair<std::string, int>> seen; // name -> first line
+    for ( const MatrixDecl& m : doc.matrices ) {
+        const std::string& name = m.fileName();
+        bool dup = false;
+        for ( const auto& [n, line] : seen )
+            if ( n == name ) { dup = true; break; }
+        if ( dup )
+            error( m.line, 1, "file name '" + name + "' is declared by more than one matrix" );
+        else
+            seen.emplace_back( name, m.line );
     }
+}
 
-    // An envelope IS a matrix, so there is no separate target to validate.
+// Derived formulas evaluate in declaration order at setup and after every
+// edit, so every identifier must be a built-in scalar or a parameter declared
+// EARLIER, and never one of the per-step time built-ins.
+void Parser::validateParameters() {
+    const SystemDocument& doc = result_.document;
+    for ( std::size_t pi = 0; pi < doc.params.size(); ++pi ) {
+        const ParameterDecl& p = doc.params[pi];
+        if ( p.name == "dt_default"
+             && ( p.type.kind != ScalarKind::Numeric
+                  || ( !p.type.numeric.empty() && ( p.type.primary() == DSL::VectorType::Complex64
+                                                    || p.type.primary() == DSL::VectorType::Complex32 ) ) ) )
+            error( p.line, 1, "'dt_default' is the reserved default-timestep parameter and must be real (float64)" );
+        if ( !p.derived_formula ) continue;
+        forEachFormulaIdentifier( *p.derived_formula, [&]( const ExprAst& id ) {
+            if ( id.text == "t" || id.text == "dt" || id.text == "t_max" || id.text == "w" ) {
+                error( p.line, 1, "derived parameter '" + p.name + "': '" + id.text
+                                      + "' changes during a run; derived parameters are evaluated at setup and "
+                                        "after edits, not per step" );
+                return;
+            }
+            if ( isBuiltinScalar( id.text ) ) return;
+            const int j = doc.findParameter( id.text );
+            if ( j < 0 )
+                error( p.line, 1, "derived parameter '" + p.name + "': unknown identifier '" + id.text
+                                      + "' (neither a built-in scalar nor a declared parameter)" );
+            else if ( (std::size_t)j >= pi )
+                error( p.line, 1, "derived parameter '" + p.name + "': '" + id.text
+                                      + "' is declared later (formulas evaluate in declaration order)" );
+        } );
+    }
+}
 
-    for ( const GuardDecl& g : doc.guards ) validateExprSymbols( g.expr, "guard '" + g.name + "'" );
-
+// Kernel and summation-hook bodies: accessor legality, bare matrix references,
+// and the declared parameters each body reads.
+void Parser::validateBodies() {
+    SystemDocument& doc = result_.document;
     // Kernel accessors: in()/out() bind state matrices only, and the referenced
     // matrix must be declared. Also record the declared parameters the body
     // references (the emitter consumes this list).
@@ -1436,10 +1704,22 @@ SystemParseResult Parser::run() {
     for ( std::size_t li = 0; li < lines.size(); ++li ) {
         const Line& line = lines[li];
         const int line_no = (int)li + 1;
-        if ( isCommentOrBlank( line.text ) ) continue;
+        const std::string t = trim( line.text );
+
+        // A blank or `//` comment line ends the open declaration.
+        if ( t.empty() || t.rfind( "//", 0 ) == 0 ) {
+            flushDeclaration();
+            continue;
+        }
+        if ( t[0] == '#' ) {
+            flushDeclaration();
+            error( line_no, 1, "'#' is reserved for the kernel preprocessor; use '//' for comments" );
+            continue;
+        }
 
         std::string sec;
         if ( isSectionMarker( line.text, sec ) ) {
+            flushDeclaration();
             KernelKind kind = KernelKind::Compute;
             bool is_kernel = false;
             if ( sec == "kernel" || sec == "kernel compute" ) { kind = KernelKind::Compute; is_kernel = true; }
@@ -1448,6 +1728,8 @@ SystemParseResult Parser::run() {
             else if ( sec == "kernel ssfm independent" ) { kind = KernelKind::SsfmIndependent; is_kernel = true; }
 
             if ( is_kernel || sec == "summation hook" ) {
+                // The body is verbatim Slang up to the next section marker
+                // (`#if` and `//` belong to it).
                 std::size_t next = li + 1;
                 std::string dummy;
                 while ( next < lines.size() && !isSectionMarker( lines[next].text, dummy ) ) ++next;
@@ -1478,20 +1760,33 @@ SystemParseResult Parser::run() {
             continue;
         }
 
+        const std::string code = trim( stripTrailingComment( t ) );
+        if ( code.empty() ) {
+            flushDeclaration();
+            continue;
+        }
+        // `&` as the first non-blank character continues the open declaration.
+        if ( code[0] == '&' ) {
+            continueDeclaration( code, line_no );
+            continue;
+        }
+        flushDeclaration();
+
         if ( section == Section::None ) {
             error( line_no, 1, "declaration outside of a section" );
             continue;
         }
 
         switch ( section ) {
-            case Section::System:     parseSystemLine( line, line_no ); break;
-            case Section::Parameters: parseParameter( line, line_no ); break;
-            case Section::Matrices:   parseMatrix( line, line_no ); break;
-            case Section::Guards:     parseGuard( line, line_no ); break;
-            case Section::Observables: parseObservable( line, line_no ); break;
-            case Section::None:       break;
+            case Section::System:      parseSystemLine( code, line_no ); break;
+            case Section::Guards:      parseGuard( code, line_no ); break;
+            case Section::Parameters:
+            case Section::Matrices:
+            case Section::Observables: beginDeclaration( section, code, line_no ); break;
+            case Section::None:        break;
         }
     }
+    flushDeclaration();
 
     // A file without a `-- System --` section is named after its source (the
     // embedded built-in name or the file path supplied by the caller).

@@ -20,7 +20,11 @@ namespace PHOENIX {
 /**
  * @brief A registry parameter value. Typed so a single descriptor can drive editing,
  * config loading, and timeline replay regardless of the underlying member type.
+ *
+ * `Type::complex` is only ever held by a derived (`FORMULA`) system parameter
+ * declared `complex64 | complex32`; such values are computed, never user-set, so
+ * no registry descriptor or GUI editor carries one.
  */
-using ParamValue = std::variant<Type::real, int, bool, std::string>;
+using ParamValue = std::variant<Type::real, int, bool, std::string, Type::complex>;
 
 } // namespace PHOENIX

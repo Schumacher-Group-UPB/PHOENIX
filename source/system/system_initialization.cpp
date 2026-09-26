@@ -195,9 +195,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( "--test-runstring-roundtrip", argc, argv ) != -1 )
         test_runstring_roundtrip = true;
 
-    // Inline system parameters: `--system <name> <param> <value> ...`. Runs
-    // before the generic pass so the store is populated before
-    // resolveSystemParameters() copies it into the typed kernel fields.
+    // Inline system parameters: `--system <name> <param> <value> ...`, stored
+    // in the generic system-value store (the kernels resolve them from there).
     applySystemParameterValues( argc, argv );
 
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
@@ -212,6 +211,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X> [it|ps|s] <globs>` (e.g. `--output every 5 ps all`)." );
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fftEvery" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X> [it|ps|s]` (e.g. `--fft every 10 it`)." );
+
+    // Hard-removed SI scalings. The SI constants are fixed formula/guard
+    // built-ins (`h_bar`, `m_e`, `e_e`; builtin_scalars.hpp), not settable: a
+    // system declares its scaled units as parameters (the GP systems declare
+    // `h_bar_s` / `m_eff` and derive the rest with FORMULA(...)).
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "hbar" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--hbar has been removed. Set the system's scaled constant instead, e.g. `--system gpscalar h_bar_s <value>`." );
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "e", "electron_charge" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--e has been removed. The electron charge only entered the scaled GP constants; set them directly, e.g. `--system gpscalar h_bar_s <value> m_eff <value>`." );
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "m_e", "me", "electron_mass" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--m_e has been removed. Set the system's effective mass instead, e.g. `--system gpscalar m_eff <value>`." );
 
     // Parse a `every <X> [it|ps|s]` cadence clause starting at `i`; returns the
     // index just past the clause. `found` reports whether `every` (or a bare
@@ -662,17 +672,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     p.t = 0.0;
-
-    // Even though one probably shouldn't do this, here we read the electron charge, hbar and electron mass from the commandline
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--hbar", argc, argv ) ) != -1 ) {
-        p.h_bar = PHOENIX::CLIO::getNextInput( argv, argc, "hbar", ++index );
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "electron_charge", "e" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.e_e = PHOENIX::CLIO::getNextInput( argv, argc, "e", ++index );
-    }
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "me", "m_e", "electron_mass" }, argc, argv, 0, "--" ) ) != -1 ) {
-        p.m_e = PHOENIX::CLIO::getNextInput( argv, argc, "me", ++index );
-    }
 
     // Declared envelope slots: the registry resolves each `& envelope` matrix
     // slot, then parseEnvelopeSlots() fills them from the namespaced
@@ -1538,17 +1537,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // System selection + its declared parameters. One line so the inline
     // `<param> <value>` grammar parses back exactly.
     ss << toSystemRunstring();
-
-    // SI scalings, only when overridden. calculateAuto() builds the magic
-    // timestep from m_e/e_e, so dropping these would change dt on any run that
-    // did not pin --tstep. Defaults are the ones the default constructor writes
-    // (source/system/system.cpp).
-    if ( p.h_bar != 1.0545718E-34 )
-        ss << "--hbar " << p.h_bar << "\n";
-    if ( p.e_e != 1.60217662E-19 )
-        ss << "--e " << p.e_e << "\n";
-    if ( p.m_e != 9.10938356E-31 )
-        ss << "--m_e " << p.m_e << "\n";
 
     // Stochastic distribution/engine. The amplitude itself is a system
     // parameter (stochastic_amplitude), emitted by toSystemRunstring() above.

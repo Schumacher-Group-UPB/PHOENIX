@@ -117,9 +117,9 @@ static void testSyntheticDoc() {
     std::printf( "-- unit: synthetic document --\n" );
     const std::string src =
         "-- Matrices --\n"
-        "a : complex64 | complex32 & matrix & state & group left\n"
-        "b : float64 & matrix & state & group right\n"
-        "c : complex64 & matrix & input & envelope\n"
+        "a : complex64 | complex32 & state & group left\n"
+        "b : float64 & state & group right\n"
+        "c : complex64 & input & envelope\n"
         "-- Kernel --\n"
         "    out(a)[i] = in(a)[i];\n";
     const SystemParseResult r = parseSystemSource( src, "synthetic" );
