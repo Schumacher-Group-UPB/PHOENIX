@@ -96,7 +96,7 @@ Prefer these over re-implementing in NumPy — they run in the solver and land a
 |---|---|---|
 | Output selection & cadence | `output={"keys": ["psi"], "every": 5, "unit": "ps"}`; per-channel `{"history": {"every": 1, "unit": "ps"}}` | controls which matrices/analysis run and how often |
 | History frames | `output={"history": {"every": 1, "unit": "ps"}}` + `--historyMatrix zone …` | `<name>_timeoutput/` → `res.history()` |
-| Scheduled FFT | `fft={"every": 5, "unit": "ps"}` | `fft_plus`/`fft_minus` matrices |
+| Scheduled FFT | `fft={"every": 5, "unit": "ps"}` | the state's synthesized spectrum, e.g. `psi_fft` (gpscalar) or `psi_plus_fft`/`psi_minus_fft` (gptetm) |
 | Point tracker | `points=[{"matrix": "psi", "col": 40, "row": 40, "tag": "corner", "fft": True}]` | `analysis/<stem>_{series,spectrum,peaks}.csv` → `res.analysis.point("psi", "corner")` |
 | Cut tracker | `cuts=[{"matrix": "psi", "axis": "y", "index": 128, "tag": "wave", "tfft": True, "sfft": True}]` | `_kymograph/_kfft/_tfft.csv` → `res.analysis.cut("psi", "wave")` |
 | Matrix stats | `stats=[{"matrix": "psi", "tag": "norm", "component": "abs"}]` | `_stats.csv` → `res.analysis.stats("psi", "norm")` |
@@ -156,7 +156,7 @@ from pyphoenix.analysis import (Field, radial_profile, winding_number, find_vort
                                 g2_zero, twa_moments, quantum_coherence_zeta, g1,
                                 linear_response, Ensemble, History)
 
-f = res.field("wavefunction_plus")     # Field: .data, .x, .y, .kx, .ky, .density, .phase
+f = res.field("psi")     # Field: .data, .x, .y, .kx, .ky, .density, .phase
 f.k_space().density                    # |ψ(k)|²
 r, prof = radial_profile(f)            # area-weighted radial density
 m  = winding_number(f, center=(32, 32), radius=6)
