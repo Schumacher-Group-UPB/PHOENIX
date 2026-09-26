@@ -9,6 +9,7 @@
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/layout_io.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_model.hpp"
@@ -129,6 +130,23 @@ void EnvelopeEditorManager::add( GuiContext& ctx ) {
     p.title         = "Envelope Editor##enved_" + std::to_string( id );
     p.saved_dock_id = ctx.dock.default_dock_id;
     p.preview.init( W, H );
+
+    // The Mode window's "Build matrix…" opens a reference-mode panel: start from
+    // an empty component list and offer "Save as mode reference…" instead of
+    // "Apply to Matrix". Keep a valid target so the preview + polarization work.
+    if ( ctx.request_mode_build ) {
+        ctx.request_mode_build = false;
+        p.reference_mode  = true;
+        p.reference_name  = "mode_reference_" + std::to_string( id );
+        p.title           = "Mode Reference##moderef_" + std::to_string( id );
+        p.selected_target = ctx.envelopes.firstAvailable();
+        p.components.clear();
+        p.components.emplace_back();
+        p.selected_component = 0;
+        p.preview_dirty      = true;
+        panels.push_back( std::move( p ) );
+        return;
+    }
 
     // loadMatrixSnapshot reads host data (deviceToHostSync) — park the solver.
     p.selected_target = ctx.envelopes.firstAvailable();
@@ -273,7 +291,16 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     ImGui::EndChild(); // ##env_body (scrolling body)
 
-    {
+    if ( p.reference_mode ) {
+        const float avail = ImGui::GetContentRegionAvail().x;
+        if ( ImGui::Button( "Save as mode reference...", ImVec2( avail, 0 ) ) ) {
+            const std::string dir  = ctx.system().filehandler.workspacePath;
+            const std::string path = pickMatrixSavePath( dir, p.reference_name + ".npy" );
+            if ( !path.empty() ) savePanelMatrix( ctx, p, path );
+        }
+        attachTooltip( "Evaluate this envelope into a standalone matrix, save it to the workspace, "
+                       "and use it as a Mode-analysis reference." );
+    } else {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float btn_w = avail * 0.65f;
         if ( ImGui::Button( "Apply to Matrix", ImVec2( btn_w, 0 ) ) ) {

@@ -94,7 +94,7 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
     // general settings (grid, time, iterator, backend, path, ...) are kept.
     static const char* kSystemSpecific[] = { "--system", "--envelope", "--output",
                                              "--trackPoint", "--trackCut", "--matrixStats",
-                                             "--trackRadial", "--trackMode", "--trackEnergy" };
+                                             "--trackTopology", "--trackMode", "--trackEnergy" };
 
     std::string base = "--system " + system_override + "\n";
     std::istringstream iss( sys.toRunstring() );

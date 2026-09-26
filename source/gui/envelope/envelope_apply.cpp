@@ -294,6 +294,99 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     p.last_apply_status = "Applied at t=" + formatScientific( sys.p.t ) + " ps";
 }
 
+bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEditorPanel& p,
+                                                  PHOENIX::Output::MatrixData& out ) {
+    out = {};
+    auto& sys = ctx.system();
+    const int N_c = (int)sys.p.N_c, N_r = (int)sys.p.N_r;
+    const int N = N_c * N_r;
+    if ( N_c <= 0 || N_r <= 0 ) { p.last_apply_status = "Error: grid is empty"; return false; }
+
+    Envelope::Dimensions dim{
+        (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
+        sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
+    };
+    const Envelope::Polarization pol =
+        ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].polarization
+                                                      : Envelope::Polarization::Both;
+    const bool is_complex =
+        !ctx.envelopes.validIndex( p.selected_target ) || ctx.envelopes[p.selected_target].is_complex;
+
+    for ( auto& comp : p.components )
+        if ( comp.is_noise_layer ) resolveNoiseSeed( comp.noise );
+
+    Envelope tmp = buildEnvelopeFromPanel( p );
+
+    const bool      time_mode  = p.preview_time_mode;
+    const Type::real preview_t = (Type::real)( p.preview_follow_sim ? sys.p.t : p.preview_time );
+    const int       ng         = std::max( 1, tmp.groupSize() );
+    if ( time_mode ) {
+        tmp.temporal_envelope.assign( ng, Type::complex{ 1.0, 0.0 } );
+        tmp.updateTemporal( preview_t );
+    }
+    const auto groupWeight = [&]( int g ) {
+        if ( !time_mode ) return Type::complex{ 1.0, 0.0 };
+        return ( g < (int)tmp.temporal_envelope.size() ) ? tmp.temporal_envelope[g] : Type::complex{ 1.0, 0.0 };
+    };
+    const auto refillCache = [&]() { tmp.cache.resize( tmp.amp.size() ); };
+    auto applyAllNoiseBuf = [&]( auto* ptr ) {
+        Gui::applyAllNoise( p.components, ptr, (size_t)N_c, (size_t)N_r, sys.p.dx, sys.p.dy );
+    };
+
+    const bool have_components = ( !p.components.empty() && tmp.amp.size() > 0 );
+
+    if ( is_complex ) {
+        std::vector<Type::complex> buf( N, Type::complex{ 0.0, 0.0 } );
+        if ( have_components ) {
+            std::vector<Type::complex> slot( N );
+            for ( int g = 0; g < ng; g++ ) {
+                refillCache();
+                tmp.calculate( slot.data(), g, pol, dim );
+                const Type::complex w = groupWeight( g );
+                for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
+            }
+        }
+        applyAllNoiseBuf( buf.data() );
+        out.complex = true;
+        out.cols    = (std::size_t)N_c;
+        out.rows    = (std::size_t)N_r;
+        out.cdata   = std::move( buf );
+    } else {
+        std::vector<Type::real> buf( N, Type::real{ 0.0 } );
+        if ( have_components ) {
+            std::vector<Type::complex> slot( N );
+            for ( int g = 0; g < ng; g++ ) {
+                refillCache();
+                tmp.calculate( slot.data(), g, pol, dim );
+                const Type::real w = Math::real( groupWeight( g ) );
+                for ( int i = 0; i < N; i++ ) buf[i] += Math::real( slot[i] ) * w;
+            }
+        }
+        applyAllNoiseBuf( buf.data() );
+        out.complex = false;
+        out.cols    = (std::size_t)N_c;
+        out.rows    = (std::size_t)N_r;
+        out.rdata   = std::move( buf );
+    }
+    return true;
+}
+
+bool EnvelopeEditorManager::savePanelMatrix( GuiContext& ctx, EnvelopeEditorPanel& p,
+                                             const std::string& path ) {
+    PHOENIX::Output::MatrixData m;
+    if ( !buildPanelMatrixData( ctx, p, m ) ) return false;
+
+    const PHOENIX::Output::MatrixFormat fmt = PHOENIX::Output::formatFromPath( path );
+    std::string err;
+    if ( !PHOENIX::Output::writeMatrixFile( path, fmt, m, -1, {}, err ) ) {
+        p.last_apply_status = "Error: " + err;
+        return false;
+    }
+    ctx.saved_mode_reference = path;
+    p.last_apply_status      = "Saved reference: " + path;
+    return true;
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

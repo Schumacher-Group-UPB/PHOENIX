@@ -169,6 +169,16 @@ struct EnvelopeEditorPanel {
 
     std::string last_apply_status; ///< last apply/preview status message.
 
+    /**
+     * @brief Reference-build mode (opened by the Mode window's "Build matrix…").
+     * When set, the panel offers "Save as mode reference…", which evaluates the
+     * panel's envelope to a standalone host grid and writes it into the workspace
+     * (no device target required). The saved path is handed back through
+     * GuiContext::saved_mode_reference.
+     */
+    bool        reference_mode = false; ///< build a standalone reference matrix
+    std::string reference_name;         ///< default file stem for the saved reference
+
     bool live_apply        = false; ///< every preview rebuild is immediately pushed to the GPU matrix
     bool live_apply_warned = false; ///< set after the user confirms the first-use warning
 

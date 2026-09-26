@@ -30,7 +30,9 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     // A layout saved without these keys leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
     { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
-    { "analysis",         []( WindowRegistry& w ) -> bool& { return w.analysis.open; } },
+    { "observables",      []( WindowRegistry& w ) -> bool& { return w.observables.open; } },
+    { "topology",         []( WindowRegistry& w ) -> bool& { return w.topology.open; } },
+    { "mode",             []( WindowRegistry& w ) -> bool& { return w.mode.open; } },
     { "tracked_points",   []( WindowRegistry& w ) -> bool& { return w.tracked_points.open; } },
     { "tracked_cuts",     []( WindowRegistry& w ) -> bool& { return w.tracked_cuts.open; } },
     { "benchmark",        []( WindowRegistry& w ) -> bool& { return w.benchmark.open; } },
@@ -455,6 +457,14 @@ std::string pickProjectOpenPath( const std::string& default_dir ) {
 
 std::string pickSystemOpenPath( const std::string& default_dir ) {
     return nfdOpen( "PHOENIX system", "system", default_dir );
+}
+
+std::string pickMatrixOpenPath( const std::string& default_dir ) {
+    return nfdOpen( "PHOENIX matrix", "npy,ash,txt", default_dir );
+}
+
+std::string pickMatrixSavePath( const std::string& default_dir, const std::string& default_name ) {
+    return nfdSave( "PHOENIX matrix", "npy", default_dir, default_name );
 }
 
 std::string pickDirectoryPath( const std::string& default_dir ) {

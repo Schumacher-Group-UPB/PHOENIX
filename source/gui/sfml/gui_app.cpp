@@ -44,6 +44,7 @@
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/windows/tracked_topology.hpp"
 #include "gui/windows/window_registry.hpp"
 #include "system/change_timeline.hpp"
 #include "system/definition/system_catalog.hpp"
@@ -108,7 +109,7 @@ class GuiApp {
           solver_ctl_( session.system(), session.solver() ),
           timeline_recorder_( session.system().timeline ),
           ctx_{ session_, surface_.rw, solver_ctl_, colormaps_, matrices_, envelopes_,
-                dock_, panels_, env_editors_, tracked_points_, tracked_cuts_,
+                dock_, panels_, env_editors_, tracked_points_, tracked_cuts_, tracked_topologies_,
                 env_histories_, matrix_stats_, snapshots_, timeline_recorder_, notifications_, windows_,
                 popouts_, catalog_, setup_ } {}
 
@@ -262,7 +263,7 @@ class GuiApp {
         if ( !session_->hasSolver() ) return; // labels need a built registry for isComplex()
         auto& sys = session_->system();
 
-        bool point_added = false, cut_added = false;
+        bool point_added = false, cut_added = false, topology_added = false;
 
         for ( std::size_t si = 0; si < sys.analysis_point_tracks.size(); ++si ) {
             const auto& spec = sys.analysis_point_tracks[si];
@@ -317,24 +318,40 @@ class GuiApp {
             cut_added = true;
         }
 
+        // Topology tracks: the session registered one engine entity per CLI
+        // spec, in order, so engine_idx == si regardless of whether the matrix
+        // row resolves. The GUI model only adds label/registry bookkeeping.
+        for ( std::size_t si = 0; si < sys.analysis_topology_tracks.size(); ++si ) {
+            const auto& spec = sys.analysis_topology_tracks[si];
+            const int mi = findMatrixRow( ctx_, spec.matrix );
+            if ( mi < 0 ) continue;
+            TrackedTopology tt;
+            tt.matrix_idx = mi;
+            tt.engine_idx = (int)si;
+            tt.matrix     = ctx_.matrices[mi].name;
+            tt.label      = spec.tag.empty() ? ctx_.matrices[mi].label : spec.tag;
+            tracked_topologies_.add( std::move( tt ) );
+            topology_added = true;
+        }
+
         // matrixStats needs no seeding: the Overview readout already records every
         // registry row; the CLI spec merely names which ones the user cares about.
         if ( !sys.analysis_matrix_stats.empty() )
             ctx_.windows.overview.open = true;
 
-        if ( point_added ) ctx_.windows.tracked_points.open = true;
-        if ( cut_added )   ctx_.windows.tracked_cuts.open   = true;
+        if ( point_added )    ctx_.windows.tracked_points.open = true;
+        if ( cut_added )      ctx_.windows.tracked_cuts.open   = true;
+        if ( topology_added ) ctx_.windows.topology.open       = true;
 
-        // M6.2/M6.5: open the Analysis window when the system declares
-        // observables or the runstring configured radial/mode tracks. (The
-        // engine entities themselves were built by the session's setObservables.)
+        // Observables are system-declared or GUI-defined; mode tracks are read
+        // straight off the engine by the Mode window.
         const bool has_observables = !sys.analysis_observables.empty();
-        if ( has_observables || !sys.analysis_radial_tracks.empty() || !sys.analysis_mode_tracks.empty() )
-            ctx_.windows.analysis.open = true;
+        if ( has_observables )              ctx_.windows.observables.open = true;
+        if ( !sys.analysis_mode_tracks.empty() ) ctx_.windows.mode.open  = true;
 
-        cli_analysis_registered_ = point_added || cut_added || !sys.analysis_matrix_stats.empty()
-                                   || has_observables || !sys.analysis_radial_tracks.empty()
-                                   || !sys.analysis_mode_tracks.empty();
+        cli_analysis_registered_ = point_added || cut_added || topology_added
+                                   || !sys.analysis_matrix_stats.empty()
+                                   || has_observables || !sys.analysis_mode_tracks.empty();
     }
 
     // End the run and keep everything it produced.
@@ -931,6 +948,7 @@ class GuiApp {
     EnvelopeEditorManager env_editors_;
     TrackedPointSeries    tracked_points_;
     TrackedCutSeries      tracked_cuts_;
+    TrackedTopologySeries tracked_topologies_;
     EnvelopeHistorySet    env_histories_;
     MatrixStatsSeries     matrix_stats_;
     SnapshotManager       snapshots_;
@@ -1030,6 +1048,7 @@ class GuiApp {
             env_histories_.sample( session_->system(), solver_ctl_ );
             tracked_points_.sample( ctx_ );
             tracked_cuts_.sample( ctx_ );
+            tracked_topologies_.sample( ctx_ );
             matrix_stats_.sample( ctx_ );
         }
 

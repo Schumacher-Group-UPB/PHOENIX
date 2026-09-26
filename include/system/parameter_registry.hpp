@@ -392,7 +392,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
          k == "--historyMatrix" || k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;
     if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ||
-         k == "--trackRadial" || k == "--trackMode" || k == "--trackEnergy" )
+         k == "--trackTopology" || k == "--trackMode" || k == "--trackEnergy" )
         return HelpSection::Analysis;
     if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" || k == "--runs" )
         return HelpSection::Benchmark;
@@ -1175,16 +1175,16 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--matrixStats Psi+ tagname wf every 2\n--matrixStats pump+ tagname pump",
           .sub_rows = "tagname <label>	Output-series label (file component)\nevery <n>	Sample every Nth output-cadence hit (default 2)\nout <suffix>	CSV filename suffix (default stats)" },
 
-        { .cli_key = "--trackRadial",
-          .display_name = "Radial profile over time",
-          .tooltip = "Record an azimuthal-average radial profile each cadence and write a CSV",
+        { .cli_key = "--trackTopology",
+          .display_name = "Topological charge / vortex tracker",
+          .tooltip = "Track phase windings and vortices each cadence and write CSVs",
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .multi_value = true,
-          .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]",
-          .details = "Headless radial-profile tracker: each cadence bin the chosen component of <matrix> into <bins> annuli about <center> and record one row. Writes <outputPath>/analysis/<matrix>_<tag>_radial.csv with columns time_ps, r_0 .. r_{n-1}. Center defaults to the grid center; radius defaults to the nearest-edge distance. May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackRadial Psi+ tagname wf bins 64 comp abs2\n--trackRadial Psi+ tagname ring center 0 0 radius 20 bins 32",
-          .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Physical center (default: grid center)\nradius <r>	Outer radius (default: nearest edge)\nbins <n>	Number of annuli (default 64)\ncomp <c>	Component: abs / abs2 / re / im (default abs2)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default radial)" },
+          .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [min_radius <n>] [threshold <t>] [every <n>] [out <suffix>]",
+          .details = "Headless topological tracker: each cadence locate phase singularities (vortices) in the complex <matrix>, sum their charges and record the winding number of the region loop. Writes <outputPath>/analysis/<matrix>_<tag>_topology.csv (time_ps, total_charge, vortex_count, winding) and <matrix>_<tag>_vortices.csv (time_ps, track, x, y, charge). center/radius (radius > 0) restrict the tracked region and select the winding loop; min_radius excludes singularities near the boundary; threshold rejects candidates whose min corner amplitude is >= it. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackTopology Psi+ tagname wf\n--trackTopology Psi+ tagname core center 0 0 radius 20 min_radius 2",
+          .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Region centre (default: grid centre)\nradius <r>	Region radius and winding loop (0 = whole grid)\nmin_radius <n>	Exclude singularities within N cells of the boundary (default 1)\nthreshold <t>	Min corner amplitude to keep a candidate (default 0.1; <=0 disables)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default topology)" },
 
         { .cli_key = "--trackMode",
           .display_name = "Mode projection over time",

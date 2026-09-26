@@ -9,6 +9,7 @@
 
 #include <vector>
 #include "gui/envelope/envelope_edit_state.hpp"
+#include "misc/matrix_io.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -68,6 +69,17 @@ class EnvelopeEditorManager {
     void rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel& p );
     /** @brief Apply the panel's envelope (and noise) to its target matrix. */
     void applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, bool push_revision = true );
+
+    /**
+     * @brief Evaluate the panel's components into a standalone host grid (row-major,
+     *        N_r x N_c). No device target / solver required. Returns false on an
+     *        empty/degenerate grid; `p.last_apply_status` carries the reason.
+     */
+    bool buildPanelMatrixData( GuiContext& ctx, EnvelopeEditorPanel& p,
+                               PHOENIX::Output::MatrixData& out );
+
+    /** @brief Evaluate the panel's envelope and write it to @p path via Output::writeMatrixFile. */
+    bool savePanelMatrix( GuiContext& ctx, EnvelopeEditorPanel& p, const std::string& path );
 };
 
 } // namespace PHOENIX::Gui

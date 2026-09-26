@@ -249,8 +249,9 @@ bool SimulationSession::initializeSolver() {
                              system_.analysis_matrix_stats,
                              analysis_source_.get() );
 
-        // M6.2/M6.5: observables (from the system document) + radial/mode tracks
-        // (from the CLI), plus the scalar/parameter lookup their expressions use.
+        // Observables (system-declared + runtime) + topology/mode tracks (from
+        // the CLI or added at runtime), plus the scalar/parameter lookup their
+        // expressions use.
         // Scalars resolve exactly like derived formulas and guards (built-ins
         // such as dx / dV first, then the declared system values). The lookup
         // feeds a real scalar, so a complex derived value or an unknown name is
@@ -266,8 +267,8 @@ bool SimulationSession::initializeSolver() {
                                       + "; observable expressions read real scalars only" );
         } );
         std::string obs_err;
-        analysis_.setObservables( system_.analysis_observables, system_.analysis_radial_tracks,
-                                  system_.analysis_mode_tracks, obs_err );
+        analysis_.setTrackers( system_.analysis_observables, system_.analysis_topology_tracks,
+                               system_.analysis_mode_tracks, obs_err );
         if ( !obs_err.empty() )
             PHOENIX::print::warn( "Analysis observable/tracker warning:\n" + obs_err );
 
@@ -465,19 +466,20 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                             solver.cacheValues();
                         // No-op when no stats are registered (e.g. GUI-only tracks).
                         analysis_.sampleStats( system.p.t );
-                        // M6.2: scalar-key observables append a column to scalar.txt
-                        // (pushed into the solver's scalar series on the same tick,
-                        // so rows stay aligned); analysis-key observables and the
-                        // M6.5 radial/mode tracks accumulate in the engine.
-                        if ( !system.analysis_observables.empty() ) {
+                        // Observables: scalar-key ones append a column to
+                        // scalar.txt (pushed into the solver's scalar series on
+                        // the same tick, so rows stay aligned); analysis-key ones
+                        // accumulate in the engine. The engine is the source of
+                        // truth, so GUI-defined observables sample too.
+                        if ( analysis_.observableCount() > 0 ) {
                             analysis_.sampleObservables( system.p.t, [&solver]( const std::string& n, double v ) {
                                 solver.cache_map_scalar[n].push_back( (Type::real)v );
                             } );
                         }
                         // Sample the tracks the ENGINE holds, not the CLI vectors:
-                        // the GUI adds radial/mode tracks at runtime, which never
+                        // the GUI adds topology/mode tracks at runtime, which never
                         // appear in SystemParameters.
-                        if ( analysis_.radialCount() > 0 ) analysis_.sampleRadial( system.p.t );
+                        if ( analysis_.topologyCount() > 0 ) analysis_.sampleTopology( system.p.t );
                         if ( analysis_.modeCount() > 0 )   analysis_.sampleMode( system.p.t );
                         advance_channel( PHOENIX::OutputChannel::Stats, now_active );
                         serviced_any = true;

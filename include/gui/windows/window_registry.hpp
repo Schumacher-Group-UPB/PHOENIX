@@ -7,12 +7,13 @@
 
 #ifdef SFML_RENDER
 
-#include "gui/windows/analysis_window.hpp"
 #include "gui/windows/benchmark_window.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/menu_bar.hpp"
+#include "gui/windows/mode_window.hpp"
+#include "gui/windows/observables_window.hpp"
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/parameters_window.hpp"
 #include "gui/windows/project_dialog.hpp"
@@ -22,6 +23,7 @@
 #include "gui/windows/setup_window.hpp"
 #include "gui/windows/snapshot_preview_window.hpp"
 #include "gui/windows/timeline_window.hpp"
+#include "gui/windows/topology_window.hpp"
 #include "gui/windows/tracked_cuts_window.hpp"
 #include "gui/windows/tracked_points_window.hpp"
 
@@ -46,7 +48,9 @@ struct WindowRegistry {
     SnapshotsWindow     snapshots;
     ParametersWindow    parameters;           ///< Live editing of runtime parameters.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
-    AnalysisWindow      analysis;             ///< Observables + radial/mode tracker window.
+    ObservablesWindow   observables;          ///< User-defined figures of merit.
+    TopologyWindow      topology;             ///< Topological-charge / vortex tracker.
+    ModeWindow          mode;                 ///< Mode-projection tracks.
     TrackedPointsWindow tracked_points;       ///< Time series of tracked points.
     TrackedCutsWindow   tracked_cuts;         ///< Kymographs of tracked line cuts.
     BenchmarkWindow     benchmark;            ///< Runtime and isolated kernel benchmarks.

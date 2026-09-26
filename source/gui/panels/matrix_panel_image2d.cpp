@@ -19,6 +19,7 @@
 #include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/zoom_pan.hpp"
 #include "gui/windows/tracked_points.hpp"
+#include "gui/windows/tracked_topology.hpp"
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -460,6 +461,39 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 tracked.erase( tracked.begin() + remove_idx );
         }
         ImGui::PopID();
+    }
+
+    // Vortex markers of the enabled topology track bound to this matrix. The
+    // engine key is the declared matrix name, not the display label.
+    if ( ctx.tracked_topologies.show_overlay && !p.fft_shift && ctx.matrices.validIndex( p.selected ) ) {
+        const TrackedTopology* tt = ctx.tracked_topologies.forMatrix( ctx.matrices[p.selected].name );
+        if ( tt && !tt->latest.empty() ) {
+            for ( const auto& vt : tt->latest ) {
+                const float u  = ( (float)vt.x + 0.5f * (float)sys.p.L_x ) / (float)sys.p.L_x;
+                const float vv = ( (float)vt.y + 0.5f * (float)sys.p.L_y ) / (float)sys.p.L_y;
+                const float frac_c = ( u  - p.pan_u ) / uv_size;
+                const float frac_r = ( vv - p.pan_v ) / uv_size;
+                const float sx = img_cursor.x + frac_c * img_size.x;
+                const float sy = img_cursor.y + frac_r * img_size.y;
+                if ( sx < img_cursor.x || sx > img_p1.x || sy < img_cursor.y || sy > img_p1.y ) continue;
+
+                const ImU32 col = ( vt.charge > 0 )
+                    ? IM_COL32( 255, 80, 80, 230 )
+                    : IM_COL32( 90, 150, 255, 230 );
+                dl->AddCircleFilled( ImVec2( sx, sy ), 4.f, col );
+                if ( vt.charge > 1 || vt.charge < -1 )
+                    dl->AddCircle( ImVec2( sx, sy ), 8.f, col, 0, 1.5f );
+
+                char cbuf[16];
+                std::snprintf( cbuf, sizeof( cbuf ), "%+d", vt.charge );
+                const ImVec2 tsz  = ImGui::CalcTextSize( cbuf );
+                const ImVec2 tpos( sx - tsz.x * 0.5f, sy - 4.f - tsz.y - 3.f );
+                dl->AddRectFilled( ImVec2( tpos.x - 2.f, tpos.y - 1.f ),
+                                   ImVec2( tpos.x + tsz.x + 2.f, tpos.y + tsz.y + 1.f ),
+                                   IM_COL32( 0, 0, 0, 180 ) );
+                dl->AddText( tpos, col, cbuf );
+            }
+        }
     }
 
     if ( p.show_colorbar && ( !p.hist_min.empty() || ( p.is_result && p.result_range_valid ) ) ) {

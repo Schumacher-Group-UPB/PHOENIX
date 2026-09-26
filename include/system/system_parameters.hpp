@@ -392,15 +392,15 @@ class SystemParameters {
     std::vector<PHOENIX::Analysis::MatrixStatsSpec> analysis_matrix_stats;
 
     /**
-     * @brief M6.2/M6.5 analysis: `-- Observables --` (copied from the active
-     *        document), `--trackRadial` and `--trackMode` specs.
+     * @brief Analysis: `-- Observables --` (copied from the active document),
+     *        `--trackTopology` and `--trackMode` specs.
      *
-     * Filled by init(): observables from the system document, radials/modes from
-     * the CLI. Consumed by the AnalysisEngine through the session.
+     * Filled by init(): observables from the system document, topologies/modes
+     * from the CLI. Consumed by the AnalysisEngine through the session.
      */
-    std::vector<PHOENIX::Analysis::ObservableSpec>  analysis_observables;
-    std::vector<PHOENIX::Analysis::RadialTrackSpec> analysis_radial_tracks;
-    std::vector<PHOENIX::Analysis::ModeTrackSpec>   analysis_mode_tracks;
+    std::vector<PHOENIX::Analysis::ObservableSpec>    analysis_observables;
+    std::vector<PHOENIX::Analysis::TopologyTrackSpec> analysis_topology_tracks;
+    std::vector<PHOENIX::Analysis::ModeTrackSpec>     analysis_mode_tracks;
 
     bool analysis_requested = false; ///< True when any headless analysis tooling was requested on the command line.
 

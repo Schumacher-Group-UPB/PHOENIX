@@ -43,19 +43,52 @@ body uses ordinary `#if`.
 
 ---
 
+### Declaration syntax
+
+`-- Parameters --` and `-- Matrices --` share one declaration form:
+
+```
+<name> : <type> [| <type> ...] [= <default>] & <attribute> [<args>] & ...
+```
+
+- Type alternatives are separated by `|`, highest precision first (`complex64 | complex32`,
+  `float64 | float32 | float16`, …). Every attribute starts with `&`.
+- A line whose first non-blank character is `&` continues the previous declaration, so long
+  declarations wrap:
+
+  ```
+  gamma_c : float64 | float32 = 0.15 & range [0, inf) & unit ps^-1 & live
+          & description "Cavity photon loss rate."
+  ```
+
+- Comments are `//` (a whole line, or trailing). A `#` line outside a kernel body is an error: `#` is
+  reserved for the kernel preprocessor (`#if`).
+
 ### Adding a parameter
 
 Declare it in `-- Parameters --`:
 
 ```
-my_gain : float64 | float32 = 1.0 [0, inf) unit ps^-1 live
+my_gain : float64 | float32 = 1.0 & range [0, inf) & unit ps^-1 & live
+        & description "Gain of my extra term."
 ```
 
-- type alternatives, highest precision first (`complex64 | complex32`, `float64 | float32 | float16`, …);
-- `= <default>`, an optional `[<min>, <max>]` range or `{a, b, c}` value set, an optional `unit`;
-- `live` (editable in a running GUI session, re-baked) or `restart`.
+- `= <default>` is required; attributes are `& range [<min>, <max>)` (any bracket pair, `inf`
+  allowed) or `& set {a, b, c}`, `& unit <u>`, `& description "<text>"` (shown by `--help` and the
+  GUI), `& example "<cmd>"` (repeatable);
+- at most one of `& live` (editable in a running GUI session, re-baked), `& restart` or
+  `& structural`.
 
-Read it by name in a kernel body, or set it on the command line:
+A **derived** parameter is a typed formula over the built-in scalars (`dx`, `dy`, `dV`, `N_c`, `pi`,
+`minus_i`, the SI constants `h_bar` / `m_e` / `e_e`, …) and parameters declared earlier. It is
+re-evaluated after every edit, never per step, so it may not use `t`, `dt` or `t_max`:
+
+```
+my_rate : float64 | float32 = FORMULA(my_gain / h_bar_s)
+        & description "Gain in solver units."
+```
+
+Read it by name in a kernel body, or set a base parameter on the command line:
 
 ```
 --system gpscalar my_gain 2.5
@@ -66,34 +99,56 @@ Read it by name in a kernel body, or set it on the command line:
 Declare it in `-- Matrices --`:
 
 ```
-my_field : complex64 | complex32 & matrix & auxiliary & default 0.0
-my_state : complex64 | complex32 & matrix & state & only_when MY_GUARD & default 0.0
+my_field : complex64 | complex32 = 0.0 & auxiliary
+my_state : complex64 | complex32 = 0.0 & state & output & only_when MY_GUARD
+         & init envelope my_seed
 ```
 
-- **role**: `state` (integrated by the solver), `input`, `output` or `auxiliary`;
-- **attributes**: `& default <v>`, `& output [<name>]`, `& fft [mask <mask>]`, `& error_exclude`,
-  `& label "<text>"`, `& regen`, `& only_when <guard>`, `& normalize`, `& init <layer> …`.
+- **role** (exactly one, required): `& state` (integrated by the solver), `& input` or `& auxiliary`;
+- `= <v>` after the type is the fill default;
+- **flags**: `& output` (written to disk), `& envelope` (see below), `& normalize`, `& error_exclude`
+  (state only), `& regen`;
+- **attributes**: `& file_name <name>` (on-disk name, default: the matrix name), `& fft` or
+  `& fft mask <matrix>`, `& label "<text>"`, `& group <tag>`, `& count <n>`, `& only_when <guard>`
+  (the matrix exists only when the guard holds);
+- **init layers** (repeatable, applied in order): `& init envelope <matrix>`, `& init file "<path>"`,
+  `& init copy <matrix>`, `& init random <flavour> [scale <parameter>]`, `& init empty`.
 
 `state` matrices are the ones the iterator integrates, and their number is arbitrary. Initialize them
-with the declared `& init` layers (`envelope` / `file` / `empty` / `random` / `copy <matrix>`) rather
-than hand-written C++.
+with the declared `& init` layers rather than hand-written C++.
 
 ### Adding an envelope
 
-Declare a slot in `-- Envelopes --`:
+An envelope slot is an input matrix flagged `& envelope`; there is no separate envelopes section:
 
 ```
-mySlot : target my_field, complex, spatial, temporal
+my_seed : complex64 | complex32 = 0.0 & input & envelope
+my_pump : float64 | float32 | float16 = 0.0 & input & envelope & label "my pump"
 ```
 
-`spatial` and/or `temporal`, `complex` or `real`, optional `polarization both`. A temporal slot
-automatically gets `mySlot_amp` / `mySlot_amp_next` amplitude vectors. Populate it from the CLI:
+The slot name is the matrix name. The parser synthesizes the amplitude vectors `my_pump_amp` /
+`my_pump_amp_next` and the count scalar `n_my_pump`. Populate it from the CLI:
 
 ```
---envelope mySlot 1.0 add width 10 10 time iexp 0 50 0.1
+--envelope my_pump 1.0 add width 10 10 time iexp 0 50 0.1
 ```
 
-Multiple slots may target one matrix; they stack in declaration order.
+Repeating `--envelope my_pump ...` stacks blocks in order. A state takes an envelope as its initial
+condition with `& init envelope <slot>`.
+
+### Adding an observable
+
+An observable is a reduced scalar (`sum`, `mean`, `max`, `min`, `absmax`) over a pointwise
+expression of the matrices, parameters and `coord_x` / `coord_y`, sampled on the stats cadence.
+`& key scalar` (the default) appends a column to `scalar.txt`; `& key analysis` writes
+`analysis/observable_<name>.csv`, optionally only `& every <n>`th sample. The built-ins declare none;
+for example:
+
+```
+-- Observables --
+// norm        : sum cabs2(in(psi)) & unit 1
+// left_weight : sum cabs2(in(psi)) * step(0.0 - coord_x) & key analysis & every 2
+```
 
 ### Adding a guard
 

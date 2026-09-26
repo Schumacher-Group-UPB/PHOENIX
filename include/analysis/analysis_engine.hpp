@@ -26,7 +26,9 @@
 #include "analysis/observable_expr.hpp"
 #include "analysis/series.hpp"
 #include "analysis/spectral_analysis.hpp"
+#include "analysis/topology.hpp"
 #include "core/types.hpp"
+#include "misc/matrix_io.hpp"
 
 namespace PHOENIX::Analysis {
 
@@ -80,16 +82,25 @@ struct ObservableSpec {
     std::string out_suffix = "observable"; ///< CSV filename component.
 };
 
-/** @brief CLI-parsed radial-profile specification (M6.5 `--trackRadial`). */
-struct RadialTrackSpec {
-    std::string matrix;            ///< Matrix name.
+/** @brief One frequency/position-continuity vortex trajectory. */
+struct VortexTrack {
+    int    id = 0;                 ///< stable 1-based id within the track's topology series.
+    int    charge = 0;             ///< charge of the tracked singularity.
+    double last_x = 0.0, last_y = 0.0; ///< continuity anchor (physical position).
+    double last_t = 0.0;           ///< time of the last matched sample.
+    std::vector<double> t, x, y;   ///< per-sample trajectory (physical coords).
+};
+
+/** @brief CLI-parsed topological-charge specification (`--trackTopology`). */
+struct TopologyTrackSpec {
+    std::string matrix;            ///< Complex matrix name.
     std::string tag;               ///< Output label.
-    double center_x = 0.0, center_y = 0.0; ///< Physical center (default grid center = 0).
-    double radius = 0.0;           ///< Outer radius (0 = nearest edge).
-    int    bins = 64;              ///< Number of annuli.
-    std::string comp = "abs2";     ///< abs | abs2 | re | im.
+    double center_x = 0.0, center_y = 0.0; ///< Region centre (physical; default grid centre = 0).
+    double radius = 0.0;           ///< Region radius (0 = whole grid; also selects the winding loop).
+    int    min_radius = 1;         ///< Exclude singularities within N cells of the boundary.
+    double threshold = 0.1;        ///< Reject candidates whose min corner amplitude is >= this.
     int every = 1;                 ///< Sample every N cadence hits.
-    std::string out_suffix = "radial";
+    std::string out_suffix = "topology";
 };
 
 /** @brief CLI-parsed mode-projection specification (M6.5 `--trackMode`). */
@@ -108,12 +119,18 @@ struct ObservableSeriesView {
     const std::vector<double>* times  = nullptr;
     const std::vector<double>* values = nullptr;
 };
-/** @brief GUI/consumer read-only view of one radial track's accumulated series. */
-struct RadialSeriesView {
+/** @brief GUI/consumer read-only view of one topology track's accumulated series. */
+struct TopologySeriesView {
     std::string matrix, tag;
-    int bins = 0;
-    const std::vector<double>*                  times    = nullptr;
-    const std::vector<std::vector<double>>*     profiles = nullptr;
+    bool   has_region = false;             ///< true when a finite region/winding loop was set.
+    double center_x = 0.0, center_y = 0.0; ///< region centre (physical).
+    double radius = 0.0;                   ///< region radius (0 = whole grid).
+    const std::vector<double>* times        = nullptr; ///< sample times (ps).
+    const std::vector<double>* total_charge = nullptr; ///< net charge in the region.
+    const std::vector<double>* vortex_count = nullptr; ///< vortex count in the region.
+    const std::vector<double>* winding      = nullptr; ///< winding number of the region loop (0 when none).
+    const std::vector<std::vector<Vortex>>* vortices = nullptr; ///< detected vortices per sample.
+    const std::vector<VortexTrack>*         tracks   = nullptr; ///< continuity-tracked trajectories.
 };
 /** @brief GUI/consumer read-only view of one mode track's accumulated series. */
 struct ModeSeriesView {
@@ -216,16 +233,24 @@ class AnalysisEngine {
     void sampleStats( double t );
 
     /**
-     * @brief Register the `-- Observables --` specs (M6.2) and the M6.5
-     *        `--trackRadial` / `--trackMode` specs.
+     * @brief Register the observable specs (system-declared + runtime) and the
+     *        topology / mode tracker specs.
      *
      * Parses each observable expression eagerly; a parse failure is reported
-     * through @p error and skips that observable (the rest still run).
+     * through @p error and skips that observable (the rest still run). Mode
+     * specs load their reference file here; a failed read is reported too.
      */
-    void setObservables( std::vector<ObservableSpec>  observables,
-                         std::vector<RadialTrackSpec> radials,
-                         std::vector<ModeTrackSpec>   modes,
-                         std::string&                 error );
+    void setTrackers( std::vector<ObservableSpec>     observables,
+                      std::vector<TopologyTrackSpec>  topologies,
+                      std::vector<ModeTrackSpec>      modes,
+                      std::string&                    error );
+
+    /**
+     * @brief Register one observable at runtime (GUI). Parses the expression and
+     *        appends it. @return the observable index, or -1 on a parse failure
+     *        (with the reason in @p error).
+     */
+    int addObservable( const ObservableSpec& spec, std::string& error );
 
     /**
      * @brief Scalar/parameter lookup used by observable expressions. Set by the
@@ -242,28 +267,41 @@ class AnalysisEngine {
      */
     void sampleObservables( double t, const std::function<void( const std::string&, double )>& on_scalar );
 
-    /** @brief Sample the radial profiles (M6.5). */
-    void sampleRadial( double t );
-    /** @brief Sample the mode projections (M6.5). */
+    /** @brief Sample the topology (vortex) tracks. */
+    void sampleTopology( double t );
+    /** @brief Sample the mode projections. */
     void sampleMode( double t );
 
     /**
-     * @brief Register a radial/mode track at runtime (GUI). Sampled but never
+     * @brief Register a topology track at runtime (GUI). Sampled but never
      * written to CSV (`runtime_only`). Caller holds the display lock.
      * @return the entity index.
      */
-    int addRadial( const RadialTrackSpec& spec );
-    /** @brief Register a mode track at runtime (GUI). @return the entity index. */
-    int addMode( const ModeTrackSpec& spec );
+    int addTopology( const TopologyTrackSpec& spec );
+    /**
+     * @brief Register a mode track at runtime (GUI).
+     *
+     * When @p ref is non-null the reference is taken in memory (envelope build /
+     * snapshot / live state / history frame); otherwise `spec.reference_file` is
+     * read. Sampled but never written to CSV (`runtime_only`).
+     * @return the entity index.
+     */
+    int addMode( const ModeTrackSpec& spec, const PHOENIX::Output::MatrixData* ref = nullptr );
+
+    /**
+     * @brief Copy a resolved matrix snapshot into a standalone MatrixData (GUI
+     *        reference source: live state). Caller holds the display lock.
+     */
+    bool captureMatrix( const std::string& name, PHOENIX::Output::MatrixData& out ) const;
 
     /** @brief Number of registered observables (including malformed-skipped? no — only valid). */
     int observableCount() const { return (int)observables_.size(); }
     /** @brief Read-only view of observable @p index (bounds-checked). */
     bool observableAt( int index, ObservableSeriesView& out ) const;
-    /** @brief Number of registered radial tracks. */
-    int radialCount() const { return (int)radials_.size(); }
-    /** @brief Read-only view of radial track @p index (bounds-checked). */
-    bool radialAt( int index, RadialSeriesView& out ) const;
+    /** @brief Number of registered topology tracks. */
+    int topologyCount() const { return (int)topologies_.size(); }
+    /** @brief Read-only view of topology track @p index (bounds-checked). */
+    bool topologyAt( int index, TopologySeriesView& out ) const;
     /** @brief Number of registered mode tracks. */
     int modeCount() const { return (int)modes_.size(); }
     /** @brief Read-only view of mode track @p index (bounds-checked). */
@@ -271,15 +309,15 @@ class AnalysisEngine {
 
     /**
      * @brief Write every accumulated series / spectrum / kymograph / stats /
-     * observable / radial / mode table to CSV under `out_dir/analysis/`. Returns
+     * observable / topology / mode table to CSV under `out_dir/analysis/`. Returns
      * the number of files written.
      */
     size_t finish( const std::string& out_dir );
 
-    /** @brief Whether no point/cut/stats/observable/radial/mode spec is registered. */
+    /** @brief Whether no point/cut/stats/observable/topology/mode spec is registered. */
     bool empty() const {
         return points_.empty() && cuts_.empty() && stats_.empty() && observables_.empty()
-            && radials_.empty() && modes_.empty();
+            && topologies_.empty() && modes_.empty();
     }
 
     /**
@@ -350,13 +388,18 @@ class AnalysisEngine {
         std::vector<double>  times;   ///< analysis-key time series
         std::vector<double>  values;  ///< analysis-key value series
     };
-    /** @brief Per-radial state: spec and accumulated profile rows. */
-    struct RadialState {
-        RadialTrackSpec               spec;    ///< the spec this state was built from
-        int                           counter = 0;
-        std::vector<double>           times;   ///< time series
-        std::vector<std::vector<double>> profiles; ///< one row of `bins` values per sample
-        bool                          runtime_only = false; ///< GUI-added: never exported
+    /** @brief Per-topology state: spec and accumulated charge/vortex series. */
+    struct TopologyState {
+        TopologyTrackSpec              spec;    ///< the spec this state was built from
+        int                            counter = 0;
+        std::vector<double>            times;         ///< sample times
+        std::vector<double>            total_charge;  ///< net charge in the region
+        std::vector<double>            vortex_count;  ///< vortices in the region
+        std::vector<double>            winding;       ///< winding of the region loop (0 if none)
+        std::vector<std::vector<Vortex>> vortices;    ///< detected vortices per sample
+        std::vector<VortexTrack>       tracks;        ///< continuity-tracked trajectories
+        int                            next_track_id = 1; ///< next trajectory id
+        bool                           runtime_only = false; ///< GUI-added: never exported
     };
     /** @brief Per-mode state: spec and accumulated overlap rows. */
     struct ModeState {
@@ -377,9 +420,9 @@ class AnalysisEngine {
     std::vector<PointState> points_; ///< registered point tracks
     std::vector<CutState>   cuts_;   ///< registered line cuts
     std::vector<StatsState> stats_;  ///< registered per-matrix stats
-    std::vector<ObservableState> observables_; ///< registered M6.2 observables
-    std::vector<RadialState>     radials_;     ///< registered M6.5 radial tracks
-    std::vector<ModeState>       modes_;       ///< registered M6.5 mode tracks
+    std::vector<ObservableState> observables_; ///< registered observables
+    std::vector<TopologyState>   topologies_;  ///< registered topology tracks
+    std::vector<ModeState>       modes_;       ///< registered mode tracks
 
     std::function<double( const std::string& )> scalar_lookup_; ///< expression scalar source
 
@@ -398,8 +441,8 @@ class AnalysisEngine {
     size_t writeStats( const StatsState& s, const std::string& dir ) const;
     /** @brief Write the analysis-key observable series to CSV; returns files written. */
     size_t writeObservables( const std::string& dir ) const;
-    /** @brief Write the radial-profile series to CSV; returns files written. */
-    size_t writeRadials( const std::string& dir ) const;
+    /** @brief Write the topology (charge + vortex) series to CSV; returns files written. */
+    size_t writeTopologies( const std::string& dir ) const;
     /** @brief Write the mode-projection series to CSV; returns files written. */
     size_t writeModes( const std::string& dir ) const;
 };

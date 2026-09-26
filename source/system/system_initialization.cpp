@@ -223,6 +223,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "m_e", "me", "electron_mass" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--m_e has been removed. Set the system's effective mass instead, e.g. `--system gpscalar m_eff <value>`." );
 
+    // The radial-profile tracker was replaced by the topological (vortex)
+    // tracker. `--trackRadial` is a hard error naming the replacement.
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "trackRadial", "track-radial" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--trackRadial has been replaced by --trackTopology (topological charge / vortex tracking). Use `--trackTopology <matrix> tagname <label> [center <cx> <cy>] [radius <r>]`." );
+
     // Parse a `every <X> [it|ps|s]` cadence clause starting at `i`; returns the
     // index just past the clause. `found` reports whether `every` (or a bare
     // numeric value) was present. Defaults to the `it` unit.
@@ -272,6 +277,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // by a cadence clause, so an existing matrix name never becomes a keyword.
     // The generic registry pass skips --output (multi_value), so it is parsed
     // here.
+    bool output_cadence_given = false; ///< whether `--output ... every` set the global cadence
     {
         // Re-establish the defaults so a repeated init() cannot accumulate keys
         // or stale channel overrides. An explicit token list replaces the
@@ -298,7 +304,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( is_cadence_start( argv[i] ) ) {
                     bool found = false; Cadence parsed{};
                     const int after = parseCadenceClause( i, block_end, "--output", found, parsed );
-                    if ( found ) output_schedule.global = parsed;
+                    if ( found ) { output_schedule.global = parsed; output_cadence_given = true; }
                     if ( after <= i ) ++i; else i = after;
                     continue;
                 }
@@ -856,31 +862,32 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    // --trackRadial <matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]
+    // --trackTopology <matrix> tagname <label> [center <cx> <cy>] [radius <r>]
+    //                [min_radius <n>] [threshold <t>] [every <n>] [out <suffix>]
     {
         int search = 0;
         for ( ;; ) {
             const int flag_idx = PHOENIX::CLIO::findInArgv(
-                std::vector<std::string>{ "trackRadial", "track-radial" }, argc, argv, search, "--" );
+                std::vector<std::string>{ "trackTopology", "track-topology" }, argc, argv, search, "--" );
             if ( flag_idx == -1 ) break;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
-            PHOENIX::Analysis::RadialTrackSpec spec;
+            PHOENIX::Analysis::TopologyTrackSpec spec;
             int i = flag_idx + 1;
             auto is_kw = []( const char* t ) {
                 const std::string s( t ? t : "" );
-                return s == "tagname" || s == "center" || s == "radius" || s == "bins" ||
-                       s == "comp" || s == "every" || s == "out";
+                return s == "tagname" || s == "center" || s == "radius" || s == "min_radius" ||
+                       s == "threshold" || s == "every" || s == "out";
             };
             if ( i < block_end && !is_kw( argv[i] ) ) spec.matrix = argv[i++];
             for ( ; i < block_end; ) {
                 const int before = i;
                 if ( isBlockSeparator( argv[i] ) ) { i++; continue; }
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackRadial" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "radius", spec.radius, "trackRadial" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "bins", spec.bins, "trackRadial" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "comp", spec.comp, "trackRadial" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackRadial" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackRadial" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "tagname", spec.tag, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "radius", spec.radius, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "min_radius", spec.min_radius, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "threshold", spec.threshold, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "every", spec.every, "trackTopology" ) ) continue;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "out", spec.out_suffix, "trackTopology" ) ) continue;
                 if ( std::string( argv[i] ) == "center" && i + 2 < block_end ) {
                     spec.center_x = std::atof( argv[i + 1] );
                     spec.center_y = std::atof( argv[i + 2] );
@@ -890,11 +897,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( i == before ) { i++; }
             }
             if ( spec.matrix.empty() ) {
-                PHOENIX::print::warn( "--trackRadial requires a matrix name" );
+                PHOENIX::print::warn( "--trackTopology requires a matrix name" );
             } else {
                 if ( spec.tag.empty() )
-                    spec.tag = "radial" + std::to_string( analysis_radial_tracks.size() + 1 );
-                analysis_radial_tracks.push_back( std::move( spec ) );
+                    spec.tag = "topology" + std::to_string( analysis_topology_tracks.size() + 1 );
+                analysis_topology_tracks.push_back( std::move( spec ) );
                 analysis_requested = true;
             }
             search = flag_idx + 1;
@@ -946,6 +953,25 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         PHOENIX::print::warn( "--trackEnergy is available only when the active system declares an energy functional "
                               "(as `-- Observables --` entries such as kinetic/potential/interaction/total); none is "
                               "declared, so no energy CSV is written." );
+    }
+
+    // Headless analysis trackers sample on the measurement channels. With no
+    // explicit `--output ... every` the schedule keeps its wall-clock default,
+    // and a fast run can finish before the first tick — leaving every analysis
+    // CSV empty. When the user did not set a cadence, give the channels the
+    // requested trackers need a simulation-time cadence (a fixed number of
+    // samples across the run) so a bare `--trackX` run always produces data.
+    if ( analysis_requested && !output_cadence_given ) {
+        const double  span = std::max<double>( (double)t_max, 1e-3 );
+        const Cadence def{ (Type::real)( span / 200.0 ), CadenceUnit::Picoseconds, true };
+        const auto    enable = [&]( OutputChannel ch, bool used ) {
+            if ( used && !output_schedule.isOverridden( ch ) ) output_schedule.set( ch, def );
+        };
+        enable( OutputChannel::Stats,
+                !analysis_matrix_stats.empty() || !analysis_observables.empty()
+                    || !analysis_topology_tracks.empty() || !analysis_mode_tracks.empty() );
+        enable( OutputChannel::Points, !analysis_point_tracks.empty() );
+        enable( OutputChannel::Cuts,   !analysis_cut_tracks.empty() );
     }
 
     // --benchmark [from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose]
@@ -1669,13 +1695,13 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
            << " every " << spec.every
            << " out " << spec.out_suffix << "\n";
     }
-    for ( const auto& spec : analysis_radial_tracks ) {
-        ss << "--trackRadial " << spec.matrix
+    for ( const auto& spec : analysis_topology_tracks ) {
+        ss << "--trackTopology " << spec.matrix
            << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
            << " center " << spec.center_x << " " << spec.center_y
            << " radius " << spec.radius
-           << " bins " << spec.bins
-           << " comp " << spec.comp
+           << " min_radius " << spec.min_radius
+           << " threshold " << spec.threshold
            << " every " << spec.every
            << " out " << spec.out_suffix << "\n";
     }

@@ -86,6 +86,12 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
 
     table.push_back( { "Kymograph##kymo", "Kymograph", []( GuiContext& c ) { c.windows.tracked_cuts.render( c ); } } );
 
+    // The former tabbed "Analysis" window is split into three first-class
+    // windows, each mirroring the points/cuts settings-then-results pattern.
+    table.push_back( { kObservablesWindowId, "Observables", []( GuiContext& c ) { c.windows.observables.render( c ); } } );
+    table.push_back( { kTopologyWindowId, "Topology", []( GuiContext& c ) { c.windows.topology.render( c ); } } );
+    table.push_back( { kModeWindowId, "Mode", []( GuiContext& c ) { c.windows.mode.render( c ); } } );
+
     // Per-cut kymograph FFT windows: registered only while that cut's FFT
     // toggle is on, so each docks/pops like any other window and disappears
     // when the toggle (or the cut) goes away — a popout of a removed FFT
@@ -123,9 +129,6 @@ WindowTable buildWindowTable( GuiContext& ctx ) {
     if ( ctx.hasSolver() || ctx.windows.benchmark.hasStoppedTimings() )
         table.push_back( { "Benchmarking##bench", "Benchmarking", []( GuiContext& c ) { c.windows.benchmark.render( c ); } } );
     if ( ctx.hasSolver() )
-        table.push_back( { kAnalysisWindowId, "Analysis",
-                           []( GuiContext& c ) { c.windows.analysis.render( c ); } } );
-    if ( ctx.hasSolver() )
         table.push_back( { "Snapshot Preview##snapprev", "Snapshot Preview", []( GuiContext& c ) { c.windows.snapshot_preview.render( c ); } } );
     // Snapshot comparison is host-side (compares stored host vectors), so it is
     // listed in BOTH modes like the Snapshots window; only the "live state"
@@ -152,7 +155,9 @@ bool* windowOpenFlag( GuiContext& ctx, const std::string& id ) {
     if ( id == "Parameters" )              return &w.parameters.open;
     if ( id == "Snapshots##snap" )         return &w.snapshots.open;
     if ( id == "Overview##ovw" )           return &w.overview.open;
-    if ( id == kAnalysisWindowId )         return &w.analysis.open;
+    if ( id == kObservablesWindowId )      return &w.observables.open;
+    if ( id == kTopologyWindowId )         return &w.topology.open;
+    if ( id == kModeWindowId )             return &w.mode.open;
     if ( id == kTimeEvolutionWindowId )    return &w.tracked_points.open;
     if ( id == kTimeEvolutionFftWindowId ) return &w.tracked_points.show_fft_;
     if ( id == "Kymograph##kymo" )         return &w.tracked_cuts.open;

@@ -148,6 +148,12 @@ std::string pickProjectOpenPath( const std::string& default_dir );
  */
 std::string pickSystemOpenPath( const std::string& default_dir );
 
+/** @brief Native file-dialog helper for opening a PHOENIX matrix (.npy/.ash/.txt). Returns "" when cancelled. */
+std::string pickMatrixOpenPath( const std::string& default_dir );
+
+/** @brief Native file-dialog helper for saving a PHOENIX matrix (default .npy). Returns "" when cancelled. */
+std::string pickMatrixSavePath( const std::string& default_dir, const std::string& default_name );
+
 /**
  * @brief Native folder picker (the Setup window's workspace browse button). Lives here
  * with the other NFD-backed dialogs rather than in a window's anonymous

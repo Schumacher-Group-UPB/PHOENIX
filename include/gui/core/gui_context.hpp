@@ -80,6 +80,7 @@ class PanelManager;
 class EnvelopeEditorManager;
 class TrackedPointSeries;
 class TrackedCutSeries;
+class TrackedTopologySeries;
 class EnvelopeHistorySet;
 class MatrixStatsSeries;
 class SnapshotManager;
@@ -187,6 +188,7 @@ struct GuiContext {
     EnvelopeEditorManager& env_editors;       ///< envelope editor panels.
     TrackedPointSeries&    tracked_points;    ///< tracked-point time series.
     TrackedCutSeries&      tracked_cuts;      ///< tracked line-cut time series.
+    TrackedTopologySeries& tracked_topologies; ///< tracked topological series.
     EnvelopeHistorySet&    env_histories;     ///< envelope value histories.
     MatrixStatsSeries&     matrix_stats;      ///< per-matrix min/max histories.
     SnapshotManager&       snapshots;         ///< saved matrix snapshots.
@@ -275,6 +277,18 @@ struct GuiContext {
      * SetupWindow, which clears it.
      */
     bool goto_setup_project_tab = false;
+
+    /**
+     * @brief Mode-reference build handoff (Mode window <-> envelope editor).
+     *
+     * The Mode window's "Build matrix…" sets @c request_mode_build and calls
+     * EnvelopeEditorManager::add(), which opens a panel in reference mode and
+     * clears the flag. When such a panel saves its grid, it writes the path into
+     * @c saved_mode_reference; the Mode window consumes it (and clears it) on its
+     * next frame. Avoids windows holding references to each other.
+     */
+    bool        request_mode_build   = false; ///< open a reference-mode editor panel
+    std::string saved_mode_reference;         ///< path of the last reference-mode save
 };
 
 } // namespace PHOENIX::Gui
