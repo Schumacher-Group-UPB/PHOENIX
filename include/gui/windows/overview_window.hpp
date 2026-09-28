@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include <cstdint>
 #include <deque>
 #include <string>
 #include <vector>
@@ -83,6 +84,7 @@ struct MatrixStatsEntry {
     std::deque<float> min_re, max_re; ///< min / max Re
     std::deque<float> min_im, max_im; ///< min / max Im
     std::deque<float> mean_abs;   ///< mean |z|
+    std::uint64_t     engine_version = 0; ///< store append version last mirrored (copy gating)
     static constexpr int kMaxHist = 512; ///< per-series ring capacity
 };
 
@@ -108,6 +110,12 @@ class MatrixStatsSeries {
    private:
     static constexpr int kSampleEvery = 2; ///< frames between scans
     int                  counter_ = 0;     ///< frame counter for the scan cadence
+    /**
+     * @brief Whether the store entities were registered for the currently open
+     * Overview. Registration happens when the window opens, so a run that never
+     * opens the Overview pays no per-matrix device reductions (E1 subplan 05).
+     */
+    bool                 registered_ = false;
 };
 
 /**

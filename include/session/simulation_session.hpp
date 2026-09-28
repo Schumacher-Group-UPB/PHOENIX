@@ -9,6 +9,7 @@
 
 #include "analysis/analysis_engine.hpp"
 #include "misc/solver_thread.hpp"
+#include "session/output_worker.hpp"
 #include "system/phoenix_project.hpp"
 
 /**
@@ -175,6 +176,13 @@ class SimulationSession {
      */
     PHOENIX::Analysis::AnalysisEngine                           analysis_;
     std::unique_ptr<PHOENIX::Analysis::MatrixSource>            analysis_source_; ///< transport feeding the analysis engine.
+    /**
+     * @brief Dedicated output/analysis thread. The solver thread performs the
+     *        batched device read and hands the owned snapshot to this worker,
+     *        which runs the O(N²) observable/topology/mode CPU passes off the
+     *        per-tick critical path and commits the results under the display lock.
+     */
+    PHOENIX::OutputAnalysisWorker                               worker_;
     std::unique_ptr<Solver>           solver_;           ///< the run's solver, when one exists.
     std::thread                       thread_;           ///< the worker thread, when running.
     SolverThreadState                 thread_state_;     ///< solver/GUI handshake state.

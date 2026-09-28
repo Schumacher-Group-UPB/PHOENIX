@@ -16,9 +16,11 @@
 
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -164,6 +166,57 @@ struct MatrixSlice {
 /** @brief The four component vectors of one device-side line read. */
 struct CutSamples {
     std::vector<float> abs, re, im, arg; ///< parallel component series (slice length)
+};
+
+/** @brief A fully-owned host snapshot the off-thread analysis worker computes against. */
+struct AnalysisSnapshot {
+    double                                             t = 0.0;  ///< simulation time of the snapshot
+    std::map<std::string, PHOENIX::Output::MatrixData> matrices; ///< resolved matrix copies, by name
+    std::map<std::string, double>                      scalars;  ///< resolved scalar values, by name
+};
+
+/**
+ * @brief One unit of off-thread analysis work.
+ *
+ * The solver thread fills the due lists and the owned snapshot under the display
+ * lock; the worker computes without holding any lock; the worker then appends the
+ * results under the display lock. Because compute() runs unlocked it never holds
+ * the display mutex while scanning a grid, so the solver's next batch is not
+ * blocked. The structure version is captured at snapshot time and re-checked at
+ * commit, so a GUI structural edit supersedes an in-flight batch.
+ */
+struct AnalysisBatch {
+    double        t = 0.0;               ///< simulation time
+    std::uint64_t structure_version = 0; ///< engine structure when the batch was built
+    AnalysisSnapshot snapshot;           ///< owned host data
+    std::vector<int> observables_due;    ///< observable indices due this tick
+    std::vector<int> topologies_due;     ///< topology indices due this tick
+    std::vector<int> modes_due;          ///< mode indices due this tick
+
+    /** @brief One computed observable value. */
+    struct ObservableResult { int index = -1; double value = 0.0; };
+    /** @brief One computed topology sample: kept vortices + loop winding + association tolerance. */
+    struct TopologyResult { int index = -1; double winding = 0.0, tol = 0.0; std::vector<Vortex> kept; };
+    /** @brief One computed mode overlap row. */
+    struct ModeResult { int index = -1; double re = 0.0, im = 0.0, abs = 0.0, phase = 0.0, pop = 0.0; };
+
+    std::vector<ObservableResult> observables; ///< compute() output
+    std::vector<TopologyResult>   topologies;  ///< compute() output
+    std::vector<ModeResult>       modes;       ///< compute() output
+
+    /** @brief Whether the batch has any due entity. */
+    bool empty() const {
+        return observables_due.empty() && topologies_due.empty() && modes_due.empty();
+    }
+
+    /** @brief Approximate owned-snapshot bytes, for the worker's memory budget. */
+    std::size_t snapshotBytes() const {
+        std::size_t bytes = 0;
+        for ( const auto& entry : snapshot.matrices )
+            bytes += entry.second.cdata.size() * sizeof( Type::complex )
+                   + entry.second.rdata.size() * sizeof( Type::real );
+        return bytes;
+    }
 };
 
 /** @brief Transport abstraction: resolves a matrix name to a host snapshot. */
@@ -322,6 +375,57 @@ class AnalysisEngine {
     void sampleMode( double t );
 
     /**
+     * @brief Off-thread analysis pipeline (E1 subplan 05).
+     *
+     * The observable/topology/mode CPU passes are O(N²) host scans. Instead of
+     * running them on the solver thread, the session builds a batch on the solver
+     * thread (collectDue + resolveSnapshot, both under the display lock), hands it
+     * to the output worker which runs compute() unlocked, then commits the results
+     * back under the display lock. The synchronous sampleObservables/Topology/Mode
+     * wrappers below stay API-compatible and now run the same pipeline inline.
+     */
+
+    /** @brief Whether any observable/topology/mode is registered (the worker path). */
+    bool hasOffThreadWork() const {
+        return !observables_.empty() || !topologies_.empty() || !modes_.empty();
+    }
+
+    /**
+     * @brief Advance the cadence counters and record the entities due this tick.
+     * Solver thread, under the display lock.
+     */
+    void collectDue( AnalysisBatch& batch );
+
+    /**
+     * @brief Resolve the matrices and scalars the due entities need into owned host
+     * copies. Solver thread, under the display lock: this is where the device
+     * reads happen, so the worker never touches the device.
+     */
+    void resolveSnapshot( MatrixSource& src, AnalysisBatch& batch ) const;
+
+    /** @brief Heavy host passes over the snapshot. No engine mutation; off-thread safe. */
+    void compute( AnalysisBatch& batch ) const;
+
+    /**
+     * @brief Append the computed results under the display lock. Returns false (and
+     * drops everything) when a structural edit invalidated the batch.
+     */
+    bool commit( const AnalysisBatch& batch,
+                 const std::function<void( const std::string&, double )>& on_scalar );
+
+    /** @brief Monotonic count of structural edits; used to supersede in-flight batches. */
+    std::uint64_t structureVersion() const {
+        return structure_version_;
+    }
+
+    /** @brief Append version of point track @p index (0 when out of range), for GUI copy gating. */
+    std::uint64_t pointVersion( int index ) const;
+    /** @brief Append version of line cut @p index (0 when out of range). */
+    std::uint64_t cutVersion( int index ) const;
+    /** @brief Append version of stats channel @p index (0 when out of range). */
+    std::uint64_t statsVersion( int index ) const;
+
+    /**
      * @brief Register a topology track at runtime (GUI). Sampled but never
      * written to CSV (`runtime_only`). Caller holds the display lock.
      * @return the entity index.
@@ -429,6 +533,7 @@ class AnalysisEngine {
         PeakTracker    tracker;  ///< frequency-continuation peak tracks
         SpectralConfig cfg;      ///< tunable spectral-analysis configuration
         bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
     /** @brief Per-cut tracked state: its spec, recorded frames and FFT caches. */
     struct CutState {
@@ -438,6 +543,7 @@ class AnalysisEngine {
         KymoSpatialFft   sfft;   ///< spatial FFT cache
         KymoTemporalFft  tfft;   ///< temporal FFT cache
         bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
     /** @brief Per-matrix stats state: its spec, recorded series and cadence counter. */
     struct StatsState {
@@ -445,6 +551,7 @@ class AnalysisEngine {
         MatrixStatsSeries series; ///< FIFO ring of sampled stats frames
         int counter = 0;         ///< output-cadence hits since the last sample
         bool runtime_only = false; ///< GUI-registered: sampled but never exported to CSV
+        std::uint64_t version = 0; ///< bumped on every append (GUI copy gating)
     };
 
     /** @brief Per-observable state: spec, parsed expression and accumulated series. */
@@ -454,6 +561,7 @@ class AnalysisEngine {
         int                  counter = 0; ///< cadence counter (analysis key)
         std::vector<double>  times;   ///< analysis-key time series
         std::vector<double>  values;  ///< analysis-key value series
+        std::uint64_t        version = 0; ///< bumped on every append
     };
     /** @brief Per-topology state: spec and accumulated charge/vortex series. */
     struct TopologyState {
@@ -467,6 +575,7 @@ class AnalysisEngine {
         std::vector<VortexTrack>       tracks;        ///< continuity-tracked trajectories
         int                            next_track_id = 1; ///< next trajectory id
         bool                           runtime_only = false; ///< GUI-added: never exported
+        std::uint64_t                  version = 0;   ///< bumped on every append
     };
     /** @brief Per-mode state: spec and accumulated overlap rows. */
     struct ModeState {
@@ -479,6 +588,7 @@ class AnalysisEngine {
         std::size_t          ref_cols = 0, ref_rows = 0; ///< reference shape (N_c x N_r)
         bool                 ref_complex = false;
         bool                 runtime_only = false; ///< GUI-added: never exported
+        std::uint64_t        version = 0;   ///< bumped on every append
     };
 
     MatrixSource* src_ = nullptr; ///< transport used to resolve matrix snapshots
@@ -492,6 +602,25 @@ class AnalysisEngine {
     std::vector<ModeState>       modes_;       ///< registered mode tracks
 
     std::function<double( const std::string& )> scalar_lookup_; ///< expression scalar source
+
+    /**
+     * @brief Bumped by every structural edit (configure/setTrackers/add/remove/update).
+     * An in-flight worker batch whose captured version differs is dropped at commit,
+     * because its entity indices may no longer mean the same thing.
+     */
+    std::uint64_t structure_version_ = 0;
+    /**
+     * @brief Serializes compute() against structural edits. compute() runs unlocked
+     * on the worker and reads the spec/expression storage by index; a GUI edit that
+     * reallocated a vector concurrently would be a data race. Structural edits hold
+     * it (in addition to the display lock), so they wait for the in-flight scan.
+     */
+    mutable std::mutex spec_mutex_;
+
+    /** @brief Per-kind cadence advance helpers, combined by collectDue(). */
+    void collectDueObservables( AnalysisBatch& batch );
+    void collectDueTopologies( AnalysisBatch& batch );
+    void collectDueModes( AnalysisBatch& batch );
 
     /** @brief Build a point state from a spec (shared by configure() and addPoint()). */
     PointState makePointState( const PointTrackSpec& spec ) const;

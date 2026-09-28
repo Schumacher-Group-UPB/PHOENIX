@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include <cstdint>
 #include <deque>
 #include <string>
 #include <vector>
@@ -37,6 +38,7 @@ struct TrackedPoint {
 
     std::deque<float> times;                ///< simulation times of the samples
     std::deque<float> values_abs, values_re, values_im, values_arg; ///< |z|, Re, Im, arg series
+    std::uint64_t     engine_version = 0;   ///< store append version last mirrored (copy gating)
 
     /**
      * @brief Which components to show in the time-evolution plot / FFT popout,

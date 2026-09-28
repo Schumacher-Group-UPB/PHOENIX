@@ -356,6 +356,19 @@ bool SimulationSession::initializeSolver() {
         if ( !obs_err.empty() )
             PHOENIX::print::warn( "Analysis observable/tracker warning:\n" + obs_err );
 
+        // Off-thread analysis: the worker computes the O(N²) passes unlocked and
+        // commits under the display mutex (the same lock the GUI readers hold).
+        worker_.setHandler( [this]( PHOENIX::Analysis::AnalysisBatch& batch ) {
+            analysis_.compute( batch );
+            if ( !solver_ ) return; // stopped between submit and handler
+            std::lock_guard<std::mutex> lk( thread_state_.display_mutex );
+            analysis_.commit( batch, [this]( const std::string& name, double value ) {
+                solver_->cache_map_scalar[name].push_back( (Type::real)value );
+            } );
+        } );
+        worker_.start();
+        PHOENIX::print::info( "Output/analysis worker started" );
+
         // M6.6: per-run sidecar, identity half. Written here (after the output
         // directory was resolved and the solver exists) and refreshed at
         // finish() with the outputs actually written. Best-effort: never fails
@@ -533,6 +546,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 const double now_active = active_wall +
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
                 bool serviced_any = false;
+                // Filled under the display lock (device reads + snapshot), then
+                // handed to the worker OUTSIDE it so the worker never contends for
+                // the lock while the solver still holds it.
+                PHOENIX::Analysis::AnalysisBatch worker_batch;
                 {
                     std::lock_guard<std::mutex> lk( st.display_mutex );
                     // Fixed order so a later channel reads fresh data: gui ->
@@ -550,21 +567,16 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                             solver.cacheValues();
                         // No-op when no stats are registered (e.g. GUI-only tracks).
                         analysis_.sampleStats( system.p.t );
-                        // Observables: scalar-key ones append a column to
-                        // scalar.txt (pushed into the solver's scalar series on
-                        // the same tick, so rows stay aligned); analysis-key ones
-                        // accumulate in the engine. The engine is the source of
-                        // truth, so GUI-defined observables sample too.
-                        if ( analysis_.observableCount() > 0 ) {
-                            analysis_.sampleObservables( system.p.t, [&solver]( const std::string& n, double v ) {
-                                solver.cache_map_scalar[n].push_back( (Type::real)v );
-                            } );
+                        // Observables/topology/mode: device reads + snapshot here,
+                        // the O(N²) CPU passes on the output worker. Scalar-key
+                        // observables append to the solver's scalar series at
+                        // commit, row-aligned with cacheValues() (same tick count).
+                        if ( analysis_.hasOffThreadWork() ) {
+                            worker_batch.t = system.p.t;
+                            analysis_.collectDue( worker_batch );
+                            if ( !worker_batch.empty() )
+                                analysis_.resolveSnapshot( *analysis_source_, worker_batch );
                         }
-                        // Sample the tracks the ENGINE holds, not the CLI vectors:
-                        // the GUI adds topology/mode tracks at runtime, which never
-                        // appear in SystemParameters.
-                        if ( analysis_.topologyCount() > 0 ) analysis_.sampleTopology( system.p.t );
-                        if ( analysis_.modeCount() > 0 )   analysis_.sampleMode( system.p.t );
                         advance_channel( PHOENIX::OutputChannel::Stats, now_active );
                         serviced_any = true;
                     }
@@ -584,6 +596,8 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         serviced_any = true;
                     }
                 }
+                if ( !worker_batch.empty() )
+                    worker_.submit( std::move( worker_batch ) );
                 if ( serviced_any ) {
                     st.display_t.store( system.p.t );
                     st.display_iteration.store( system.iteration );
@@ -680,6 +694,11 @@ void SimulationSession::stop() {
     PHOENIX::print::trace( "SimulationSession::stop: halting and releasing the solver" );
     halt();
 
+    // Stop the analysis worker BEFORE the solver is destroyed: its handler
+    // dereferences solver_->cache_map_scalar. stop() drains remaining batches
+    // first, so no sample is lost.
+    worker_.stop();
+
     // Join BEFORE destroying: the worker holds raw references to the solver and
     // its matrices, so tearing the solver down under a still-running thread is a
     // use-after-free. The JIT compile workers do not need a separate drain here
@@ -713,6 +732,13 @@ void SimulationSession::setProjectExportExtras( std::function<void( PhoenixSaveD
 void SimulationSession::finish() {
     if ( !solver_ ) return;
     PHOENIX::print::trace( "SimulationSession::finish begin" );
+
+    // The worker may still hold the last batches' observable/topology/mode
+    // results (and their scalar-key pushes). Drain it before finalize() flushes
+    // cacheToFiles(), so every accumulated column is complete.
+    worker_.drain();
+    PHOENIX::print::info( "Output/analysis worker: " + std::to_string( worker_.completed() )
+                          + " batch(es) processed, " + std::to_string( worker_.dropped() ) + " coalesced" );
 
     // Auto-dump benchmark results at simulation end. Covers both
     // headless --benchmark runs and GUI runs that reach t_max. Output goes to the

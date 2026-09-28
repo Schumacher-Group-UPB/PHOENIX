@@ -19,6 +19,7 @@
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/windows/window_registry.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -84,10 +85,13 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
     entries.clear();
     auto* eng = ctx.analysisEngine();
 
-    // Register a device-reducible stats channel per registry row; matrices the
+    // Register a device-reducible stats channel per registry row, but only for
+    // the matrices the Overview actually displays while it is open; matrices the
     // solver cannot reduce on device keep engine_idx = -1 and fall back to the
-    // display mirror in sample().
-    if ( eng ) {
+    // display mirror in sample(). registered_ stays false while the window is
+    // closed, so the first open re-registers (sample()).
+    registered_ = ( eng && ctx.windows.overview.open );
+    if ( registered_ ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         auto              lk = ctx.solver_ctl.displayLock();
         for ( int i = 0; i < ctx.matrices.count(); i++ ) {
@@ -114,6 +118,12 @@ void MatrixStatsSeries::rebuild( GuiContext& ctx ) {
 
 void MatrixStatsSeries::sample( GuiContext& ctx ) {
     if ( entries.empty() ) return;
+    // Only the Overview shows these stats: skip the mirror copies/scan entirely
+    // while it is closed (E1 subplan 05).
+    if ( !ctx.windows.overview.open ) return;
+    // First frame after opening (or after a launch with it closed): register the
+    // device stats channels for the displayed matrices now.
+    if ( !registered_ && ctx.analysisEngine() ) rebuild( ctx );
 
     auto  lock = ctx.solver_ctl.displayLock();
     auto* eng  = ctx.analysisEngine();
@@ -128,6 +138,10 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
         if ( eng && e.engine_idx >= 0 ) {
             if ( const PHOENIX::Analysis::MatrixStatsSeries* s = eng->statsAt( e.engine_idx ) ) {
                 if ( !s->times.empty() ) {
+                    // Skip the copy when the store has not appended since last frame.
+                    const std::uint64_t v = eng->statsVersion( e.engine_idx );
+                    if ( v == e.engine_version ) continue;
+                    e.engine_version = v;
                     e.times = s->times; e.max_abs = s->max_abs; e.max_abs2 = s->max_abs2;
                     e.min_re = s->min_re; e.max_re = s->max_re; e.min_im = s->min_im;
                     e.max_im = s->max_im; e.mean_abs = s->mean_abs;

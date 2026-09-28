@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <complex>
+#include <cstdint>
 #include <deque>
 #include <string>
 #include <vector>
@@ -35,6 +36,7 @@ struct TrackedCut {
     std::deque<std::vector<float>> frames_re;  ///< Re per frame
     std::deque<std::vector<float>> frames_im;  ///< Im per frame
     std::deque<std::vector<float>> frames_arg; ///< arg per frame
+    std::uint64_t                  engine_version = 0; ///< store append version last mirrored (copy gating)
 
     /** @brief Ordering differs from Gui::DisplayMode (Abs first); do not merge them. */
     enum class DisplayComp {

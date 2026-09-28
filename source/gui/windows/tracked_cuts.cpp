@@ -48,6 +48,11 @@ void TrackedCutSeries::sample( GuiContext& ctx ) {
         // Preferred source: the shared store, sampled on the `cuts` channel.
         if ( const PHOENIX::Analysis::CutSeries* s = eng ? eng->cutAt( tc.engine_idx ) : nullptr ) {
             if ( s->times.empty() ) continue;
+            // Skip the whole-history copy when the store has not appended since
+            // the last frame (E1 D-E1-7).
+            const std::uint64_t v = eng->cutVersion( tc.engine_idx );
+            if ( v == tc.engine_version ) continue;
+            tc.engine_version = v;
             tc.times      = s->times;
             tc.frames_abs = s->frames_abs;
             tc.frames_re  = s->frames_re;

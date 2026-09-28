@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
+#include <utility>
 
 #include "analysis/csv.hpp"
 #include "misc/matrix_io.hpp"
@@ -16,10 +18,16 @@ namespace PHOENIX::Analysis {
 
 namespace {
 
-/** @brief Expression context over pre-resolved matrix slices + a scalar lookup. */
-struct ObservableEvalCtx final : public ObservableContext {
-    const std::vector<std::pair<std::string, MatrixSlice>>* slices = nullptr;
-    const std::function<double( const std::string& )>*      lookup = nullptr;
+/**
+ * @brief Expression context over the slices resolved for one observable.
+ *
+ * The per-cell accessors walk a small slice vector (not a name-keyed map): the
+ * evaluator calls matrixValue() for every cell, so a map lookup there would add
+ * a log-N string compare to the inner loop.
+ */
+struct SnapshotSliceCtx final : public ObservableContext {
+    const std::vector<std::pair<std::string, MatrixSlice>>* slices  = nullptr;
+    const std::map<std::string, double>*                    scalars = nullptr;
 
     bool isMatrix( const std::string& n ) const override {
         for ( const auto& s : *slices )
@@ -39,7 +47,8 @@ struct ObservableEvalCtx final : public ObservableContext {
         return {};
     }
     double scalarValue( const std::string& n ) const override {
-        return ( lookup && *lookup ) ? ( *lookup )( n ) : 0.0;
+        auto it = scalars->find( n );
+        return it == scalars->end() ? 0.0 : it->second;
     }
 };
 
@@ -89,6 +98,8 @@ bool AnalysisEngine::configure( std::vector<PointTrackSpec> points,
                                 std::vector<CutTrackSpec> cuts,
                                 std::vector<MatrixStatsSpec> stats,
                                 MatrixSource* src ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    ++structure_version_;
     src_ = src;
     points_.clear();
     cuts_.clear();
@@ -281,6 +292,7 @@ void AnalysisEngine::samplePoints( double t_ ) {
             }
             p.series.is_complex = point_complex;
             p.series.push( t, comp );
+            ++p.version;
 
             if ( p.spec.enable_fft ) {
                 PointSpectrum spec;
@@ -329,6 +341,7 @@ void AnalysisEngine::sampleCuts( double t_ ) {
             if ( slice_len <= 0 ) continue;
             c.series.push( t, std::move( abs_f ), std::move( re_f ),
                            std::move( im_f ), std::move( arg_f ) );
+            ++c.version;
             // The k-space / f-space FFTs are only consumed by the CSV export, so
             // they are computed once in finish() — recomputing them every sample
             // made a long run quadratic in the sample count.
@@ -351,8 +364,10 @@ void AnalysisEngine::sampleStats( double t_ ) {
             if ( !m.ok() ) continue;
             if ( !scanMatrixStats( m.cdata, m.rdata, m.n, f ) ) continue;
         }
-        if ( f.valid )
+        if ( f.valid ) {
             s.series.push( t, f );
+            ++s.version;
+        }
     }
 }
 
@@ -360,6 +375,8 @@ void AnalysisEngine::setTrackers( std::vector<ObservableSpec> observables,
                                   std::vector<TopologyTrackSpec> topologies,
                                   std::vector<ModeTrackSpec> modes,
                                   std::string& error ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    ++structure_version_;
     observables_.clear();
     topologies_.clear();
     modes_.clear();
@@ -398,6 +415,8 @@ void AnalysisEngine::setTrackers( std::vector<ObservableSpec> observables,
 }
 
 int AnalysisEngine::addObservable( const ObservableSpec& spec, std::string& error ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    ++structure_version_;
     ObservableState st;
     st.spec = spec;
     if ( !prepareObservable( st.spec, st.expr, error ) ) return -1;
@@ -409,36 +428,104 @@ void AnalysisEngine::setScalarLookup( std::function<double( const std::string& )
     scalar_lookup_ = std::move( lookup );
 }
 
-void AnalysisEngine::sampleObservables( double t_,
-                                        const std::function<void( const std::string&, double )>& on_scalar ) {
-    if ( !src_ || observables_.empty() ) return;
-    const float t = (float)t_;
-
-    // Resolve each distinct matrix ONCE for this tick: several observables
-    // commonly share a matrix, and resolve() performs a device->host copy.
-    std::map<std::string, MatrixSlice> resolved;
-
-    for ( auto& o : observables_ ) {
+void AnalysisEngine::collectDueObservables( AnalysisBatch& batch ) {
+    for ( int i = 0; i < (int)observables_.size(); ++i ) {
+        ObservableState& o = observables_[(std::size_t)i];
         if ( !o.expr.valid() ) continue;
         // The scalar key must emit exactly one value per stats tick so its column
         // stays row-aligned with cacheValues(); `every` applies only to analysis.
         if ( o.spec.key != "scalar" ) {
             if ( ++o.counter < std::max( 1, o.spec.every ) ) continue;
         }
+        batch.observables_due.push_back( i );
+    }
+}
+
+void AnalysisEngine::collectDueTopologies( AnalysisBatch& batch ) {
+    for ( int i = 0; i < (int)topologies_.size(); ++i ) {
+        TopologyState& s = topologies_[(std::size_t)i];
+        if ( ++s.counter < std::max( 1, s.spec.every ) ) continue;
+        batch.topologies_due.push_back( i );
+    }
+}
+
+void AnalysisEngine::collectDueModes( AnalysisBatch& batch ) {
+    for ( int i = 0; i < (int)modes_.size(); ++i ) {
+        ModeState& md = modes_[(std::size_t)i];
+        if ( ++md.counter < std::max( 1, md.spec.every ) ) continue;
+        batch.modes_due.push_back( i );
+    }
+}
+
+void AnalysisEngine::collectDue( AnalysisBatch& batch ) {
+    collectDueObservables( batch );
+    collectDueTopologies( batch );
+    collectDueModes( batch );
+}
+
+void AnalysisEngine::resolveSnapshot( MatrixSource& src, AnalysisBatch& batch ) const {
+    batch.structure_version = structure_version_;
+
+    std::set<std::string> wanted;
+    for ( int i : batch.observables_due ) {
+        if ( i < 0 || i >= (int)observables_.size() ) continue;
+        for ( const std::string& id : observables_[(std::size_t)i].expr.identifiers() )
+            if ( PHOENIX::System::activeDocument().findMatrix( id ) >= 0 ) wanted.insert( id );
+    }
+    for ( int i : batch.topologies_due )
+        if ( i >= 0 && i < (int)topologies_.size() ) wanted.insert( topologies_[(std::size_t)i].spec.matrix );
+    for ( int i : batch.modes_due )
+        if ( i >= 0 && i < (int)modes_.size() ) wanted.insert( modes_[(std::size_t)i].spec.matrix );
+
+    for ( const std::string& name : wanted ) {
+        MatrixSlice m;
+        // A declared-but-unallocated matrix (guard off) has no data this run.
+        if ( !src.resolve( name, m ) || !m.ok() ) continue;
+        PHOENIX::Output::MatrixData md;
+        md.complex = m.is_complex;
+        md.cols    = (std::size_t)m.n_c;
+        md.rows    = (std::size_t)m.n_r;
+        if ( m.is_complex ) md.cdata.assign( m.cdata, m.cdata + m.n );
+        else                md.rdata.assign( m.rdata, m.rdata + m.n );
+        batch.snapshot.matrices.emplace( name, std::move( md ) );
+    }
+
+    for ( int i : batch.observables_due ) {
+        if ( i < 0 || i >= (int)observables_.size() ) continue;
+        for ( const std::string& id : observables_[(std::size_t)i].expr.identifiers() ) {
+            if ( PHOENIX::System::activeDocument().findMatrix( id ) >= 0 ) continue;
+            if ( batch.snapshot.scalars.count( id ) ) continue;
+            if ( scalar_lookup_ ) batch.snapshot.scalars.emplace( id, scalar_lookup_( id ) );
+        }
+    }
+}
+
+void AnalysisEngine::compute( AnalysisBatch& batch ) const {
+    // Serialize against structural edits: the spec/expression vectors are read by
+    // index here, and an add/remove on the GUI thread could reallocate them.
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+
+    for ( int i : batch.observables_due ) {
+        if ( i < 0 || i >= (int)observables_.size() ) continue;
+        const ObservableState& o = observables_[(std::size_t)i];
+        if ( !o.expr.valid() ) continue;
 
         std::vector<std::pair<std::string, MatrixSlice>> slices;
         bool ok = true;
         for ( const std::string& name : o.expr.identifiers() ) {
             if ( PHOENIX::System::activeDocument().findMatrix( name ) < 0 ) continue; // scalar/coord
-            auto it = resolved.find( name );
-            if ( it == resolved.end() ) {
-                MatrixSlice m;
-                // A declared-but-unallocated matrix (guard off) has no data this
-                // run: skip the observable rather than silently reading zeros.
-                if ( !src_->resolve( name, m ) || !m.ok() ) { ok = false; break; }
-                it = resolved.emplace( name, m ).first;
-            }
-            slices.emplace_back( name, it->second );
+            auto it = batch.snapshot.matrices.find( name );
+            // A declared-but-unallocated matrix (guard off) has no data this run:
+            // skip the observable rather than silently reading zeros.
+            if ( it == batch.snapshot.matrices.end() || it->second.empty() ) { ok = false; break; }
+            MatrixSlice s;
+            s.is_complex = it->second.complex;
+            s.n_c        = (int)it->second.cols;
+            s.n_r        = (int)it->second.rows;
+            s.n          = (std::size_t)( s.n_c * s.n_r );
+            if ( s.is_complex ) s.cdata = it->second.cdata.data();
+            else                s.rdata = it->second.rdata.data();
+            slices.emplace_back( name, s );
         }
         if ( !ok || slices.empty() ) continue;
 
@@ -448,9 +535,9 @@ void AnalysisEngine::sampleObservables( double t_,
         const double dx = ( Lx_ > 0.0 ? Lx_ : (double)N_c ) / N_c;
         const double dy = ( Ly_ > 0.0 ? Ly_ : (double)N_r ) / N_r;
 
-        ObservableEvalCtx ctx;
-        ctx.slices = &slices;
-        ctx.lookup = &scalar_lookup_;
+        SnapshotSliceCtx ctx;
+        ctx.slices  = &slices;
+        ctx.scalars = &batch.snapshot.scalars;
 
         double acc = 0.0, best = 0.0, worst = 0.0;
         bool   first = true;
@@ -475,15 +562,235 @@ void AnalysisEngine::sampleObservables( double t_,
         else if ( o.spec.reducer == "min" )  value = worst;
         else if ( o.spec.reducer == "absmax" ) value = best;
 
-        // Always accumulate the series (the GUI reads every observable), and for a
-        // scalar-key observable ALSO hand the value to the solver's scalar series.
-        o.times.push_back( t );
-        o.values.push_back( value );
-        if ( o.spec.key == "scalar" && on_scalar ) on_scalar( o.spec.name, value );
+        batch.observables.push_back( { i, value } );
+    }
+
+    for ( int i : batch.topologies_due ) {
+        if ( i < 0 || i >= (int)topologies_.size() ) continue;
+        const TopologyState& s = topologies_[(std::size_t)i];
+        auto it = batch.snapshot.matrices.find( s.spec.matrix );
+        if ( it == batch.snapshot.matrices.end() || !it->second.complex ) continue;
+        const PHOENIX::Output::MatrixData& m = it->second;
+        const int N_c = (int)m.cols, N_r = (int)m.rows;
+        if ( N_c <= 1 || N_r <= 1 ) continue;
+
+        const double Lx = Lx_ > 0.0 ? Lx_ : (double)N_c;
+        const double Ly = Ly_ > 0.0 ? Ly_ : (double)N_r;
+        const double dx = Lx / N_c, dy = Ly / N_r;
+
+        // `complex`/`abs` keep the phase (the winding carrier); the other
+        // components are useful for inspecting a field's node structure.
+        const std::string comp = s.spec.comp.empty() ? std::string( "complex" ) : s.spec.comp;
+        std::vector<Type::complex> transformed;
+        const Type::complex*      data      = m.cdata.data();
+        double                    threshold = s.spec.threshold;
+        if ( comp != "complex" && comp != "cplx" ) {
+            transformed.resize( m.elements() );
+            for ( std::size_t k = 0; k < m.cdata.size(); ++k ) {
+                const Type::complex z   = m.cdata[k];
+                const double        mag = std::abs( z );
+                if ( comp == "abs" || comp == "amplitude" ) {
+                    transformed[k] = z;
+                } else if ( comp == "abs2" || comp == "intensity" ) {
+                    transformed[k] = z * mag;
+                } else if ( comp == "arg" || comp == "phase" ) {
+                    transformed[k] = ( mag > 0.0 ) ? Type::complex{ z / mag } : Type::complex{ 0.0, 0.0 };
+                    threshold      = 0.0;
+                } else if ( comp == "re" || comp == "real" ) {
+                    transformed[k] = Type::complex{ z.real(), 0.0 };
+                } else if ( comp == "im" || comp == "imag" ) {
+                    transformed[k] = Type::complex{ 0.0, z.imag() };
+                } else {
+                    transformed[k] = z;
+                }
+            }
+            data = transformed.data();
+        }
+
+        TopologyField f;
+        f.data = data;
+        f.n_c  = N_c;
+        f.n_r  = N_r;
+        f.x0   = -Lx / 2.0 + 0.5 * dx;
+        f.y0   = -Ly / 2.0 + 0.5 * dy;
+        f.dx   = dx;
+        f.dy   = dy;
+
+        std::vector<Vortex> found = findVortices( f, s.spec.min_radius, threshold, s.spec.min_dip,
+                                                  s.spec.core_local_min, s.spec.min_size );
+
+        const bool   region = ( s.spec.radius > 0.0 );
+        const double r2     = region ? s.spec.radius * s.spec.radius : 0.0;
+        std::vector<Vortex> kept;
+        for ( const Vortex& v : found ) {
+            if ( region ) {
+                const double ddx = v.x - s.spec.center_x, ddy = v.y - s.spec.center_y;
+                if ( ddx * ddx + ddy * ddy > r2 ) continue;
+            }
+            kept.push_back( v );
+        }
+        const double loop_r = region ? s.spec.radius : 0.45 * std::min( Lx, Ly );
+        const double wind   = (double)windingNumber( f, s.spec.center_x, s.spec.center_y, loop_r );
+
+        AnalysisBatch::TopologyResult r;
+        r.index   = i;
+        r.winding = wind;
+        r.tol     = 4.0 * std::max( std::abs( dx ), std::abs( dy ) );
+        r.kept    = std::move( kept );
+        batch.topologies.push_back( std::move( r ) );
+    }
+
+    for ( int i : batch.modes_due ) {
+        if ( i < 0 || i >= (int)modes_.size() ) continue;
+        const ModeState& md = modes_[(std::size_t)i];
+        if ( !md.has_reference || md.ref_cols == 0 || md.ref_rows == 0 ) continue;
+        auto it = batch.snapshot.matrices.find( md.spec.matrix );
+        if ( it == batch.snapshot.matrices.end() ) continue;
+        const PHOENIX::Output::MatrixData& m = it->second;
+        const int N_c = (int)m.cols, N_r = (int)m.rows;
+        if ( N_c <= 0 || N_r <= 0 ) continue;
+
+        std::complex<double> overlap( 0.0, 0.0 );
+        double self_norm = 0.0, ref_norm = 0.0;
+        for ( int row = 0; row < N_r; ++row ) {
+            const std::size_t rr = (std::size_t)( (long long)row * (long long)md.ref_rows / N_r );
+            for ( int col = 0; col < N_c; ++col ) {
+                const std::size_t rc = (std::size_t)( (long long)col * (long long)md.ref_cols / N_c );
+                const std::size_t ridx = (std::min)( rr, md.ref_rows - 1 ) * md.ref_cols
+                                       + (std::min)( rc, md.ref_cols - 1 );
+                std::complex<double> rv{ 0.0, 0.0 };
+                if ( md.ref_complex && ridx < md.ref_c.size() ) rv = std::complex<double>( md.ref_c[ridx] );
+                else if ( !md.ref_complex && ridx < md.ref_r.size() ) rv = std::complex<double>( (double)md.ref_r[ridx], 0.0 );
+
+                const std::size_t idx = (std::size_t)row * (std::size_t)N_c + (std::size_t)col;
+                if ( idx >= m.elements() ) continue;
+                const std::complex<double> mv = m.complex ? std::complex<double>( m.cdata[idx] )
+                                                          : std::complex<double>( (double)m.rdata[idx], 0.0 );
+                overlap   += std::conj( mv ) * rv;
+                self_norm += std::norm( mv );
+                ref_norm  += std::norm( rv );
+            }
+        }
+        const double pop = ( self_norm > 0.0 && ref_norm > 0.0 )
+                               ? std::norm( overlap ) / ( self_norm * ref_norm )
+                               : 0.0;
+        AnalysisBatch::ModeResult r;
+        r.index = i;
+        r.re    = overlap.real();
+        r.im    = overlap.imag();
+        r.abs   = std::abs( overlap );
+        r.phase = std::arg( overlap );
+        r.pop   = pop;
+        batch.modes.push_back( r );
     }
 }
 
+bool AnalysisEngine::commit( const AnalysisBatch& batch,
+                             const std::function<void( const std::string&, double )>& on_scalar ) {
+    if ( batch.structure_version != structure_version_ ) return false;
+
+    for ( const auto& r : batch.observables ) {
+        if ( r.index < 0 || r.index >= (int)observables_.size() ) continue;
+        ObservableState& o = observables_[(std::size_t)r.index];
+        // Match the synchronous path's float-quantized time exactly.
+        o.times.push_back( (double)(float)batch.t );
+        o.values.push_back( r.value );
+        ++o.version;
+        if ( o.spec.key == "scalar" && on_scalar ) on_scalar( o.spec.name, r.value );
+    }
+
+    for ( const auto& r : batch.topologies ) {
+        if ( r.index < 0 || r.index >= (int)topologies_.size() ) continue;
+        TopologyState& s = topologies_[(std::size_t)r.index];
+        const double   t = batch.t;
+
+        // Continuity association: nearest same-charge vortex within the tolerance
+        // continues an existing trajectory, the rest start new trajectories.
+        std::vector<char> taken( r.kept.size(), 0 );
+        for ( auto& tr : s.tracks ) {
+            int    best   = -1;
+            double best_d = r.tol;
+            for ( std::size_t k = 0; k < r.kept.size(); ++k ) {
+                if ( taken[k] || r.kept[k].charge != tr.charge ) continue;
+                const double d = std::hypot( r.kept[k].x - tr.last_x, r.kept[k].y - tr.last_y );
+                if ( d <= best_d ) { best_d = d; best = (int)k; }
+            }
+            if ( best < 0 ) continue;
+            taken[(std::size_t)best] = 1;
+            const Vortex& v = r.kept[(std::size_t)best];
+            tr.last_x = v.x; tr.last_y = v.y; tr.last_t = t;
+            tr.t.push_back( t ); tr.x.push_back( v.x ); tr.y.push_back( v.y );
+        }
+        for ( std::size_t k = 0; k < r.kept.size(); ++k ) {
+            if ( taken[k] ) continue;
+            VortexTrack tr;
+            tr.id       = s.next_track_id++;
+            tr.charge   = r.kept[k].charge;
+            tr.last_x   = r.kept[k].x;
+            tr.last_y   = r.kept[k].y;
+            tr.last_t   = t;
+            tr.t.push_back( t ); tr.x.push_back( r.kept[k].x ); tr.y.push_back( r.kept[k].y );
+            s.tracks.push_back( std::move( tr ) );
+        }
+        // Bound the trajectory list so a noisy long run cannot grow it forever.
+        constexpr std::size_t kMaxTracks = 512;
+        if ( s.tracks.size() > kMaxTracks ) {
+            std::sort( s.tracks.begin(), s.tracks.end(),
+                       []( const VortexTrack& a, const VortexTrack& b ) { return a.last_t > b.last_t; } );
+            s.tracks.resize( kMaxTracks );
+        }
+
+        s.times.push_back( t );
+        s.total_charge.push_back( r.winding );
+        s.vortex_count.push_back( (double)r.kept.size() );
+        s.winding.push_back( r.winding );
+        s.vortices.push_back( r.kept );
+        ++s.version;
+    }
+
+    for ( const auto& r : batch.modes ) {
+        if ( r.index < 0 || r.index >= (int)modes_.size() ) continue;
+        ModeState& md = modes_[(std::size_t)r.index];
+        md.times.push_back( (double)(float)batch.t );
+        md.o_re.push_back( r.re );
+        md.o_im.push_back( r.im );
+        md.o_abs.push_back( r.abs );
+        md.o_phase.push_back( r.phase );
+        md.o_pop.push_back( r.pop );
+        ++md.version;
+    }
+    return true;
+}
+
+std::uint64_t AnalysisEngine::pointVersion( int index ) const {
+    if ( index < 0 || index >= (int)points_.size() ) return 0;
+    return points_[(std::size_t)index].version;
+}
+
+std::uint64_t AnalysisEngine::cutVersion( int index ) const {
+    if ( index < 0 || index >= (int)cuts_.size() ) return 0;
+    return cuts_[(std::size_t)index].version;
+}
+
+std::uint64_t AnalysisEngine::statsVersion( int index ) const {
+    if ( index < 0 || index >= (int)stats_.size() ) return 0;
+    return stats_[(std::size_t)index].version;
+}
+
+void AnalysisEngine::sampleObservables( double t_,
+                                        const std::function<void( const std::string&, double )>& on_scalar ) {
+    if ( !src_ || observables_.empty() ) return;
+    AnalysisBatch batch;
+    batch.t = t_;
+    collectDueObservables( batch );
+    resolveSnapshot( *src_, batch );
+    compute( batch );
+    commit( batch, on_scalar );
+}
+
 int AnalysisEngine::addTopology( const TopologyTrackSpec& spec ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    ++structure_version_;
     TopologyState st;
     st.spec         = spec;
     st.runtime_only = true; // GUI track: sampled but never written as a CSV
@@ -492,6 +799,8 @@ int AnalysisEngine::addTopology( const TopologyTrackSpec& spec ) {
 }
 
 int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::MatrixData* ref_in ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
+    ++structure_version_;
     ModeState st;
     st.spec         = spec;
     st.runtime_only = true; // GUI track: sampled but never written as a CSV
@@ -518,13 +827,17 @@ int AnalysisEngine::addMode( const ModeTrackSpec& spec, const PHOENIX::Output::M
 }
 
 bool AnalysisEngine::removeTopology( int index ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
     if ( index < 0 || index >= (int)topologies_.size() ) return false;
+    ++structure_version_;
     topologies_.erase( topologies_.begin() + index );
     return true;
 }
 
 bool AnalysisEngine::updateTopology( int index, const TopologyTrackSpec& spec ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
     if ( index < 0 || index >= (int)topologies_.size() ) return false;
+    ++structure_version_;
     TopologyState st;
     st.spec         = spec;
     st.runtime_only = topologies_[(std::size_t)index].runtime_only;
@@ -539,13 +852,17 @@ bool AnalysisEngine::topologySpecAt( int index, TopologyTrackSpec& out ) const {
 }
 
 bool AnalysisEngine::removeMode( int index ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
     if ( index < 0 || index >= (int)modes_.size() ) return false;
+    ++structure_version_;
     modes_.erase( modes_.begin() + index );
     return true;
 }
 
 bool AnalysisEngine::removeObservable( int index ) {
+    std::lock_guard<std::mutex> slk( spec_mutex_ );
     if ( index < 0 || index >= (int)observables_.size() ) return false;
+    ++structure_version_;
     observables_.erase( observables_.begin() + index );
     return true;
 }
@@ -613,187 +930,22 @@ bool AnalysisEngine::modeAt( int index, ModeSeriesView& out ) const {
 
 void AnalysisEngine::sampleTopology( double t_ ) {
     if ( !src_ || topologies_.empty() ) return;
-    const double t = t_;
-
-    // Resolve each distinct matrix ONCE for this tick: resolve() performs a
-    // device->host copy and several tracks commonly share a matrix.
-    std::map<std::string, MatrixSlice> resolved;
-
-    for ( auto& s : topologies_ ) {
-        if ( ++s.counter < std::max( 1, s.spec.every ) ) continue;
-
-        auto it = resolved.find( s.spec.matrix );
-        if ( it == resolved.end() ) {
-            MatrixSlice m;
-            // Topology needs the complex amplitude; a real matrix has no phase.
-            if ( !src_->resolve( s.spec.matrix, m ) || !m.ok() || !m.is_complex ) continue;
-            it = resolved.emplace( s.spec.matrix, m ).first;
-        }
-        const MatrixSlice& m = it->second;
-        const int N_c = m.n_c, N_r = m.n_r;
-        if ( N_c <= 1 || N_r <= 1 ) continue;
-
-        const double Lx = Lx_ > 0.0 ? Lx_ : (double)N_c;
-        const double Ly = Ly_ > 0.0 ? Ly_ : (double)N_r;
-        const double dx = Lx / N_c, dy = Ly / N_r;
-
-        // Optional processing: map the complex matrix through a component before
-        // the winding analysis. `complex` (default) and `arg` preserve the phase
-        // structure; the real components are useful for inspecting a field's
-        // node structure via the same feature detector.
-        // Optional processing. The phase is what carries the winding, so the
-        // options that keep it: `complex`/`abs` use |psi| as the candidate
-        // amplitude, `abs2` scales to |psi|^2 (intensity thresholding), and
-        // `arg` uses the pure phase (amplitude 1, so the threshold is dropped).
-        // `re`/`im` embed the real component and expose its node structure.
-        const std::string comp = s.spec.comp.empty() ? std::string( "complex" ) : s.spec.comp;
-        std::vector<Type::complex> transformed;
-        const Type::complex*      data = m.cdata;
-        double                    threshold = s.spec.threshold;
-        if ( comp != "complex" && comp != "cplx" ) {
-            transformed.resize( (std::size_t)m.n );
-            for ( std::size_t i = 0; i < m.n; ++i ) {
-                const Type::complex z     = m.cdata[i];
-                const double        mag   = std::abs( z );
-                if ( comp == "abs" || comp == "amplitude" ) {
-                    transformed[i] = z; // phase kept, amplitude |z|
-                } else if ( comp == "abs2" || comp == "intensity" ) {
-                    transformed[i] = z * mag; // phase kept, amplitude |z|^2
-                } else if ( comp == "arg" || comp == "phase" ) {
-                    transformed[i] = ( mag > 0.0 ) ? Type::complex{ z / mag } : Type::complex{ 0.0, 0.0 };
-                    threshold      = 0.0; // constant amplitude: no core dip to threshold on
-                } else if ( comp == "re" || comp == "real" ) {
-                    transformed[i] = Type::complex{ z.real(), 0.0 };
-                } else if ( comp == "im" || comp == "imag" ) {
-                    transformed[i] = Type::complex{ 0.0, z.imag() };
-                } else {
-                    transformed[i] = z;
-                }
-            }
-            data = transformed.data();
-        }
-
-        TopologyField f;
-        f.data = data;
-        f.n_c  = N_c;
-        f.n_r  = N_r;
-        f.x0   = -Lx / 2.0 + 0.5 * dx;
-        f.y0   = -Ly / 2.0 + 0.5 * dy;
-        f.dx   = dx;
-        f.dy   = dy;
-
-        std::vector<Vortex> found = findVortices( f, s.spec.min_radius, threshold, s.spec.min_dip,
-                                                  s.spec.core_local_min, s.spec.min_size );
-
-        const bool   region = ( s.spec.radius > 0.0 );
-        const double r2     = region ? s.spec.radius * s.spec.radius : 0.0;
-        std::vector<Vortex> kept;
-        for ( const Vortex& v : found ) {
-            if ( region ) {
-                const double ddx = v.x - s.spec.center_x, ddy = v.y - s.spec.center_y;
-                if ( ddx * ddx + ddy * ddy > r2 ) continue;
-            }
-            kept.push_back( v );
-        }
-
-        // The net enclosed charge is the phase winding around the boundary loop
-        // (argument principle). It is far more robust than summing individually
-        // detected cores — which flickers in turbulent / low-density regions —
-        // so it is what `total_charge` reports. `vortex_count` stays the number
-        // of detected cores (informational; use the trajectories to inspect it).
-        const double loop_r = region ? s.spec.radius : 0.45 * std::min( Lx, Ly );
-        const double wind   = (double)windingNumber( f, s.spec.center_x, s.spec.center_y, loop_r );
-
-        // Continuity association: nearest same-charge vortex within a tolerance
-        // becomes the next point of an existing trajectory; unmatched vortices
-        // start new trajectories.
-        const double      tol   = 4.0 * std::max( std::abs( dx ), std::abs( dy ) );
-        std::vector<char> taken( kept.size(), 0 );
-        for ( auto& tr : s.tracks ) {
-            int    best   = -1;
-            double best_d = tol;
-            for ( std::size_t k = 0; k < kept.size(); ++k ) {
-                if ( taken[k] || kept[k].charge != tr.charge ) continue;
-                const double d = std::hypot( kept[k].x - tr.last_x, kept[k].y - tr.last_y );
-                if ( d <= best_d ) { best_d = d; best = (int)k; }
-            }
-            if ( best < 0 ) continue;
-            taken[(std::size_t)best] = 1;
-            const Vortex& v = kept[(std::size_t)best];
-            tr.last_x = v.x; tr.last_y = v.y; tr.last_t = t;
-            tr.t.push_back( t ); tr.x.push_back( v.x ); tr.y.push_back( v.y );
-        }
-        for ( std::size_t k = 0; k < kept.size(); ++k ) {
-            if ( taken[k] ) continue;
-            VortexTrack tr;
-            tr.id       = s.next_track_id++;
-            tr.charge   = kept[k].charge;
-            tr.last_x   = kept[k].x;
-            tr.last_y   = kept[k].y;
-            tr.last_t   = t;
-            tr.t.push_back( t ); tr.x.push_back( kept[k].x ); tr.y.push_back( kept[k].y );
-            s.tracks.push_back( std::move( tr ) );
-        }
-        // Bound the trajectory list so a noisy long run cannot grow it forever.
-        constexpr std::size_t kMaxTracks = 512;
-        if ( s.tracks.size() > kMaxTracks ) {
-            std::sort( s.tracks.begin(), s.tracks.end(),
-                       []( const VortexTrack& a, const VortexTrack& b ) { return a.last_t > b.last_t; } );
-            s.tracks.resize( kMaxTracks );
-        }
-
-        s.times.push_back( t );
-        s.total_charge.push_back( wind );
-        s.vortex_count.push_back( (double)kept.size() );
-        s.winding.push_back( wind );
-        s.vortices.push_back( std::move( kept ) );
-    }
+    AnalysisBatch batch;
+    batch.t = t_;
+    collectDueTopologies( batch );
+    resolveSnapshot( *src_, batch );
+    compute( batch );
+    commit( batch, nullptr );
 }
 
 void AnalysisEngine::sampleMode( double t_ ) {
     if ( !src_ || modes_.empty() ) return;
-    const float t = (float)t_;
-
-    for ( auto& md : modes_ ) {
-        if ( ++md.counter < std::max( 1, md.spec.every ) ) continue;
-        if ( !md.has_reference || md.ref_cols == 0 || md.ref_rows == 0 ) continue;
-
-        MatrixSlice m;
-        if ( !src_->resolve( md.spec.matrix, m ) || !m.ok() ) continue;
-        const int N_c = m.n_c, N_r = m.n_r;
-        if ( N_c <= 0 || N_r <= 0 ) continue;
-
-        std::complex<double> overlap( 0.0, 0.0 );
-        double self_norm = 0.0, ref_norm = 0.0;
-        for ( int row = 0; row < N_r; ++row ) {
-            const std::size_t rr = (std::size_t)( (long long)row * (long long)md.ref_rows / N_r );
-            for ( int col = 0; col < N_c; ++col ) {
-                const std::size_t rc = (std::size_t)( (long long)col * (long long)md.ref_cols / N_c );
-                const std::size_t ridx = ( std::min )( rr, md.ref_rows - 1 ) * md.ref_cols
-                                       + ( std::min )( rc, md.ref_cols - 1 );
-                std::complex<double> rv{ 0.0, 0.0 };
-                if ( md.ref_complex && ridx < md.ref_c.size() ) rv = std::complex<double>( md.ref_c[ridx] );
-                else if ( !md.ref_complex && ridx < md.ref_r.size() ) rv = std::complex<double>( (double)md.ref_r[ridx], 0.0 );
-
-                const std::size_t idx = (std::size_t)row * (std::size_t)N_c + (std::size_t)col;
-                if ( idx >= m.n ) continue;
-                const std::complex<double> mv = m.is_complex ? std::complex<double>( m.cdata[idx] )
-                                                             : std::complex<double>( (double)m.rdata[idx], 0.0 );
-                overlap  += std::conj( mv ) * rv;
-                self_norm += std::norm( mv );
-                ref_norm  += std::norm( rv );
-            }
-        }
-        const double pop = ( self_norm > 0.0 && ref_norm > 0.0 )
-                               ? std::norm( overlap ) / ( self_norm * ref_norm )
-                               : 0.0;
-        md.times.push_back( t );
-        md.o_re.push_back( overlap.real() );
-        md.o_im.push_back( overlap.imag() );
-        md.o_abs.push_back( std::abs( overlap ) );
-        md.o_phase.push_back( std::arg( overlap ) );
-        md.o_pop.push_back( pop );
-    }
+    AnalysisBatch batch;
+    batch.t = t_;
+    collectDueModes( batch );
+    resolveSnapshot( *src_, batch );
+    compute( batch );
+    commit( batch, nullptr );
 }
 
 size_t AnalysisEngine::finish( const std::string& out_dir ) {

@@ -52,6 +52,11 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
         // Preferred source: the shared store, sampled on the `points` channel.
         if ( const PHOENIX::Analysis::PointSeries* s = eng ? eng->pointAt( tp.engine_idx ) : nullptr ) {
             if ( s->times.empty() ) continue;
+            // Skip the whole-history copy when the store has not appended since
+            // the last frame (E1 D-E1-7).
+            const std::uint64_t v = eng->pointVersion( tp.engine_idx );
+            if ( v == tp.engine_version ) continue;
+            tp.engine_version = v;
             tp.times      = s->times;
             tp.values_abs = s->values_abs;
             tp.values_re  = s->values_re;
