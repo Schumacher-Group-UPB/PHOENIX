@@ -36,9 +36,17 @@ _COMPONENTS = {
 }
 
 
+def _as_array(data) -> np.ndarray:
+    """Return the ndarray behind *data* (unwrap a :class:`Field`'s ``.data``)."""
+    inner = getattr(data, "data", None)
+    if isinstance(inner, np.ndarray):
+        return inner
+    return np.asarray(data)
+
+
 def _component(data, component: str) -> np.ndarray:
     try:
-        return _COMPONENTS[component](np.asarray(data))
+        return _COMPONENTS[component](_as_array(data))
     except KeyError:
         raise ValueError("unknown component %r (expected one of %s)"
                          % (component, ", ".join(sorted(_COMPONENTS))))

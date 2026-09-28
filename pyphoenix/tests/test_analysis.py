@@ -257,7 +257,18 @@ class CorrelationsTest(unittest.TestCase):
         fields = [Field.from_matrix("f", np.full((32, 32), 3.0)) for _ in range(4)]
         n_c, delta_nc = twa_moments(fields, region=8)
         self.assertAlmostEqual(n_c, 2.5)
+        # Zero ensemble variance -> the vacuum term only.
         self.assertAlmostEqual(delta_nc, -0.25)
+
+    def test_twa_moments_uses_ensemble_variance(self):
+        # b = 3 and b = 5 across the ensemble: <b> = 4, <b^2> = 17, so
+        # delta_nc = (<b^2> - <b>) - (<b> - 1/2)^2 = 13 - 12.25 = 0.75.
+        # A per-sample square (the old bug) would collapse this to -0.25.
+        fields = [Field.from_matrix("f", np.full((32, 32), 3.0)),
+                  Field.from_matrix("f", np.full((32, 32), 5.0))]
+        n_c, delta_nc = twa_moments(fields, region=8)
+        self.assertAlmostEqual(n_c, 3.5)
+        self.assertAlmostEqual(delta_nc, 0.75)
 
     def test_zeta_limits(self):
         self.assertAlmostEqual(quantum_coherence_zeta(0.0, 0.0), 0.0)

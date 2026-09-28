@@ -225,11 +225,11 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
             if ( h.tagged->count() == 0 ) continue;
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( (std::size_t)system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostComplex( buffer.data(), buffer.size() );
                 addComplex( base, std::move( buffer ) );
             } else {
                 Type::host_vector<Type::real> buffer( (std::size_t)system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostReal( buffer.data(), buffer.size() );
                 addReal( base, std::move( buffer ) );
             }
             continue;

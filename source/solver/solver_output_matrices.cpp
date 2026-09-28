@@ -88,11 +88,11 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             if ( h.tagged->count() == 0 ) continue;
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostComplex( buffer.data(), buffer.size() );
                 filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostReal( buffer.data(), buffer.size() );
                 filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             }
             continue;
@@ -171,11 +171,11 @@ void PHOENIX::Solver::outputInitialMatrices() {
             if ( h.tagged->count() == 0 ) continue;
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostComplex( buffer.data(), buffer.size() );
                 system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, key );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
-                h.tagged->toHost( buffer.data() );
+                h.tagged->toHostReal( buffer.data(), buffer.size() );
                 system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, key );
             }
             continue;

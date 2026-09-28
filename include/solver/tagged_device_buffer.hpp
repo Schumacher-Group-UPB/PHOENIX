@@ -14,6 +14,7 @@
 #include "backend/buffer.hpp"
 #include "backend/dispatcher.hpp"
 #include "dsl/kernel_format.hpp"
+#include "core/half.hpp"
 #include "core/types.hpp"
 
 #include <complex>
@@ -165,6 +166,63 @@ class TaggedDeviceBuffer {
     void ensure( Dispatcher& dispatcher, DSL::VectorType elem, size_t count, const std::string& name ) {
         if ( buffer_ && elem_ == elem && count_ == count ) return;
         construct( dispatcher, elem, count, name, BufferPersistence::PersistentDevice );
+    }
+
+    /**
+     * @brief Download @p n complex device elements, widening to host
+     *        `std::complex<double>`.
+     *
+     * `toHost()` copies raw bytes; that is only correct when the device element
+     * already IS `std::complex<double>` (fp64). A tagged FFT spectrum/mask
+     * buffer under fp32/fp16 holds `std::complex<float>`/half-width elements, so
+     * a raw copy would reinterpret pairs of elements as one complex<double>.
+     * This converts per element instead.
+     *
+     * @param dst  host destination for @p n complex values.
+     * @param n    number of elements (device elements == host values).
+     */
+    void toHostComplex( std::complex<double>* dst, size_t n ) const {
+        if ( !buffer_ || n == 0 ) return;
+        if ( elem_ == DSL::VectorType::Complex64 ) {
+            buffer_->copyOut( 0, n * sizeof( std::complex<double> ), dst );
+        } else if ( elem_ == DSL::VectorType::Complex32 ) {
+            std::vector<std::complex<float>> staging( n );
+            buffer_->copyOut( 0, n * sizeof( std::complex<float> ), staging.data() );
+            for ( size_t i = 0; i < n; i++ )
+                dst[i] = std::complex<double>( double( staging[i].real() ), double( staging[i].imag() ) );
+        }
+    }
+
+    /**
+     * @brief Download @p n real device elements, widening to host `double`.
+     *
+     * Counterpart of toHostComplex for the real FFT-mask buffers (fp16/fp32/
+     * fp64 device element -> fp64 host).
+     *
+     * @param dst  host destination for @p n real values.
+     * @param n    number of elements (device elements == host values).
+     */
+    void toHostReal( double* dst, size_t n ) const {
+        if ( !buffer_ || n == 0 ) return;
+        switch ( elem_ ) {
+            case DSL::VectorType::Float64:
+                buffer_->copyOut( 0, n * sizeof( double ), dst );
+                break;
+            case DSL::VectorType::Float32: {
+                std::vector<float> staging( n );
+                buffer_->copyOut( 0, n * sizeof( float ), staging.data() );
+                for ( size_t i = 0; i < n; i++ ) dst[i] = double( staging[i] );
+                break;
+            }
+            case DSL::VectorType::Float16: {
+                std::vector<half_t> staging( n );
+                buffer_->copyOut( 0, n * sizeof( half_t ), staging.data() );
+                for ( size_t i = 0; i < n; i++ ) dst[i] = double( halfToFloat( staging[i] ) );
+                break;
+            }
+            default:
+                break;
+        }
     }
 
     /**

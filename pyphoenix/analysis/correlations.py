@@ -136,16 +136,16 @@ def twa_moments(ensemble_or_fields, region=None, offset: float = 0.5):
         _, radius = center_disk(fields[0])
     else:
         radius = int(region)
-    b_all, b2_all = [], []
-    for f in fields:
-        samples, _ = center_disk(f, radius=radius)
-        b_all.append(samples)
-        b2_all.append(samples ** 2)
-    b = np.concatenate(b_all)
-    b2 = np.concatenate(b2_all)
-    n = b.size
-    n_c = float(np.sum(b - offset) / n)
-    delta_nc = float(np.sum(b2 - b) / n - np.sum((b - offset) ** 2) / n)
+    # First and second moments are taken ACROSS the ensemble per disk pixel, not
+    # by squaring each sample in place: the old notebook averaged `b` and `b²`
+    # over realisations separately (`fft` and `ffts2`). Squaring a single sample
+    # and then averaging makes `⟨b² − b⟩ − ⟨(b − ½)²⟩ ≡ −¼` identically, which
+    # collapses Δn_c and blows zeta up.
+    samples = np.stack([center_disk(f, radius=radius)[0] for f in fields], axis=0)
+    b = samples.mean(axis=0)          # ⟨b⟩ per disk pixel
+    b2 = (samples ** 2).mean(axis=0)  # ⟨b²⟩ per disk pixel
+    n_c = float(np.mean(b - offset))
+    delta_nc = float(np.mean(b2 - b) - np.mean((b - offset) ** 2))
     return n_c, delta_nc
 
 
