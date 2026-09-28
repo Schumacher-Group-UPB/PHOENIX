@@ -89,11 +89,11 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostComplex( buffer.data(), buffer.size() );
-                filehandler.queueComplexMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
+                filehandler.queueComplexMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostReal( buffer.data(), buffer.size() );
-                filehandler.queueRealMatrix( buffer, start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
+                filehandler.queueRealMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             }
             continue;
         }
@@ -123,7 +123,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
                 const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
                 Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
                 if ( buffer.empty() ) continue;
-                filehandler.queueComplexMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
+                filehandler.queueComplexMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
             }
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
@@ -131,7 +131,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
                 const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
                 Type::host_vector<Type::real> buffer = h.real_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
                 if ( buffer.empty() ) continue;
-                filehandler.queueRealMatrix( buffer, 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
+                filehandler.queueRealMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
             }
         }
     }
@@ -141,10 +141,12 @@ void PHOENIX::Solver::outputInitialMatrices() {
     PHOENIX::print::info( "--------------------------- Outputting Initial Matrices ---------------------------", PHOENIX::print::Style::Bold );
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x, system.p.L_y, system.p.dx, system.p.dy, system.p.t );
 
+    std::size_t selected = 0;
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
         if ( !guardAllows( system, slot ) ) continue;
         if ( !System::selectedForInitialOutput( slot, system.output_keys ) ) continue;
+        ++selected;
 
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
         if ( !h.bound ) continue;
@@ -199,4 +201,9 @@ void PHOENIX::Solver::outputInitialMatrices() {
             }
         }
     }
+
+    if ( selected == 0 )
+        PHOENIX::print::info( "No initial matrices selected for output (see --output / --output not initial)." );
+    else
+        PHOENIX::print::debug( "Initial matrix dump selected " + std::to_string( selected ) + " slot(s)." );
 }

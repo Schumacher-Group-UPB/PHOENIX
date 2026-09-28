@@ -56,6 +56,7 @@ class FileHandler {
      * while layouts and configs stay at the workspace root.
      */
     std::string outputPath, workspacePath, outputName, outputFiletype;
+    bool outputFiletypeExplicit = false; ///< True when --outputFileType was given (then the run-mode default never applies).
     int fileout_precision = -1; ///< -1 = full precision (default); otherwise sets significant digits for txt output.
 
     /** @brief Default constructor. */
@@ -220,6 +221,14 @@ class FileHandler {
     void init( int argc, char** argv );
 
     /**
+     * @brief Resolve the default file format for the resolved run mode when
+     *        `--outputFileType` was not given (D-E1-4): a history or
+     *        `--output every` run defaults to binary (`ash`), a plain one-shot
+     *        run keeps `txt`. An explicit `--outputFileType` always wins.
+     */
+    void resolveDefaultFiletype( bool repeated_output );
+
+    /**
      * @brief Redirect this run's output into <workspacePath>/run_NNN/, picking the
      * first free three-digit index, and create the directory. Opt-in: only the
      * GUI calls it (via SimulationSession::setOutputAutoSuffix), so --harness,
@@ -233,14 +242,23 @@ class FileHandler {
     /** @brief Block until the write queue is empty. */
     void waitForCompletion();
     /** @brief Queue a complex matrix write; same footprint as outputMatrixToFile. */
-    void queueComplexMatrix( const Type::host_vector<Type::complex>& matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
+    void queueComplexMatrix( Type::host_vector<Type::complex> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
     /** @brief Queue a real matrix write; same footprint as outputMatrixToFile. */
-    void queueRealMatrix( const Type::host_vector<Type::real>& matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
+    void queueRealMatrix( Type::host_vector<Type::real> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out );
     
     private:
+    /**
+     * @brief Queue depth bound in bytes. Producers block once this many bytes of
+     * pending writes are outstanding (bounded backpressure, no unbounded growth);
+     * a single item is never blocked by its own size.
+     */
+    static constexpr std::size_t kMaxPendingBytes = 1ull << 30; // 1 GiB
+
     std::queue<std::variant<QueueItem<Type::complex>, QueueItem<Type::real>>> matrixQueue; ///< Pending writes.
-    std::mutex queueMutex;                    ///< Guards matrixQueue.
+    std::size_t pendingBytes = 0;             ///< Approximate bytes held by matrixQueue.
+    std::mutex queueMutex;                    ///< Guards matrixQueue/pendingBytes.
     std::condition_variable queueCondition;   ///< Signals new work to the writers.
+    std::condition_variable queueSpaceCondition; ///< Signals drained space to blocked producers.
     std::condition_variable completionCondition; ///< Signals queue drain.
     std::vector<std::thread> workerThreads;   ///< Write workers.
     bool stopWorker;                          ///< Shutdown flag for the write workers.

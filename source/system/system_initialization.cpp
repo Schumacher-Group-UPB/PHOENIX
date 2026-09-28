@@ -279,6 +279,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         // default; an absent/empty one falls back to it after the loop.
         output_schedule = OutputSchedule{};
         output_keys.clear();
+        output_cadence_explicit = false;
 
         const auto is_cadence_start = []( const char* t ) {
             const std::string s( t ? t : "" );
@@ -299,7 +300,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( is_cadence_start( argv[i] ) ) {
                     bool found = false; Cadence parsed{};
                     const int after = parseCadenceClause( i, block_end, "--output", found, parsed );
-                    if ( found ) { output_schedule.global = parsed; output_cadence_given = true; }
+                    if ( found ) { output_schedule.global = parsed; output_cadence_given = true; output_cadence_explicit = true; }
                     if ( after <= i ) ++i; else i = after;
                     continue;
                 }

@@ -21,9 +21,11 @@
  * MATLAB `.mat` is deliberately not supported.
  */
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -100,6 +102,76 @@ struct MatrixData {
     bool empty() const { return elements() == 0; }
 };
 
+namespace detail {
+
+/** @brief Significant digits for a text dump; -1 means full round-trip precision. */
+inline int textDigits( int precision ) {
+    return precision != -1 ? precision : std::numeric_limits<Type::real>::max_digits10;
+}
+
+/** @brief Append one value in `%g` form plus the column separator, straight into @p out. */
+inline void appendTextReal( std::vector<char>& out, Type::real value, int precision ) {
+    char      buf[64];
+    const int n = std::snprintf( buf, sizeof( buf ), "%.*g", textDigits( precision ), static_cast<double>( value ) );
+    if ( n > 0 ) out.insert( out.end(), buf, buf + std::min<int>( n, (int)sizeof( buf ) - 1 ) );
+    out.push_back( ' ' );
+}
+
+/** @brief Append the `# SIZE <cols> <rows>[ <header_text>] :: PHOENIX_ MATRIX` line. */
+inline void appendTextHeader( std::vector<char>& out, std::size_t cols, std::size_t rows,
+                              const std::string& header_text ) {
+    const std::string header = "# SIZE " + std::to_string( cols ) + " " + std::to_string( rows )
+                               + ( header_text.empty() ? std::string() : " " + header_text ) + " :: PHOENIX_ MATRIX\n";
+    out.insert( out.end(), header.begin(), header.end() );
+}
+
+/** @brief Bytes needed per value for the reserve() estimate (digits + sign + point + exponent + space). */
+inline std::size_t textValueStride( int precision ) {
+    return static_cast<std::size_t>( textDigits( precision ) + 8 );
+}
+
+} // namespace detail
+
+/**
+ * @brief Serialise a real matrix straight from a `get(i, j)` accessor, with no
+ * intermediate MatrixData/ostringstream. The output is the same text form as
+ * serializeTextMatrix().
+ */
+template <typename GetReal>
+inline std::vector<char> serializeTextMatrixReal( std::size_t rows, std::size_t cols, int precision,
+                                                  const std::string& header_text, GetReal get ) {
+    std::vector<char> out;
+    out.reserve( 64 + header_text.size() + rows * cols * detail::textValueStride( precision ) + rows );
+    detail::appendTextHeader( out, cols, rows, header_text );
+    for ( std::size_t i = 0; i < rows; ++i ) {
+        for ( std::size_t j = 0; j < cols; ++j ) detail::appendTextReal( out, get( i, j ), precision );
+        out.push_back( '\n' );
+    }
+    return out;
+}
+
+/**
+ * @brief Serialise a complex matrix straight from a `get(i, j) -> complex`
+ * accessor: a real block followed by an imaginary block, as serializeTextMatrix().
+ */
+template <typename GetComplex>
+inline std::vector<char> serializeTextMatrixComplex( std::size_t rows, std::size_t cols, int precision,
+                                                     const std::string& header_text, GetComplex get ) {
+    std::vector<char> out;
+    out.reserve( 64 + header_text.size() + rows * cols * detail::textValueStride( precision ) * 2 + rows * 2 );
+    detail::appendTextHeader( out, cols, rows, header_text );
+    for ( int block = 0; block < 2; ++block ) {
+        for ( std::size_t i = 0; i < rows; ++i ) {
+            for ( std::size_t j = 0; j < cols; ++j ) {
+                const auto& v = get( i, j );
+                detail::appendTextReal( out, block == 0 ? Math::real( v ) : Math::imag( v ), precision );
+            }
+            out.push_back( '\n' );
+        }
+    }
+    return out;
+}
+
 /**
  * @brief Serialise @p m as the PHOENIX text form:
  *   `# SIZE <cols> <rows>[ <header_text>] :: PHOENIX_ MATRIX`
@@ -108,27 +180,13 @@ struct MatrixData {
  * @param precision  significant digits, or -1 for full precision.
  */
 inline std::vector<char> serializeTextMatrix( const MatrixData& m, int precision, const std::string& header_text ) {
-    std::ostringstream out;
-    // -1 means full precision (the --fileoutPrecision default), not the stream's
-    // 6-digit default.
-    out << std::setprecision( precision != -1 ? precision : std::numeric_limits<Type::real>::max_digits10 );
-    out << "# SIZE " << m.cols << " " << m.rows;
-    if ( !header_text.empty() ) out << " " << header_text;
-    out << " :: PHOENIX_ MATRIX\n";
-    const auto writeBlock = [&]( const auto& at ) {
-        for ( std::size_t i = 0; i < m.rows; ++i ) {
-            for ( std::size_t j = 0; j < m.cols; ++j ) out << at( i * m.cols + j ) << " ";
-            out << "\n";
-        }
-    };
-    if ( m.complex ) {
-        writeBlock( [&]( std::size_t k ) { return Math::real( m.cdata[k] ); } );
-        writeBlock( [&]( std::size_t k ) { return Math::imag( m.cdata[k] ); } );
-    } else {
-        writeBlock( [&]( std::size_t k ) { return m.rdata[k]; } );
-    }
-    const std::string s = out.str();
-    return std::vector<char>( s.begin(), s.end() );
+    if ( m.complex )
+        return serializeTextMatrixComplex( m.rows, m.cols, precision, header_text,
+                                           [&]( std::size_t i, std::size_t j ) -> const Type::complex& {
+                                               return m.cdata[i * m.cols + j];
+                                           } );
+    return serializeTextMatrixReal( m.rows, m.cols, precision, header_text,
+                                    [&]( std::size_t i, std::size_t j ) { return m.rdata[i * m.cols + j]; } );
 }
 
 /**

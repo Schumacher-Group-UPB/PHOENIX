@@ -192,6 +192,15 @@ class TypedRunConfigTest(unittest.TestCase):
         cfg = RunConfig.lean(["psi"], system="gpscalar")
         argv = cfg.to_argv("PHOENIX")
         self.assertEqual(argv[argv.index("--output"):argv.index("--output") + 2], ["--output", "psi"])
+        # Lean also suppresses the startup dump (D-PY-10).
+        start = argv.index("--output") + 1
+        block = []
+        for tok in argv[start:]:
+            if tok.startswith("--"):
+                break
+            block.append(tok)
+        self.assertIn("not", block)
+        self.assertIn("initial", block)
 
     def test_normalize_slot(self):
         self.assertEqual(_normalize_envelope_slot("fftMask"), "fft_mask")

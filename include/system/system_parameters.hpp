@@ -279,6 +279,13 @@ class SystemParameters {
     Type::real output_history_end_time = 0.0;
     OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
 
+    /**
+     * @brief True when the user set an explicit global `--output ... every`
+     * cadence. Together with `do_output_history_matrix` it selects the binary
+     * default file format (D-E1-4).
+     */
+    bool output_cadence_explicit = false;
+
     bool do_overwrite_dt; ///< True when the timestep may be overwritten.
 
     /**

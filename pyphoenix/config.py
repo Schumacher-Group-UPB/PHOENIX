@@ -209,9 +209,9 @@ class RunConfig:
 
     @classmethod
     def lean(cls, keys=("psi",), **kwargs) -> "RunConfig":
-        """The lean sweep preset: only the requested matrices, no initial dump."""
+        """The lean sweep preset: only the requested final matrices + scalar, no initial dump."""
         cfg = cls(**kwargs)
-        cfg.output = {"keys": list(keys), "history": None, "gui": None}
+        cfg.output = {"keys": list(keys) + ["scalar", "not", "initial"], "history": None, "gui": None}
         return cfg
 
     def to_dict(self) -> dict:

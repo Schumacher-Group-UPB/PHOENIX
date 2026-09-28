@@ -253,6 +253,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     validateInputs();
 
     filehandler.init( argc, argv );
+    filehandler.resolveDefaultFiletype( do_output_history_matrix || output_cadence_explicit );
 
     // Snapshot the resolved startup parameters so "Reset to Initial" can restore them.
     initial_kernel_parameters = kernel_parameters;

@@ -178,6 +178,21 @@ inline std::vector<char> serialize_binary( const std::vector<Type::complex>& dat
     return bytes;
 }
 
+/**
+ * @brief Serialise a contiguous row-major buffer (header + payload) without an
+ * intermediate copy. @p T is `Type::real` or `Type::complex`; the complex case
+ * is written as interleaved real/imag pairs, which is exactly the in-memory
+ * `std::complex` layout, so no flattening is needed.
+ */
+template <typename T>
+std::vector<char> serialize_binary_ptr( const T* data, size_t rows, size_t cols, const std::string& magic ) {
+    const std::vector<size_t> shape = { rows, cols };
+    std::vector<char>         bytes = create_binary_header<T>( shape, magic );
+    const char*               p     = reinterpret_cast<const char*>( data );
+    bytes.insert( bytes.end(), p, p + rows * cols * sizeof( T ) );
+    return bytes;
+}
+
 // save_binary() writes straight to an ofstream; the .phoenix archive needs the
 // same payload as an in-memory byte range. These helpers wrap the same
 // writer/reader semantics so a file written via save_binary() and one written

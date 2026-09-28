@@ -419,7 +419,9 @@ def _build_jobs(pairs: Sequence[tuple[RunConfig, dict]], *, workspace, name=None
             keys = list(lean_keys)
             if isinstance(existing, Mapping) and existing.get("keys"):
                 keys = list(existing["keys"])
-            _set_config_path(cfg, "output", {"keys": keys, "history": None, "gui": None})
+            # `not initial` suppresses the startup dump so a scan writes only the
+            # requested final matrices + scalar (D-PY-10).
+            _set_config_path(cfg, "output", {"keys": keys + ["scalar", "not", "initial"], "history": None, "gui": None})
 
         for path, value in assignments.items():
             _apply_assignment(cfg, path, value)

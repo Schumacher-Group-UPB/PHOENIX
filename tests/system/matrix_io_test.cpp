@@ -163,12 +163,67 @@ static void testFormatNames() {
     CHECK( !parseFormatToken( "", f ), "empty rejected" );
 }
 
+static void testFastSerializers() {
+    std::printf( "-- unit: fast serializers --\n" );
+    // The accessor form must be byte-identical to the MatrixData form.
+    const MatrixData c = makeComplex();
+    const auto       c_md = serializeTextMatrix( c, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0" );
+    const auto       c_direct = serializeTextMatrixComplex(
+        c.rows, c.cols, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0",
+        [&]( std::size_t i, std::size_t j ) -> const Type::complex& { return c.cdata[i * c.cols + j]; } );
+    CHECK( c_md == c_direct, "complex text accessor == MatrixData" );
+
+    const MatrixData r = makeReal();
+    const auto       r_md = serializeTextMatrix( r, -1, {} );
+    const auto       r_direct = serializeTextMatrixReal(
+        r.rows, r.cols, -1, {}, [&]( std::size_t i, std::size_t j ) { return r.rdata[i * r.cols + j]; } );
+    CHECK( r_md == r_direct, "real text accessor == MatrixData" );
+
+    // serialize_binary_ptr() is byte-identical to serialize_binary().
+    CHECK( serialize_binary_ptr( c.cdata.data(), c.rows, c.cols, "PHOENIX" ) ==
+               serialize_binary( c.cdata, c.rows, c.cols, "PHOENIX" ),
+           "complex binary ptr == vector" );
+    CHECK( serialize_binary_ptr( r.rdata.data(), r.rows, r.cols, "NUMPY" ) ==
+               serialize_binary( r.rdata, r.rows, r.cols, "NUMPY" ),
+           "real binary ptr == vector" );
+}
+
+static void testBinaryTextEquivalence() {
+    std::printf( "-- unit: binary<->text value equivalence --\n" );
+    const MatrixData src = makeComplex();
+    for ( MatrixFormat fmt : { MatrixFormat::Txt, MatrixFormat::Ash } ) {
+        const auto  bytes = serializeMatrix( fmt, src, -1, "LX 2 LY 2 DX 1 DY 1 TIME 0.5" );
+        MatrixData  back;
+        std::string err;
+        CHECK( parseMatrix( fmt, bytes, back, err ), "parse for equivalence" );
+        CHECK( back.complex && back.rows == src.rows && back.cols == src.cols, "equivalence shape" );
+        CHECK( equalComplex( back.cdata, src.cdata ), "txt/ash values equal" );
+    }
+}
+
+static void testPrecisionRoundTrip() {
+    std::printf( "-- unit: full-precision text round-trip --\n" );
+    MatrixData m;
+    m.complex = false;
+    m.rows    = 1;
+    m.cols    = 7;
+    m.rdata   = { 0.0, -0.0, 0.1, 1.0 / 3.0, 1e-300, 1.2345678901234567, -9.87e299 };
+    const auto bytes = serializeMatrix( MatrixFormat::Txt, m, -1, {} );
+    MatrixData back;
+    std::string err;
+    CHECK( parseMatrix( MatrixFormat::Txt, bytes, back, err ), "precision parse" );
+    CHECK( equalReal( back.rdata, m.rdata ), "full precision round-trips exactly" );
+}
+
 int main() {
     testInMemory();
     testMagics();
     testFileRoundTrip();
     testProbe();
     testFormatNames();
+    testFastSerializers();
+    testBinaryTextEquivalence();
+    testPrecisionRoundTrip();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL MATRIX IO CHECKS PASSED\n" );

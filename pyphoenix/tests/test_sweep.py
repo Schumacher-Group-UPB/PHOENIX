@@ -234,6 +234,15 @@ class GridExpansionTest(unittest.TestCase):
                                     dry_run=True, progress=False)
             argv = sweep.jobs[0].config.to_argv("PHOENIX")
             self.assertEqual(argv[argv.index("--output") + 1], "psi")
+            # Lean also suppresses the startup dump (D-PY-10).
+            start = argv.index("--output") + 1
+            block = []
+            for tok in argv[start:]:
+                if tok.startswith("--"):
+                    break
+                block.append(tok)
+            self.assertIn("not", block)
+            self.assertIn("initial", block)
 
     def test_preview_returns_jobs(self):
         with tempfile.TemporaryDirectory() as d:
