@@ -15,10 +15,12 @@
  */
 
 #include <complex>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "analysis/kymograph.hpp"
@@ -159,6 +161,11 @@ struct MatrixSlice {
     bool   ok() const { return ( cdata || rdata ) && n > 0 && n_c > 0 && n_r > 0; }
 };
 
+/** @brief The four component vectors of one device-side line read. */
+struct CutSamples {
+    std::vector<float> abs, re, im, arg; ///< parallel component series (slice length)
+};
+
 /** @brief Transport abstraction: resolves a matrix name to a host snapshot. */
 class MatrixSource {
    public:
@@ -202,6 +209,44 @@ class MatrixSource {
                             std::vector<float>& im_f, std::vector<float>& arg_f ) const {
         (void)name; (void)axis; (void)index; (void)len; (void)is_complex;
         (void)abs_f; (void)re_f; (void)im_f; (void)arg_f; return false;
+    }
+    /**
+     * @brief Batched device point read: every `(col,row)` of one matrix in a
+     *        single gather + readback. Defaults to looping samplePoint(), so a
+     *        source without a batch path behaves exactly as before; a source
+     *        that returns false makes the caller fall back per point.
+     * @param out  one decomposed sample per coordinate, in input order.
+     */
+    virtual bool samplePointsBatch( const std::string& name,
+                                    const std::vector<std::pair<int, int>>& coords,
+                                    bool& is_complex, std::vector<ScalarComponents>& out ) const {
+        out.resize( coords.size() );
+        for ( std::size_t i = 0; i < coords.size(); ++i ) {
+            ScalarComponents c;
+            bool ic = false;
+            if ( !samplePoint( name, coords[i].first, coords[i].second, ic, c ) ) return false;
+            out[i] = c;
+            is_complex = ic;
+        }
+        return true;
+    }
+    /**
+     * @brief Batched device line read: every `(axis,index)` slice of one matrix
+     *        in a single gather + readback. Defaults to looping sampleCut().
+     * @param out  one CutSamples per slice, in input order.
+     */
+    virtual bool sampleCutsBatch( const std::string& name,
+                                  const std::vector<std::pair<int, int>>& slices,
+                                  bool& is_complex, std::vector<CutSamples>& out ) const {
+        out.resize( slices.size() );
+        for ( std::size_t i = 0; i < slices.size(); ++i ) {
+            CutSamples s;
+            bool ic = false;
+            if ( !sampleCut( name, slices[i].first, slices[i].second, 0, ic, s.abs, s.re, s.im, s.arg ) ) return false;
+            out[i] = std::move( s );
+            is_complex = ic;
+        }
+        return true;
     }
     /** @brief Physical extent along the columns, in the matrix's length unit. */
     virtual double physLenX() const = 0;
@@ -452,6 +497,14 @@ class AnalysisEngine {
     PointState makePointState( const PointTrackSpec& spec ) const;
     /** @brief Build a cut state from a spec (shared by configure() and addCut()). */
     CutState makeCutState( const CutTrackSpec& spec ) const;
+
+    /** @brief Host-snapshot fallback for one point when the device batch fails. */
+    bool hostSamplePoint( const std::string& matrix, int col, int row,
+                          bool& is_complex, ScalarComponents& out ) const;
+    /** @brief Host-snapshot fallback for one cut when the device batch fails. */
+    bool hostSampleCut( const CutTrackSpec& spec, bool& is_complex,
+                        std::vector<float>& abs_f, std::vector<float>& re_f,
+                        std::vector<float>& im_f, std::vector<float>& arg_f ) const;
 
     /** @brief Map a component token to CutComp, falling back when unrecognised. */
     static CutComp parseComp( const std::string& s, CutComp fallback );

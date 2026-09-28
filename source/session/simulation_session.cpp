@@ -128,7 +128,77 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         return true;
     }
 
+    // Batched device point read: every coordinate of one matrix in a single
+    // gather + readback (E1 subplan 02).
+    bool samplePointsBatch( const std::string& name,
+                            const std::vector<std::pair<int, int>>& coords,
+                            bool& is_complex,
+                            std::vector<PHOENIX::Analysis::ScalarComponents>& out ) const override {
+        for ( const auto& coord : coords )
+            if ( coord.first < 0 || coord.second < 0 ) return false;
+        std::vector<std::pair<Type::uint32, Type::uint32>> pts;
+        pts.reserve( coords.size() );
+        for ( const auto& coord : coords ) pts.emplace_back( (Type::uint32)coord.first, (Type::uint32)coord.second );
+
+        if ( auto* c = pickComplex( name ) ) {
+            std::vector<Type::complex> vals;
+            if ( !c->extractPoints( pts, vals ) ) return false;
+            out.resize( vals.size() );
+            for ( size_t i = 0; i < vals.size(); ++i ) out[i] = PHOENIX::Analysis::decomposeComplex( vals[i] );
+            is_complex = true;
+            return true;
+        }
+        if ( auto* r = pickReal( name ) ) {
+            std::vector<Type::real> vals;
+            if ( !r->extractPoints( pts, vals ) ) return false;
+            out.resize( vals.size() );
+            for ( size_t i = 0; i < vals.size(); ++i ) out[i] = PHOENIX::Analysis::decomposeReal( (float)vals[i] );
+            is_complex = false;
+            return true;
+        }
+        return false;
+    }
+
+    // Batched device line read: every (axis,index) slice of one matrix in a
+    // single gather + readback.
+    bool sampleCutsBatch( const std::string& name,
+                          const std::vector<std::pair<int, int>>& slices,
+                          bool& is_complex,
+                          std::vector<PHOENIX::Analysis::CutSamples>& out ) const override {
+        if ( auto* c = pickComplex( name ) ) {
+            std::vector<Type::host_vector<Type::complex>> frames;
+            if ( !c->extractLines( slices, frames ) ) return false;
+            out.resize( frames.size() );
+            for ( size_t i = 0; i < frames.size(); ++i ) packCut( frames[i], out[i] );
+            is_complex = true;
+            return true;
+        }
+        if ( auto* r = pickReal( name ) ) {
+            std::vector<Type::host_vector<Type::real>> frames;
+            if ( !r->extractLines( slices, frames ) ) return false;
+            out.resize( frames.size() );
+            for ( size_t i = 0; i < frames.size(); ++i ) packCut( frames[i], out[i] );
+            is_complex = false;
+            return true;
+        }
+        return false;
+    }
+
    private:
+    template <typename U>
+    static void packCut( const Type::host_vector<U>& frame, PHOENIX::Analysis::CutSamples& out ) {
+        out.abs.resize( frame.size() ); out.re.resize( frame.size() );
+        out.im.resize( frame.size() );  out.arg.resize( frame.size() );
+        for ( size_t i = 0; i < frame.size(); ++i ) {
+            PHOENIX::Analysis::ScalarComponents comp;
+            if constexpr ( std::is_same_v<U, Type::complex> )
+                comp = PHOENIX::Analysis::decomposeComplex( frame[i] );
+            else
+                comp = PHOENIX::Analysis::decomposeReal( (float)frame[i] );
+            out.abs[i] = comp.abs; out.re[i] = comp.re; out.im[i] = comp.im; out.arg[i] = comp.arg;
+        }
+    }
+
     template <typename T>
     bool fill( const PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixSlice& out ) const {
         if ( dm.getTotalSize() == 0 ) return false;

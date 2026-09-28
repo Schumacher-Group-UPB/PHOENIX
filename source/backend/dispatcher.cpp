@@ -12,6 +12,7 @@
 #include "backend/dispatcher_steps.hpp"
 #include "backend/kernel_timing.hpp"
 #include "backend/reduce_plan.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX {
 
@@ -336,6 +337,40 @@ void Dispatcher::gatherRegion( void* src_full, void* dst, DSL::VectorType elem,
     m.emplace( "data", DSL::SlangBuffer{ src_full, size_t( full_w ) * size_t( full_h ) } );
     m.emplace( "out", DSL::SlangBuffer{ dst, size_t( out_count ) } );
     kernels_->launch( key, m, 0, shape, "gather", 0, stream );
+}
+
+void Dispatcher::ensureGatherStaging( size_t bytes ) {
+    if ( gather_staging_ && gather_staging_bytes_ >= bytes ) return;
+    gather_staging_ = getBuffer( bytes, BufferPersistence::PersistentDevice, "gather_staging" );
+    gather_staging_bytes_ = bytes;
+}
+
+void Dispatcher::gatherSamples( std::vector<GatherRequest>& requests, std::vector<std::uint8_t>& out_bytes ) {
+    out_bytes.clear();
+    if ( requests.empty() ) return;
+
+    // Re-plan rather than trusting caller-supplied offsets: a batch is only
+    // meaningful when every region is valid, and dropping it whole (rather than
+    // reading out of bounds) is the safe answer to a bad GUI coordinate.
+    const size_t total = packGatherRequests( requests );
+    if ( total == 0 ) return;
+
+    ensureGatherStaging( total );
+    auto* staging = reinterpret_cast<unsigned char*>( gather_staging_->deviceAddress() );
+    for ( const GatherRequest& r : requests )
+        gatherRegion( r.src_full, staging + r.dst_offset, r.elem, r.full_w, r.full_h,
+                      r.region.w, r.region.h, r.region.x0, r.region.y0, r.region.sx, r.region.sy, nullptr );
+
+    // One readback for the whole batch. The blocking copyOut is ordered after
+    // every gather launched above (both share the backend's default context),
+    // so it is a single wait, not one per region.
+    out_bytes.resize( total );
+    gather_staging_->copyOut( 0, total, out_bytes.data() );
+
+    if ( !gather_logged_ ) {
+        gather_logged_ = true;
+        PHOENIX::print::info( "Sample gather: batched point/cut/window reads on backend '" + solver_.system.backend + "' (one readback per matrix)" );
+    }
 }
 
 Type::complex Dispatcher::reduceSum( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,

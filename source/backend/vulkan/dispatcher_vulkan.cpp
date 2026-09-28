@@ -127,6 +127,7 @@ DispatcherVulkan::~DispatcherVulkan() {
     // this class's impl_.
     params_.reset();
     reduce_scratch_.reset();
+    gather_staging_.reset();
     // Drop the context's pointer to the plan fence before impl_ (which owns it)
     // is destroyed.
     impl_->context.setPlanFence( nullptr );

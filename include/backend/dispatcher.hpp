@@ -32,6 +32,7 @@
 
 #include "backend/buffer.hpp"
 #include "backend/device_arguments.hpp"
+#include "backend/gather_types.hpp"
 #include "backend/halo_types.hpp"
 #include "backend/kernel_runtime.hpp"
 #include "backend/kernel_timing.hpp"
@@ -409,6 +410,30 @@ class Dispatcher {
                        StreamHandle stream = nullptr );
 
     /**
+     * @brief Gather a whole tick's sample requests into one staging buffer and
+     *        read them back with ONE device->host transfer (D-E1-2).
+     *
+     * The requests may name different matrices: each carries its own full-grid
+     * source, and packGatherRequests() lays their compact outputs out
+     * back-to-back in the dispatcher-owned staging buffer. One launch per
+     * request, then one readback of the used prefix — so a tick's cost is
+     * O(requests) launches and O(1) syncs, independent of how many trackers
+     * share a matrix.
+     *
+     * Backend-neutral: the gather kernel is a DSL kernel and the readback goes
+     * through Buffer::copyOut, so CUDA and Vulkan share this body exactly.
+     *
+     * @param requests  the regions to gather. Offsets are assigned IN PLACE by
+     *                  the planner, so callers need not pre-plan them and the
+     *                  verb copies nothing; an invalid request (null source,
+     *                  empty extent, out-of-bounds region) drops the WHOLE batch.
+     * @param out_bytes receives the raw staging bytes, region by region in
+     *                  request order at each request's dst_offset. Resized (not
+     *                  appended) so a reused vector does not allocate per tick.
+     */
+    void gatherSamples( std::vector<GatherRequest>& requests, std::vector<std::uint8_t>& out_bytes );
+
+    /**
      * @brief Plain element sum (no abs2 map), kept complex.
      * @param buffer  the device buffer to reduce.
      * @param count   number of ELEMENTS to reduce.
@@ -631,6 +656,16 @@ class Dispatcher {
      * host-serialized, so no synchronization is needed here.
      */
     void ensureReduceScratch( size_t bytes );
+
+    /**
+     * @brief Ensure the batched-gather staging buffer is at least @p bytes large.
+     *
+     * Allocated through getBuffer(PersistentDevice), so the staging belongs to
+     * the active backend like every other buffer. Grown on demand, never shrunk;
+     * one dispatcher per solver thread and gathers are host-serialized, so no
+     * synchronization is needed here.
+     */
+    void ensureGatherStaging( size_t bytes );
 
     /**
      * @name Plan primitives: the backend seam of solverSequence
@@ -902,6 +937,18 @@ class Dispatcher {
      */
     std::unique_ptr<Buffer> reduce_scratch_;
     size_t reduce_scratch_bytes_ = 0; ///< size of reduce_scratch_ in bytes
+
+    /**
+     * @brief Reusable device scratch for the batched sample gather.
+     *
+     * Grown on demand by ensureGatherStaging(). Owned by the base because the
+     * gather is neutral; a concrete backend only supplies the Buffer via
+     * getBuffer(). As with reduce_scratch_, a subclass destructor must reset
+     * this BEFORE tearing its device down.
+     */
+    std::unique_ptr<Buffer> gather_staging_;
+    size_t gather_staging_bytes_ = 0; ///< size of gather_staging_ in bytes
+    bool   gather_logged_        = false; ///< one-time "batched gather" note guard
 };
 
 } // namespace PHOENIX

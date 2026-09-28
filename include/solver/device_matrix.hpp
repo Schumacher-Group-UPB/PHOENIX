@@ -108,12 +108,18 @@ class DeviceMatrix : DeviceMatrixBase {
     std::unique_ptr<Buffer> device_buffer_;
     size_t subgrid_bytes_ = 0; ///< bytes per subgrid block (all matrices)
     /**
-     * Shared compact-output scratch for extractRegion(). One per matrix base is
-     * fine: extraction runs on the solver thread, single-threaded. Grown on
-     * demand to the largest requested region.
+     * Host-side staging for the batched sample gather: extractRegions() fills it
+     * with the raw device bytes of every requested region in one readback, then
+     * converts each region out of it. Reused across ticks (resize, not append),
+     * so a steady tick does not allocate.
      */
-    std::unique_ptr<Buffer> gather_scratch_;
-    size_t gather_scratch_bytes_ = 0;
+    std::vector<unsigned char> gather_host_bytes_;
+
+    /**
+     * Reusable request scratch for extractRegions(): the planner assigns the
+     * byte offsets in place, so no per-tick copy of the request list is needed.
+     */
+    std::vector<GatherRequest> gather_requests_;
     /**
      * Cached raw device base pointers per subgrid (set by rebuildSubgridPointers,
      * nulled by freeDevice). Used by getDevicePtr — no virtual dispatch in the
@@ -1342,13 +1348,61 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
+     * @brief Extract many compact regions from the full grid with ONE gather and
+     *        ONE readback.
+     *
+     * Gathers the subgrids into the full-grid staging buffer once, launches the
+     * gather kernel for every requested region into a single backend staging
+     * buffer, and copies the whole batch to the host in one transfer. That is
+     * what makes a tick's cost independent of tracker count: a point is a 1x1
+     * region, a row/column cut a 1-wide region, and sx/sy decimate.
+     *
+     * A batch must stay within one chained matrix because it shares one
+     * full-grid staging buffer.
+     *
+     * @param regions  the regions to read, in this matrix's global coordinates.
+     * @param matrix   which chained matrix/group to read.
+     * @return one host vector per region, in order; empty when the matrix is
+     *         unconstructed or the batch is invalid.
+     */
+    std::vector<Type::host_vector<T>> extractRegions( const std::vector<BatchRegion>& regions, size_t matrix = 0 ) {
+        std::vector<Type::host_vector<T>> out;
+        if ( not is_constructed or num_matrices == 0 or !device_buffer_ ) return out;
+        if ( regions.empty() or matrix >= num_matrices ) return out;
+
+        toFull( (Type::uint32)matrix );
+        void* src = fullGridBuffer().devicePtr();
+
+        gather_requests_.clear();
+        gather_requests_.reserve( regions.size() );
+        for ( const BatchRegion& r : regions ) {
+            GatherRequest g;
+            g.src_full = src;
+            g.full_w   = cols;
+            g.full_h   = rows;
+            g.region   = r;
+            g.elem     = device_elem_;
+            gather_requests_.push_back( g );
+        }
+
+        dispatcher_->gatherSamples( gather_requests_, gather_host_bytes_ );
+        if ( gather_host_bytes_.empty() ) return out; // invalid batch: nothing to convert
+        out.resize( regions.size() );
+        for ( size_t i = 0; i < regions.size(); i++ ) {
+            const size_t count = size_t( regions[i].w ) * regions[i].h;
+            const size_t byte_count = count * deviceElemSize();
+            if ( gather_requests_[i].dst_offset + byte_count > gather_host_bytes_.size() ) return {};
+            out[i].resize( count );
+            convertDeviceToHost( gather_host_bytes_.data() + gather_requests_[i].dst_offset, out[i].data(), count );
+        }
+        return out;
+    }
+
+    /**
      * @brief Extract a compact region from the full grid, on device.
      *
-     * Gathers the subgrids into the full-grid staging buffer, runs the gather
-     * kernel into a compact scratch buffer, and copies ONLY those elements to the
-     * host. A point is w=h=1; a row/column cut is a thin region; sx/sy decimate.
-     * This is the cheap alternative to getFullMatrix() for point/cut/window
-     * reads that would otherwise download the whole grid.
+     * One-element convenience over extractRegions(); see there for the region
+     * semantics (point = w=h=1, cut = a thin region, sx/sy decimate).
      *
      * @param x0/y0  global origin (column/row) of the region.
      * @param w/h    output extent (in sampled points).
@@ -1357,37 +1411,69 @@ class DeviceMatrix : DeviceMatrixBase {
      */
     Type::host_vector<T> extractRegion( Type::uint32 x0, Type::uint32 y0, Type::uint32 w, Type::uint32 h,
                                         Type::uint32 sx = 1, Type::uint32 sy = 1, size_t matrix = 0 ) {
-        Type::host_vector<T> out;
-        if ( not is_constructed or num_matrices == 0 or !device_buffer_ ) return out;
-        if ( w == 0 or h == 0 ) return out;
-        toFull( matrix );
-        void* src = fullGridBuffer().devicePtr();
-        const size_t out_count = size_t( w ) * size_t( h );
-        const size_t bytes     = out_count * deviceElemSize();
-        if ( !gather_scratch_ or gather_scratch_bytes_ < bytes ) {
-            gather_scratch_ = dispatcher_->getBuffer( bytes, BufferPersistence::PersistentDevice, name + "_gather" );
-            gather_scratch_bytes_ = bytes;
+        std::vector<Type::host_vector<T>> v = extractRegions( { BatchRegion{ x0, y0, w, h, sx, sy } }, matrix );
+        if ( v.empty() ) return {};
+        return std::move( v.front() );
+    }
+
+    /**
+     * @brief Extract many single elements from one matrix in ONE batched gather.
+     * @param coords  global (col,row) pairs.
+     * @param out     receives one value per coordinate.
+     * @return false when any coordinate is out of range (nothing is written).
+     */
+    bool extractPoints( const std::vector<std::pair<Type::uint32, Type::uint32>>& coords,
+                        std::vector<T>& out, size_t matrix = 0 ) {
+        out.clear();
+        if ( coords.empty() ) return false;
+        std::vector<BatchRegion> regions;
+        regions.reserve( coords.size() );
+        for ( const auto& c : coords ) {
+            if ( c.first >= cols or c.second >= rows ) return false;
+            regions.push_back( BatchRegion{ c.first, c.second, 1, 1, 1, 1 } );
         }
-        dispatcher_->gatherRegion( src, reinterpret_cast<void*>( gather_scratch_->deviceAddress() ), device_elem_,
-                                   cols, rows, w, h, x0, y0, sx, sy );
-        out.resize( out_count );
-        if ( byteCompatibleHostDevice() ) {
-            gather_scratch_->copyOut( 0, out_count * sizeof( T ), out.data() );
-        } else {
-            std::vector<unsigned char> staging( bytes );
-            gather_scratch_->copyOut( 0, bytes, staging.data() );
-            convertDeviceToHost( staging.data(), out.data(), out_count );
-        }
-        return out;
+        std::vector<Type::host_vector<T>> grids = extractRegions( regions, matrix );
+        if ( grids.size() != coords.size() ) return false;
+        out.resize( coords.size() );
+        for ( size_t i = 0; i < coords.size(); i++ )
+            out[i] = grids[i].empty() ? T{} : grids[i][0];
+        return true;
     }
 
     /** @brief Extract a single element by global (col,row). Returns false when out of range. */
     bool extractPoint( Type::uint32 col, Type::uint32 row, T& out, size_t matrix = 0 ) {
         if ( col >= cols or row >= rows ) return false;
-        Type::host_vector<T> v = extractRegion( col, row, 1, 1, 1, 1, matrix );
-        if ( v.empty() ) return false;
+        std::vector<T> v;
+        if ( !extractPoints( { { col, row } }, v, matrix ) or v.empty() ) return false;
         out = v[0];
         return true;
+    }
+
+    /**
+     * @brief Extract many rows/columns from one matrix in ONE batched gather.
+     * @param slices  (axis,index) pairs: axis 0 = fixed column, axis 1 = fixed row.
+     * @param out     one host vector per slice, in increasing index order.
+     * @return false when any slice is out of range (nothing is written).
+     */
+    bool extractLines( const std::vector<std::pair<int, int>>& slices,
+                       std::vector<Type::host_vector<T>>& out, size_t matrix = 0 ) {
+        out.clear();
+        if ( slices.empty() ) return false;
+        std::vector<BatchRegion> regions;
+        regions.reserve( slices.size() );
+        for ( const auto& s : slices ) {
+            if ( s.first == 0 ) {
+                if ( (Type::uint32)s.second >= cols ) return false;
+                regions.push_back( BatchRegion{ (Type::uint32)s.second, 0, 1, rows, 1, 1 } );
+            } else if ( s.first == 1 ) {
+                if ( (Type::uint32)s.second >= rows ) return false;
+                regions.push_back( BatchRegion{ 0, (Type::uint32)s.second, cols, 1, 1, 1 } );
+            } else {
+                return false;
+            }
+        }
+        out = extractRegions( regions, matrix );
+        return out.size() == slices.size();
     }
 
     /**
@@ -1395,12 +1481,9 @@ class DeviceMatrix : DeviceMatrixBase {
      * @return host vector in increasing row (axis 0) / column (axis 1) order.
      */
     Type::host_vector<T> extractLine( int axis, Type::uint32 index, size_t matrix = 0 ) {
-        if ( axis == 0 ) {
-            if ( index >= cols ) return {};
-            return extractRegion( index, 0, 1, rows, 1, 1, matrix );
-        }
-        if ( index >= rows ) return {};
-        return extractRegion( 0, index, cols, 1, 1, 1, matrix );
+        std::vector<Type::host_vector<T>> v;
+        if ( !extractLines( { { axis, (int)index } }, v, matrix ) or v.empty() ) return {};
+        return std::move( v.front() );
     }
 
     /**
