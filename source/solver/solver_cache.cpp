@@ -75,10 +75,10 @@ void PHOENIX::Solver::syncDisplayMatrices() {
         if ( h.tagged ) {
             if ( h.complex_mat && h.complex_mat->persistentHost() ) {
                 h.complex_mat->toSubgrids( h.tagged->devicePtr() );
-                h.complex_mat->deviceToHostSync();
+                h.complex_mat->ensureHostCurrent();
             } else if ( h.real_mat && h.real_mat->persistentHost() ) {
                 h.real_mat->toSubgrids( h.tagged->devicePtr() );
-                h.real_mat->deviceToHostSync();
+                h.real_mat->ensureHostCurrent();
             }
             continue;
         }

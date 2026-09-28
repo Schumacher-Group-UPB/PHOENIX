@@ -411,6 +411,10 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     // steps: the readback needs a device sync. No-op when idle.
     benchFlush();
 
+    // A completed batch is a new device-state generation: every host-mirror
+    // consumer then shares at most one download (DeviceMatrix::ensureHostCurrent).
+    DeviceMatrixBase::state_generation.fetch_add( 1, std::memory_order_relaxed );
+
     return true;
 }
 

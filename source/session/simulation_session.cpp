@@ -134,16 +134,10 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
         if ( dm.getTotalSize() == 0 ) return false;
         out.is_complex = std::is_same_v<T, Type::complex>;
         auto& nonconst = const_cast<PHOENIX::DeviceMatrix<T>&>( dm );
-        // syncDisplayAggregate() releases the host mirror again for a single-group
-        // buffer (keep_host defaults to persistentHost(), which is false on a
-        // headless device-only matrix), so a later getDisplayData() would hand
-        // back a freshly-zeroed mirror. Force the device->host copy to KEEP the
-        // host mirror; the host analysis/observable path depends on it. For a
-        // multi-group envelope matrix the aggregate is the group sum.
-        if ( dm.matrixCount() > 1 )
-            nonconst.syncDisplayAggregate();
-        else
-            nonconst.deviceToHostSync( 0, /*keep_host=*/true );
+        // The host analysis/observable path needs the mirror retained and
+        // current. ensureHostCurrent() downloads at most once per generation and
+        // keeps the mirror; a multi-group envelope matrix is summed instead.
+        nonconst.syncDisplayAggregate();
         const auto& v = nonconst.getDisplayData();
         if ( v.empty() ) return false;
         out.cdata = out.is_complex ? reinterpret_cast<const Type::complex*>( v.data() ) : nullptr;

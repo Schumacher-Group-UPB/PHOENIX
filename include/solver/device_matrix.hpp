@@ -8,6 +8,8 @@
 #include <sstream>
 #include <algorithm>
 #include <cstring>
+#include <cstdint>
+#include <atomic>
 #include <type_traits>
 #include <stdexcept>
 #include <limits>
@@ -16,6 +18,7 @@
 #include "backend/launch_types.hpp"
 #include "misc/escape_sequences.hpp"
 #include "solver/device_matrix_base.hpp"
+#include "solver/host_mirror_sync.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "backend/buffer.hpp"
@@ -183,8 +186,31 @@ class DeviceMatrix : DeviceMatrixBase {
     bool host_allocated_ = false;
     bool device_allocated_ = false;
 
-    /** Synchronization flag: true when the host mirror holds the newest data. */
-    bool host_is_ahead = true;
+    /**
+     * Transfer direction for the host mirror: true when host edits have not
+     * been uploaded yet, so a device-side read must push the mirror first. Set
+     * by host mutations, cleared by any host->device transfer. A device->host
+     * transfer leaves it false: the device stays authoritative and the mirror
+     * is only a cache.
+     */
+    bool host_is_ahead = false;
+
+    /**
+     * Generation bookkeeping for the host mirror (per chained matrix) and the
+     * display aggregate. Reset to HostMirrorSync::kNeverSynced on construct /
+     * host mutation so the first ensureHostCurrent() always downloads.
+     */
+    HostMirrorSync host_sync_;
+
+    /** @return the current device-state generation. */
+    static std::uint64_t currentGeneration() {
+        return DeviceMatrixBase::state_generation.load( std::memory_order_relaxed );
+    }
+
+    /** @brief Invalidate every cached mirror generation. */
+    void invalidateMirrors() {
+        host_sync_.reset( num_matrices );
+    }
 
     /** True once construct() has set the geometry and allocated the buffers. */
     bool is_constructed = false;
@@ -212,6 +238,7 @@ class DeviceMatrix : DeviceMatrixBase {
         display_data = Type::host_vector<T>();
         host_allocated_ = false;
         global_total_host_mb -= size_in_mb_host * num_matrices;
+        invalidateMirrors();
     }
 
     /**
@@ -473,7 +500,8 @@ class DeviceMatrix : DeviceMatrixBase {
                 convertDeviceToHost( staging.data(), host_data.data() + fullgrid_host_ptr_matrix_offset, total_size_host );
             }
         }
-        host_is_ahead = true;
+        host_is_ahead = false;
+        host_sync_.markDownloaded( matrix, currentGeneration() );
     }
 
     /** @brief host -> device copy without the freeing step. */
@@ -505,6 +533,7 @@ class DeviceMatrix : DeviceMatrixBase {
             toSubgrids( matrix );
         }
         host_is_ahead = false;
+        host_sync_.markUploaded( matrix, currentGeneration() );
     }
 
    public:
@@ -516,7 +545,7 @@ class DeviceMatrix : DeviceMatrixBase {
         total_size_host = 0;
         total_size_device = 0;
         num_matrices = 0;
-        host_is_ahead = true;
+        host_is_ahead = false;
     };
 
     /**
@@ -553,6 +582,7 @@ class DeviceMatrix : DeviceMatrixBase {
         host_data = data;
         // The host data has been updated, so the host is now ahead.
         host_is_ahead = true;
+        invalidateMirrors();
         markHostAllocated();
         PHOENIX::print::trace( "Copied " + std::to_string( data.size() ) + " elements to '" + getName() + "'.", PHOENIX::print::Style::Secondary );
         return *this;
@@ -566,6 +596,7 @@ class DeviceMatrix : DeviceMatrixBase {
         host_data = other.getHostVector();
         // The host data has been updated, so the host is now ahead.
         host_is_ahead = true;
+        invalidateMirrors();
         markHostAllocated();
         PHOENIX::print::trace( "Copied '" + other.getName() + "' to '" + getName() + "'", PHOENIX::print::Style::Secondary );
         return *this;
@@ -668,7 +699,8 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( persistence_ == BufferPersistence::PersistentHost || persistence_ == BufferPersistence::PersistentBoth )
             ensureHost();
 
-        host_is_ahead = true;
+        host_is_ahead = false;
+        invalidateMirrors();
         return *this;
     }
 
@@ -991,16 +1023,52 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
+     * @brief Make the host mirror current for the active state generation,
+     *        downloading at most once per generation.
+     *
+     * The mirror is authoritative while host edits are pending (host_is_ahead);
+     * otherwise the device is, and the download happens only when this matrix's
+     * cached mirror generation predates the current one. Repeated calls within
+     * one batch are cache hits, so many consumers share one copyOut.
+     *
+     * @param matrix  index of the chained matrix to make current.
+     * @return        this matrix, for chaining.
+     */
+    DeviceMatrix<T>& ensureHostCurrent( Type::uint32 matrix = 0 ) {
+        if ( not is_constructed or num_matrices == 0 )
+            return *this;
+        ensureHost();
+        if ( host_is_ahead )
+            return *this;
+        const std::uint64_t gen = currentGeneration();
+        if ( host_sync_.isCurrent( matrix, gen ) ) {
+            DeviceMatrixBase::host_sync_cache_hits.fetch_add( 1, std::memory_order_relaxed );
+            PHOENIX::print::debug( "Host mirror cache hit for '" + name + "' at generation " + std::to_string( gen ) + ".", PHOENIX::print::Style::Secondary );
+            return *this;
+        }
+        const std::uint64_t downloads = DeviceMatrixBase::host_sync_downloads.fetch_add( 1, std::memory_order_relaxed ) + 1;
+        PHOENIX::print::debug( "Host mirror download for '" + name + "' (generation " + std::to_string( gen ) + ").", PHOENIX::print::Style::Secondary );
+        syncDeviceToHost( matrix );
+        // One info summary per generation: report the delta since the last one.
+        if ( DeviceMatrixBase::host_sync_reported_generation.exchange( gen, std::memory_order_relaxed ) != gen ) {
+            const std::uint64_t hits = DeviceMatrixBase::host_sync_cache_hits.load( std::memory_order_relaxed );
+            const std::uint64_t d0   = DeviceMatrixBase::host_sync_reported_downloads.exchange( downloads, std::memory_order_relaxed );
+            const std::uint64_t h0   = DeviceMatrixBase::host_sync_reported_hits.exchange( hits, std::memory_order_relaxed );
+            PHOENIX::print::info( "Host-mirror sync generation " + std::to_string( gen ) + ": "
+                                  + std::to_string( downloads - d0 ) + " download(s), "
+                                  + std::to_string( hits - h0 ) + " cache hit(s)." );
+        }
+        return *this;
+    }
+
+    /**
      * Returns the raw pointer to the host memory. The host mirror is created
-     * on demand and kept alive until the next explicit sync with keep_host=false
-     * / a non-persistent host.
-    */
+     * on demand and refreshed through ensureHostCurrent().
+     */
     inline T* getHostPtr( Type::uint32 matrix = 0 ) {
         if ( not is_constructed )
             return nullptr;
-        ensureHost();
-        if ( not host_is_ahead )
-            syncDeviceToHost( matrix );
+        ensureHostCurrent( matrix );
         return host_data.data() + matrix * total_size_host;
     }
 
@@ -1010,9 +1078,7 @@ class DeviceMatrix : DeviceMatrixBase {
      */
 
     inline const Type::host_vector<T>& getHostVector() {
-        ensureHost();
-        if ( not host_is_ahead )
-            syncDeviceToHost();
+        ensureHostCurrent();
         return host_data;
     }
 
@@ -1090,15 +1156,25 @@ class DeviceMatrix : DeviceMatrixBase {
         if ( not is_constructed or num_matrices == 0 )
             return *this;
         if ( num_matrices == 1 )
-            return deviceToHostSync();
+            return ensureHostCurrent( 0 );
+        const std::uint64_t gen = currentGeneration();
+        // Pending host edits supersede the device; otherwise re-sum only when a
+        // group's mirror is stale for this generation.
+        bool need = host_is_ahead or not host_sync_.aggregateCurrent( gen ) or display_data.empty();
+        if ( not need )
+            for ( Type::uint32 m = 0; m < num_matrices; m++ )
+                if ( not host_sync_.isCurrent( m, gen ) ) { need = true; break; }
+        if ( not need )
+            return *this;
         for ( Type::uint32 m = 0; m < num_matrices; m++ )
-            syncDeviceToHost( m );
+            ensureHostCurrent( m );
         display_data.assign( total_size_host, (T)0.0 );
         for ( Type::uint32 m = 0; m < num_matrices; m++ ) {
             const T* src = host_data.data() + (size_t)m * total_size_host;
             for ( Type::uint32 i = 0; i < total_size_host; i++ )
                 display_data[i] += src[i];
         }
+        host_sync_.markAggregate( gen );
         return *this;
     }
 
@@ -1160,6 +1236,7 @@ class DeviceMatrix : DeviceMatrixBase {
         swap( subgrid_pointers_device, other.subgrid_pointers_device );
         swap( host_data, other.host_data );
         swap( display_data, other.display_data );
+        host_sync_.swap( other.host_sync_ );
         swap( size_in_mb_host, other.size_in_mb_host );
         swap( size_in_mb_device, other.size_in_mb_device );
         swap( host_allocated_, other.host_allocated_ );
@@ -1180,9 +1257,7 @@ class DeviceMatrix : DeviceMatrixBase {
      */
     template <typename Func>
     DeviceMatrix<T>& transform( Func func, size_t matrix = 0 ) {
-        ensureHost();
-        if ( not host_is_ahead )
-            syncDeviceToHost( (Type::uint32)matrix );
+        ensureHostCurrent( (Type::uint32)matrix );
         T* slice = host_data.data() + matrix * total_size_host;
         std::transform( slice, slice + total_size_host, slice, func );
         hostToDeviceSync( (Type::uint32)matrix, /*keep_host=*/true );
