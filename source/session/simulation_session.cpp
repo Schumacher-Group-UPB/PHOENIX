@@ -229,6 +229,26 @@ class SolverMatrixSource final : public PHOENIX::Analysis::MatrixSource {
     template <typename T>
     static bool fillStats( PHOENIX::DeviceMatrix<T>& dm, PHOENIX::Analysis::MatrixStatsFrame& out ) {
         if ( dm.getTotalSize() == 0 ) return false;
+        if ( dm.supportsStats() ) {
+            // Fused stats: one reduction pair + one readback per subgrid instead
+            // of the four independent min/max/|z| reductions (E1 D-E1-3).
+            const PHOENIX::Reduce::Stats s = dm.stats();
+            out.max_abs2 = (double)s.abs2_max;
+            out.max_abs  = std::sqrt( s.abs2_max > Type::real( 0 ) ? (double)s.abs2_max : 0.0 );
+            out.min_re = (double)s.re_min; out.max_re = (double)s.re_max;
+            out.min_im = (double)s.im_min; out.max_im = (double)s.im_max;
+            const double cells = (double)dm.cellCount();
+            out.mean_abs = cells > 0.0 ? (double)s.abs_sum / cells : 0.0;
+            out.valid = true;
+            return true;
+        }
+        // Capability fallback: a backend without the stats family keeps the four
+        // separate reductions. Logged once so a run is not silently slow.
+        static bool fallback_logged = false;
+        if ( !fallback_logged ) {
+            fallback_logged = true;
+            PHOENIX::print::info( "Matrix stats: fused reduction unavailable on this backend; using the separate min/max/mean reductions" );
+        }
         const auto [a_lo, a_hi] = dm.minmax( PHOENIX::KernelRuntime::ReduceMap::Abs2 );
         (void)a_lo;
         out.max_abs2 = (double)a_hi;

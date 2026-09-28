@@ -53,6 +53,7 @@
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "backend/device_arguments.hpp"
+#include "backend/reduce_types.hpp"
 #include "solver/iterator/step_plan.hpp"
 #include "system/definition/system_document.hpp"
 #include "system/definition/kernel_binding.hpp"
@@ -1845,6 +1846,26 @@ static void emitCompileUtilityKernels( const Device& dev ) {
     extrema_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
     check( "reduce_extrema_finish", extrema_finish );
 
+    // Fused stats reduction (E1 D-E1-3): one pass-1 kernel emits the 7-channel
+    // partials, one pass-2 kernel folds them. Both element families (the partial
+    // type is `$P`: a complex field never offers float16 there).
+    PHOENIX::DSL::EmitConfig stats_blocks = finish;
+    stats_blocks.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
+    stats_blocks.kernel_name = "reduce_stats_blocks_complex";
+    stats_blocks.type_aliases = { { "$T", "complex64 | complex32" }, { "$P", "float64 | float32" } };
+    check( "reduce_stats_blocks", stats_blocks );
+    stats_blocks.kernel_name = "reduce_stats_blocks_real";
+    stats_blocks.type_aliases = { { "$T", "float64 | float32 | float16" }, { "$P", "float64 | float32 | float16" } };
+    check( "reduce_stats_blocks", stats_blocks );
+    PHOENIX::DSL::EmitConfig stats_finish = finish;
+    stats_finish.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
+    stats_finish.kernel_name = "reduce_stats_finish_complex";
+    stats_finish.type_aliases = { { "$P", "float64 | float32" } };
+    check( "reduce_stats_finish", stats_finish );
+    stats_finish.kernel_name = "reduce_stats_finish_real";
+    stats_finish.type_aliases = { { "$P", "float64 | float32 | float16" } };
+    check( "reduce_stats_finish", stats_finish );
+
     // Gather: compact region/point/line extraction from a full-grid buffer.
     {
         PHOENIX::DSL::EmitConfig g = { .kernel_name = "gather_region", .ceiling = fp32, .geometry = linear,
@@ -2077,6 +2098,147 @@ static void roundTripStridedReduce( const Device& dev ) {
     cudaCheck( cudaMemcpy( &result, part_dev, sizeof( float ), cudaMemcpyDeviceToHost ), "pull reduce partial" );
     const double rel = std::abs( double( result ) - expect ) / std::max( 1.0, std::abs( expect ) );
     CHECK( rel < 1e-4, "strided reduce excludes halos and matches host interior sum" );
+
+    cudaFree( data_dev );
+    cudaFree( part_dev );
+}
+
+// Device: the fused stats reduction must match a host reference and the
+// separate min/max/|z| reductions the old stats path issued (E1 D-E1-3).
+static void roundTripFusedStats( const Device& dev ) {
+    std::printf( "-- device: fused stats reduction A/B --\n" );
+    const int count = 1024;
+    const int block = 256;
+    const int num_blocks = ( count + block - 1 ) / block;
+    constexpr int kCh = PHOENIX::Reduce::kStatsChannelCount;
+    const int partial_count = num_blocks * kCh;
+
+    std::vector<C2> host( count );
+    for ( int i = 0; i < count; ++i )
+        host[i] = C2{ std::sin( 0.1f * i ) * ( 1.0f + 0.01f * i ),
+                      std::cos( 0.07f * i ) * ( 0.5f - 0.002f * i ) };
+
+    double e_abs2_min = 1e300, e_abs2_max = -1e300;
+    double e_re_min = 1e300, e_re_max = -1e300;
+    double e_im_min = 1e300, e_im_max = -1e300, e_abs_sum = 0.0;
+    for ( const C2& z : host ) {
+        const double a2 = double( z.re ) * z.re + double( z.im ) * z.im;
+        e_abs2_min = std::min( e_abs2_min, a2 ); e_abs2_max = std::max( e_abs2_max, a2 );
+        e_re_min = std::min( e_re_min, double( z.re ) ); e_re_max = std::max( e_re_max, double( z.re ) );
+        e_im_min = std::min( e_im_min, double( z.im ) ); e_im_max = std::max( e_im_max, double( z.im ) );
+        e_abs_sum += std::sqrt( a2 );
+    }
+
+    void* data_dev = nullptr;
+    void* part_dev = nullptr;
+    cudaCheck( cudaMalloc( &data_dev, count * sizeof( C2 ) ), "malloc stats data" );
+    cudaCheck( cudaMalloc( &part_dev, partial_count * sizeof( float ) ), "malloc stats partials" );
+    cudaCheck( cudaMemcpy( data_dev, host.data(), count * sizeof( C2 ), cudaMemcpyHostToDevice ), "copy stats data" );
+
+    const auto linearCfg = [&]( const char* name, int row ) {
+        PHOENIX::DSL::EmitConfig c;
+        c.ceiling = PHOENIX::DSL::PrecisionCeiling::FP32;
+        c.kind = PHOENIX::DSL::SkeletonKind::Linear;
+        c.block_size = block;
+        c.geometry = { row, 1, 0, 0, row };
+        c.kernel_name = name;
+        return c;
+    };
+    const std::string kernels_dir = std::string( PHOENIX_KERNELS_DIR ) + "/";
+
+    // New fused path.
+    PHOENIX::DSL::EmitConfig bcfg = linearCfg( "reduce_stats_blocks_complex", count );
+    bcfg.type_aliases = { { "$T", "complex64 | complex32" }, { "$P", "float64 | float32" } };
+    bcfg.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
+    const PHOENIX::DSL::DslKernel kStatsBlocks = PHOENIX::DSL::emitKernel(
+        readFile( kernels_dir + "reduce_stats_blocks.dsl" ), "reduce_stats_blocks", bcfg );
+    PHOENIX::DSL::EmitConfig fcfg = linearCfg( "reduce_stats_finish_complex", num_blocks );
+    fcfg.type_aliases = { { "$P", "float64 | float32" } };
+    fcfg.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
+    const PHOENIX::DSL::DslKernel kStatsFinish = PHOENIX::DSL::emitKernel(
+        readFile( kernels_dir + "reduce_stats_finish.dsl" ), "reduce_stats_finish", fcfg );
+    CompiledKernel ckSB = compileKernel( dev, kStatsBlocks, "s20_stats_blocks" );
+    CompiledKernel ckSF = compileKernel( dev, kStatsFinish, "s20_stats_finish" );
+    {
+        OwnedArgVectors o1, o2;
+        auto p1 = makeLaunchPlan( kStatsBlocks, { { "data", data_dev }, { "partials", part_dev } }, count, {}, o1 );
+        launch( ckSB.module, ckSB.entry.c_str(), num_blocks, p1.pointers() );
+        auto p2 = makeLaunchPlan( kStatsFinish, { { "partials", part_dev }, { "out", part_dev } }, num_blocks, {}, o2 );
+        launch( ckSF.module, ckSF.entry.c_str(), 1, p2.pointers() );
+    }
+    cudaCheck( cudaDeviceSynchronize(), "sync fused stats" );
+    float fused[kCh] = {};
+    cudaCheck( cudaMemcpy( fused, part_dev, sizeof( fused ), cudaMemcpyDeviceToHost ), "pull fused stats" );
+
+    // Old separate extrema reductions (one shared finish kernel).
+    PHOENIX::DSL::EmitConfig ef = linearCfg( "reduce_extrema_finish", num_blocks );
+    ef.bake_set = { { "lo_init", "3.4028234663852886e+38" }, { "hi_init", "-3.4028234663852886e+38" } };
+    const PHOENIX::DSL::DslKernel kExtFinish = PHOENIX::DSL::emitKernel(
+        readFile( kernels_dir + "reduce_extrema_finish.dsl" ), "reduce_extrema_finish", ef );
+    CompiledKernel ckExtF = compileKernel( dev, kExtFinish, "s20_extrema_finish" );
+    const auto runExtrema = [&]( int map_id ) -> std::pair<double, double> {
+        PHOENIX::DSL::EmitConfig ec = linearCfg( ( "reduce_extrema_blocks_complex_map" + std::to_string( map_id ) ).c_str(), count );
+        ec.type_aliases = { { "$T", "complex64 | complex32" }, { "$P", "float64 | float32" } };
+        ec.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" }, { "PHOENIX_REDUCE_MAP", std::to_string( map_id ) } };
+        const PHOENIX::DSL::DslKernel kb = PHOENIX::DSL::emitKernel(
+            readFile( kernels_dir + "reduce_extrema_blocks.dsl" ), "reduce_extrema_blocks", ec );
+        CompiledKernel cb = compileKernel( dev, kb, "s20_extrema_blocks" + std::to_string( map_id ) );
+        void* ext_part = nullptr;
+        cudaCheck( cudaMalloc( &ext_part, 2u * num_blocks * sizeof( float ) ), "malloc extrema partials" );
+        {
+            OwnedArgVectors o1, o2;
+            auto p1 = makeLaunchPlan( kb, { { "data", data_dev }, { "partials", ext_part } }, count, {}, o1 );
+            launch( cb.module, cb.entry.c_str(), num_blocks, p1.pointers() );
+            auto p2 = makeLaunchPlan( kExtFinish, { { "partials", ext_part }, { "out", ext_part } }, num_blocks, {}, o2 );
+            launch( ckExtF.module, ckExtF.entry.c_str(), 1, p2.pointers() );
+        }
+        cudaCheck( cudaDeviceSynchronize(), "sync extrema" );
+        float pair[2] = { 0.0f, 0.0f };
+        cudaCheck( cudaMemcpy( pair, ext_part, sizeof( pair ), cudaMemcpyDeviceToHost ), "pull extrema pair" );
+        cudaFree( ext_part );
+        return { double( pair[0] ), double( pair[1] ) };
+    };
+    const auto [o_abs2_lo, o_abs2_hi] = runExtrema( 0 );
+    const auto [o_re_lo, o_re_hi]     = runExtrema( 1 );
+    const auto [o_im_lo, o_im_hi]     = runExtrema( 2 );
+    (void)o_abs2_lo;
+
+    // Old separate |z| sum.
+    PHOENIX::DSL::EmitConfig acfg = linearCfg( "reduce_blocks_abs_complex", count );
+    acfg.flag_defines = { { "PHOENIX_REDUCE_STRIDED", "0" } };
+    const PHOENIX::DSL::DslKernel kAbs = PHOENIX::DSL::emitKernel(
+        readFile( kernels_dir + "reduce_blocks_abs_complex.dsl" ), "reduce_blocks_abs_complex", acfg );
+    PHOENIX::DSL::EmitConfig af = linearCfg( "reduce_finish_real", num_blocks );
+    const PHOENIX::DSL::DslKernel kAbsFinish = PHOENIX::DSL::emitKernel(
+        readFile( kernels_dir + "reduce_finish_real.dsl" ), "reduce_finish_real", af );
+    CompiledKernel ckAbs = compileKernel( dev, kAbs, "s20_abs_blocks" );
+    CompiledKernel ckAbsF = compileKernel( dev, kAbsFinish, "s20_abs_finish" );
+    void* abs_part = nullptr;
+    cudaCheck( cudaMalloc( &abs_part, num_blocks * sizeof( float ) ), "malloc abs partials" );
+    {
+        OwnedArgVectors o1, o2;
+        auto p1 = makeLaunchPlan( kAbs, { { "data", data_dev }, { "partials", abs_part } }, count, {}, o1 );
+        launch( ckAbs.module, ckAbs.entry.c_str(), num_blocks, p1.pointers() );
+        auto p2 = makeLaunchPlan( kAbsFinish, { { "partials", abs_part }, { "out", abs_part } }, num_blocks, {}, o2 );
+        launch( ckAbsF.module, ckAbsF.entry.c_str(), 1, p2.pointers() );
+    }
+    cudaCheck( cudaDeviceSynchronize(), "sync abs" );
+    float old_abs_sum = 0.0f;
+    cudaCheck( cudaMemcpy( &old_abs_sum, abs_part, sizeof( float ), cudaMemcpyDeviceToHost ), "pull abs sum" );
+    cudaFree( abs_part );
+
+    const auto close = []( double a, double b ) { return std::abs( a - b ) <= 1e-4 * std::max( 1.0, std::abs( b ) ); };
+    CHECK( close( fused[0], e_abs2_min ), "fused stats abs2 min matches host reference" );
+    CHECK( close( fused[1], e_abs2_max ), "fused stats abs2 max matches host reference" );
+    CHECK( close( fused[2], e_re_min ),   "fused stats Re min matches host reference" );
+    CHECK( close( fused[3], e_re_max ),   "fused stats Re max matches host reference" );
+    CHECK( close( fused[4], e_im_min ),   "fused stats Im min matches host reference" );
+    CHECK( close( fused[5], e_im_max ),   "fused stats Im max matches host reference" );
+    CHECK( close( fused[6], e_abs_sum ),  "fused stats sum|z| matches host reference" );
+    CHECK( close( fused[1], o_abs2_hi ),  "fused stats abs2 max matches the extrema reduction" );
+    CHECK( close( fused[2], o_re_lo ) && close( fused[3], o_re_hi ), "fused stats Re range matches the extrema reduction" );
+    CHECK( close( fused[4], o_im_lo ) && close( fused[5], o_im_hi ), "fused stats Im range matches the extrema reduction" );
+    CHECK( close( fused[6], double( old_abs_sum ) ), "fused stats sum|z| matches the abs reduction" );
 
     cudaFree( data_dev );
     cudaFree( part_dev );
@@ -2823,6 +2985,7 @@ int main( int argc, char** argv ) {
         compileDocumentKernels( dev );
         compileFusedKernels( dev );
         roundTripStridedReduce( dev );
+        roundTripFusedStats( dev );
         unitHaloMapSpans();
         roundTripHalo( dev );
     } catch ( const std::exception& e ) {

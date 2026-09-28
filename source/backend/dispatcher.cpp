@@ -311,6 +311,29 @@ Type::real Dispatcher::reduceAbs( Buffer& buffer, Type::uint32 count, DSL::Vecto
     return Type::real( Reduce::decodeReal( bytes.data(), acc ) );
 }
 
+Reduce::Stats Dispatcher::reduceStats( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset,
+                                       Type::uint32 cols, Type::uint32 row_stride ) {
+    Reduce::Stats stats;
+    if ( count == 0 ) return stats;
+    void* base = reinterpret_cast<void*>( buffer.deviceAddress() + static_cast<std::uint64_t>( offset ) * DSL::vectorTypeSize( elem ) );
+    runReducePasses( Reduce::makePlan( elem, count, Reduce::Kind::Stats, cols, row_stride ), base, count );
+
+    // The 7 pass-2 outputs are consecutive reals in Reduce::kStatsChannelCount
+    // order; one readback decodes them all.
+    const DSL::VectorType acc = Reduce::realOf( elem );
+    const size_t sz = DSL::vectorTypeSize( acc );
+    std::vector<std::uint8_t> bytes( Reduce::kStatsChannelCount * sz );
+    reduce_scratch_->copyOut( 0, bytes.size(), bytes.data() );
+    stats.abs2_min = Reduce::decodeReal( bytes.data() + 0 * sz, acc );
+    stats.abs2_max = Reduce::decodeReal( bytes.data() + 1 * sz, acc );
+    stats.re_min   = Reduce::decodeReal( bytes.data() + 2 * sz, acc );
+    stats.re_max   = Reduce::decodeReal( bytes.data() + 3 * sz, acc );
+    stats.im_min   = Reduce::decodeReal( bytes.data() + 4 * sz, acc );
+    stats.im_max   = Reduce::decodeReal( bytes.data() + 5 * sz, acc );
+    stats.abs_sum  = Reduce::decodeReal( bytes.data() + 6 * sz, acc );
+    return stats;
+}
+
 void Dispatcher::gatherRegion( void* src_full, void* dst, DSL::VectorType elem,
                                Type::uint32 full_w, Type::uint32 full_h,
                                Type::uint32 out_w, Type::uint32 out_h,

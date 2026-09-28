@@ -164,6 +164,8 @@ phoenix_embed_dsl_sources(
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_finish_complex.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_extrema_blocks.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_extrema_finish.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_stats_blocks.dsl"
+    "${PROJECT_SOURCE_DIR}/kernels/dsl/reduce_stats_finish.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_sync.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_subgrid.dsl"
     "${PROJECT_SOURCE_DIR}/kernels/dsl/halo_to_full.dsl"

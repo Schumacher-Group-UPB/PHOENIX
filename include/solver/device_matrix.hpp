@@ -1348,6 +1348,38 @@ class DeviceMatrix : DeviceMatrixBase {
     }
 
     /**
+     * @brief The fused matrix stats set, computed with ONE reduction pair + ONE
+     *        readback per subgrid (E1 D-E1-3). Interior-only per subgrid (halos
+     *        duplicate interiors, so this is identical to halo-inclusive).
+     *
+     * @param matrix  which chained matrix/group to reduce.
+     * @return        {abs2 min/max, Re min/max, Im min/max, sum|z|}; sentinels
+     *                for an unconstructed/empty matrix.
+     */
+    Reduce::Stats stats( size_t matrix = 0 ) {
+        Reduce::Stats out;
+        if ( not is_constructed or num_matrices == 0 or !device_buffer_ )
+            return out;
+        ensureDevice();
+        const Type::uint32 offset = (Type::uint32)matrix * subgrid_size_with_halo + halo_size * subgrid_cols_with_halo + halo_size;
+        const Type::uint32 interior = subgrid_rows * subgrid_cols;
+        for ( size_t sg = 0; sg < total_num_subgrids; sg++ )
+            out.merge( dispatcher_->reduceStats( *device_buffer_, interior, device_elem_,
+                                                 offset + (Type::uint32)( sg * subgrid_size_with_halo ), subgrid_cols, subgrid_cols_with_halo ) );
+        return out;
+    }
+
+    /** @brief Whether the active backend offers the fused stats reduction. */
+    bool supportsStats() const {
+        return dispatcher_ != nullptr && dispatcher_->supportsFusedStats();
+    }
+
+    /** @brief Number of interior cells (rows*cols); 0 when unconstructed. */
+    Type::uint32 cellCount() const {
+        return is_constructed ? rows * cols : 0;
+    }
+
+    /**
      * @brief Extract many compact regions from the full grid with ONE gather and
      *        ONE readback.
      *

@@ -385,6 +385,7 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 { "reduce norm", Reduce::Kind::Norm },
                 { "reduce sum", Reduce::Kind::Sum },
                 { "reduce extrema", Reduce::Kind::Extrema },
+                { "reduce stats", Reduce::Kind::Stats },
             };
             for ( const auto& k : kinds ) {
                 const Reduce::Plan plan = Reduce::makePlan( elem, count, k.kind );

@@ -198,6 +198,8 @@ const char* familyName( KernelRuntime::Family f ) {
         case KernelRuntime::Family::ReduceFinish: return "reduce_finish";
         case KernelRuntime::Family::ReduceExtremaBlocks: return "reduce_extrema_blocks";
         case KernelRuntime::Family::ReduceExtremaFinish: return "reduce_extrema_finish";
+        case KernelRuntime::Family::ReduceStatsBlocks: return "reduce_stats_blocks";
+        case KernelRuntime::Family::ReduceStatsFinish: return "reduce_stats_finish";
         case KernelRuntime::Family::RngGaussian: return "rng_gaussian";
         case KernelRuntime::Family::RngUniform: return "rng_uniform";
         case KernelRuntime::Family::NoiseConvolve: return "noise_convolve";
@@ -492,6 +494,21 @@ static void bakeReduceStride( DSL::EmitConfig& cfg, const KernelRuntime::Key& ke
     }
 }
 
+// Min/max identity sentinels for the extrema and stats finish kernels. The
+// literal must match the element type: Slang lexes an unsuffixed decimal as
+// `float`, so DBL_MAX would overflow to inf before the `double(...)` cast — the
+// `LF` suffix makes it a double literal. A real value can never exceed
+// max()/fall below lowest(), so the sentinel never pollutes the true min/max.
+static void bakeRangeSentinels( DSL::EmitConfig& cfg ) {
+    const bool wide = cfg.ceiling == DSL::PrecisionCeiling::FP64;
+    const std::string lo = literal( wide ? std::numeric_limits<double>::max()
+                                         : std::numeric_limits<float>::max() );
+    const std::string hi = literal( wide ? std::numeric_limits<double>::lowest()
+                                         : std::numeric_limits<float>::lowest() );
+    cfg.bake_set["lo_init"] = wide ? lo + "LF" : lo;
+    cfg.bake_set["hi_init"] = wide ? hi + "LF" : hi;
+}
+
 // `kstr` is the caller's already-built key.cacheKey(); it is passed in rather
 // than rebuilt because launch() needs the same string for the arglist lookup and
 // cacheKey() formats a dozen doubles every call.
@@ -704,7 +721,9 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         case Family::ReduceBlocks:
         case Family::ReduceFinish:
         case Family::ReduceExtremaBlocks:
-        case Family::ReduceExtremaFinish: {
+        case Family::ReduceExtremaFinish:
+        case Family::ReduceStatsBlocks:
+        case Family::ReduceStatsFinish: {
             // Fixed block size for the two-pass reduction (matches the host's
             // launch configuration; PHOENIX_BLOCK_SIZE sizes the groupshared).
             cfg.kind = DSL::SkeletonKind::Linear;
@@ -746,25 +765,26 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                     bakeReduceStride( cfg, key );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_blocks, cfg.kernel_name, cfg );
                     break;
+                case Family::ReduceStatsBlocks: {
+                    // `$T` is the field, `$P` the interleaved real partials.
+                    cfg.type_aliases = {
+                        { "$T", key.elem == Elem::Complex ? "complex64 | complex32" : "float64 | float32 | float16" },
+                        { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
+                    };
+                    bakeReduceStride( cfg, key );
+                    meta = DSL::emitKernel( kDslSource_reduce_stats_blocks, cfg.kernel_name, cfg );
+                    break;
+                }
+                case Family::ReduceStatsFinish: {
+                    cfg.type_aliases = {
+                        { "$P", key.elem == Elem::Complex ? "float64 | float32" : "float64 | float32 | float16" },
+                    };
+                    bakeRangeSentinels( cfg );
+                    meta = DSL::emitKernel( kDslSource_reduce_stats_finish, cfg.kernel_name, cfg );
+                    break;
+                }
                 default: { // ReduceExtremaFinish
-                    // lo_init/hi_init are declared `float64 | float32`, so the
-                    // ceiling picks the element type. Bake that type's limit:
-                    // the emitted `#define` casts the literal to the resolved
-                    // type, and a double-wide DBL_MAX literal would overflow a
-                    // `float(...)` cast to inf (Slang E40009) under fp32. A
-                    // real value can never exceed max()/fall below lowest(), so
-                    // the sentinel never pollutes the true min/max.
-                    // The literal must match the element type too: Slang lexes
-                    // an unsuffixed decimal literal as `float`, so DBL_MAX would
-                    // overflow to inf (E40009) before the `double(...)` cast; the
-                    // `LF` suffix makes it a double literal.
-                    const bool wide = cfg.ceiling == DSL::PrecisionCeiling::FP64;
-                    const std::string lo = literal( wide ? std::numeric_limits<double>::max()
-                                                         : std::numeric_limits<float>::max() );
-                    const std::string hi = literal( wide ? std::numeric_limits<double>::lowest()
-                                                         : std::numeric_limits<float>::lowest() );
-                    cfg.bake_set["lo_init"] = wide ? lo + "LF" : lo;
-                    cfg.bake_set["hi_init"] = wide ? hi + "LF" : hi;
+                    bakeRangeSentinels( cfg );
                     meta = DSL::emitKernel( kDslSource_reduce_extrema_finish, cfg.kernel_name, cfg );
                     break;
                 }

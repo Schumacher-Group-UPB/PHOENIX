@@ -34,8 +34,9 @@ namespace PHOENIX::Reduce {
  *   Abs     sum of |x| (mean magnitude)
  *   Sum     plain element sum
  *   Extrema {min, max} of the selected map (default |x|^2)
+ *   Stats   the fused {abs2 min/max, Re min/max, Im min/max, sum|z|} set
  */
-enum class Kind { Norm, Abs, Sum, Extrema };
+enum class Kind { Norm, Abs, Sum, Extrema, Stats };
 
 /**
  * @brief Number of pass-1 blocks for `count` elements at the fixed reduce block size.
@@ -125,7 +126,9 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
                       KernelRuntime::ReduceMap map = KernelRuntime::ReduceMap::Abs2 ) {
     Plan plan;
     plan.num_blocks = blockCount( count );
-    plan.partial_count = kind == Kind::Extrema ? plan.num_blocks * 2 : plan.num_blocks;
+    plan.partial_count = kind == Kind::Extrema ? plan.num_blocks * 2
+                       : kind == Kind::Stats   ? plan.num_blocks * kStatsChannelCount
+                                               : plan.num_blocks;
 
     plan.pass1 = LaunchShape{ plan.num_blocks, 1, 1, kBlockSize, 1, 1 };
     plan.pass2 = LaunchShape{ 1, 1, 1, kBlockSize, 1, 1 };
@@ -133,6 +136,23 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
     // Strided only when the domain is genuinely wider than its interior row and
     // has more than one row (a single row is already contiguous from the origin).
     const bool strided = cols > 0 && row_stride > 0 && row_stride != cols && count != cols;
+
+    if ( kind == Kind::Stats ) {
+        plan.blocks.family = KernelRuntime::Family::ReduceStatsBlocks;
+        plan.blocks.elem = elemFamily( elem );
+        plan.blocks.n = int( count );
+        if ( strided ) {
+            plan.blocks.reduce_cols = int( cols );
+            plan.blocks.reduce_stride = int( row_stride );
+        }
+        // The finish fold is element-type agnostic (it folds the real partials);
+        // its key carries the FIELD family so the `$P` partial type it emits
+        // matches pass 1's (a complex field's partials never include float16).
+        plan.finish.family = KernelRuntime::Family::ReduceStatsFinish;
+        plan.finish.elem = elemFamily( elem );
+        plan.finish.n = int( plan.num_blocks );
+        return plan;
+    }
 
     if ( kind == Kind::Extrema ) {
         plan.blocks.family = KernelRuntime::Family::ReduceExtremaBlocks;
@@ -172,11 +192,11 @@ inline Plan makePlan( DSL::VectorType elem, Type::uint32 count, Kind kind,
 }
 
 /**
- * @brief Scratch bytes the partials need. Sized with the widest partial type
- * (MinMax == 2 reals) so one buffer serves every reduction kind.
+ * @brief Scratch bytes the partials need. Sized for the widest kind (stats: 7
+ * reals per block, each up to fp64) so one buffer serves every kind.
  */
 inline size_t scratchBytes( Type::uint32 count ) {
-    return blockCount( count ) * sizeof( MinMax );
+    return size_t( blockCount( count ) ) * kStatsChannelCount * sizeof( double );
 }
 
 } // namespace PHOENIX::Reduce

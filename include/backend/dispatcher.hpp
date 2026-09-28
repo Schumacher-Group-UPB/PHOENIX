@@ -389,6 +389,35 @@ class Dispatcher {
                           Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
 
     /**
+     * @brief The fused per-matrix stats set: {abs2 min/max, Re min/max,
+     *        Im min/max, sum|z|} in ONE two-pass reduction + ONE readback
+     *        (E1 D-E1-3).
+     *
+     * Backend-neutral exactly like the other reduce verbs (the plan, both
+     * launches and the readback are shared), so both CUDA and Vulkan provide it.
+     * Callers that cannot rely on it should gate on supportsFusedStats().
+     *
+     * @param buffer  the device buffer to reduce.
+     * @param count   number of ELEMENTS to reduce.
+     * @param elem    device element type; see reduceNorm.
+     * @param offset  start this many ELEMENTS into the buffer's device side.
+     * @param cols / row_stride  interior strided domain (0/0 = contiguous).
+     * @return        the stats over this domain.
+     */
+    Reduce::Stats reduceStats( Buffer& buffer, Type::uint32 count, DSL::VectorType elem, Type::uint32 offset = 0,
+                               Type::uint32 cols = 0, Type::uint32 row_stride = 0 );
+
+    /**
+     * @brief Whether this backend implements the fused stats reduction
+     *        (reduceStats). The default is true; a backend without the stats
+     *        kernel family overrides it false so the caller falls back to the
+     *        separate reductions.
+     */
+    virtual bool supportsFusedStats() const {
+        return true;
+    }
+
+    /**
      * @brief Gather a compact region/point/line from a full-grid device buffer.
      *
      * A point is `out_w = out_h = 1`; a row/column cut is a 1-wide region with

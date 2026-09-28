@@ -136,6 +136,8 @@ class KernelRuntime {
         ReduceFinish,   ///< pass 2: single-block finish
         ReduceExtremaBlocks, ///< extrema pass 1: per-block {min, max} partials
         ReduceExtremaFinish, ///< extrema pass 2: single-block {min, max} fold
+        ReduceStatsBlocks,  ///< stats pass 1: per-block {abs2 min/max, Re min/max, Im min/max, sum|z|}
+        ReduceStatsFinish,  ///< stats pass 2: single-block stats fold
         RngGaussian,    ///< Philox Gaussian noise fill
         RngUniform,     ///< Philox uniform noise fill
         NoiseConvolve,  ///< separable Gaussian convolution pass
