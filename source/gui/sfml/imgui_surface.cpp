@@ -9,7 +9,7 @@
 
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_fonts.hpp"
-#include "gui/core/imgui_spectrum.h"
+#include "gui/core/phoenix_theme.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -31,7 +31,7 @@ void ImGuiSurface::create( unsigned width, unsigned height, const char* title, C
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
     loadUiFont();
-    ImGui::Spectrum::StyleColorsSpectrum( true );
+    applyGuiTheme();
 
     implot   = ImPlot::CreateContext();
     implot3d = ImPlot3D::CreateContext();

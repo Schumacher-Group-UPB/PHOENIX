@@ -19,6 +19,12 @@ macro(enable_sfml tgt)
             SFML_RENDER
             IMGUI_DEFINE_MATH_OPERATORS)
 
+        if(THEME STREQUAL "spectrum")
+            target_compile_definitions(${tgt} PRIVATE PHOENIX_THEME_SPECTRUM)
+        else()
+            target_compile_definitions(${tgt} PRIVATE PHOENIX_THEME_PHOENIX)
+        endif()
+
         if(SFML_STATIC)
             target_compile_definitions(${tgt} PRIVATE SFML_STATIC)
             if(WIN32)

@@ -21,6 +21,14 @@ set_property(CACHE PRETTYCMD PROPERTY STRINGS all colors symbols none)
 option(SFML "Enable SFML+ImGui renderer" OFF)
 option(SFML_STATIC "Use static linking for sfml" OFF)
 
+set(THEME "PHOENIX" CACHE STRING "GUI theme: PHOENIX | spectrum")
+set_property(CACHE THEME PROPERTY STRINGS PHOENIX spectrum)
+if(NOT THEME STREQUAL "PHOENIX" AND NOT THEME STREQUAL "spectrum")
+    message(FATAL_ERROR
+        "\nConfig error: THEME='${THEME}' is not a known theme.\n"
+        "Use -DTHEME=PHOENIX (default) or -DTHEME=spectrum.\n")
+endif()
+
 option(PHOENIX_DSL "Build the Slang DSL toolchain + JIT kernel runtime" ON)
 if(NOT PHOENIX_DSL)
     message(FATAL_ERROR

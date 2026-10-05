@@ -57,13 +57,18 @@ Design rules:
   button to the title bar (or dock tab bar) and, when the window is popped out,
   expands it to fill its own OS window. The only exceptions are the dockspace
   host and the notification toasts, which are not dockable subwindows.
-- **A new window must be registered in `core/window_dispatch.cu`.** The
+- **A new window must be registered in `core/window_dispatch.cpp`.** The
   `WindowTable` built there is the single list of poppable subwindows, and its
   id string must match the one passed to `beginWindow` exactly. Every entry is
   invoked exactly **once** per frame, on the main surface or on the popout that
   hosts it — several windows do work before their `beginWindow` (GPU applies,
   history sampling, queued `SetNextWindow*` state), so rendering one twice
   duplicates side effects.
+- **A window's tabs are declared once, in its own `tabs()` method.** The same
+  method is called by `tabBar()` (which draws them) and by `buildWindowTable()`
+  (which records their labels on the `WindowEntry`), so a tab can never be drawn
+  without also being a Developer → Screenshot candidate. The entry's `open` flag
+  is recorded the same way; there is no separate id→flag map.
 - **One OS window = one `ImGuiSurface`.** `core/imgui_surface.hpp` owns the
   per-context state (ImGui, ImPlot, ImPlot3D, fonts, style, colormaps) and its
   `makeCurrent()` is the only place those contexts are switched. Never call
@@ -94,7 +99,8 @@ Design rules:
 | `core/matrix_registry.hpp` | All displayable matrices (`MatrixDescriptor`) |
 | `core/dock_layout.hpp` | Dockspace host, initial split, view tiling |
 | `core/gui_fonts.hpp` | Font loading/merging (calls `ImGui::SFML::UpdateFontTexture`) — SFML-specific |
-| `core/imgui_spectrum.h` | Vendored Adobe Spectrum theme |
+| `core/phoenix_theme.hpp` | Active GUI theme (`applyGuiTheme`); CMake `-DTHEME=PHOENIX` (default) or `-DTHEME=spectrum` |
+| `core/imgui_spectrum.h` | Vendored Adobe Spectrum theme (used when `-DTHEME=spectrum`) |
 | `core/parameter_registry.hpp` | Editable runtime parameter table |
 | `core/timeline_recorder.hpp` | Change-recording timeline (`ChangeTimeline`) |
 | `render/value_transform.hpp` | `DisplayMode`, complex→scalar reduction, log transform, FFT-shift indexing, colormap range |
@@ -136,7 +142,7 @@ Design rules:
 | `core/colormap_store.cu` | Colormap registration + ImPlot/ImPlot3D bindings |
 | `core/dock_layout.cu` | Dockspace host implementation |
 | `core/matrix_registry.cu` | Displayable matrix registration |
-| `core/imgui_spectrum.cpp` | Vendored Spectrum theme implementation |
+| `core/imgui_spectrum.cpp` | Vendored Spectrum theme implementation (used when `-DTHEME=spectrum`) |
 | `panels/panel_manager.cu` | Panel lifecycle + per-frame matrix→texture blit |
 | `panels/matrix_panel_image2d.cu` | 2D image view (zoom/pan, hover readout, tracking, overlays) |
 | `panels/matrix_panel_linecut.cu` | 1D line-cut view + cut tracking |
@@ -199,14 +205,23 @@ stays responsive while the solver thread blocks on `pause_cv`.
    `source/gui/windows/my_window.cu` with a class holding `bool open` and
    `void render( GuiContext& ctx )`. Guard both files with `#ifdef SFML_RENDER`.
 2. Add a member to `WindowRegistry` (`include/gui/windows/window_registry.hpp`).
-3. Add a row to `buildWindowTable()` in `source/gui/core/window_dispatch.cu`:
-   `table.push_back( { "My Title##myid", "My Title", []( GuiContext& c ) { c.windows.my_window.render( c ); } } );`
+3. Add a row to `buildWindowTable()` in `source/gui/core/window_dispatch.cpp`:
+   `table.push_back( { "My Title##myid", "My Title", []( GuiContext& c ) { c.windows.my_window.render( c ); },
+                       &c.windows.my_window.open } );`
    That table — **not** `GuiApp::doFrame` — is what invokes windows, exactly once
    per frame, on the main surface or on the popout hosting them. The id string
-   must match the one passed to `beginWindow` character for character.
+   must match the one passed to `beginWindow` character for character. Pass the
+   window's `open` flag (omit it for a non-closable window) and, if it has tabs,
+   the labels from its `tabs()` method — both are used by the screenshot capture.
 4. Add a toggle in `MenuBar::render`.
 5. Give the ImGui window a **stable ID** (`"My Title##myid"`). Never rename
    existing IDs — `imgui.ini` persists the dock layout by title string.
+6. **Tabs:** implement `std::vector<TabPage> MyWindow::tabs( GuiContext& )`
+   (label + body per tab) and draw them with `tabBar( ctx, "##my_tabs", tabs( ctx ) )`;
+   never hand-roll `BeginTabBar`/`BeginTabItem`, or the tab will not be a
+   screenshot candidate. Force a tab programmatically with `tabBar()`'s `force`
+   argument (used by e.g. Setup's Project tab); the offscreen capture forces each
+   tab in turn via `ctx.screenshot_force_tab`.
 
 Widgets belong in `include/gui/widgets/` + `source/gui/widgets/`, overlay
 drawing in `include/gui/widgets/image_overlays.hpp`. General math/analysis
