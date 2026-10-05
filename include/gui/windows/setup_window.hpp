@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/core/window_frame.hpp"
 #include "system/phoenix_project.hpp"
 
 namespace PHOENIX::Gui {
@@ -53,6 +54,17 @@ class SetupWindow {
     void render( GuiContext& ctx );
 
     /**
+     * @brief The window's tabs (label + body): Configure and Project.
+     *
+     * The single source of truth: render() draws them via tabBar(), and
+     * buildWindowTable() reads the labels from the same call, so both are
+     * automatically screenshot candidates. (These were plain buttons before, only
+     * so the Project tab could be force-selected; tabBar()'s force index and
+     * ctx.screenshot_force_tab cover that now.)
+     */
+    std::vector<TabPage> tabs( GuiContext& ctx );
+
+    /**
      * @brief Called by GuiApp when a deferred launch request was rejected at the frame
      *        boundary, so the failure lands in the same report list the Validate button
      *        fills instead of only in a toast.
@@ -76,12 +88,6 @@ class SetupWindow {
     void renderExportSection( GuiContext& ctx );
     /** @brief Raise a deferred import request, launching the run when @p run_now. */
     void raiseImport( GuiContext& ctx, bool run_now );
-
-    /**
-     * @brief Which tab is active (0 = Configure, 1 = Project). The top-level render
-     *        honours ctx.goto_setup_project_tab, set by the menu's "Load Project...".
-     */
-    int active_tab_ = 0;
 
     /** @brief Edit buffer for the workspace path, seeded from the live --path once. */
     char workspace_buf_[512] = {};

@@ -81,35 +81,21 @@ void DeveloperWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    if ( ImGui::BeginTabBar( "##dev_tabs" ) ) {
-        if ( ImGui::BeginTabItem( "JIT" ) ) {
-            renderJitTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Autotune" ) ) {
-            renderAutotuneTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Debug" ) ) {
-            renderDebugTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Structural" ) ) {
-            renderStructuralTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "File I/O" ) ) {
-            renderFileIoTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Screenshot" ) ) {
-            renderScreenshotTab( ctx );
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
+    tabBar( ctx, "##dev_tabs", tabs( ctx ) );
 
     endWindow();
+}
+
+std::vector<TabPage> DeveloperWindow::tabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "JIT",        [this]( GuiContext& c ) { renderJitTab( c ); } },
+        { "Autotune",   [this]( GuiContext& c ) { renderAutotuneTab( c ); } },
+        { "Debug",      [this]( GuiContext& c ) { renderDebugTab( c ); } },
+        { "Structural", [this]( GuiContext& c ) { renderStructuralTab( c ); } },
+        { "File I/O",   [this]( GuiContext& c ) { renderFileIoTab( c ); } },
+        { "Screenshot", [this]( GuiContext& c ) { renderScreenshotTab( c ); } },
+    };
 }
 
 void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
@@ -719,28 +705,24 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     // the frame boundary, not here.
     const std::string dir = exportDir( ctx.system(), ExportKind::Screenshot );
 
-    ImGui::TextDisabled( "Capture every available window to a PNG in the run's screenshots folder." );
-    attachTooltip( "Each window is rendered offscreen (frame-to-texture) so the output matches\n"
-                   "the on-screen content rather than a screen dump. Windows that are currently closed\n"
-                   "are opened, captured and then closed again, so the whole UI is captured in one click." );
+    ImGui::TextDisabled( "Capture every window and every tab to a PNG in the run's screenshots folder." );
+    attachTooltip( "Each window and each of its tabs is rendered offscreen (frame-to-texture) so the\n"
+                   "output matches the on-screen content rather than a screen dump. Windows that are\n"
+                   "currently closed are opened, captured and then closed again, so the whole UI is\n"
+                   "captured in one click. The candidate list is the window registry itself." );
     ImGui::TextDisabled( "Target: %s", dir.c_str() );
 
     ImGui::Separator();
 
-    if ( ImGui::Button( "Capture all windows##dev_shot" ) ) {
-        // The full set of poppable windows (current mode + the other mode's
-        // primary window + the conditional FFT popouts). The request is consumed
-        // at the frame boundary, where the offscreen capture surface may be
-        // switched in and windows transiently opened.
-        const std::vector<std::string> ids = collectPoppableWindowIds( ctx );
-        ScreenshotRequest req;
-        req.window_ids = ids;
-        ctx.pending_screenshot = std::move( req );
-        screenshot_status_     = "Queued \xe2\x80\x94 capturing " + std::to_string( ids.size() ) +
-                                 " window(s) at the frame boundary...";
+    if ( ImGui::Button( "Capture all windows and tabs##dev_shot" ) ) {
+        // Consumed at the frame boundary, where the offscreen capture surface may
+        // be switched in and windows transiently opened. The set of windows and
+        // tabs is the dispatch table (buildWindowTable), so there is no list here.
+        ctx.pending_screenshot = ScreenshotRequest{};
+        screenshot_status_     = "Queued \xe2\x80\x94 capturing every window and tab at the frame boundary...";
     }
     if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Opens and screenshots every window, then restores the previous state." );
+        ImGui::SetTooltip( "Opens and screenshots every window and tab, then restores the previous state." );
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Open screenshots folder##dev_shot_open" ) )
         openInFileBrowser( dir );

@@ -14,6 +14,7 @@
 
 #include "bench_kernels.hpp"
 #include "misc/benchmark_export.hpp"
+#include "gui/core/window_frame.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -43,6 +44,12 @@ class BenchmarkWindow {
 
     /** @brief Render the Benchmarking window body. */
     void render( GuiContext& ctx );
+
+    /**
+     * @brief The window's tabs (label + body). Single source for rendering and
+     *        for the screenshot candidate list.
+     */
+    std::vector<TabPage> tabs( GuiContext& ctx );
 
     /**
      * @brief Copy the process-global timing stores into this window, so the run's

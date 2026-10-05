@@ -343,10 +343,8 @@ void SetupWindow::render( GuiContext& ctx ) {
 
     // The menu's "Load Project..." folds into this window: bring the Project tab
     // up (after a stop if the user was running).
-    if ( ctx.goto_setup_project_tab ) {
-        active_tab_            = 1;
-        ctx.goto_setup_project_tab = false;
-    }
+    const int force_tab        = ctx.goto_setup_project_tab ? 1 : -1;
+    ctx.goto_setup_project_tab = false;
 
     // A finished run's results are still on screen (frozen panels, plots,
     // tracked series). Say so, because the Setup window reappearing otherwise
@@ -360,25 +358,24 @@ void SetupWindow::render( GuiContext& ctx ) {
     }
 
     // Two tabs: Configure (workspace + structural + launch) and Project (import +
-    // additive export-at-end). Buttons rather than ImGui tabs so the Project tab
-    // can be force-selected from the menu / a boot --project import.
-    if ( ImGui::Button( active_tab_ == 0 ? "Configure" : "Configure##setup_tab_cfg" ) )
-        active_tab_ = 0;
-    ImGui::SameLine();
-    if ( ImGui::Button( active_tab_ == 1 ? "Project" : "Project##setup_tab_prj" ) )
-        active_tab_ = 1;
-    ImGui::Separator();
-
-    if ( active_tab_ == 0 ) {
-        renderSystemSection( ctx );
-        renderWorkspaceSection( ctx );
-        renderStructuralSection( ctx );
-        renderLaunchSection( ctx );
-    } else {
-        renderProjectSection( ctx );
-    }
+    // additive export-at-end). The Project tab can be force-selected from the
+    // menu / a boot --project import via tabBar()'s force index.
+    tabBar( ctx, "##setup_tabs", tabs( ctx ), force_tab );
 
     endWindow();
+}
+
+std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "Configure", [this]( GuiContext& c ) {
+            renderSystemSection( c );
+            renderWorkspaceSection( c );
+            renderStructuralSection( c );
+            renderLaunchSection( c );
+        } },
+        { "Project", [this]( GuiContext& c ) { renderProjectSection( c ); } },
+    };
 }
 
 void SetupWindow::renderSystemSection( GuiContext& ctx ) {

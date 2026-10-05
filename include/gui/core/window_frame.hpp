@@ -20,11 +20,41 @@
  * subwindow.
  */
 
+#include <functional>
+#include <string>
+#include <vector>
+
 #include "imgui.h"
 
 namespace PHOENIX::Gui {
 
 struct GuiContext;
+
+/**
+ * @brief One tab page of a window: its ImGui label and the call that renders its body.
+ *
+ * Windows build their tab list through a single `tabs()` method that returns
+ * these, and draw them with tabBar(). Because that same method is what
+ * buildWindowTable() queries for the tab labels, every tab is automatically a
+ * screenshot candidate — there is no second list to keep in sync.
+ */
+struct TabPage {
+    std::string                      label;  ///< ImGui tab label.
+    std::function<void( GuiContext& )> render; ///< renders the tab body.
+};
+
+/**
+ * @brief Render a tab bar from a window's TabPage list.
+ *
+ * @param ctx   the shared GUI context.
+ * @param id    the ImGui tab-bar id (e.g. "##dev_tabs").
+ * @param pages the tab pages, in display order.
+ * @param force one-shot tab to force-select this frame (e.g. a programmatic
+ *              jump), or -1 for none. During an offscreen screenshot capture
+ *              ctx.screenshot_force_tab overrides this so each tab can be
+ *              rendered and captured in isolation.
+ */
+void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages, int force = -1 );
 
 /**
  * @brief Begin a subwindow frame with the pop-out/dock-back affordance.

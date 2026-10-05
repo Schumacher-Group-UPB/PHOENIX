@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "gui/core/window_frame.hpp"
+
 namespace PHOENIX::Gui {
 
 struct GuiContext;
@@ -46,6 +48,15 @@ class DeveloperWindow {
 
     /** @brief Render the Developer window body. */
     void render( GuiContext& ctx );
+
+    /**
+     * @brief The window's tabs (label + body), in display order.
+     *
+     * The single source of truth: render() draws them via tabBar(), and
+     * buildWindowTable() reads the labels from the same call, so every tab is
+     * automatically a screenshot candidate.
+     */
+    std::vector<TabPage> tabs( GuiContext& ctx );
 
    private:
     /** @brief Render the JIT tab. */

@@ -107,20 +107,18 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     // from being reached — a disabled widget cannot be clicked, but a keyboard or
     // a future refactor still could.
     ImGui::BeginDisabled( !live_ok );
-    if ( ImGui::BeginTabBar( "##bench_tabs" ) ) {
-        if ( ImGui::BeginTabItem( "Live sampling" ) ) {
-            renderRuntimeTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Isolated kernels" ) ) {
-            renderIsolatedTab( ctx );
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
+    tabBar( ctx, "##bench_tabs", tabs( ctx ) );
     ImGui::EndDisabled();
 
     endWindow();
+}
+
+std::vector<TabPage> BenchmarkWindow::tabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "Live sampling",    [this]( GuiContext& c ) { renderRuntimeTab( c ); } },
+        { "Isolated kernels", [this]( GuiContext& c ) { renderIsolatedTab( c ); } },
+    };
 }
 
 bool BenchmarkWindow::liveInstrumentationSupported( GuiContext& ctx ) const {

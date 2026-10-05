@@ -94,18 +94,30 @@ sf::Image PanelExporter::captureWindow( GuiContext& ctx, const std::string& wind
         // A normal ImGui frame, driven on the offscreen context and finished into
         // the RenderTexture rather than the (hidden) OS window. This is the
         // frame-to-texture path: the SFML window is only the context host.
-        ImGui::SFML::Update( sf::Vector2i( 0, 0 ),
-                              sf::Vector2f( (float)kCanvasW, (float)kCanvasH ),
-                              sf::seconds( 1.f / 60.f ) );
-        ImGui::SetNextWindowPos( { 0.f, 0.f }, ImGuiCond_Always );
-        render( ctx );
+        const auto drawFrame = [&]() {
+            ImGui::SFML::Update( sf::Vector2i( 0, 0 ),
+                                  sf::Vector2f( (float)kCanvasW, (float)kCanvasH ),
+                                  sf::seconds( 1.f / 60.f ) );
+            ImGui::SetNextWindowPos( { 0.f, 0.f }, ImGuiCond_Always );
+            render( ctx );
 
-        target_.clear( kGuestBackground );
-        ImGui::SFML::Render( target_ );
-        // imgui-SFML draws into the FBO directly; display() is what resolves the
-        // FBO into the texture that copyToImage() reads. Without it the capture
-        // is nothing but the clear colour.
-        target_.display();
+            target_.clear( kGuestBackground );
+            ImGui::SFML::Render( target_ );
+            // imgui-SFML draws into the FBO directly; display() is what resolves
+            // the FBO into the texture that copyToImage() reads. Without it the
+            // capture is nothing but the clear colour.
+            target_.display();
+        };
+
+        // ImGuiTabItemFlags_SetSelected (published by tabBar() for the forced
+        // tab) only takes effect on the NEXT frame: TabBarQueueFocus sets
+        // NextSelectedTabId, which BeginTabBar consumes at the start of the
+        // following frame. So prime one discarded frame before the captured one,
+        // otherwise every per-tab PNG shows the previously-queued tab.
+        if ( ctx.screenshot_force_tab >= 0 )
+            drawFrame();
+
+        drawFrame();
 
         // Crop the canvas to the window's actual rect (its position was pinned to
         // the origin above, so the sub-rect is simply the window's size). A window

@@ -193,23 +193,19 @@ void OverviewWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 620, 540 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Overview##ovw", &open );
 
-    if ( ImGui::BeginTabBar( "##ovw_tabs" ) ) {
-        if ( ImGui::BeginTabItem( "Envelopes##ovw_env" ) ) {
-            renderEnvelopes( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Panels##ovw_pan" ) ) {
-            renderPanels( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Matrices##ovw_mat" ) ) {
-            renderMatrices( ctx );
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
+    tabBar( ctx, "##ovw_tabs", tabs( ctx ) );
 
     endWindow();
+}
+
+std::vector<TabPage> OverviewWindow::tabs( GuiContext& ctx ) {
+    (void)ctx;
+    // Labels keep their "##id" suffixes so the ImGui tab item IDs are unchanged.
+    return {
+        { "Envelopes##ovw_env", [this]( GuiContext& c ) { renderEnvelopes( c ); } },
+        { "Panels##ovw_pan",    [this]( GuiContext& c ) { renderPanels( c ); } },
+        { "Matrices##ovw_mat",  [this]( GuiContext& c ) { renderMatrices( c ); } },
+    };
 }
 
 void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {

@@ -8,6 +8,7 @@
 #ifdef SFML_RENDER
 
 #include "imgui.h"
+#include "gui/core/window_frame.hpp"
 #include "gui/windows/history_viewer_window.hpp"
 
 namespace PHOENIX::Gui {
@@ -29,6 +30,12 @@ class HistoryMatrixWindow {
     /** @brief Render the History Matrix panel. */
     void render( GuiContext& ctx );
 
+    /**
+     * @brief The window's tabs (label + body). Single source for rendering and
+     *        for the screenshot candidate list.
+     */
+    std::vector<TabPage> tabs( GuiContext& ctx );
+
    private:
     /** @brief Render the Record tab. */
     void renderRecordTab( GuiContext& ctx );
@@ -36,13 +43,11 @@ class HistoryMatrixWindow {
     HistoryViewerWindow viewer_; ///< Browse tab body (owns its own index/load state)
 
     /**
-     * @brief Tab selection. active_tab_ (0 = Record, 1 = Browse) mirrors the selected
-     *        tab; request_browse_ is a one-shot flag from the Record tab's
-     *        "Browse recorded frames" button, driving ImGuiTabItemFlags_SetSelected
-     *        (the vendored imgui has no public SetTabItemSelected).
+     * @brief One-shot request from the Record tab's "Browse recorded frames"
+     *        button to switch to the Browse tab (passed to tabBar() as its force
+     *        index; the vendored imgui has no public SetTabItemSelected).
      */
-    int  active_tab_ = 0;
-    bool request_browse_ = false; ///< one-shot request to switch to the Browse tab
+    bool request_browse_ = false;
 
     /**
      * @brief Animation phase for the ImSpinner active-history indicator; advanced each

@@ -620,22 +620,19 @@ class GuiApp {
             notifications_.push( NotificationLevel::Error, "Project save failed", err );
     }
 
-    // Renders each requested window offscreen (frame-to-texture) and writes a
-    // PNG per window to the run's screenshots folder. Runs at the frame
-    // boundary (no ImGui frame open on any surface) so the offscreen contexts
-    // may be switched in and out.
+    // Renders each registered window AND each of its tabs offscreen
+    // (frame-to-texture), writing a PNG per window and per tab to the run's
+    // screenshots folder. Runs at the frame boundary (no ImGui frame open on any
+    // surface) so the offscreen contexts may be switched in and out.
+    //
+    // The candidate list is the dispatch table itself: buildWindowTable() is the
+    // single registration point, so a newly registered window or tab needs no
+    // change here.
     void runPendingScreenshot() {
         if ( !ctx_.pending_screenshot ) return;
-        ScreenshotRequest req = std::move( *ctx_.pending_screenshot );
         ctx_.pending_screenshot.reset();
 
-        // An empty set means "every poppable window" — collected here so the
-        // capture can materialise windows that are normally hidden by mode or by
-        // a disabled FFT toggle.
-        if ( req.window_ids.empty() )
-            req.window_ids = collectPoppableWindowIds( ctx_ );
-
-        auto& sys = ctx_.system();
+        auto&             sys = ctx_.system();
         const std::string dir = exportDir( sys, ExportKind::Screenshot );
 
         // Transiently enable the conditional FFT popouts (Time Evolution FFT +
@@ -653,47 +650,60 @@ class GuiApp {
             cut_toggles.push_back( { i, false, tc.show_temporal_fft } );
             tc.show_temporal_fft = true;
         }
-        const AppMode mode_saved = ctx_.mode;
+        const AppMode mode_saved  = ctx_.mode;
+        const int     force_saved = ctx_.screenshot_force_tab;
 
-        const std::size_t total = req.window_ids.size();
-        int               ok = 0, skipped = 0, failed = 0;
+        int total = 0, ok = 0, skipped = 0, failed = 0;
         {
             // One-shot capture batch: park the solver so live panels render a
             // consistent frame (same convention as snapshot compare under pause).
             ScopedSolverPause pause( solver_ctl_ );
-            for ( const auto& id : req.window_ids ) {
+
+            // include_other_mode lists Setup while running, so both
+            // mode-exclusive windows (and their tabs) are captured.
+            const WindowTable table = buildWindowTable( ctx_, /*include_other_mode=*/true );
+            for ( const auto& e : table ) {
                 // Control renders in Running mode, Setup in Setup mode — they are
-                // mutually exclusive, so the mode is switched per window and then
-                // the table is rebuilt so the entry is findable under that mode.
-                ctx_.mode = ( id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
-                const WindowTable table = buildWindowTable( ctx_ );
-                const WindowEntry* e   = findWindow( table, id );
-                if ( !e ) {
-                    ++skipped;
-                    continue;
-                }
-                // Capture EVERY available window, not just the ones already open:
-                // transiently open a closed window, render it, then restore its
-                // previous state. Windows with no toggle (Control/Setup) render
-                // anyway.
-                bool* flag     = windowOpenFlag( ctx_, id );
-                const bool was_open = flag ? *flag : true;
-                if ( flag ) *flag = true;
-                sf::Image img = exporter_.captureWindow( ctx_, id, e->render );
-                if ( flag ) *flag = was_open;
-                if ( img.getSize().x == 0 || img.getSize().y == 0 ) {
-                    ++skipped; // window produced no frame even when open
-                    continue;
-                }
-                const std::string path = uniqueExportPath(
-                    dir, exportFileName( "screenshot", stripImGuiId( id ), (double)sys.p.t,
-                                         "window", "png" ) );
-                if ( img.saveToFile( path ) ) ++ok;
-                else ++failed;
+                // mutually exclusive, so the mode is set per window.
+                ctx_.mode = ( e.id == "Setup##setup" ) ? AppMode::Setup : AppMode::Running;
+
+                // Capture EVERY available window/tab, not just the ones already
+                // open: transiently open a closed window, render it, then restore
+                // its previous state. Windows with no toggle (Control/Setup)
+                // render anyway.
+                const bool was_open = e.open ? *e.open : true;
+                if ( e.open ) *e.open = true;
+
+                // tab_index >= 0 forces that tab for this capture; -1 = as-is.
+                const auto capture = [&]( int tab_index, const std::string& component, const char* kind ) {
+                    ++total;
+                    ctx_.screenshot_force_tab = tab_index;
+                    sf::Image img = exporter_.captureWindow( ctx_, e.id, e.render );
+                    if ( img.getSize().x == 0 || img.getSize().y == 0 ) {
+                        ++skipped; // window produced no frame even when open
+                        return;
+                    }
+                    const std::string path = uniqueExportPath(
+                        dir, exportFileName( "screenshot", component, (double)sys.p.t, kind, "png" ) );
+                    if ( img.saveToFile( path ) ) ++ok;
+                    else                          ++failed;
+                };
+
+                // Whole window: screenshot_<Win>_..._window.png. Force the first
+                // tab when the window has tabs so the capture is deterministic
+                // (the offscreen context otherwise remembers the last tab forced).
+                capture( e.tabs.empty() ? -1 : 0, stripImGuiId( e.id ), "window" );
+                // One PNG per tab: screenshot_<Win>_<Tab>_..._tab.png.
+                for ( int i = 0; i < (int)e.tabs.size(); i++ )
+                    capture( i, stripImGuiId( e.id ) + "_" + e.tabs[i], "tab" );
+
+                ctx_.screenshot_force_tab = force_saved;
+                if ( e.open ) *e.open = was_open;
             }
         }
 
         ctx_.mode = mode_saved;
+        ctx_.screenshot_force_tab = force_saved;
         ctx_.windows.tracked_points.show_fft_ = tev_fft_saved;
         for ( const auto& t : cut_toggles ) {
             auto& tc = ctx_.tracked_cuts.cuts[t.cut];
@@ -704,12 +714,12 @@ class GuiApp {
         if ( failed > 0 )
             notifications_.push( NotificationLevel::Warning, "Screenshot",
                                  std::to_string( ok ) + " of " + std::to_string( total ) +
-                                     " window(s) captured to " + dir + "; " +
+                                     " window/tab(s) captured to " + dir + "; " +
                                      std::to_string( failed ) + " failed" );
         else if ( ok > 0 )
             notifications_.push( NotificationLevel::Info, "Screenshot",
                                  std::to_string( ok ) + " of " + std::to_string( total ) +
-                                     " window(s) captured to " + dir );
+                                     " window/tab(s) captured to " + dir );
         else
             notifications_.push( NotificationLevel::Warning, "Screenshot",
                                  "No windows captured (" + std::to_string( skipped ) +

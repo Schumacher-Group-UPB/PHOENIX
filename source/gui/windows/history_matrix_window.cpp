@@ -36,31 +36,28 @@ void HistoryMatrixWindow::render( GuiContext& ctx ) {
 
     // The container window keeps the id "History Matrix##histmat" unchanged
     // (users' imgui.ini dock layouts reference it); the tabs make the content
-    // obvious.
-    if ( ImGui::BeginTabBar( "##histtabs" ) ) {
-        if ( ImGui::BeginTabItem( "Record" ) ) {
-            if ( ImGui::IsItemClicked() ) active_tab_ = 0;
-            renderRecordTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Browse", nullptr,
-                                  request_browse_ ? ImGuiTabItemFlags_SetSelected : 0 ) ) {
-            if ( ImGui::IsItemClicked() ) {
-                active_tab_ = 1;
-                // Refresh the index whenever the user opens the Browse tab, so a
-                // freshly recorded history set appears without hunting for the
-                // "Browse recorded frames" button. (request_browse_, set by that
-                // button on the Record tab, already triggers a rescan too.)
-                viewer_.requestRescan();
-            }
-            viewer_.renderBody( ctx ); // only runs while this tab is visible
-            ImGui::EndTabItem();
-        }
-        request_browse_ = false;
-        ImGui::EndTabBar();
-    }
+    // obvious. request_browse_ (set by the Record tab's jump button) is passed
+    // as the force index.
+    tabBar( ctx, "##histtabs", tabs( ctx ), request_browse_ ? 1 : -1 );
+    request_browse_ = false;
 
     endWindow();
+}
+
+std::vector<TabPage> HistoryMatrixWindow::tabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "Record", [this]( GuiContext& c ) { renderRecordTab( c ); } },
+        { "Browse", [this]( GuiContext& c ) {
+            // Refresh the index whenever the user opens the Browse tab, so a
+            // freshly recorded history set appears without hunting for the
+            // "Browse recorded frames" button. (request_browse_, set by that
+            // button on the Record tab, already triggers a rescan too.)
+            if ( ImGui::IsItemClicked() )
+                viewer_.requestRescan();
+            viewer_.renderBody( c ); // only runs while this tab is visible
+        } },
+    };
 }
 
 void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
@@ -69,7 +66,6 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
     // One-click jump to the browser: switches to the Browse tab and re-scans
     // the output directory so freshly recorded frames show up.
     if ( ImGui::SmallButton( "Browse recorded frames##histbrowse" ) ) {
-        active_tab_ = 1;
         request_browse_ = true;
         viewer_.requestRescan();
     }

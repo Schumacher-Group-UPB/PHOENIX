@@ -216,6 +216,24 @@ void endWindow() {
     ImGui::End();
 }
 
+void tabBar( GuiContext& ctx, const char* id, const std::vector<TabPage>& pages, int force ) {
+    // The offscreen screenshot capture forces one tab at a time; it wins over any
+    // programmatic jump so each tab is rendered in isolation.
+    if ( ctx.screenshot_force_tab >= 0 )
+        force = ctx.screenshot_force_tab;
+
+    if ( !ImGui::BeginTabBar( id ) )
+        return;
+    for ( int i = 0; i < (int)pages.size(); i++ ) {
+        const ImGuiTabItemFlags flags = ( i == force ) ? ImGuiTabItemFlags_SetSelected : 0;
+        if ( ImGui::BeginTabItem( pages[i].label.c_str(), nullptr, flags ) ) {
+            pages[i].render( ctx );
+            ImGui::EndTabItem();
+        }
+    }
+    ImGui::EndTabBar();
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

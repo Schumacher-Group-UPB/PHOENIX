@@ -14,6 +14,7 @@
 #include <vector>
 #include "imgui.h"
 #include "analysis/spectrum.hpp"
+#include "gui/core/window_frame.hpp"
 #include "gui/widgets/plot_controls.hpp" // AxisFollow / FftCadence / CompBits
 
 namespace PHOENIX::Gui {
@@ -53,6 +54,12 @@ class TrackedPointsWindow {
      *        Implemented in tracked_points_fft_window.cpp.
      */
     void renderFftWindow( GuiContext& ctx );
+
+    /**
+     * @brief The FFT popout's tabs (label + body). Single source for rendering
+     *        and for the screenshot candidate list.
+     */
+    std::vector<TabPage> fftTabs( GuiContext& ctx );
 
     /**
      * @brief Display-window depth (samples shown / FFT'd). Distinct from the

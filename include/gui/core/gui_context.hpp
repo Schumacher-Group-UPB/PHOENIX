@@ -61,14 +61,13 @@ struct SetupImportRequest {
 };
 
 /**
- * @brief A deferred "capture these windows to PNG" request (Developer -> Screenshot).
- * Set by the Screenshot window's Capture button; consumed by GuiApp at the
- * post-frame boundary, where no ImGui frame is open on any surface so the
- * offscreen capture surface may be switched in.
+ * @brief A deferred "capture every window and tab to PNG" request (Developer ->
+ * Screenshot). Set by the Screenshot tab's Capture button; consumed by GuiApp at
+ * the post-frame boundary, where no ImGui frame is open on any surface so the
+ * offscreen capture surface may be switched in. The set of windows and tabs is
+ * the dispatch table itself (buildWindowTable) — there is no per-request list.
  */
-struct ScreenshotRequest {
-    std::vector<std::string> window_ids; ///< dispatch ids of the windows to capture.
-};
+struct ScreenshotRequest {};
 
 struct RenderWindow;
 class SolverControl;
@@ -270,6 +269,14 @@ struct GuiContext {
     std::optional<ProjectSaveRequest> pending_save_project;
     std::optional<SetupImportRequest> pending_setup_import;
     std::optional<ScreenshotRequest>  pending_screenshot;
+
+    /**
+     * @brief Transient, capture-only override read by tabBar(): when >= 0 the
+     * next offscreen screenshot renders that tab index. Set/restored around each
+     * per-tab capture in GuiApp::runPendingScreenshot(); -1 the rest of the time.
+     * Kept off the windows themselves so forcing a tab never mutates their state.
+     */
+    int screenshot_force_tab = -1;
 
     /**
      * @brief Set by the menu's "Load Project..." (folded into the Setup): the Setup

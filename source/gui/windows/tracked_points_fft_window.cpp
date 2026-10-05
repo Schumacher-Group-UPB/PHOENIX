@@ -654,27 +654,19 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    if ( ImGui::BeginTabBar( "##tevfft_tabs" ) ) {
-        if ( ImGui::BeginTabItem( "Peaks" ) ) {
-            renderPeaksTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Cursor" ) ) {
-            renderCursorTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Analysis" ) ) {
-            renderAnalysisTab( ctx );
-            ImGui::EndTabItem();
-        }
-        if ( ImGui::BeginTabItem( "Window" ) ) {
-            renderWindowFnPanel();
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
+    tabBar( ctx, "##tevfft_tabs", fftTabs( ctx ) );
 
     endWindow();
+}
+
+std::vector<TabPage> TrackedPointsWindow::fftTabs( GuiContext& ctx ) {
+    (void)ctx;
+    return {
+        { "Peaks",    [this]( GuiContext& c ) { renderPeaksTab( c ); } },
+        { "Cursor",   [this]( GuiContext& c ) { renderCursorTab( c ); } },
+        { "Analysis", [this]( GuiContext& c ) { renderAnalysisTab( c ); } },
+        { "Window",   [this]( GuiContext& ) { renderWindowFnPanel(); } },
+    };
 }
 
 std::vector<SpectralPeak> TrackedPointsWindow::pointPeaks( int idx ) const {

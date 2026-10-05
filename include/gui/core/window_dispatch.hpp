@@ -22,13 +22,29 @@ namespace PHOENIX::Gui {
 struct GuiContext;
 
 /**
- * @brief One poppable subwindow: its ImGui id string, a human label for menus, and the
- * call that renders it.
+ * @brief One poppable subwindow: its ImGui id string, a human label for menus,
+ * the call that renders it, its open flag and its tab labels.
+ *
+ * This is the single registration point: the dispatch table built from these
+ * entries drives frame rendering, the popout menu, AND the Developer ->
+ * Screenshot capture (every entry is a screenshot candidate; every label in
+ * @ref tabs is a per-tab candidate). Adding a window or tab here (or via a
+ * window's own tabs()) therefore needs no parallel list anywhere else.
  */
 struct WindowEntry {
     std::string                      id;    ///< exact ImGui::Begin id, e.g. "Timeline##timeline"
     std::string                      label; ///< menu label
     std::function<void( GuiContext& )> render; ///< renders this window.
+    /**
+     * @brief The window's open flag, so a caller can transiently open/close it.
+     * nullptr for the always-present, non-closable windows (Control / Setup).
+     */
+    bool* open = nullptr;
+    /**
+     * @brief Tab labels, in display order. Empty for windows without tabs.
+     * Captured one PNG per entry by the screenshot action.
+     */
+    std::vector<std::string> tabs;
 };
 
 /** @brief The per-frame list of poppable subwindows. */
@@ -41,10 +57,14 @@ using WindowTable = std::vector<WindowEntry>;
  * stay in sync. The menu bar and the modal config dialogs are deliberately
  * absent: neither is a dockable window, so neither can be popped out.
  *
- * @param ctx the shared GUI context.
+ * @param ctx                the shared GUI context.
+ * @param include_other_mode also list the mode-exclusive window of the OTHER
+ *                           mode (Setup while running). Off for frame rendering
+ *                           (exactly one of Control/Setup is submitted), on for
+ *                           the screenshot capture so it can materialise both.
  * @return the dispatch table for this frame.
  */
-WindowTable buildWindowTable( GuiContext& ctx );
+WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode = false );
 
 /**
  * @brief Find a dispatch entry by id.
@@ -53,37 +73,6 @@ WindowTable buildWindowTable( GuiContext& ctx );
  * @return the entry, or nullptr when no entry carries that id.
  */
 const WindowEntry* findWindow( const WindowTable& table, const std::string& id );
-
-/**
- * @brief The `open` flag backing a dispatch-table window, so a caller can
- *        transiently open (or close) any window by id.
- *
- * Flags for the dynamic windows (matrix panels, envelope editors, per-cut FFT
- * popouts) are resolved by scanning the owning containers; their dispatch id is
- * the window's title or the kymoFftWindowId() string.
- *
- * @param ctx the shared GUI context.
- * @param id  the window id.
- * @return the open flag, or nullptr for windows that are always present and have
- *         no toggle (Control / Setup) and for ids that are not a live window.
- */
-bool* windowOpenFlag( GuiContext& ctx, const std::string& id );
-
-/**
- * @brief The full set of window ids the app can show as a poppable subwindow.
- *
- * The current mode's dispatch table, PLUS the mode-exclusive window of the
- * other mode (Setup when running, so a screenshot can capture both Control and
- * Setup), PLUS the conditional FFT-popout ids (Time Evolution FFT + each
- * tracked cut's k-space/f-space popouts), de-duplicated. Used by the Developer
- * -> Screenshot "Capture all" action so it can materialise every real window;
- * the returned ids may need their mode or open flag set transiently when
- * captured.
- *
- * @param ctx the shared GUI context.
- * @return the de-duplicated id list.
- */
-std::vector<std::string> collectPoppableWindowIds( GuiContext& ctx );
 
 } // namespace PHOENIX::Gui
 

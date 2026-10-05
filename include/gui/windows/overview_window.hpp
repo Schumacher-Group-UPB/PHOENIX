@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/core/window_frame.hpp"
 #include "gui/panels/matrix_panel_state.hpp"
 
 namespace PHOENIX {
@@ -128,6 +129,12 @@ class OverviewWindow {
 
     /** @brief Render the Overview window body. */
     void render( GuiContext& ctx );
+
+    /**
+     * @brief The window's tabs (label + body). Single source for rendering and
+     *        for the screenshot candidate list.
+     */
+    std::vector<TabPage> tabs( GuiContext& ctx );
 
    private:
     /** @brief Render the envelope-history plots. */
