@@ -147,6 +147,13 @@ class OverviewWindow {
     int   hist_window_ = MatrixPanel::kMaxHist; ///< panel-history window slider
     bool  show_matrix_history_ = false;         ///< per-matrix history mini-plots
     float matrix_hist_window_ = 128.f;          ///< samples per matrix mini-plot
+
+    /**
+     * @brief Height of the scrolling list pane below the controls, shared by the
+     *        three tabs; 0 = fill the remaining space (before the user drags the
+     *        divider).
+     */
+    float list_h_ = 0.f;
 };
 
 } // namespace PHOENIX::Gui

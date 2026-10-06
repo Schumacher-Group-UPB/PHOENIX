@@ -639,18 +639,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     }
 
     // Splitter: drag the line to resize the graphs vs the tabs.
-    ImGui::InvisibleButton( "##tevfft_split", ImVec2( -1.f, 6.f ) );
-    if ( ImGui::IsItemActive() )
-        fft_ui_.subplot_h += ImGui::GetIO().MouseDelta.y;
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
-    {
-        const ImVec2 sp_min = ImGui::GetItemRectMin();
-        const ImVec2 sp_max = ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddLine(
-            ImVec2( sp_min.x, sp_min.y + 3.f ), ImVec2( sp_max.x, sp_min.y + 3.f ),
-            ImGui::GetColorU32( ImGuiCol_Separator ), 1.f );
-    }
+    draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
 
     ImGui::Separator();
 

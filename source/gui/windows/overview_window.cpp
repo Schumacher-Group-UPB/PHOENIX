@@ -241,8 +241,15 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
             auto lock = ctx.solver_ctl.displayLock();
             ctx.env_histories.trimTo( cap );
         }
-        ImGui::Separator();
     }
+
+    // Draggable divider: the capacity controls stay pinned above, the history
+    // list below scrolls in its own resizable pane.
+    const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
+    float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
+    if ( draggableSplitterV( "##ovw_env_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+        list_h_ = list_pane;
+    ImGui::BeginChild( "##ovw_env_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
     for ( auto& h : histories ) {
         if ( h.values.empty() ) continue;
@@ -320,12 +327,20 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 
         ImGui::Separator();
     }
+
+    ImGui::EndChild();
 }
 
 void OverviewWindow::renderPanels( GuiContext& ctx ) {
     histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
     attachTooltip( "Number of history samples to display for all panels" );
-    ImGui::Separator();
+
+    // Draggable divider: controls pinned above, the panel list scrolls below.
+    const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
+    float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
+    if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+        list_h_ = list_pane;
+    ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
     int shown = 0;
     for ( auto& p : ctx.panels.panels ) {
@@ -356,6 +371,8 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
     }
     if ( shown == 0 )
         ImGui::TextDisabled( "No open panels with history yet." );
+
+    ImGui::EndChild();
 }
 
 void OverviewWindow::renderMatrices( GuiContext& ctx ) {
@@ -372,7 +389,13 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
         ImGui::SliderFloat( "##ovw_mwin", &matrix_hist_window_, 16.f,
                             (float)MatrixStatsEntry::kMaxHist, "window %.0f" );
     }
-    ImGui::Separator();
+    // Draggable divider: the controls stay pinned above, the matrix rows scroll
+    // in their own resizable pane.
+    const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
+    float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
+    if ( draggableSplitterV( "##ovw_mat_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
+        list_h_ = list_pane;
+    ImGui::BeginChild( "##ovw_mat_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
     const int shown_max = std::min( (int)ctx.matrix_stats.entries.size(), ctx.matrices.count() );
     for ( int i = 0; i < shown_max; i++ ) {
@@ -404,6 +427,8 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
             }
         }
     }
+
+    ImGui::EndChild();
 }
 
 } // namespace PHOENIX::Gui

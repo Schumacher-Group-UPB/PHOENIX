@@ -93,6 +93,12 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     // Groups wrap onto a new row via beginToolbarGroup when they do not fit;
     // per-view-mode controls are hidden (not disabled) — except result-panel
     // state restrictions, which stay BeginDisabled.
+    //
+    // Tighter vertical spacing for the toolbar only: the groups are two rows
+    // (caption + controls) each, so the default ItemSpacing.y makes the wrapped
+    // rows look far apart. The horizontal spacing is left alone.
+    ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing,
+                         ImVec2( ImGui::GetStyle().ItemSpacing.x, 3.f ) );
 
     beginToolbarGroup( "Source" );
     {
@@ -167,7 +173,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     }
     endToolbarGroup();
-    toolbarSeparator();
+    toolbarSeparator( "Scale" );
 
     beginToolbarGroup( "Scale" );
     {
@@ -198,7 +204,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     }
     endToolbarGroup();
-    toolbarSeparator();
+    toolbarSeparator( "View" );
 
     beginToolbarGroup( "View" );
     {
@@ -258,7 +264,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     endToolbarGroup();
 
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
-        toolbarSeparator();
+        toolbarSeparator( "History region" );
         beginToolbarGroup( "History region" );
         attachTooltip( "Drag on the image to select the sub-rectangle that --historyMatrix records.\n"
                        "The selection is used for history output and the History panel." );
@@ -278,7 +284,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
         endToolbarGroup();
 
-        toolbarSeparator();
+        toolbarSeparator( "Topology" );
         beginToolbarGroup( "Topology" );
         {
             const bool complex_mat = ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex();
@@ -293,7 +299,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         endToolbarGroup();
     }
 
-    toolbarSeparator();
+    toolbarSeparator( "Export" );
     beginToolbarGroup( "Export" );
     {
         if ( ImGui::Button( "Save##ss" ) ) {
@@ -337,6 +343,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     endToolbarGroup();
     // Leave the horizontal toolbar flow: everything below sits on a fresh row.
     ImGui::NewLine();
+    ImGui::PopStyleVar();
 
     // Line-cut component visibility / legend (only in 1D mode, complex matrices):
     // rendered through the shared colour-coded row; the mask is a view over the

@@ -37,13 +37,25 @@ void attachTooltip( const char* fmt, ... );
 [[nodiscard]] bool labeledInt( const char* label, const char* id, int& v );
 
 /**
- * @brief Editor for a unit-aware Cadence: optional enable checkbox, a numeric
- *        magnitude field, and an it/ps/s combo. Mutates @p cad in place and
- *        returns true when a committed change occurred (value on de-focus, or
- *        when the checkbox/unit combo changes). The caller applies under
- *        ScopedSolverPause by editing a copy.
+ * @brief Result of cadenceEditor(): the edited cadence (valid when `changed`)
+ *        plus whether the user just started interacting (`activated`, used to
+ *        auto-arm a channel override).
  */
-[[nodiscard]] bool cadenceEditor( const char* id, PHOENIX::Cadence& cad, bool show_enable );
+struct CadenceEdit {
+    bool             changed   = false; ///< magnitude or unit changed this frame
+    bool             activated = false; ///< the user just started interacting
+    PHOENIX::Cadence value;             ///< the edited cadence (valid when changed)
+};
+
+/**
+ * @brief Editor for a unit-aware Cadence: a drag-or-edit magnitude field
+ *        (drag to change, double-click to type) and an it/ps/s combo. Never
+ *        mutates @p cur; returns the edited copy so the caller commits it under
+ *        ScopedSolverPause (single apply path, same as editParameterValue).
+ *        When @p active the magnitude frame gets an accent border, marking an
+ *        explicitly overridden channel.
+ */
+[[nodiscard]] CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active );
 
 /**
  * @brief Editor for one registry parameter bound to a live SystemParameters. Renders the

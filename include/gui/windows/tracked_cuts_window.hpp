@@ -59,6 +59,9 @@ class TrackedCutsWindow {
     int   hist_window_    = 256;  ///< how many frames to show and FFT
     float fft_interval_s_ = 0.5f; ///< "Default FFT rate": seeded into each cut's cadences on first sight
 
+    float cut_list_h_           = 0.f; ///< cut-list pane height; 0 = auto-fit to content
+    float cut_list_h_effective_ = 0.f; ///< height used last frame (seeds the first drag)
+
     /** @brief Message from the last Export CSV, faded by exportStatusLine() after ~5 s. */
     std::string last_export_;
     float       last_export_age_ = 0.f; ///< seconds since the last export message

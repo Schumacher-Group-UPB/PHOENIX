@@ -313,68 +313,123 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
     ImGui::EndDisabled();
     attachTooltip( "Write every output matrix once, right now, with a \"_manual\" suffix." );
 
-    // Output cadences. The global cadence is the default for every channel; each
-    // channel can be overridden independently. All pickers live here.
-    {
-        PHOENIX::Cadence tmp = sys.output_schedule.global;
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Output every (all)" );
-        ImGui::SameLine();
-        if ( cadenceEditor( "outputcad", tmp, false ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.output_schedule.global = tmp;
-            ctx.solver_ctl.markParametersDirty();
-        }
+    auto& sched = sys.output_schedule;
+
+    // Label column width: the widest label plus symmetric padding. The table
+    // owns the columns, so every value field and unit picker lines up exactly
+    // regardless of label length and no label can be overlapped by its field.
+    const char* kCadenceLabels[] = { "Output every", "GUI every",   "Points every",
+                                     "Cuts every",   "Stats every", "History every",
+                                     "FFT every" };
+    float max_label = 0.f;
+    for ( const char* l : kCadenceLabels )
+        max_label = std::max( max_label, ImGui::CalcTextSize( l ).x );
+    const float label_col = max_label + 2.f * ImGui::GetStyle().ItemSpacing.x;
+
+    const ImGuiTableFlags cadence_flags =
+        ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX;
+    if ( ImGui::BeginTable( "##cadence_tbl", 2, cadence_flags ) ) {
+        ImGui::TableSetupColumn( "label",  ImGuiTableColumnFlags_WidthFixed, label_col );
+        ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
+
+        // The label cell; the caller then selects column 1 for the editor.
+        const auto label_cell = [&]( const char* text ) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted( text );
+        };
+
+        // Global cadence: the default for every channel below. Never tinted and
+        // never auto-arms a channel override.
+        label_cell( "Output every" );
         attachTooltip( "Global output-cycle cadence: the default for every channel below.\n"
                        "it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
-    }
+        ImGui::TableSetColumnIndex( 1 );
+        {
+            const CadenceEdit e = cadenceEditor( "outputcad", sched.global, false );
+            if ( e.changed ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sched.global = e.value;
+                ctx.solver_ctl.markParametersDirty();
+            }
+        }
 
-    // One row per channel: [x] override -> cadence editor. Unchecked = inherit
-    // the global cadence.
-    const auto channel_row = [&]( const char* label, const char* id, PHOENIX::OutputChannel ch ) {
-        PHOENIX::Cadence eff = sys.output_schedule.effective( ch );
-        bool overridden = sys.output_schedule.isOverridden( ch );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( label );
-        ImGui::SameLine();
-        if ( ImGui::Checkbox( ( std::string( "##ovr" ) + id ).c_str(), &overridden ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            if ( overridden )
-                sys.output_schedule.set( ch, eff );
-            else
-                sys.output_schedule.clear( ch );
-            ctx.solver_ctl.markParametersDirty();
-        }
-        attachTooltip( "Tick to override this channel; untick to inherit the global cadence." );
-        ImGui::SameLine();
-        bool changed = false;
-        if ( !overridden ) ImGui::BeginDisabled();
-        changed = cadenceEditor( id, eff, false );
-        if ( !overridden ) ImGui::EndDisabled();
-        if ( changed && overridden ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.output_schedule.set( ch, eff );
-            ctx.solver_ctl.markParametersDirty();
-        }
-    };
-    channel_row( "GUI every",     "cadgui",  PHOENIX::OutputChannel::Gui );
-    channel_row( "Points every",  "cadpts",  PHOENIX::OutputChannel::Points );
-    channel_row( "Cuts every",    "cadcut",  PHOENIX::OutputChannel::Cuts );
-    channel_row( "Stats every",   "cadstat", PHOENIX::OutputChannel::Stats );
-    channel_row( "History every", "cadhist", PHOENIX::OutputChannel::History );
+        // One row per channel. There is no override checkbox: editing a channel's
+        // field arms its override automatically (the accent frame border shows it
+        // is active); right-click the field to return to the global cadence.
+        const auto channel_row = [&]( const char* label, const char* id, PHOENIX::OutputChannel ch ) {
+            const std::size_t ci     = static_cast<std::size_t>( static_cast<int>( ch ) );
+            const std::string ctx_id = std::string( "##ctx" ) + id;
 
-    // FFT filter cadence (off by default; the checkbox enables/disables it).
-    {
-        PHOENIX::Cadence tmp = sys.fft_cadence;
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "FFT every" );
-        ImGui::SameLine();
-        if ( cadenceEditor( "fftcad", tmp, true ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.fft_cadence = tmp;
-            ctx.solver_ctl.markParametersDirty();
+            // While inheriting, mirror the global so the field shows the effective
+            // cadence and a drag starts from it. The solver reads effective(), so
+            // this staging write never changes behaviour.
+            if ( !sched.overridden[ci] ) sched.channel[ci] = sched.global;
+
+            label_cell( label );
+            attachTooltip( sched.isOverridden( ch )
+                           ? "Overridden cadence. Edit to change it; right-click to inherit the global cadence again."
+                           : "Inherits the global cadence. Drag or edit the field to override it." );
+            ImGui::TableSetColumnIndex( 1 );
+            const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci] );
+
+            if ( e.activated && !sched.overridden[ci] ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sched.overridden[ci] = true;
+                ctx.solver_ctl.markParametersDirty();
+            }
+            if ( e.changed ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sched.channel[ci]    = e.value;
+                sched.overridden[ci] = true;
+                ctx.solver_ctl.markParametersDirty();
+            }
+            if ( ImGui::BeginPopupContextItem( ctx_id.c_str() ) ) {
+                if ( ImGui::MenuItem( "Inherit global cadence", nullptr, false, sched.overridden[ci] ) ) {
+                    ScopedSolverPause pause( ctx.solver_ctl );
+                    sched.clear( ch );
+                    ctx.solver_ctl.markParametersDirty();
+                }
+                ImGui::EndPopup();
+            }
+        };
+        channel_row( "GUI every",     "cadgui",  PHOENIX::OutputChannel::Gui );
+        channel_row( "Points every",  "cadpts",  PHOENIX::OutputChannel::Points );
+        channel_row( "Cuts every",    "cadcut",  PHOENIX::OutputChannel::Cuts );
+        channel_row( "Stats every",   "cadstat", PHOENIX::OutputChannel::Stats );
+        channel_row( "History every", "cadhist", PHOENIX::OutputChannel::History );
+
+        // FFT filter cadence: magnitude on the usual row.
+        label_cell( "FFT every" );
+        ImGui::TableSetColumnIndex( 1 );
+        {
+            const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false );
+            if ( e.changed ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.fft_cadence = e.value;
+                ctx.solver_ctl.markParametersDirty();
+            }
         }
-        attachTooltip( "FFT mask filter cadence. Off by default; tick to apply the filter at the given cadence." );
+
+        // The on/off switch sits on its own row beneath the FFT field, with a
+        // caption so the switch's meaning is explicit.
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex( 1 );
+        {
+            bool enabled = sys.fft_cadence.enabled;
+            if ( toggleSwitch( "##fftenable", enabled ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.fft_cadence.enabled = enabled;
+                ctx.solver_ctl.markParametersDirty();
+            }
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted( "Turn on FFT" );
+            attachTooltip( "FFT mask filter on/off. Off by default; enable to apply the filter at the given cadence." );
+        }
+
+        ImGui::EndTable();
     }
 }
 

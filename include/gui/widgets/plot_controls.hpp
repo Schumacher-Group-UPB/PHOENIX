@@ -212,16 +212,34 @@ void beginToolbarGroup( const char* label );
 /** @brief Ends a group opened with beginToolbarGroup(). */
 void endToolbarGroup();
 
-/** @brief Vertical separator between two groups, with symmetric ItemSpacing padding. */
-void toolbarSeparator();
+/**
+ * @brief Vertical separator between two groups, with symmetric ItemSpacing
+ * padding. Pass the label of the NEXT group so the separator can wrap to a new
+ * row first when that group would not fit (instead of letting it clip); pass
+ * nullptr when no wrap should be considered.
+ */
+void toolbarSeparator( const char* next_label = nullptr );
 
 /**
  * @brief Call BEFORE a group when you know its width: starts a new toolbar row if the
- * group would not fit in the remaining content width. beginToolbarGroup calls
- * this internally with a caption-width estimate; exact-width callers use this
- * directly.
+ * group would not fit in the remaining content width. Normal toolbar flow does
+ * not need this — precede each group with toolbarSeparator(next_label), which
+ * wraps using the group's measured width — but exact-width callers may use it.
  */
 void toolbarGroupBreakIfNeeded( float estimated_width );
+
+/**
+ * @brief Draggable horizontal splitter between a pane above and a pane below.
+ *
+ * Draws a full-width 6px grab strip with an NS-resize cursor and a divider line.
+ * @p pane_h is the height of the pane on the far side of the line: the pane
+ * ABOVE by default (dragging down grows it), or the pane BELOW when
+ * @p pane_below is true (dragging down shrinks it). Clamped to [min_h, max_h]
+ * (max_h <= min_h means only the lower bound applies). Returns true while the
+ * splitter is being dragged.
+ */
+[[nodiscard]] bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h,
+                                       bool pane_below = false );
 
 /**
  * @brief Drag-or-edit numeric input. `speed = 0.f` picks automatically:

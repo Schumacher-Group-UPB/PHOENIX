@@ -12,6 +12,8 @@
 #include <iterator>
 #include <limits>
 #include <system_error>
+#include <unordered_map>
+#include <vector>
 
 #include "imgui.h"
 #include "imgui_internal.h" // SeparatorEx / ImGuiSeparatorFlags_Vertical (not exposed in imgui.h)
@@ -302,14 +304,50 @@ bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed
     return changed;
 }
 
+namespace {
+
+// Last measured outer width of each toolbar group, keyed by the group label's
+// window-scoped ImGui id. The old wrap test used a caption-width guess, which
+// was far smaller than a group's real width and so wrapped too late; measuring
+// the group after it is drawn lets the NEXT row wrap before it overflows.
+std::unordered_map<ImGuiID, float>& toolbarGroupWidths() {
+    static std::unordered_map<ImGuiID, float> s_widths;
+    return s_widths;
+}
+
+// Group ids pushed by beginToolbarGroup and popped by endToolbarGroup (calls
+// are strictly nested), so end can file the measured width under the right key.
+std::vector<ImGuiID>& toolbarGroupStack() {
+    static std::vector<ImGuiID> s_stack;
+    return s_stack;
+}
+
+// First-frame estimate, used until a group has been measured once. Deliberately
+// generous (caption + a couple of controls) so an unmeasured group errs toward
+// wrapping early rather than clipping.
+float toolbarGroupEstimate( const char* label ) {
+    return ImGui::CalcTextSize( label ? label : "" ).x + 120.f;
+}
+
+// Measured width of a group, or the fallback estimate before it has been drawn.
+float toolbarGroupWidth( const char* label, ImGuiID key ) {
+    auto& widths = toolbarGroupWidths();
+    auto  it     = widths.find( key );
+    return ( it != widths.end() ) ? it->second : toolbarGroupEstimate( label );
+}
+
+} // namespace
+
 void toolbarGroupBreakIfNeeded( float estimated_width ) {
     if ( ImGui::GetContentRegionAvail().x < estimated_width )
         ImGui::NewLine();
 }
 
 void beginToolbarGroup( const char* label ) {
-    // Rough width estimate: the caption plus room for at least one control.
-    toolbarGroupBreakIfNeeded( ImGui::CalcTextSize( label ? label : "" ).x + 60.f );
+    // Wrapping is owned by toolbarSeparator(next_label), which runs before this
+    // and already moved to a new row if the group would not fit — doing it here
+    // too would break a second time (or leave a dangling separator).
+    toolbarGroupStack().push_back( ImGui::GetID( label ? label : "" ) );
     ImGui::BeginGroup();
     if ( label && label[0] ) {
         const ImVec2 base = ImGui::GetCursorPos();
@@ -322,6 +360,12 @@ void beginToolbarGroup( const char* label ) {
 
 void endToolbarGroup() {
     ImGui::EndGroup();
+    // File this group's actual outer width for next frame's wrap decision.
+    if ( !toolbarGroupStack().empty() ) {
+        const ImGuiID key = toolbarGroupStack().back();
+        toolbarGroupStack().pop_back();
+        toolbarGroupWidths()[key] = ImGui::GetItemRectSize().x;
+    }
     // EndGroup leaves the cursor at the group's BOTTOM; place the next group to
     // the right but aligned to the group's TOP (GetItemRectMin after EndGroup is
     // the group's top-left), so captions line up across groups on one row.
@@ -330,7 +374,36 @@ void endToolbarGroup() {
     ImGui::SetCursorPosY( group_min.y );
 }
 
-void toolbarSeparator() {
+bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h, bool pane_below ) {
+    const float thickness = 6.f;
+    ImGui::InvisibleButton( id ? id : "##vsplit", ImVec2( ImGui::GetContentRegionAvail().x, thickness ) );
+    const bool active = ImGui::IsItemActive();
+    if ( ImGui::IsItemHovered() || active ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
+    if ( active ) pane_h += ( pane_below ? -1.f : 1.f ) * ImGui::GetIO().MouseDelta.y;
+    if ( max_h > min_h ) pane_h = std::clamp( pane_h, min_h, max_h );
+    else                 pane_h = std::max( pane_h, min_h );
+
+    const ImVec2 p   = ImGui::GetItemRectMin();
+    const ImVec2 q   = ImGui::GetItemRectMax();
+    const float  y   = 0.5f * ( p.y + q.y );
+    const ImU32  col = active ? IM_COL32( 210, 210, 210, 230 )
+                     : ImGui::IsItemHovered() ? IM_COL32( 180, 180, 180, 190 )
+                                              : IM_COL32( 120, 120, 120, 150 );
+    ImGui::GetWindowDrawList()->AddLine( ImVec2( p.x, y ), ImVec2( q.x, y ), col, active ? 2.f : 1.f );
+    return active;
+}
+
+void toolbarSeparator( const char* next_label ) {
+    // Wrap BEFORE drawing the divider when the next group would not fit, so the
+    // group never clips and the divider is not left dangling at a line end.
+    if ( next_label ) {
+        const ImGuiID key = ImGui::GetID( next_label );
+        const float   w   = toolbarGroupWidth( next_label, key );
+        if ( ImGui::GetContentRegionAvail().x < w + ImGui::GetStyle().ItemSpacing.x ) {
+            ImGui::NewLine();
+            return;
+        }
+    }
     ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
     ImGui::SeparatorEx( ImGuiSeparatorFlags_Vertical );
     ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );

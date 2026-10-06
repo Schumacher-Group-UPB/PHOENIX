@@ -92,32 +92,44 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
     return changed;
 }
 
-bool cadenceEditor( const char* id, PHOENIX::Cadence& cad, bool show_enable ) {
+CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active ) {
     const std::string base( id ? id : "cad" );
-    bool changed = false;
+    CadenceEdit       out;
+    out.value = cur;
 
-    if ( show_enable ) {
-        changed |= ImGui::Checkbox( ( "##enable" + base ).c_str(), &cad.enabled );
-        ImGui::SameLine();
+    // Accent frame border while this cadence is an explicit channel override.
+    // The default theme sets no frame border, so both the colour and the border
+    // size must be pushed for the tint to be visible.
+    if ( active ) {
+        ImGui::PushStyleColor( ImGuiCol_Border, ImVec4( 0.36f, 0.68f, 0.98f, 0.95f ) );
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 1.5f );
     }
 
     ImGui::SetNextItemWidth( 110.f );
-    double v = (double)cad.value;
-    ImGui::InputDouble( ( "##val" + base ).c_str(), &v, 0.0, 0.0, "%.6g" );
-    if ( ImGui::IsItemDeactivatedAfterEdit() ) { cad.value = (Type::real)v; changed = true; }
+    double v = (double)out.value.value;
+    // Drag-or-edit: drag to change, double-click to type (same primitive the
+    // parameter table uses). Bound on the returned copy, not the live system.
+    if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, 0.f, 0.0, 0.0, "%.6g" ) ) {
+        out.value.value = (Type::real)v;
+        out.changed     = true;
+    }
+    out.activated |= ImGui::IsItemActivated();
+
+    if ( active ) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 70.f );
     static const char* kUnits[] = { "it", "ps", "s" };
-    int u = cad.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
-          : cad.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
+    int u = out.value.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
+          : out.value.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
     if ( ImGui::Combo( ( "##unit" + base ).c_str(), &u, kUnits, 3 ) ) {
-        cad.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
-                 : u == 2 ? PHOENIX::CadenceUnit::Seconds
-                          : PHOENIX::CadenceUnit::Iterations;
-        changed = true;
+        out.value.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
+                       : u == 2 ? PHOENIX::CadenceUnit::Seconds
+                                : PHOENIX::CadenceUnit::Iterations;
+        out.changed = true;
     }
-    return changed;
+    out.activated |= ImGui::IsItemActivated();
+    return out;
 }
 
 bool labeledFloat( const char* label, const char* id, float& v, const char* format ) {

@@ -278,6 +278,21 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    // Cut list in a scrollable, resizable pane. Auto-fits its entries (capped so
+    // the heatmaps below keep room) until the user drags the divider.
+    const float avail_y = ImGui::GetContentRegionAvail().y;
+    // A cut card is header + source/scale row + FFT/toggle row, each roughly a
+    // frame high; estimating with two text rows clipped the toggle row.
+    const float card_h  = 3.f * ImGui::GetFrameHeightWithSpacing();
+    const float pad_y   = 2.f * ImGui::GetStyle().WindowPadding.y;
+    const float needed  = pad_y + card_h * (float)std::max<std::size_t>( 1, cuts.size() );
+    const float max_h   = std::max( card_h + pad_y, std::min( avail_y * 0.50f, avail_y - 100.f ) );
+    const float auto_h  = std::clamp( needed, card_h + pad_y, max_h );
+    const float list_h  = ( cut_list_h_ > 0.f ) ? std::clamp( cut_list_h_, card_h + pad_y, max_h ) : auto_h;
+    cut_list_h_effective_ = list_h;
+
+    ImGui::BeginChild( "##kymo_list", ImVec2( 0.f, list_h ), ImGuiChildFlags_Border );
+
     int to_delete = -1;
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
         auto& tc = cuts[i];
@@ -354,7 +369,14 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     if ( to_delete >= 0 )
         cuts.erase( cuts.begin() + to_delete );
 
-    ImGui::Separator();
+    ImGui::EndChild();
+
+    // Draggable divider between the cut list and the heatmaps.
+    {
+        const float split_max = std::max( 80.f, ImGui::GetContentRegionAvail().y - 80.f );
+        float       top       = ( cut_list_h_ > 0.f ) ? cut_list_h_ : cut_list_h_effective_;
+        if ( draggableSplitterV( "##kymo_split", top, 40.f, split_max ) ) cut_list_h_ = top;
+    }
 
     int n_active = 0;
     for ( const auto& tc : cuts )

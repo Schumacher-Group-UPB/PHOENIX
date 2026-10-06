@@ -86,6 +86,9 @@ class TrackedPointsWindow {
     bool overlay_mode_   = true;    ///< true = all in one graph, false = individual
     AxisFollow autoscale_ts_;       ///< autoscale state of the time-series plot
 
+    float list_h_           = 0.f; ///< point-list pane height; 0 = auto-fit to content
+    float list_h_effective_ = 0.f; ///< height used last frame (seeds the first drag)
+
     /** @brief State of the FFT popout (persists while the popout is open). */
     struct FftUI {
         int    db_mode         = 0;     ///< 0 Linear, 1 Log, 2 dB

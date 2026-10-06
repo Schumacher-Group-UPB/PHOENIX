@@ -141,7 +141,13 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 
     renderPointList( ctx );
 
-    ImGui::Separator();
+    // Draggable divider between the point list and the time-series plots. The
+    // first drag seeds from the auto-fit height the list was last drawn at.
+    {
+        const float max_h = std::max( 80.f, ImGui::GetContentRegionAvail().y - 80.f );
+        float       top   = ( list_h_ > 0.f ) ? list_h_ : list_h_effective_;
+        if ( draggableSplitterV( "##tev_split", top, 40.f, max_h ) ) list_h_ = top;
+    }
 
     std::vector<int> active;
     for ( int i = 0; i < (int)points.size(); ++i )
@@ -358,15 +364,25 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
     }
 
-    // Scrollable card list: grows with content up to 40% of the window, so the
-    // time-series plot below always keeps at least ~60%.
+    // Scrollable card list. By default it grows to fit its entries (capped so
+    // the time-series plot below keeps room); once the user drags the divider
+    // below the list, list_h_ holds that height instead.
     const float avail_y = ImGui::GetContentRegionAvail().y;
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 6.f, 2.f ) );
-    const float row_h = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    float needed = row_h;
+    // Rows are widget rows (frame height), not text rows — estimating with text
+    // height clipped the last card. Collapsed card: one header row; expanded:
+    // header + Series + FFT + color/button rows + the samples text line.
+    const float frame_h = ImGui::GetFrameHeightWithSpacing();
+    const float text_h  = ImGui::GetTextLineHeightWithSpacing();
+    const float row_h   = frame_h;                                  // header card row height
+    const float pad_y   = 2.f * ImGui::GetStyle().WindowPadding.y;  // child frame padding
+    float       needed  = pad_y;
     for ( const auto& tp : points )
-        needed += row_h * ( tp.expanded ? 5 : 1 ); // header line + up to 4 expanded lines
-    const float list_h = std::clamp( needed, row_h, std::max( 60.f, avail_y * 0.40f ) );
+        needed += tp.expanded ? ( 4.f * frame_h + text_h ) : frame_h;
+    const float max_h  = std::max( frame_h + pad_y, std::min( avail_y * 0.50f, avail_y - 80.f ) );
+    const float auto_h = std::clamp( needed, frame_h + pad_y, max_h );
+    const float list_h = ( list_h_ > 0.f ) ? std::clamp( list_h_, frame_h + pad_y, max_h ) : auto_h;
+    list_h_effective_  = list_h;
 
     ImGui::BeginChild( "##tev_points", ImVec2( 0.f, list_h ), ImGuiChildFlags_Border );
 

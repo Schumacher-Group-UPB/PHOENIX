@@ -44,8 +44,8 @@ struct TrackedPoint {
      * @brief Which components to show in the time-evolution plot / FFT popout,
      *        as CompBits masks; the accessors below keep call sites readable.
      */
-    unsigned ts_mask  = CompAbs;
-    unsigned fft_mask = CompAbs; ///< CompZ is only meaningful for complex matrices
+    unsigned ts_mask  = CompRe;
+    unsigned fft_mask = CompRe; ///< CompZ is only meaningful for complex matrices
 
     /** @brief Whether |z| is shown in the time-evolution plot. */
     bool showAbs()  const { return ( ts_mask  & CompAbs  ) != 0; }
