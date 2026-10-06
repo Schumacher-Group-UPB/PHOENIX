@@ -1063,6 +1063,10 @@ class GuiApp {
             tracked_cuts_.sample( ctx_ );
             tracked_topologies_.sample( ctx_ );
             matrix_stats_.sample( ctx_ );
+        } else {
+            // Paused (or stopped): still honour one-shot panel redraws so a
+            // source/colorize change made at a standstill shows immediately.
+            panels_.updateDirty( ctx_ );
         }
 
         panels_.removeClosed();

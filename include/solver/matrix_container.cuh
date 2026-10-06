@@ -470,8 +470,13 @@ struct MatrixContainer {
 
         // --- Regen noise field (`regen` + `init random`): grid + full staging. ---
         if ( slot.regen && slot.random ) {
+            // The grid is the DISPLAYED matrix (the GP bodies call it dW), so it
+            // gets a host mirror when rendering; the full-grid staging is a
+            // compute-only intermediary. Without display persistence the GUI
+            // would read a zero-filled lazy mirror (the field is regenerated on
+            // the device every step, never downloaded).
             auto& grid = complex_mats_[n];
-            constructComplexAt( grid, n, 1, compute_ );
+            constructComplexAt( grid, n, 1, display_ );
             auto& full = complex_mats_[n + "#full"];
             full = PHOENIX::DeviceMatrix<Type::complex>{};
             full.construct( *dispatcher_, N_r_, N_c_, 1, 1, 0, complex_elem_, n + "#full", 1, compute_ );

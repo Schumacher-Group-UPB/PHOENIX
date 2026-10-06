@@ -119,7 +119,8 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                 if ( disabled ) ImGui::BeginDisabled();
                 bool sel = ( p.selected == i );
                 if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
-                    p.selected = i;
+                    p.selected     = i;
+                    p.needs_redraw = true; // redraw once even while paused
                     p.title = d.label + "##view_" + std::to_string( p.panel_id );
                 }
                 if ( disabled ) {
@@ -214,7 +215,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         ImGui::Checkbox( "FFT shift##fftsh", &p.fft_shift );
         attachTooltip( "Remap indices so DC (k=0) is at the centre instead of the corners" );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Reset view##rvbtn" ) ) {
+        if ( ImGui::Button( "Reset view##rvbtn" ) ) {
             p.zoom_scale = 1.0f;
             p.pan_u = p.pan_v = 0.0f;
             p.request_3d_reset = true; // consumed by the Surface3D render
@@ -266,8 +267,6 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
         toolbarSeparator( "History region" );
         beginToolbarGroup( "History region" );
-        attachTooltip( "Drag on the image to select the sub-rectangle that --historyMatrix records.\n"
-                       "The selection is used for history output and the History panel." );
         {
             // Both act on the LIVE system's history-matrix region, which a result
             // panel's grid no longer matches — so they are disabled there.
@@ -341,8 +340,8 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
     }
     endToolbarGroup();
-    // Leave the horizontal toolbar flow: everything below sits on a fresh row.
-    ImGui::NewLine();
+    // endToolbarGroup() already left the cursor on a fresh row below the groups
+    // (no SameLine flow to escape), so anything below flows normally.
     ImGui::PopStyleVar();
 
     // Line-cut component visibility / legend (only in 1D mode, complex matrices):
@@ -355,13 +354,15 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             applyMaskToBools( p, p.linecut_comp_mask );
     }
 
-    // Re-render a result panel when a colorize control changed. Done here
-    // rather than in PanelManager::updateAll(): once the run is stopped the
-    // frame loop skips updateAll() entirely (no solver, no new data), so the
-    // panel itself has to drive its own re-transform.
+    // Re-render when a colorize control changed. A result panel re-transforms
+    // here directly (once stopped there is no solver, so updateAll() is not
+    // called); a live panel flags a one-shot redraw that the frame loop consumes
+    // even while paused, so toolbar edits reflect without waiting for the run.
     if ( p.is_result ) {
         if ( !( colorizeKey( p ) == key_before ) ) p.result_dirty = true;
         ctx.panels.refreshResultIfDirty( ctx, p );
+    } else if ( !( colorizeKey( p ) == key_before ) ) {
+        p.needs_redraw = true;
     }
 
     // Range info (always visible when data is available). A result panel that

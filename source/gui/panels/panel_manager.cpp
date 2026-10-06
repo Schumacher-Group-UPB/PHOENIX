@@ -89,6 +89,19 @@ void PanelManager::updateAll( GuiContext& ctx ) {
     for ( auto& p : panels ) update( ctx, p );
 }
 
+void PanelManager::updateDirty( GuiContext& ctx ) {
+    // One-shot redraws requested while the solver is paused/absent. No cadence:
+    // a deliberate change (source or colorize) must be shown exactly once.
+    for ( auto& p : panels ) {
+        if ( p.is_result || p.frozen || !p.needs_redraw ) continue;
+        if ( !ctx.matrices.validIndex( p.selected ) ) { p.needs_redraw = false; continue; }
+        const auto& desc = ctx.matrices[p.selected];
+        if ( !desc.available ) { p.needs_redraw = false; continue; }
+        p.needs_redraw = false;
+        blitLive( ctx, p, desc );
+    }
+}
+
 void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     // A result panel has no registry row left (selected == -1) and no solver
     // behind it: it re-renders from the buffer it retained at stop, and only
@@ -105,6 +118,12 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     const int cadence = std::max( 1, p.download_every );
     if ( p.download_counter++ % cadence != 0 ) return;
 
+    // A full refresh supersedes any pending one-shot request.
+    p.needs_redraw = false;
+    blitLive( ctx, p, desc );
+}
+
+void PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc ) {
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
     // Use getDisplayData() instead of getHostPtr(): the GUI must not trigger a

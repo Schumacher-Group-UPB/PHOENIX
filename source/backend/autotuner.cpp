@@ -33,6 +33,7 @@
 #include "solver/solver.hpp"
 #include "solver/subgrid_geometry.hpp"
 #include "system/definition/active_system.hpp"
+#include "system/definition/matrix_registry.hpp"
 
 namespace PHOENIX {
 
@@ -222,7 +223,14 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
             m.emplace( s.name + "_amp", DSL::SlangBuffer{ address_of( cbuf ), max_groups } );
             m.emplace( s.name + "_amp_next", DSL::SlangBuffer{ address_of( cbuf ), max_groups } );
         }
-        m.emplace( "dW", DSL::SlangBuffer{ address_of( cbuf ), full } );
+        // Every declared `& regen` noise field is bound by its declared name
+        // (the GP bodies call theirs `dW`). Driven by the declared slot list,
+        // not a literal name, so a renamed/absent field is handled correctly.
+        for ( const System::MatrixSlot& slot : solver_.matrix.registry().slots() ) {
+            if ( !( slot.regen && slot.random ) ) continue;
+            m.emplace( slot.name,
+                       DSL::SlangBuffer{ address_of( slot.complex_family ? cbuf : rbuf ), full } );
+        }
 
         const LaunchShape shape = defaultLaunchShape( sys.block_size, sys.p.N_c, sys.p.N_r );
         StepTiming t;
@@ -790,7 +798,12 @@ bool Autotuner::measureFusedExecution( ExecutionMode requested, FusedResult& out
             m.emplace( s.name + "_amp", DSL::SlangBuffer{ cbase, g } );
             m.emplace( s.name + "_amp_next", DSL::SlangBuffer{ cbase, g } );
         }
-        m.emplace( "dW", DSL::SlangBuffer{ rbase, stage_stride } );
+        // Declared `& regen` noise fields, bound by their declared name (see the
+        // SSFM candidate above): complex fields share cbase, real fields rbase.
+        for ( const System::MatrixSlot& slot : solver_.matrix.registry().slots() ) {
+            if ( !( slot.regen && slot.random ) ) continue;
+            m.emplace( slot.name, DSL::SlangBuffer{ slot.complex_family ? cbase : rbase, stage_stride } );
+        }
 
         const int blocks_c = ( sub_c + tc - 1 ) / tc;
         const int blocks_r = ( sub_r + tr - 1 ) / tr;

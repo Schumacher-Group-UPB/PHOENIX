@@ -111,9 +111,9 @@ struct MatrixSlot {
     bool active = true;         ///< Allocation gate result.
 
     /**
-     * @brief A grid matrix owns an `N_c x N_r` buffer (state/input/aux matrices and the
-     * FFT scratch/mask). The temporal-amplitude buffers (`<slot>_amp` /
-     * `<slot>_amp_next`) and the noise field `dW` are 1-D, so they are excluded
+     * @brief A grid matrix owns an `N_c x N_r` buffer (state/input/aux matrices,
+     * the `& regen` noise field, and the FFT scratch/mask). The temporal-amplitude
+     * buffers (`<slot>_amp` / `<slot>_amp_next`) are 1-D, so they are excluded
      * from the `all` output token.
      */
     bool grid = true;

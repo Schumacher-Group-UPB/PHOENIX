@@ -12,11 +12,11 @@ void MatrixRegistry::build( Solver& solver ) {
 
     auto& mat = solver.matrix;
 
-    // One row per declared grid matrix slot. The 1-D buffers (the synthesized
-    // `<slot>_amp` / `<slot>_amp_next` temporal amplitudes and the `dW` noise
-    // field) are not displayable matrices and are excluded; slots declared but
-    // not bound to concrete storage are skipped too. Every grid slot is shown,
-    // greyed out when it was not allocated for this run.
+    // One row per declared grid matrix slot. The synthesized `<slot>_amp` /
+    // `<slot>_amp_next` temporal amplitudes are 1-D buffers, not displayable
+    // grid matrices, and are excluded; slots declared but not bound to concrete
+    // storage are skipped too. Every grid slot is shown, including the `& regen`
+    // noise field (dW), greyed out when it was not allocated for this run.
     for ( const PHOENIX::System::MatrixSlot& slot : mat.registry().slots() ) {
         if ( !slot.grid ) continue;
         auto h = mat.handleFor( slot.name );

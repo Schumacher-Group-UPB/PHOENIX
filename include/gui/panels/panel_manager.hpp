@@ -53,6 +53,16 @@ class PanelManager {
      */
     void updateAll( GuiContext& ctx );
 
+    /**
+     * @brief Refresh only the LIVE panels that requested a one-shot redraw
+     * (MatrixPanel::needs_redraw), regardless of the download cadence.
+     *
+     * Used when the solver is paused/absent, where updateAll() is not called:
+     * a source or colorize change made at a standstill must still be shown
+     * once. Frozen panels are left untouched (freeze wins).
+     */
+    void updateDirty( GuiContext& ctx );
+
     /** @brief Titles of all open panels (for tiling and the Views list). */
     [[nodiscard]] std::vector<std::string> openTitles() const;
 
@@ -76,6 +86,9 @@ class PanelManager {
 
     /** @brief Refresh one panel's texture from the synced host data. */
     void update( GuiContext& ctx, MatrixPanel& p );
+
+    /** @brief Shared live-panel blit: lock the display mirror and colorize. */
+    void blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc );
 
     /**
      * @brief Transform + colormap pipeline. Takes a plain host pointer so the live

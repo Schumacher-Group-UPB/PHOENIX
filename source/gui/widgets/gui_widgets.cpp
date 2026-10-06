@@ -153,7 +153,7 @@ bool toggleButton( const char* label_off, const char* label_on, bool& state, ImV
         ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( base_color.x * 1.1f, base_color.y * 1.1f, base_color.z * 1.1f, 0.95f ) );
         ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( base_color.x * 0.85f, base_color.y * 0.85f, base_color.z * 0.85f, 1.0f ) );
     }
-    const bool clicked = ImGui::SmallButton( state && label_on ? label_on : label_off );
+    const bool clicked = ImGui::Button( state && label_on ? label_on : label_off );
     if ( state ) ImGui::PopStyleColor( 3 );
     if ( clicked ) state = !state;
     return clicked;

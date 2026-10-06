@@ -150,6 +150,16 @@ struct MatrixPanel {
     bool frozen = false;
 
     /**
+     * @brief One-shot re-blit request for a LIVE panel.
+     *
+     * The frame loop only calls PanelManager::updateAll() while the solver runs,
+     * so a source or colorize change made while paused/stopped would never
+     * refresh the texture. The toolbar sets this on such a change; the frame loop
+     * consumes it (even when paused) through PanelManager::updateDirty().
+     */
+    bool needs_redraw = false;
+
+    /**
      * @brief Result panel: the run this panel showed has been stopped.
      *
      * Set by GuiApp::onSessionStopped(). A result panel is frozen for good, its

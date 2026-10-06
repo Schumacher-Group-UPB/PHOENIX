@@ -322,6 +322,22 @@ std::vector<ImGuiID>& toolbarGroupStack() {
     return s_stack;
 }
 
+// Screen-space layout state for a row of multi-line groups (caption + controls).
+// ImGui's line-based SameLine() cannot align such groups: after a multi-line
+// group it resolves to the group's LAST line, not its top, so every group after
+// a separator drifts one line lower. These fields let the helpers place each
+// group explicitly instead of relying on CursorPosPrevLine.
+struct ToolbarRowState {
+    float row_top_y    = 0.0f;  ///< screen Y of the current row's caption top
+    float row_bottom_y = 0.0f;  ///< screen Y of the deepest group bottom so far
+    float last_right_x = 0.0f;  ///< screen X of the last placed group's right edge
+    bool  placed       = false;  ///< true when a separator already positioned the group
+};
+ToolbarRowState& toolbarRow() {
+    static ToolbarRowState s_state;
+    return s_state;
+}
+
 // First-frame estimate, used until a group has been measured once. Deliberately
 // generous (caption + a couple of controls) so an unmeasured group errs toward
 // wrapping early rather than clipping.
@@ -344,9 +360,14 @@ void toolbarGroupBreakIfNeeded( float estimated_width ) {
 }
 
 void beginToolbarGroup( const char* label ) {
-    // Wrapping is owned by toolbarSeparator(next_label), which runs before this
-    // and already moved to a new row if the group would not fit — doing it here
-    // too would break a second time (or leave a dangling separator).
+    ToolbarRowState& row = toolbarRow();
+    // The first group of a row (no separator already positioned it) defines the
+    // row top. Wrapping is owned by toolbarSeparator(next_label), which runs
+    // before this and left the cursor on the next row's first line.
+    if ( !row.placed )
+        row.row_top_y = ImGui::GetCursorScreenPos().y;
+    row.placed = false;
+
     toolbarGroupStack().push_back( ImGui::GetID( label ? label : "" ) );
     ImGui::BeginGroup();
     if ( label && label[0] ) {
@@ -360,18 +381,19 @@ void beginToolbarGroup( const char* label ) {
 
 void endToolbarGroup() {
     ImGui::EndGroup();
+    ToolbarRowState& row = toolbarRow();
     // File this group's actual outer width for next frame's wrap decision.
     if ( !toolbarGroupStack().empty() ) {
         const ImGuiID key = toolbarGroupStack().back();
         toolbarGroupStack().pop_back();
         toolbarGroupWidths()[key] = ImGui::GetItemRectSize().x;
     }
-    // EndGroup leaves the cursor at the group's BOTTOM; place the next group to
-    // the right but aligned to the group's TOP (GetItemRectMin after EndGroup is
-    // the group's top-left), so captions line up across groups on one row.
-    const ImVec2 group_min = ImGui::GetItemRectMin();
-    ImGui::SameLine();
-    ImGui::SetCursorPosY( group_min.y );
+    // Record where the group ended so the separator can span it and the next
+    // group can be placed to its right. EndGroup leaves the cursor on the line
+    // BELOW the group, at the row's left edge — exactly where a wrap belongs.
+    const ImVec2 group_max = ImGui::GetItemRectMax();
+    row.last_right_x = group_max.x;
+    row.row_bottom_y = std::max( row.row_bottom_y, group_max.y );
 }
 
 bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h, bool pane_below ) {
@@ -394,19 +416,35 @@ bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h
 }
 
 void toolbarSeparator( const char* next_label ) {
-    // Wrap BEFORE drawing the divider when the next group would not fit, so the
-    // group never clips and the divider is not left dangling at a line end.
+    ToolbarRowState& row = toolbarRow();
+    const float      spacing = ImGui::GetStyle().ItemSpacing.x;
+
+    // Remaining width to the right of the last group. After endToolbarGroup the
+    // cursor sits at the row's left edge, so recover the last group's right edge
+    // from the content-region width.
+    const float line_start_x = ImGui::GetCursorScreenPos().x;
+    const float avail_right  = ImGui::GetContentRegionAvail().x - ( row.last_right_x - line_start_x );
+
     if ( next_label ) {
         const ImGuiID key = ImGui::GetID( next_label );
         const float   w   = toolbarGroupWidth( next_label, key );
-        if ( ImGui::GetContentRegionAvail().x < w + ImGui::GetStyle().ItemSpacing.x ) {
-            ImGui::NewLine();
+        if ( avail_right < w + spacing ) {
+            // Wrap: EndGroup already advanced the cursor to the next row's top.
+            row.row_bottom_y = 0.0f;
+            row.placed       = false;
             return;
         }
     }
-    ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
-    ImGui::SeparatorEx( ImGuiSeparatorFlags_Vertical );
-    ImGui::SameLine( 0.f, ImGui::GetStyle().ItemSpacing.x );
+
+    // Same row: draw a vertical divider to the right of the last group, then
+    // place the next group after it, top-aligned with the row.
+    const float sep_x      = row.last_right_x + spacing;
+    const float row_bottom = std::max( row.row_bottom_y, row.row_top_y );
+    ImGui::GetWindowDrawList()->AddLine( ImVec2( sep_x, row.row_top_y ),
+                                         ImVec2( sep_x, row_bottom ),
+                                         ImGui::GetColorU32( ImGuiCol_Separator ) );
+    ImGui::SetCursorScreenPos( ImVec2( sep_x + 1.0f + spacing, row.row_top_y ) );
+    row.placed = true;
 }
 
 bool dragOrEditFloat( const char* label, float* v, float speed, float min, float max,
