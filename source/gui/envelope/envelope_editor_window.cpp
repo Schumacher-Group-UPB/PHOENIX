@@ -14,6 +14,9 @@
 #include "gui/core/solver_control.hpp"
 #include "gui/envelope/envelope_model.hpp"
 #include "gui/envelope/envelope_registry.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -45,7 +48,7 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
     }
     attachTooltip( "0 = new random seed each preview rebuild." );
     ImGui::SameLine();
-    if ( ImGui::Button( "Re-roll##nr" ) ) { ns.last_used_seed = 0; markDirty(); }
+    if ( ghostButton( "Re-roll##nr" ) ) { ns.last_used_seed = 0; markDirty(); }
     if ( ns.last_used_seed != 0 )
         ImGui::TextDisabled( "seed: %u", ns.last_used_seed );
 }
@@ -76,13 +79,7 @@ bool beginComponentTable( const char* id ) {
 // the link is on. `label` must carry a unique "##id" suffix (table cells share
 // one id stack per column, so per-row uniqueness is required).
 void linkToggle( const char* label, bool& link ) {
-    if ( link ) {
-        ImGui::PushStyleColor( ImGuiCol_Button,        ImVec4( 0.30f, 0.55f, 0.85f, 0.90f ) );
-        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.40f, 0.65f, 0.95f, 1.00f ) );
-        ImGui::PushStyleColor( ImGuiCol_ButtonActive,  ImVec4( 0.25f, 0.45f, 0.75f, 1.00f ) );
-    }
-    if ( ImGui::SmallButton( label ) ) link = !link;
-    if ( link ) ImGui::PopStyleColor( 3 );
+    (void)toggleChip( label, link, Theme::accent() );
     attachTooltip( "Edit both together" );
 }
 
@@ -220,9 +217,8 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
             for ( int i = 0; i < registry.count(); i++ ) {
                 const auto& d = registry[i];
                 if ( !d.available ) {
-                    ImGui::BeginDisabled();
+                    ScopedDisabled lock( true );
                     ImGui::Selectable( d.label.c_str(), false );
-                    ImGui::EndDisabled();
                     if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
                         ImGui::SetTooltip( "%s", d.unavail_reason.c_str() );
                 } else {
@@ -263,14 +259,14 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
             }
             ImGui::EndListBox();
         }
-        if ( ImGui::SmallButton( "+ Add" ) ) {
+        if ( ghostButton( "+ Add" ) ) {
             p.components.emplace_back();
             p.components.back().temporals.push_back( TemporalComponentEdit{} );
             p.selected_component = (int)p.components.size() - 1;
             p.preview_dirty = true;
         }
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "- Remove" ) && p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
+        if ( dangerButton( "- Remove" ) && p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
             p.components.erase( p.components.begin() + p.selected_component );
             p.selected_component = std::min( p.selected_component, (int)p.components.size() - 1 );
             p.preview_dirty = true;
@@ -278,8 +274,8 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         ImGui::SameLine();
         if ( p.selected_component >= 0 && p.selected_component < (int)p.components.size() ) {
             auto& sc = p.components[p.selected_component];
-            if ( ImGui::SmallButton( sc.enabled ? "Disable" : "Enable" ) ) {
-                sc.enabled = !sc.enabled;
+            if ( toggleChip( sc.enabled ? "Disable##envcomp_toggle" : "Enable##envcomp_toggle",
+                             sc.enabled, Theme::accent() ) ) {
                 p.preview_dirty = true;
             }
         }
@@ -293,7 +289,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
 
     if ( p.reference_mode ) {
         const float avail = ImGui::GetContentRegionAvail().x;
-        if ( ImGui::Button( "Save as mode reference...", ImVec2( avail, 0 ) ) ) {
+        if ( accentButton( "Save as mode reference...", ImVec2( avail, 0 ) ) ) {
             const std::string dir  = ctx.system().filehandler.workspacePath;
             const std::string path = pickMatrixSavePath( dir, p.reference_name + ".npy" );
             if ( !path.empty() ) savePanelMatrix( ctx, p, path );
@@ -303,7 +299,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     } else {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float btn_w = avail * 0.65f;
-        if ( ImGui::Button( "Apply to Matrix", ImVec2( btn_w, 0 ) ) ) {
+        if ( accentButton( ICON_FLOPPY "  Apply to Matrix", ImVec2( btn_w, 0 ) ) ) {
             applyToMatrix( ctx, p );
 
             if ( ctx.envelopes.validIndex( p.selected_target ) ) {
@@ -322,7 +318,7 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         }
         ImGui::SameLine();
         bool live_apply_before = p.live_apply;
-        ImGui::Checkbox( "Live##live_apply", &p.live_apply );
+        (void)labeledSwitch( "Live", p.live_apply, "##live_apply" );
         attachTooltip( "When active, every parameter change is immediately applied to the GPU matrix (no revision saved)." );
         if ( p.live_apply && !live_apply_before && !p.live_apply_warned )
             ImGui::OpenPopup( "live_apply_warning##lw" );
@@ -333,12 +329,12 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
                                 "This bypasses the revision history and cannot be undone.\n"
                                 "Disable Live Apply and click 'Apply to Matrix' for a tracked change." );
             ImGui::Separator();
-            if ( ImGui::Button( "OK, continue##lw_ok", ImVec2( 140, 0 ) ) ) {
+            if ( accentButton( "OK, continue##lw_ok", ImVec2( 140, 0 ) ) ) {
                 p.live_apply_warned = true;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if ( ImGui::Button( "Cancel##lw_cancel", ImVec2( 100, 0 ) ) ) {
+            if ( ghostButton( "Cancel##lw_cancel", ImVec2( 100, 0 ) ) ) {
                 p.live_apply = false;
                 ImGui::CloseCurrentPopup();
             }
@@ -366,23 +362,24 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         }
         const bool has_sel = ( p.selected_revision >= 0
                              && p.selected_revision < (int)p.revisions.size() );
-        if ( !has_sel ) ImGui::BeginDisabled();
-        if ( ImGui::Button( "Preview##rev_prev", ImVec2( popup_w, 0 ) ) && has_sel ) {
-            // Load the revision's parameters into the editor and rebuild the preview without
-            // applying it to the GPU matrix.  The user can still Restore or discard from there.
-            applyRevision( p, p.selected_revision );
-            ImGui::CloseCurrentPopup();
+        {
+            ScopedDisabled lock( !has_sel );
+            if ( ghostButton( "Preview##rev_prev", ImVec2( popup_w, 0 ) ) && has_sel ) {
+                // Load the revision's parameters into the editor and rebuild the preview without
+                // applying it to the GPU matrix.  The user can still Restore or discard from there.
+                applyRevision( p, p.selected_revision );
+                ImGui::CloseCurrentPopup();
+            }
+            if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+                ImGui::SetTooltip( "Load this revision into the editor and rebuild the preview without writing to the GPU" );
+            if ( accentButton( "Restore (Apply)##rev", ImVec2( popup_w, 0 ) ) && has_sel ) {
+                applyRevision( p, p.selected_revision );
+                applyToMatrix( ctx, p, /*push_revision=*/true );
+                ImGui::CloseCurrentPopup();
+            }
+            if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+                ImGui::SetTooltip( "Load this revision and immediately apply it to the GPU matrix" );
         }
-        if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-            ImGui::SetTooltip( "Load this revision into the editor and rebuild the preview without writing to the GPU" );
-        if ( ImGui::Button( "Restore (Apply)##rev", ImVec2( popup_w, 0 ) ) && has_sel ) {
-            applyRevision( p, p.selected_revision );
-            applyToMatrix( ctx, p, /*push_revision=*/true );
-            ImGui::CloseCurrentPopup();
-        }
-        if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-            ImGui::SetTooltip( "Load this revision and immediately apply it to the GPU matrix" );
-        if ( !has_sel ) ImGui::EndDisabled();
         ImGui::EndPopup();
     }
 
@@ -405,14 +402,14 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
     auto markDirty = [&]() { p.preview_dirty = true; };
 
     {
-        if ( ImGui::Checkbox( "Lock##complock", &c.locked ) ) markDirty();
+        if ( labeledSwitch( "Lock", c.locked, "##complock" ) ) markDirty();
         attachTooltip( "Prevent this component from being moved or resized via the preview canvas." );
         ImGui::SameLine();
         ImGui::Spacing(); ImGui::SameLine();
 
         int layer_type = c.is_noise_layer ? 1 : 0;
-        static const char* layer_type_names[] = { "Regular", "Noise" };
-        if ( radioRow( layer_type_names, 2, layer_type ) ) {
+        const SegmentItem layer_type_items[] = { { "Regular", Theme::accent() }, { "Noise", Theme::accent() } };
+        if ( segmentedSingle( "##compltype", layer_type_items, 2, layer_type ) ) {
             // A component is EITHER a spatial envelope layer OR a noise layer,
             // so is_noise_layer is the single source of truth (there is no
             // NoiseState::enabled that could disagree).
@@ -421,7 +418,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         }
     }
 
-    if ( c.locked ) ImGui::BeginDisabled();
+    ScopedDisabled lock( c.locked );
 
     if ( !c.is_noise_layer ) {
         guiSection( p.sec_shape, "Shape", [&] {
@@ -512,28 +509,34 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                 ImGui::TableSetColumnIndex( 0 );
                 ImGui::Text( "Component %d", ti );
                 ImGui::TableSetColumnIndex( 1 );
-                if ( c.temporals.size() > 1 && ImGui::SmallButton( "Remove##envtdel" ) )
+                if ( c.temporals.size() > 1 && dangerButton( ICON_XMARK "##envtdel" ) )
                     remove_idx = ti;
-                if ( tableRadioRow( "Type", "##envttype", kTemporalNames, 4, t.type_idx ) ) markDirty();
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::TextUnformatted( "Type" );
+                ImGui::TableSetColumnIndex( 1 );
+                const SegmentItem type_items[] = {
+                    { kTemporalNames[0], Theme::accent() }, { kTemporalNames[1], Theme::accent() },
+                    { kTemporalNames[2], Theme::accent() }, { kTemporalNames[3], Theme::accent() } };
+                if ( segmentedSingle( "##envttype", type_items, 4, t.type_idx ) ) markDirty();
                 const bool is_const = ( t.type_idx == 0 );
-                if ( is_const ) ImGui::BeginDisabled();
-                if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
-                if ( tableFloatRow( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
-                if ( tableFloatRow( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
-                if ( is_const ) ImGui::EndDisabled();
+                {
+                    ScopedDisabled lock( is_const );
+                    if ( tableFloatRow( "t0",    "##ctmp_t0", t.t0    ) ) markDirty();
+                    if ( tableFloatRow( "sigma", "##ctmp_s",  t.sigma ) ) markDirty();
+                    if ( tableFloatRow( "freq",  "##ctmp_f",  t.freq  ) ) markDirty();
+                }
                 ImGui::EndTable();
             }
             ImGui::PopID();
         }
         if ( remove_idx >= 0 )
             c.temporals.erase( c.temporals.begin() + remove_idx );
-        if ( ImGui::Button( "Add temporal component##envtadd" ) )
+        if ( accentButton( "Add temporal component##envtadd" ) )
             c.temporals.push_back( TemporalComponentEdit{} );
         attachTooltip( "Several temporal components on one layer are summed on the host\n"
                        "into that layer's single amplitude." );
     } );
-
-    if ( c.locked ) ImGui::EndDisabled();
 }
 
 } // namespace PHOENIX::Gui

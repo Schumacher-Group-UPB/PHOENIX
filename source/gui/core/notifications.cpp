@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include "imgui.h"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -57,10 +59,10 @@ void renderNotifications( NotificationCenter& center ) {
 
             ImVec4 tint;
             switch ( n.level ) {
-                case NotificationLevel::Info:    tint = ImVec4( 0.35f, 0.55f, 0.95f, 1.f ); break;
-                case NotificationLevel::Warning: tint = ImVec4( 0.95f, 0.60f, 0.20f, 1.f ); break;
-                case NotificationLevel::Error:   tint = ImVec4( 0.90f, 0.35f, 0.35f, 1.f ); break;
-                default:                         tint = ImVec4( 1.f, 1.f, 1.f, 1.f );       break;
+                case NotificationLevel::Info:    tint = Theme::accent();  break;
+                case NotificationLevel::Warning: tint = Theme::warning(); break;
+                case NotificationLevel::Error:   tint = Theme::danger();  break;
+                default:                         tint = Theme::text();    break;
             }
 
             const std::string id = "##toast_" + std::to_string( i );
@@ -75,7 +77,7 @@ void renderNotifications( NotificationCenter& center ) {
                                ImGuiWindowFlags_NoDocking ) ) {
                 ImGui::TextColored( tint, "%s", n.title.c_str() );
                 ImGui::TextWrapped( "%s", n.message.c_str() );
-                if ( ImGui::SmallButton( "Dismiss##toast" ) ) open = false;
+                if ( ghostButton( "Dismiss##toast" ) ) open = false;
                 h = ImGui::GetWindowHeight();
             }
             ImGui::End();

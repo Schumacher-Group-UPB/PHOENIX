@@ -11,8 +11,10 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/render/value_transform.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -59,9 +61,8 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     const int  N_r       = is_result ? p.result_N_r : (int)sys.p.N_r;
     if ( N_c <= 0 || N_r <= 0 ) return;
 
-    ImGui::RadioButton( "X##slax", &p.slice_axis, 0 );
-    ImGui::SameLine();
-    ImGui::RadioButton( "Y##slax", &p.slice_axis, 1 );
+    const SegmentItem axis_items[] = { { "X", Theme::accent() }, { "Y", Theme::accent() } };
+    (void)segmentedSingle( "##slax", axis_items, 2, p.slice_axis );
     ImGui::SameLine();
 
     // Track is the entry point to the whole Kymograph feature: green accent,
@@ -75,20 +76,17 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 return true;
         return false;
     }();
-    ImGui::BeginDisabled( is_result );
-    if ( already_tracked ) {
-        ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.6f, 0.2f, 0.9f ) );
-        if ( ImGui::Button( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
-            ctx.windows.tracked_cuts.open = true;
-        ImGui::PopStyleColor();
-        attachTooltip( "Already tracked \xe2\x80\x94 opens the Kymograph" );
-    } else {
-        if ( accentButton( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
-            makeTrackedCut( ctx, p );
-        attachTooltip( is_result ? "Not available on a result panel: the run has ended."
-                                 : "Record this line cut over time\n(opens the Kymograph window)" );
-    }
-    ImGui::EndDisabled();
+    { ScopedDisabled lock( is_result );
+      if ( already_tracked ) {
+          if ( ghostButton( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
+              ctx.windows.tracked_cuts.open = true;
+          attachTooltip( "Already tracked \xe2\x80\x94 opens the Kymograph" );
+      } else {
+          if ( accentButton( "\xe2\x8f\xba Track##tc", ImVec2( 80.f, 0.f ) ) )
+              makeTrackedCut( ctx, p );
+          attachTooltip( is_result ? "Not available on a result panel: the run has ended."
+                                   : "Record this line cut over time\n(opens the Kymograph window)" );
+      } }
 
     ImGui::SameLine();
     const int max_idx = ( p.slice_axis == 0 ) ? std::max( 0, N_c - 1 )
@@ -349,10 +347,9 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     if ( ImGui::BeginPopup( "##lcctx" ) ) {
         // makeTrackedCut() already no-ops on a detached row; disabling it makes
         // that visible instead of silently doing nothing.
-        ImGui::BeginDisabled( is_result );
-        if ( ImGui::MenuItem( "Track This Cut" ) )
-            makeTrackedCut( ctx, p );
-        ImGui::EndDisabled();
+        { ScopedDisabled lock( is_result );
+          if ( ImGui::MenuItem( "Track This Cut" ) )
+              makeTrackedCut( ctx, p ); }
         ImGui::EndPopup();
     }
 }

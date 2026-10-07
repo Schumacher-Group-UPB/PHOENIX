@@ -12,17 +12,20 @@
 #include "solver/solver_factory.hpp"
 #include "backend/backend.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX::Gui {
 namespace {
 
-// Soft yellow frame tint marking a staged (not-yet-applied) parameter value.
-constexpr ImVec4 kStagedColor{ 0.95f, 0.85f, 0.35f, 0.35f };
+// Soft warning-tinted frame marking a staged (not-yet-applied) parameter value.
+ImVec4 stagedColor() { return Theme::withAlpha( Theme::warning(), 0.35f ); }
 
 // History-matrix keys live in their own window (History Matrix); the Parameters
 // window must skip them or they would be edited in two places at once.
@@ -100,8 +103,8 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
     // Spinner slot at the head of the row, positioned explicitly so the toggle
     // anchors to the row's top-left rather than the spinner's line box.
     spinner_nextdot_ -= on ? 0.07f : 0.010f;
-    const ImColor spin_col = on ? ImColor( 0.35f, 0.80f, 0.45f, 1.f )
-                                : ImColor( 0.60f, 0.60f, 0.60f, 0.85f );
+    const ImColor spin_col = on ? ImColor( Theme::success() )
+                                : ImColor( Theme::withAlpha( Theme::textDim(), 0.85f ) );
     ImGui::SetCursorScreenPos(
         ImVec2( row.x, row.y + frame_h * 0.5f - kSpinR - ImGui::GetStyle().FramePadding.y ) );
     ImSpinner::SpinnerDots( "##live_apply_spin", &spinner_nextdot_, kSpinR, 2.f, spin_col,
@@ -111,28 +114,25 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
                               : "Live Apply is off: edits are staged" );
     ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + spacing, row.y ) );
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Live Apply" );
-    attachTooltip( "When on, parameter edits are applied to the running solver immediately.\n"
-                   "When off, edits are staged (soft yellow) until you press Apply Now." );
-
-    ImGui::SameLine();
-    if ( toggleSwitch( "##live_apply", live_apply_ ) ) {
+    if ( switchControl( "##live_apply", live_apply_, "Live Apply",
+                        "When on, parameter edits are applied to the running solver immediately.\n"
+                        "When off, edits are staged (soft yellow) until you press Apply Now." ) ) {
         // Turning Live Apply on flushes anything staged while it was off.
         if ( live_apply_ ) applyPending( ctx );
     }
 
     ImGui::SameLine();
     const bool has_pending = !pending_.empty();
-    if ( !has_pending ) ImGui::BeginDisabled();
-    if ( accentButton( "Apply Now" ) ) applyPending( ctx );
-    if ( !has_pending ) ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !has_pending );
+        if ( accentButton( "Apply Now" ) ) applyPending( ctx );
+    }
     attachTooltip( "Apply every staged parameter change at once." );
 
     if ( has_pending ) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored( ImVec4( 0.95f, 0.85f, 0.35f, 1.f ), "%d staged", (int)pending_.size() );
+        ImGui::TextColored( Theme::warning(), "%d staged", (int)pending_.size() );
     }
 
     ImGui::Separator();
@@ -300,24 +300,24 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 ImGui::TableSetColumnIndex( 1 );
 
                 if ( std::strcmp( ck, "--gpu" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
                     renderDeviceCombo( ctx, *d );
                     if ( is_staged ) ImGui::PopStyleColor();
                 } else if ( std::strcmp( ck, "--backend" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
                     renderBackendCombo( ctx, *d );
                     if ( is_staged ) ImGui::PopStyleColor();
                 } else if ( std::strcmp( ck, "--rngEngine" ) == 0 ) {
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
                     renderRngEngineCombo( ctx, *d );
                     if ( is_staged ) ImGui::PopStyleColor();
                 } else if ( std::strcmp( ck, "--noiseType" ) == 0 ) {
-                    const bool noise_off = !sys.evaluateStochastic();
-                    if ( noise_off ) ImGui::BeginDisabled();
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
-                    renderNoiseTypeCombo( ctx, *d );
-                    if ( is_staged ) ImGui::PopStyleColor();
-                    if ( noise_off ) ImGui::EndDisabled();
+                    {
+                        ScopedDisabled lock( !sys.evaluateStochastic() );
+                        if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
+                        renderNoiseTypeCombo( ctx, *d );
+                        if ( is_staged ) ImGui::PopStyleColor();
+                    }
                 } else if ( std::strcmp( ck, "--dt-adaptive" ) == 0 ) {
                     renderDtScheduleEditor( ctx, *d );
                 } else {
@@ -333,14 +333,14 @@ void ParametersWindow::render( GuiContext& ctx ) {
                     const bool imag_disabled = std::strcmp( ck, "--imagTime" ) == 0 &&
                                                !sys.use_imaginary_time;
 
-                    if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::BeginDisabled();
-                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
-
-                    bool                     invalid = false;
-                    std::optional<ParamValue> newval = editParameterValue( *d, sys, invalid, staged );
-
-                    if ( is_staged ) ImGui::PopStyleColor();
-                    if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::EndDisabled();
+                    bool                      invalid = false;
+                    std::optional<ParamValue> newval;
+                    {
+                        ScopedDisabled lock( seed_disabled || corr_disabled || imag_disabled );
+                        if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
+                        newval = editParameterValue( *d, sys, invalid, staged );
+                        if ( is_staged ) ImGui::PopStyleColor();
+                    }
 
                     if ( newval ) proposeParameter( ctx, *d, *newval );
                     else if ( invalid ) any_invalid = true;
@@ -350,7 +350,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
                 ImGui::TableSetColumnIndex( 2 );
                 if ( is_staged ) {
                     ImGui::PushID( key.c_str() );
-                    if ( ImGui::SmallButton( "\xe2\x86\xba" ) ) pending_.erase( key );
+                    if ( ghostButton( "\xe2\x86\xba##stagedrevert" ) ) pending_.erase( key );
                     if ( ImGui::IsItemHovered() )
                         ImGui::SetTooltip( "Revert this staged change to the applied value" );
                     ImGui::PopID();
@@ -363,13 +363,13 @@ void ParametersWindow::render( GuiContext& ctx ) {
     ImGui::Separator();
 
     if ( any_invalid )
-        ImGui::TextColored( ImVec4( 0.90f, 0.35f, 0.35f, 1.f ),
+        ImGui::TextColored( Theme::danger(),
                             "Invalid value \xe2\x80\x94 correct it to apply." );
 
-    if ( ImGui::Button( "Save as Default" ) )
+    if ( ghostButton( "Save as Default" ) )
         captureDefaults( sys );
     ImGui::SameLine();
-    if ( ImGui::Button( "Revert to Default" ) ) {
+    if ( ghostButton( "Revert to Default" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         for ( const auto& d : ParameterRegistry::all() ) {
             if ( !d.runtime_updatable || d.requires_restart || !d.set ) continue;
@@ -449,15 +449,15 @@ void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDes
     const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.noise_type;
 
     static const char* values[] = { "gauss", "random", "perlin" };
-    static const char* labels[] = { "Gauss", "Random", "Perlin" };
     const int          n        = (int)( sizeof( values ) / sizeof( values[0] ) );
     int                sel      = 0;
     for ( int i = 0; i < n; ++i )
         if ( cur == values[i] ) { sel = i; break; }
 
-    ImGui::SetNextItemWidth( -1.f );
-    const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
-    if ( ImGui::Combo( id.c_str(), &sel, labels, n ) ) {
+    const SegmentItem items[] = { { "Gauss", Theme::accent() },
+                                  { "Random", Theme::accent() },
+                                  { "Perlin", Theme::accent() } };
+    if ( segmentedSingle( "##noise", items, n, sel ) ) {
         const std::string chosen = values[sel];
         if ( chosen != cur )
             proposeParameter( ctx, d, ParamValue{ chosen } );
@@ -479,9 +479,8 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
 
     ImGui::SetNextItemWidth( -1.f );
     if ( n <= 0 ) {
-        ImGui::BeginDisabled();
+        ScopedDisabled lock( true );
         ImGui::TextUnformatted( ( "No " + sys.backend + " devices" ).c_str() );
-        ImGui::EndDisabled();
         return;
     }
 
@@ -506,7 +505,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
 
     ImGui::TextDisabled( "trigger time (ps) -> dt (ps)" );
     ImGui::SameLine();
-    if ( ImGui::SmallButton( "Load##sched" ) ) {
+    if ( ghostButton( "Load##sched" ) ) {
         if ( d.get ) {
             const ParamValue cur = d.get( sys );
             if ( auto* s = std::get_if<std::string>( &cur ) )
@@ -514,7 +513,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         }
     }
     ImGui::SameLine();
-    if ( ImGui::SmallButton( "Clear##sched" ) )
+    if ( dangerButton( "Clear##sched" ) )
         schedule_edit_.clear();
 
     std::vector<size_t> to_erase;
@@ -529,7 +528,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         ImGui::SetNextItemWidth( 75.f );
         const bool dt_ch = dragOrEditDouble( "dt##sched", &dt, 0.f, 0.0, 0.0, "%.5g" );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "\xc3\x97##sched" ) ) to_erase.push_back( i );
+        if ( dangerButton( ICON_XMARK "##sched" ) ) to_erase.push_back( i );
         if ( t_ch || dt_ch ) {
             schedule_edit_[i].first = (Type::real)t;
             schedule_edit_[i].second = (Type::real)dt;
@@ -541,7 +540,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
         schedule_edit_.erase( schedule_edit_.begin() + to_erase[i] );
     if ( !to_erase.empty() ) changed = true;
 
-    if ( ImGui::SmallButton( "Add row##sched" ) ) {
+    if ( ghostButton( "Add row##sched" ) ) {
         schedule_edit_.emplace_back( 0.0, 0.0 );
         changed = true;
     }

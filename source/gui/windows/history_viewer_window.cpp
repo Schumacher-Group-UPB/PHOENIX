@@ -11,8 +11,11 @@
 #include "misc/matrix_io.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -182,10 +185,10 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             last_frame_idx_ = -1;
         }
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Rescan##hview" ) ) dirty_ = true;
+        if ( ghostButton( "Rescan##hview" ) ) dirty_ = true;
         attachTooltip( "Re-scan the output directory for new history files" );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
+        if ( dangerButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
         attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
     }
 
@@ -204,16 +207,15 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
 
         // Buttons on their own row (a SameLine after a full-width slider would
         // push them past the window edge).
-        if ( ImGui::SmallButton( playing_ ? "Stop##hplay" : "Play##hplay" ) )
+        if ( accentButton( playing_ ? "Stop##hplay" : "Play##hplay" ) )
             playing_ = !playing_;
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Export PNG##hview" ) ) exportPng( ctx );
+        if ( ghostButton( ICON_FLOPPY "  Export PNG##hview" ) ) exportPng( ctx );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Delete##hview" ) ) deleteFrame( ctx );
+        if ( dangerButton( "Delete##hview" ) ) deleteFrame( ctx );
         attachTooltip( "Delete this snapshot (all matrices at this time) from disk" );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 90.f );
-        if ( ImGui::DragFloat( "fps##hview_fps", &playback_fps_, 0.5f, 0.2f, 120.f, "%.1f" ) )
+        if ( inlineFloat( "fps", "##hview_fps", &playback_fps_, 90.f, "%.1f" ) )
             playback_fps_ = std::clamp( playback_fps_, 0.2f, 120.f );
         attachTooltip( "Playback speed in frames per second (drag to change, double-click to type)" );
     }
@@ -226,12 +228,12 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         std::snprintf( buf, sizeof( buf ), "cache: %zu MB / %zu MB", mb, lim );
         ImGui::TextDisabled( "%s", buf );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Clear cache##hview" ) )
+        if ( ghostButton( "Clear cache##hview" ) )
             sys.filehandler.clearMatrixCache();
         attachTooltip( "Drop the cached history frames (they reload from disk on demand)" );
         ImGui::SameLine();
         int limit_mb = (int)( sys.filehandler.matrixCacheLimit() >> 20 );
-        if ( ImGui::DragInt( "MB##hview_cache", &limit_mb, 128.f, 0, 16384 ) && limit_mb > 0 )
+        if ( inlineInt( "MB", "##hview_cache", &limit_mb, 0, 16384, 90.f ) && limit_mb > 0 )
             sys.filehandler.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
         attachTooltip( "Cache memory budget in MB (drag to change, double-click to type)" );
     }
@@ -315,7 +317,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     if ( loading ) {
         loading_spinner_ -= 0.07f;
         ImSpinner::SpinnerDots( "##history_loading", &loading_spinner_, 8.f, 3.f,
-                                ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
+                                ImColor( Theme::success() ), 2.5f, 8 );
         ImGui::SameLine();
         ImGui::TextDisabled( "loading frame %d/%d...", frame_idx_ + 1, n );
     }

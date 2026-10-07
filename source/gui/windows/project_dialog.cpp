@@ -8,6 +8,9 @@
 #include "imgui.h"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/layout_io.hpp"
+#include "gui/core/theme_palette.hpp"
+#include "gui/widgets/controls.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -64,7 +67,7 @@ void ProjectDialogs::renderSaveConfig( GuiContext& ctx ) {
     ImGui::TextDisabled( "(reloadable with: --config <path>) (matrices are not included; use \"Save Project...\" for those)" );
     ImGui::Separator();
 
-    if ( ImGui::Button( "Save" ) ) {
+    if ( accentButton( "Save" ) ) {
         std::ofstream f( save_config_.filepath );
         if ( f.is_open() ) {
             f << ( save_config_content_.empty() ? ctx.system().toRunstring() : save_config_content_ );
@@ -73,7 +76,7 @@ void ProjectDialogs::renderSaveConfig( GuiContext& ctx ) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Cancel" ) ) ImGui::CloseCurrentPopup();
+    if ( ghostButton( "Cancel" ) ) ImGui::CloseCurrentPopup();
 
     ImGui::EndPopup();
 }
@@ -99,22 +102,30 @@ void ProjectDialogs::renderSaveProject( GuiContext& ctx ) {
 
     ImGui::InputText( "File path##saveprojpath", save_project_.filepath, sizeof( save_project_.filepath ) );
     ImGui::SameLine();
-    if ( ImGui::Button( "Browse...##saveprojbrowse" ) ) {
+    if ( ghostButton( "Browse...##saveprojbrowse" ) ) {
         const std::string p = pickProjectSavePath( ctx.system().filehandler.workspacePath,
                                                    std::filesystem::path( save_project_.filepath ).filename().string() );
         if ( !p.empty() ) setPath( save_project_.filepath, sizeof( save_project_.filepath ), p );
     }
 
     ImGui::Separator();
-    ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "Profile" );
-    for ( int i = 0; i < 3; i++ ) {
-        const PhoenixProfile p = (PhoenixProfile)i;
-        ImGui::RadioButton( profileLabel( p ).c_str(), &save_project_.profile, i );
-        ImGui::TextDisabled( "%s", profileDetail( p ).c_str() );
+    ImGui::TextColored( Theme::warning(), "Profile" );
+    {
+        static const std::string kProfileLabels[] = { profileLabel( PhoenixProfile::ConfigOnly ),
+                                                      profileLabel( PhoenixProfile::ConfigState ),
+                                                      profileLabel( PhoenixProfile::Full ) };
+        static const SegmentItem kProfileItems[] = { { kProfileLabels[0].c_str(), Theme::accent() },
+                                                     { kProfileLabels[1].c_str(), Theme::accent() },
+                                                     { kProfileLabels[2].c_str(), Theme::accent() } };
+        int idx = save_project_.profile;
+        if ( segmentedSingle( "##profile", kProfileItems, 3, idx ) )
+            save_project_.profile = idx;
     }
+    for ( int i = 0; i < 3; i++ )
+        ImGui::TextDisabled( "%s", profileDetail( (PhoenixProfile)i ).c_str() );
 
     ImGui::Separator();
-    if ( ImGui::Button( "Save" ) ) {
+    if ( accentButton( "Save" ) ) {
         if ( save_project_.filepath[0] == '\0' )
             ctx.notifications.push( NotificationLevel::Error, "Project save",
                                     "Please choose a file path first." );
@@ -125,7 +136,7 @@ void ProjectDialogs::renderSaveProject( GuiContext& ctx ) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Cancel" ) ) ImGui::CloseCurrentPopup();
+    if ( ghostButton( "Cancel" ) ) ImGui::CloseCurrentPopup();
 
     ImGui::EndPopup();
 }

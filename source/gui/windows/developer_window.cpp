@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -15,11 +16,14 @@
 #include "dsl/jit_cache.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_dispatch.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -33,7 +37,7 @@ namespace {
 // consumes once, in its constructor.
 void restartBadge() {
     ImGui::SameLine();
-    ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "[restart]" );
+    ImGui::TextColored( Theme::warning(), "[restart]" );
 }
 
 // NFD folder picker into a fixed char buffer. Returns true when the user picked
@@ -112,12 +116,13 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     // JitConfig::Stall is { No, Always, After } in that order, which is the
     // order these labels are in — the cast below relies on it.
     {
-        // radioRow uses the label as the ImGui id, so each carries its own
-        // "##" suffix rather than relying on the bare words being unique.
-        static const char* kStallNames[] = { "No##jit_stall_no", "Always##jit_stall_always",
-                                             "After##jit_stall_after" };
+        // The segment labels carry their own "##" ids rather than relying on the
+        // bare words being unique.
+        static const SegmentItem kStallItems[] = { { "No##jit_stall_no", Theme::accent() },
+                                                   { "Always##jit_stall_always", Theme::accent() },
+                                                   { "After##jit_stall_after", Theme::accent() } };
         int idx = (int)jit.stall;
-        if ( radioRow( kStallNames, 3, idx ) ) {
+        if ( segmentedSingle( "##jit_stall", kStallItems, 3, idx ) ) {
             // Read by the solver thread only (compileKernel / installReadyKernels),
             // so parking the solver is the whole requirement here.
             ScopedSolverPause pause( ctx.solver_ctl );
@@ -130,14 +135,12 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
 
     {
         const bool after = ( jit.stall == JitConfig::Stall::After );
-        if ( !after ) ImGui::BeginDisabled();
+        ScopedDisabled lock( !after );
         float sf = (float)jit.stall_for;
-        ImGui::SetNextItemWidth( 140.f );
-        if ( ImGui::DragFloat( "stall for [ps]##jit_stallfor", &sf, 0.05f, 0.f, 10000.f, "%.3f" ) ) {
+        if ( inlineFloat( "stall for [ps]", "##jit_stallfor", &sf, 140.f, "%.3f" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            jit.stall_for = (Type::real)std::max( 0.f, sf );
+            jit.stall_for = (Type::real)std::clamp( sf, 0.f, 10000.f );
         }
-        if ( !after ) ImGui::EndDisabled();
     }
     attachTooltip( "Simulation time, not wall clock: a compile queued at t0 keeps running on its\n"
                    "stale fallback until t >= t0 + this, after which the solver waits for it.\n"
@@ -151,7 +154,7 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
         // compile's log line, which is why it is not gated the way the debug
         // STRINGS below are.
         bool verbose = jit.verbose;
-        if ( ImGui::Checkbox( "verbose##jit_verbose", &verbose ) ) {
+        if ( labeledSwitch( "verbose", verbose, "##jit_verbose" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             jit.verbose = verbose;
         }
@@ -170,18 +173,18 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
     ImGui::TextDisabled( "Consumed once when the kernel runtime is built. Change them in the" );
     ImGui::TextDisabled( "Structural tab's runstring and relaunch." );
 
-    ImGui::BeginDisabled();
     {
+        ScopedDisabled lock( true ); // fixed at startup
         bool always_recompile = jit.always_recompile;
-        ImGui::Checkbox( "alwaysrecompile##jit_ar", &always_recompile );
+        (void)labeledSwitch( "alwaysrecompile", always_recompile, "##jit_ar" );
         restartBadge();
 
         bool no_cache = jit.no_cache;
-        ImGui::Checkbox( "nocache##jit_nc", &no_cache );
+        (void)labeledSwitch( "nocache", no_cache, "##jit_nc" );
         restartBadge();
 
         bool prewarm = jit.prewarm;
-        ImGui::Checkbox( "prewarm##jit_pw", &prewarm );
+        (void)labeledSwitch( "prewarm", prewarm, "##jit_pw" );
         restartBadge();
 
         int workers = jit.workers;
@@ -196,7 +199,6 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
         ImGui::InputText( "cache dir##jit_cd", cache_buf, sizeof( cache_buf ) );
         restartBadge();
     }
-    ImGui::EndDisabled();
 
     ImGui::SeparatorText( "Status" );
     // The status figures come from the live dispatcher's KernelRuntime, which
@@ -221,7 +223,7 @@ void DeveloperWindow::renderJitTab( GuiContext& ctx ) {
         if ( idle )
             ImGui::TextDisabled( "Compile queue: idle" );
         else
-            ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "Compile queue: busy" );
+            ImGui::TextColored( Theme::warning(), "Compile queue: busy" );
     }
 }
 
@@ -249,7 +251,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
     // the full requirement for all of these.
     {
         bool enabled = at.enabled;
-        if ( ImGui::Checkbox( "enabled##at_en", &enabled ) ) {
+        if ( labeledSwitch( "enabled", enabled, "##at_en" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             at.enabled = enabled;
         }
@@ -258,7 +260,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         bool force = at.force;
-        if ( ImGui::Checkbox( "force##at_force", &force ) ) {
+        if ( labeledSwitch( "force", force, "##at_force" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             at.force = force;
         }
@@ -269,8 +271,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
 
     {
         int warmup = at.warmup;
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "warmup##at_warmup", &warmup, 0, 0 ) ) {
+        if ( inlineInt( "warmup", "##at_warmup", &warmup, 0, std::numeric_limits<int>::max(), 100.f ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             at.warmup = std::max( 0, warmup );
         }
@@ -279,8 +280,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         int reps = at.reps;
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "reps##at_reps", &reps, 0, 0 ) ) {
+        if ( inlineInt( "reps", "##at_reps", &reps, 1, 100000, 100.f ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             at.reps = std::clamp( reps, 1, 100000 );
         }
@@ -297,7 +297,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
         attachTooltip( "Directory for the human-readable autotune.txt report.\n"
                        "Empty = the run's --path, so the report lands next to the data it describes." );
         ImGui::SameLine();
-        if ( ImGui::Button( "Browse...##at_path_pick" ) ) {
+        if ( ghostButton( "Browse...##at_path_pick" ) ) {
             if ( pickFolderInto( autotune_path_, sizeof( autotune_path_ ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 at.path = autotune_path_;
@@ -313,7 +313,7 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
             ImGui::PushID( (int)i );
             ImGui::Text( "%u", (unsigned)at.block_sizes[i] );
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "remove" ) ) remove_at = (int)i;
+            if ( dangerButton( ICON_XMARK "##at_rm" ) ) remove_at = (int)i;
             ImGui::PopID();
             if ( i + 1 < at.block_sizes.size() ) ImGui::SameLine( 0.f, 16.f );
         }
@@ -322,14 +322,13 @@ void DeveloperWindow::renderAutotuneTab( GuiContext& ctx ) {
             at.block_sizes.erase( at.block_sizes.begin() + remove_at );
         } else if ( remove_at >= 0 ) {
             // An empty candidate list would make the sweep have nothing to pick.
-            ImGui::TextColored( ImVec4( 0.9f, 0.45f, 0.4f, 1.f ), "At least one candidate is required." );
+            ImGui::TextColored( Theme::danger(), "At least one candidate is required." );
         }
 
-        ImGui::SetNextItemWidth( 110.f );
-        ImGui::InputInt( "##at_new_bs", &new_block_size_, 0, 0 );
+        (void)inlineInt( "", "##at_new_bs", &new_block_size_, 1, 1024, 110.f );
         new_block_size_ = std::clamp( new_block_size_, 1, 1024 );
         ImGui::SameLine();
-        if ( ImGui::Button( "Add##at_add_bs" ) ) {
+        if ( ghostButton( "Add##at_add_bs" ) ) {
             const auto v = (Type::uint32)new_block_size_;
             if ( std::find( at.block_sizes.begin(), at.block_sizes.end(), v ) == at.block_sizes.end() ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
@@ -409,7 +408,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     // until something forces a fresh compile - a -bake parameter edit, a new
     // feature flag, a geometry change. Same shape of caveat as the live-sampling
     // Enable checkbox in the benchmark window, for the same kind of reason.
-    ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ),
+    ImGui::TextColored( Theme::warning(),
                         "Dumping is a COMPILE-TIME side effect - see the note below." );
 
     ImGui::SeparatorText( "What to dump" );
@@ -421,7 +420,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     // two STRINGS below are a different matter and are gated accordingly.
     {
         bool dump_kernels = dbg.dump_kernels;
-        if ( ImGui::Checkbox( "dump kernels##dbg_dk", &dump_kernels ) ) {
+        if ( toggleChip( "dump kernels##dbg_dk", dump_kernels, Theme::accent() ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.dump_kernels = dump_kernels;
             // Force the execution plan to be re-recorded so that anything the
@@ -435,7 +434,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         bool dump_cuda = dbg.dump_cuda;
-        if ( ImGui::Checkbox( "cuda##dbg_dc", &dump_cuda ) ) {
+        if ( toggleChip( "cuda##dbg_dc", dump_cuda, Theme::accent() ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.dump_cuda = dump_cuda;
         }
@@ -444,7 +443,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         bool dump_asm = dbg.dump_asm;
-        if ( ImGui::Checkbox( "asm##dbg_da", &dump_asm ) ) {
+        if ( toggleChip( "asm##dbg_da", dump_asm, Theme::accent() ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.dump_asm = dump_asm;
         }
@@ -453,7 +452,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         bool to_stdout = dbg.to_stdout;
-        if ( ImGui::Checkbox( "stdout##dbg_so", &to_stdout ) ) {
+        if ( toggleChip( "stdout##dbg_so", to_stdout, Theme::accent() ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.to_stdout = to_stdout;
         }
@@ -473,41 +472,40 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
     const bool jit_idle = !ctx.hasSolver() || ctx.solver().dispatcher().kernels().compileQueueIdle();
 
     ImGui::SeparatorText( "Filter and output path" );
-    if ( !jit_idle ) {
-        ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ),
-                            "Locked while a kernel is compiling." );
-        ImGui::BeginDisabled();
-    }
+    if ( !jit_idle )
+        ImGui::TextColored( Theme::warning(), "Locked while a kernel is compiling." );
 
-    ImGui::SetNextItemWidth( 200.f );
-    if ( ImGui::InputText( "glob filter##dbg_filter", debug_filter_, sizeof( debug_filter_ ) ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        dbg.filter = debug_filter_;
-    }
-    attachTooltip( "Glob on kernel family or entry name (\"sum*\", \"gp_scalar*\"). Empty = all.\n\n"
-                   "Editable only while no kernel is compiling: a compile worker reads this string\n"
-                   "directly, and pausing the solver does not pause the workers." );
+    {
+        ScopedDisabled lock( !jit_idle );
 
-    ImGui::SetNextItemWidth( -180.f );
-    if ( ImGui::InputText( "##dbg_path", debug_path_, sizeof( debug_path_ ) ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        dbg.path = debug_path_;
-    }
-    attachTooltip( "Output directory override. Empty = <--path>/debug/kernels/.\n\n"
-                   "Same lock as the filter above, and for the same reason." );
-    ImGui::SameLine();
-    if ( ImGui::Button( "Browse...##dbg_path_pick" ) ) {
-        if ( pickFolderInto( debug_path_, sizeof( debug_path_ ) ) ) {
+        ImGui::SetNextItemWidth( 200.f );
+        if ( ImGui::InputText( "glob filter##dbg_filter", debug_filter_, sizeof( debug_filter_ ) ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            dbg.filter = debug_filter_;
+        }
+        attachTooltip( "Glob on kernel family or entry name (\"sum*\", \"gp_scalar*\"). Empty = all.\n\n"
+                       "Editable only while no kernel is compiling: a compile worker reads this string\n"
+                       "directly, and pausing the solver does not pause the workers." );
+
+        ImGui::SetNextItemWidth( -180.f );
+        if ( ImGui::InputText( "##dbg_path", debug_path_, sizeof( debug_path_ ) ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.path = debug_path_;
         }
+        attachTooltip( "Output directory override. Empty = <--path>/debug/kernels/.\n\n"
+                       "Same lock as the filter above, and for the same reason." );
+        ImGui::SameLine();
+        if ( ghostButton( "Browse...##dbg_path_pick" ) ) {
+            if ( pickFolderInto( debug_path_, sizeof( debug_path_ ) ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                dbg.path = debug_path_;
+            }
+        }
     }
-
-    if ( !jit_idle ) ImGui::EndDisabled();
 
     ImGui::SeparatorText( "Actions" );
 
-    if ( ImGui::Button( "Dump now##dbg_dump", ImVec2( 140.f, 0.f ) ) ) {
+    if ( accentButton( "Dump now##dbg_dump", ImVec2( 140.f, 0.f ) ) ) {
         {
             ScopedSolverPause pause( ctx.solver_ctl );
             dbg.dump_kernels = true;
@@ -527,7 +525,7 @@ void DeveloperWindow::renderDebugTab( GuiContext& ctx ) {
                    "geometry change - or immediately on a run that has not compiled them yet." );
 
     ImGui::SameLine();
-    if ( ImGui::Button( "Open output folder##dbg_open", ImVec2( 180.f, 0.f ) ) )
+    if ( ghostButton( "Open output folder##dbg_open", ImVec2( 180.f, 0.f ) ) )
         openInFileBrowser( debugDumpDirFor( sys ) );
     attachTooltip( "Opens the dump directory in the OS file browser." );
 
@@ -586,7 +584,7 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
             }
             if ( ImGui::TableSetColumnIndex( 2 ) ) {
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "[restart]" );
+                ImGui::TextColored( Theme::warning(), "[restart]" );
             }
             if ( ImGui::TableSetColumnIndex( 3 ) ) {
                 std::string& value = staged[key];
@@ -607,7 +605,7 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
         ImGui::EndTable();
     }
 
-    if ( ImGui::Button( "Reset staging##dev_reset" ) ) ctx.setup.seedFrom( sys );
+    if ( ghostButton( "Reset staging##dev_reset" ) ) ctx.setup.seedFrom( sys );
     attachTooltip( "Re-seed every staging field from the running configuration.\n"
                    "Shared with the Setup window: this resets what the next Launch would use." );
 
@@ -628,10 +626,10 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
         runstring_buf_.push_back( '\0' );
     }
 
-    if ( ImGui::Button( "Copy to Clipboard##dev_copy" ) )
+    if ( ghostButton( "Copy to Clipboard##dev_copy" ) )
         ImGui::SetClipboardText( runstring_cache_.c_str() );
     ImGui::SameLine();
-    if ( ImGui::Button( "Save as Config...##dev_save" ) ) {
+    if ( accentButton( "Save as Config...##dev_save" ) ) {
         // The same modal the Project menu uses, handed the STAGED text so it
         // writes what this box shows rather than the live configuration.
         ctx.windows.projects.openSaveConfig( runstring_cache_ );
@@ -639,7 +637,7 @@ void DeveloperWindow::renderStructuralTab( GuiContext& ctx ) {
     attachTooltip( "Writes this runstring to a config file. Relaunch with --config <file> to apply." );
     ImGui::SameLine();
     if ( staged_differs )
-        ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ), "staged values differ from the running config" );
+        ImGui::TextColored( Theme::warning(), "staged values differ from the running config" );
     else
         ImGui::TextDisabled( "matches the running config" );
 
@@ -664,8 +662,7 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
 
     {
         int threads = (int)fh.readThreadCount();
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "threads##fh_threads", &threads, 0, 0 ) && threads >= 1 )
+        if ( inlineInt( "threads", "##fh_threads", &threads, 1, 32, 100.f ) && threads >= 1 )
             fh.setReadThreadCount( (std::size_t)std::min( threads, 32 ) );
         attachTooltip( "Read-pool worker threads (default 2). Disk and the text parser, not cores,\n"
                        "are the limit. Applies while the pool is unspawned - once the History viewer\n"
@@ -679,13 +676,13 @@ void DeveloperWindow::renderFileIoTab( GuiContext& ctx ) {
         const std::size_t lim_mb  = fh.matrixCacheLimit() >> 20;
         ImGui::TextDisabled( "in use: %zu MB / %zu MB", used_mb, lim_mb );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Clear cache##fh_clear" ) ) fh.clearMatrixCache();
+        if ( ghostButton( "Clear cache##fh_clear" ) ) fh.clearMatrixCache();
         attachTooltip( "Drop the cached history frames; they reload from disk on demand. Also done\n"
                        "automatically when history files are deleted." );
 
         int limit_mb = (int)( fh.matrixCacheLimit() >> 20 );
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "cache limit [MB]##fh_lru", &limit_mb, 0, 0 ) && limit_mb > 0 )
+        if ( inlineInt( "cache limit [MB]", "##fh_lru", &limit_mb, 1, std::numeric_limits<int>::max(), 100.f ) &&
+             limit_mb > 0 )
             fh.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
         attachTooltip( "Byte budget for the in-memory frame cache (default 2 GB), in MB. Plain input,\n"
                        "not a drag - this is a memory budget. Applies live; the cache is trimmed to\n"
@@ -714,7 +711,7 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
 
     ImGui::Separator();
 
-    if ( ImGui::Button( "Capture all windows and tabs##dev_shot" ) ) {
+    if ( accentButton( "Capture all windows and tabs##dev_shot" ) ) {
         // Consumed at the frame boundary, where the offscreen capture surface may
         // be switched in and windows transiently opened. The set of windows and
         // tabs is the dispatch table (buildWindowTable), so there is no list here.
@@ -724,7 +721,7 @@ void DeveloperWindow::renderScreenshotTab( GuiContext& ctx ) {
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Opens and screenshots every window and tab, then restores the previous state." );
     ImGui::SameLine();
-    if ( ImGui::SmallButton( "Open screenshots folder##dev_shot_open" ) )
+    if ( ghostButton( "Open screenshots folder##dev_shot_open" ) )
         openInFileBrowser( dir );
 
     if ( !screenshot_status_.empty() )

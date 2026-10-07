@@ -10,7 +10,9 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/timeline_recorder.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -47,32 +49,33 @@ void TimelineWindow::render( GuiContext& ctx ) {
     // Arming only makes sense against a run that can still produce events;
     // stopping must stay possible after a Stop.
     const bool can_toggle = ctx.hasSolver() || rec.recording;
-    ImGui::BeginDisabled( !can_toggle );
-    if ( rec.recording ) {
-        if ( dangerButton( "Stop Recording##rec" ) )
-            rec.toggleRecording();
-    } else {
-        if ( accentButton( "Start Recording##rec" ) )
-            rec.toggleRecording();
+    {
+        ScopedDisabled lock( !can_toggle );
+        if ( rec.recording ) {
+            if ( dangerButton( "Stop Recording##rec" ) )
+                rec.toggleRecording();
+        } else {
+            if ( accentButton( "Start Recording##rec" ) )
+                rec.toggleRecording();
+        }
     }
-    ImGui::EndDisabled();
     attachTooltip( "Record parameter edits, envelope applies and snapshots into the change timeline." );
 
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     if ( rec.recording )
-        ImGui::TextColored( ImVec4( 0.90f, 0.30f, 0.30f, 1.f ), "\xe2\x97\x8f recording" ); // ●
+        ImGui::TextColored( Theme::danger(), "\xe2\x97\x8f recording" ); // ●
     else
         ImGui::TextDisabled( "idle" );
 
     ImGui::SameLine();
-    if ( ImGui::Button( "Export..." ) ) {
+    if ( ghostButton( "Export..." ) ) {
         if ( std::strlen( export_path_buf_ ) == 0 )
             std::strncpy( export_path_buf_, "timeline.json", sizeof( export_path_buf_ ) - 1 );
         ImGui::OpenPopup( "Export Timeline##exportpop" );
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Import..." ) ) {
+    if ( ghostButton( "Import..." ) ) {
         nfdchar_t* out = nullptr;
         nfdfilteritem_t filter = { "Timeline", "json" };
         if ( NFD_OpenDialog( &out, &filter, 1, nullptr ) == NFD_OKAY ) {
@@ -88,7 +91,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
         }
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Clear##tlclear" ) ) {
+    if ( dangerButton( "Clear##tlclear" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         rec.timeline->events.clear();
         selected_event_ = -1;
@@ -197,7 +200,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
 
             ImGui::Separator();
 
-            if ( ImGui::Button( "Delete Event", ImVec2( -1, 0 ) ) ) {
+            if ( dangerButton( "Delete Event", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 rec.timeline->events.erase( rec.timeline->events.begin() + selected_event_ );
                 if ( selected_event_ >= (int)rec.timeline->events.size() )
@@ -205,7 +208,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
             }
 
             ImGui::Separator();
-            if ( ImGui::Button( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
+            if ( accentButton( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 PHOENIX::applyTimelineEvent( ctx.system(), rec.timeline->events[selected_event_] );
             }
@@ -221,7 +224,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
         ImGui::SetNextItemWidth( 400.f );
         ImGui::InputText( "##tlpath", export_path_buf_, sizeof( export_path_buf_ ) );
         ImGui::SameLine();
-        if ( ImGui::Button( "Browse..." ) ) {
+        if ( ghostButton( "Browse..." ) ) {
             nfdchar_t* out = nullptr;
             nfdfilteritem_t filter = { "Timeline", "json" };
             if ( NFD_SaveDialog( &out, &filter, 1, nullptr, "timeline.json" ) == NFD_OKAY ) {
@@ -230,7 +233,7 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 NFD_FreePath( out );
             }
         }
-        if ( ImGui::Button( "Export" ) ) {
+        if ( accentButton( "Export" ) ) {
             rec.timeline->meta.dt              = sys.p.dt;
             rec.timeline->meta.t_max           = sys.t_max;
             rec.timeline->meta.N_c             = (int)sys.p.N_c;
@@ -246,14 +249,14 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 ImGui::OpenPopup( "Export failed##tlfail" );
         }
         ImGui::SameLine();
-        if ( ImGui::Button( "Cancel" ) )
+        if ( ghostButton( "Cancel" ) )
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
     if ( ImGui::BeginPopupModal( "Export failed##tlfail", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
         ImGui::TextUnformatted( "Could not write to the specified path." );
-        if ( ImGui::Button( "OK" ) ) ImGui::CloseCurrentPopup();
+        if ( accentButton( "OK" ) ) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

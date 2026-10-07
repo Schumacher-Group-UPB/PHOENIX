@@ -23,7 +23,9 @@
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/parameter_registry.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/window_registry.hpp"
 
@@ -121,14 +123,13 @@ bool stagedCombo2Row( const char* label, const char* key, const char* hint,
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted( label );
     ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 100.f );
     const std::string id_a = std::string( "##setup_" ) + key + "_a";
     const std::string id_b = std::string( "##setup_" ) + key + "_b";
+    const SegmentItem items[] = { { "zero", Theme::accent() }, { "periodic", Theme::accent() } };
     bool changed = false;
-    if ( ImGui::Combo( id_a.c_str(), &a, kNames, 2 ) ) changed = true;
+    if ( segmentedSingle( id_a.c_str(), items, 2, a ) ) changed = true;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::Combo( id_b.c_str(), &b, kNames, 2 ) ) changed = true;
+    if ( segmentedSingle( id_b.c_str(), items, 2, b ) ) changed = true;
     if ( changed )
         value = std::string( kNames[a] ) + " " + std::string( kNames[b] );
     if ( hint ) attachTooltip( "%s", hint );
@@ -145,7 +146,7 @@ void stagedFlagRow( const char* label, const char* key, const char* hint,
     ImGui::TextUnformatted( label );
     ImGui::SameLine( 150.f );
     const std::string id = std::string( "##setup_" ) + key;
-    if ( ImGui::Checkbox( id.c_str(), &on ) )
+    if ( switchControl( id.c_str(), on ) )
         value = on ? "true" : "false";
     if ( hint ) attachTooltip( "%s", hint );
 }
@@ -234,8 +235,10 @@ void stagedSolverSection( GuiContext& ctx ) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Execution" );
         ImGui::SameLine( 150.f );
-        ImGui::SetNextItemWidth( -1.f );
-        if ( ImGui::Combo( "##setup_solver_mode", &mode, kModes, 3 ) ) {
+        const SegmentItem items[] = { { kModes[0], Theme::accent() },
+                                      { kModes[1], Theme::accent() },
+                                      { kModes[2], Theme::accent() } };
+        if ( segmentedSingle( "##setup_solver_mode", items, 3, mode ) ) {
             s.mode  = kModes[mode];
             changed = true;
         }
@@ -248,7 +251,7 @@ void stagedSolverSection( GuiContext& ctx ) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Adaptive dt" );
         ImGui::SameLine( 150.f );
-        if ( ImGui::Checkbox( "##setup_solver_adaptive", &s.adaptive ) ) changed = true;
+        if ( switchControl( "##setup_solver_adaptive", s.adaptive ) ) changed = true;
         attachTooltip( "Use the embedded error estimate's variable timestep." );
     } else if ( s.adaptive ) {
         // The scheme was switched to a fixed-step one while adaptive stayed on.
@@ -279,18 +282,19 @@ void stagedSolverSection( GuiContext& ctx ) {
                    "tiles internally already; a split there only adds halo work." );
 
     const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
-    if ( !fused_mode ) ImGui::BeginDisabled();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Fused tile" );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputInt( "##setup_solver_tc", &s.tile_c, 0, 0 ) ) { s.tile_c = std::max( 0, s.tile_c ); changed = true; }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputInt( "##setup_solver_tr", &s.tile_r, 0, 0 ) ) { s.tile_r = std::max( 0, s.tile_r ); changed = true; }
-    attachTooltip( "Interior tile (cells) of the fused kernel. 0 0 = auto (fit probe / --autotune).\n"
-                   "Only used by fused/auto execution." );
-    if ( !fused_mode ) ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !fused_mode );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Fused tile" );
+        ImGui::SameLine( 150.f );
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::InputInt( "##setup_solver_tc", &s.tile_c, 0, 0 ) ) { s.tile_c = std::max( 0, s.tile_c ); changed = true; }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::InputInt( "##setup_solver_tr", &s.tile_r, 0, 0 ) ) { s.tile_r = std::max( 0, s.tile_r ); changed = true; }
+        attachTooltip( "Interior tile (cells) of the fused kernel. 0 0 = auto (fit probe / --autotune).\n"
+                       "Only used by fused/auto execution." );
+    }
 
     if ( changed ) value = buildStagedSolver( s );
 }
@@ -350,7 +354,7 @@ void SetupWindow::render( GuiContext& ctx ) {
     // tracked series). Say so, because the Setup window reappearing otherwise
     // reads like the run was discarded.
     if ( ctx.session && ctx.session->state() == SimulationSession::State::Finished ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.55f, 0.80f, 0.60f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::success() );
         ImGui::TextWrapped( "The previous run finished. Its panels, plots and tracked series are kept as "
                             "results; launching again replaces them." );
         ImGui::PopStyleColor();
@@ -415,7 +419,7 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
                    "stages a relaunch; the new system starts from its declared defaults." );
 
     ImGui::SameLine();
-    if ( ImGui::Button( "Load file...##setup_system_load", ImVec2( 100.f, 0.f ) ) ) {
+    if ( ghostButton( "Load file...##setup_system_load", ImVec2( 100.f, 0.f ) ) ) {
         const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
         if ( !picked.empty() ) {
             std::string err;
@@ -437,12 +441,12 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
     // `entries` (bound before the button) must not be used past it. Re-fetch
     // through `cat.entries()` here.
     if ( staged_idx >= 0 && !cat.entries()[(std::size_t)staged_idx].valid ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.4f, 0.35f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
         ImGui::TextWrapped( "%s", cat.entries()[(std::size_t)staged_idx].error.c_str() );
         ImGui::PopStyleColor();
     }
     if ( !ctx.setup.system_error.empty() ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.4f, 0.35f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::danger() );
         ImGui::TextWrapped( "%s", ctx.setup.system_error.c_str() );
         ImGui::PopStyleColor();
     }
@@ -450,7 +454,7 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
     if ( staged_idx >= 0 && !staged.empty() && staged != active ) {
         ImGui::TextDisabled( "Active: %s", active.c_str() );
         ImGui::SameLine();
-        if ( ImGui::Button( "Switch system##setup_system_switch", ImVec2( 130.f, 0.f ) ) ) {
+        if ( accentButton( "Switch system##setup_system_switch", ImVec2( 130.f, 0.f ) ) ) {
             ctx.pending_launch = composeSystemSwitchRunstring( ctx.system(), staged, ctx.setup.staged );
             have_report_       = false;
         }
@@ -495,7 +499,7 @@ void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
                    "configs stay at the workspace root." );
 
     ImGui::SameLine();
-    if ( ImGui::Button( "Browse...##setup_ws", ImVec2( 100.f, 0.f ) ) ) {
+    if ( ghostButton( "Browse...##setup_ws", ImVec2( 100.f, 0.f ) ) ) {
         const std::string picked = pickDirectoryPath( sys.filehandler.workspacePath );
         if ( !picked.empty() ) {
             std::strncpy( workspace_buf_, picked.c_str(), sizeof( workspace_buf_ ) - 1 );
@@ -519,7 +523,7 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
     stagedReal2Row( "System size", "--L", "L_x L_y in micrometres, e.g. 40 40.", staged );
     stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
 
-    if ( ImGui::SmallButton( "Re-seed from current configuration##setup_reseed" ) )
+    if ( ghostButton( "Re-seed from current configuration##setup_reseed" ) )
         ctx.setup.seedFrom( sys );
     attachTooltip( "Discard the staged edits and read these fields back from the loaded configuration." );
 
@@ -549,7 +553,7 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
         ImGui::SameLine( 150.f );
         ImGui::SetNextItemWidth( -1.f );
         if ( n <= 0 ) {
-            ImGui::TextColored( ImVec4( 0.95f, 0.60f, 0.20f, 1.f ), "No %s devices visible", sys.backend.c_str() );
+            ImGui::TextColored( Theme::warning(), "No %s devices visible", sys.backend.c_str() );
         } else if ( d ) {
             std::vector<std::string> labels;
             for ( int i = 0; i < n; ++i )
@@ -600,7 +604,7 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
 
     ImGui::SeparatorText( "Launch" );
 
-    ImGui::Checkbox( "Start paused", &ctx.setup.start_paused );
+    (void)labeledSwitch( "Start paused", ctx.setup.start_paused, "##setup_startpaused" );
     attachTooltip( "Create the solver and stop before the first step, so pumps, envelopes and\n"
                    "views can be set up against a real grid before time advances." );
 
@@ -611,7 +615,7 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
         ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
                                 : composeLaunchRunstring( sys, ctx.setup.staged );
 
-    if ( ImGui::Button( "Validate", ImVec2( 110.f, 0.f ) ) ) {
+    if ( ghostButton( "Validate", ImVec2( 110.f, 0.f ) ) ) {
         // Host-side only, and it constructs nothing that survives: the candidate
         // SystemParameters prepareLaunch() builds is destroyed when `check` goes
         // out of scope. No device is touched.
@@ -621,7 +625,7 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
     attachTooltip( "Parse and range-check this configuration without starting anything." );
 
     ImGui::SameLine();
-    if ( ImGui::Button( "Launch", ImVec2( 110.f, 0.f ) ) ) {
+    if ( accentButton( "Launch", ImVec2( 110.f, 0.f ) ) ) {
         // Deferred on purpose: honouring it here would replace the session — and
         // therefore the SystemParameters this very render call is reading — from
         // inside the frame that is drawing it. GuiApp consumes it at the same
@@ -634,7 +638,7 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
     if ( have_report_ ) {
         ImGui::Separator();
         if ( report_ok_ && report_errors_.empty() )
-            ImGui::TextColored( ImVec4( 0.55f, 0.80f, 0.60f, 1.f ), "Configuration is valid." );
+            ImGui::TextColored( Theme::success(), "Configuration is valid." );
         for ( const auto& e : report_errors_ )
             ImGui::TextWrapped( "%s", ( "[error] " + e ).c_str() );
         for ( const auto& w : report_warnings_ )
@@ -648,10 +652,10 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
         runstring_buf_.assign( runstring_cache_.begin(), runstring_cache_.end() );
         runstring_buf_.push_back( '\0' );
     }
-    if ( ImGui::SmallButton( "Copy to Clipboard##setup_copy" ) )
+    if ( ghostButton( "Copy to Clipboard##setup_copy" ) )
         ImGui::SetClipboardText( runstring_cache_.c_str() );
     ImGui::SameLine();
-    if ( ImGui::SmallButton( "Save as Config...##setup_save" ) )
+    if ( ghostButton( "Save as Config...##setup_save" ) )
         ctx.windows.projects.openSaveConfig( runstring_cache_ );
 
     const float avail_y = ImGui::GetContentRegionAvail().y;
@@ -685,7 +689,7 @@ std::string gridLabel( const PhoenixManifest& m ) {
 void SetupWindow::renderImportSection( GuiContext& ctx ) {
     // A staged import: show what will change, let the user Launch (or edit).
     if ( ctx.setup.import_staged ) {
-        ImGui::TextColored( ImVec4( 0.55f, 0.80f, 0.60f, 1.f ), "Import staged: %s",
+        ImGui::TextColored( Theme::success(), "Import staged: %s",
                             ctx.setup.import_directive.file.c_str() );
         ImGui::TextDisabled( "The project config is the base; it is overlaid by these CLI arguments and your "
                              "edits. Edits to the grid rescale the restored matrices on Launch." );
@@ -694,7 +698,7 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
             for ( const auto& l : ctx.setup.import_diff )
                 ImGui::BulletText( "%s", l.c_str() );
         }
-        if ( ImGui::Button( "Clear import##setup_clearimport" ) ) {
+        if ( ghostButton( "Clear import##setup_clearimport" ) ) {
             // Clear only the staged import; keep the export-at-end and start-paused
             // settings.
             ctx.setup.import_staged       = false;
@@ -712,7 +716,7 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
 
     ImGui::InputText( "File##setup_import_path", import_path_, sizeof( import_path_ ) );
     ImGui::SameLine();
-    if ( ImGui::Button( "Browse...##setup_import_browse" ) ) {
+    if ( ghostButton( "Browse...##setup_import_browse" ) ) {
         const std::string p = pickProjectOpenPath( ctx.system().filehandler.workspacePath );
         if ( !p.empty() ) setPathBuf( import_path_, sizeof( import_path_ ), p );
     }
@@ -727,37 +731,44 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
             ImGui::TextWrapped( "Backend: %s   |   Device: %s", m.backend.c_str(), m.device.c_str() );
 
         ImGui::SeparatorText( "Restore" );
-        ImGui::BeginDisabled( import_mode_ != 0 );
-        if ( !m.matrices.empty() )
-            ImGui::Checkbox( "Matrices (wavefunction / reservoir)", &import_restore_matrices_ );
-        if ( m.profile != "config-only" )
-            ImGui::Checkbox( "Live state (time, iteration, dt, RNG)", &import_restore_state_ );
-        ImGui::EndDisabled();
-        if ( m.has_layout ) ImGui::Checkbox( "Window layout", &import_restore_layout_ );
-        if ( m.has_timeline ) ImGui::Checkbox( "Change timeline", &import_restore_timeline_ );
-        if ( !m.snapshots.empty() ) ImGui::Checkbox( "Snapshots", &import_restore_snapshots_ );
+        {
+            ScopedDisabled lock( import_mode_ != 0 );
+            if ( !m.matrices.empty() )
+                (void)labeledSwitch( "Matrices (wavefunction / reservoir)", import_restore_matrices_,
+                                     "##import_matrices" );
+            if ( m.profile != "config-only" )
+                (void)labeledSwitch( "Live state (time, iteration, dt, RNG)", import_restore_state_,
+                                     "##import_state" );
+        }
+        if ( m.has_layout )
+            (void)labeledSwitch( "Window layout", import_restore_layout_, "##import_layout" );
+        if ( m.has_timeline )
+            (void)labeledSwitch( "Change timeline", import_restore_timeline_, "##import_timeline" );
+        if ( !m.snapshots.empty() )
+            (void)labeledSwitch( "Snapshots", import_restore_snapshots_, "##import_snapshots" );
 
         ImGui::SeparatorText( "Mode" );
-        ImGui::RadioButton( "Resume (continue from saved state)", &import_mode_, 0 );
-        ImGui::SameLine();
-        ImGui::RadioButton( "Replay from t=0", &import_mode_, 1 );
+        const SegmentItem mode_items[] = { { "Resume (continue from saved state)", Theme::accent() },
+                                           { "Replay from t=0", Theme::accent() } };
+        (void)segmentedSingle( "##import_mode", mode_items, 2, import_mode_ );
         if ( import_mode_ != 0 ) {
             import_restore_matrices_ = false;
             import_restore_state_    = false;
         }
     } else if ( import_path_[0] ) {
-        ImGui::TextColored( ImVec4( 1.f, 0.4f, 0.35f, 1.f ), "%s",
+        ImGui::TextColored( Theme::danger(), "%s",
                             "Pick a valid .phoenix project to review it." );
     }
 
     ImGui::Separator();
-    ImGui::BeginDisabled( !import_manifest_loaded_ );
-    if ( ImGui::Button( "Import (stage)##setup_import_stage", ImVec2( 150.f, 0.f ) ) )
-        raiseImport( ctx, /*run_now=*/false );
-    ImGui::SameLine();
-    if ( ImGui::Button( "Import & run now##setup_import_run", ImVec2( 150.f, 0.f ) ) )
-        raiseImport( ctx, /*run_now=*/true );
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !import_manifest_loaded_ );
+        if ( ghostButton( "Import (stage)##setup_import_stage", ImVec2( 150.f, 0.f ) ) )
+            raiseImport( ctx, /*run_now=*/false );
+        ImGui::SameLine();
+        if ( accentButton( "Import & run now##setup_import_run", ImVec2( 150.f, 0.f ) ) )
+            raiseImport( ctx, /*run_now=*/true );
+    }
     attachTooltip( "Import stages the project into this configuration (review the diff).\n"
                    "Import & run now also launches it — paused after the restored state." );
 }
@@ -777,18 +788,19 @@ void SetupWindow::raiseImport( GuiContext& ctx, bool run_now ) {
 
 void SetupWindow::renderExportSection( GuiContext& ctx ) {
     auto& setup = ctx.setup;
-    ImGui::Checkbox( "Export .phoenix project at end", &setup.export_project );
+    (void)labeledSwitch( "Export .phoenix project at end", setup.export_project, "##setup_export_project" );
     ImGui::TextDisabled( "Additive: the run still writes its workspace folder; this also writes a project." );
 
-    ImGui::BeginDisabled( !setup.export_project );
-    if ( !export_synced_ ) {
-        setPathBuf( export_buf_, sizeof( export_buf_ ), setup.export_path );
-        export_synced_ = true;
+    {
+        ScopedDisabled lock( !setup.export_project );
+        if ( !export_synced_ ) {
+            setPathBuf( export_buf_, sizeof( export_buf_ ), setup.export_path );
+            export_synced_ = true;
+        }
+        ImGui::SetNextItemWidth( -1.f );
+        if ( ImGui::InputText( "##setup_export_path", export_buf_, sizeof( export_buf_ ) ) )
+            setup.export_path = export_buf_;
     }
-    ImGui::SetNextItemWidth( -1.f );
-    if ( ImGui::InputText( "##setup_export_path", export_buf_, sizeof( export_buf_ ) ) )
-        setup.export_path = export_buf_;
-    ImGui::EndDisabled();
     attachTooltip( "Empty = <--path>/<name>.phoenix" );
 }
 

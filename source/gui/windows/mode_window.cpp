@@ -14,11 +14,16 @@
 
 #include "analysis/analysis_engine.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/layout_io.hpp"
-#include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/envelope/envelope_editor_window.hpp"
+#include "gui/widgets/controls.hpp"
+#include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "solver/solver.hpp"
 
@@ -61,23 +66,8 @@ void ModeWindow::render( GuiContext& ctx ) {
     renderList( ctx );
 
     // Draggable splitter between the list and the (resizable) results pane.
-    ImGui::InvisibleButton( "##mode_split", ImVec2( ImGui::GetContentRegionAvail().x, 6.f ) );
-    const bool split_active = ImGui::IsItemActive();
-    if ( ImGui::IsItemHovered() || split_active ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
-    if ( split_active ) results_h_ -= ImGui::GetIO().MouseDelta.y;
-    {
-        const float max_h = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
-        results_h_ = std::min( std::max( results_h_, 80.f ), max_h );
-    }
-    {
-        const ImVec2 p = ImGui::GetItemRectMin();
-        const ImVec2 q = ImGui::GetItemRectMax();
-        const float  y = 0.5f * ( p.y + q.y );
-        const ImU32  col = split_active ? IM_COL32( 210, 210, 210, 230 )
-                                        : ( ImGui::IsItemHovered() ? IM_COL32( 180, 180, 180, 190 )
-                                                                   : IM_COL32( 120, 120, 120, 150 ) );
-        ImGui::GetWindowDrawList()->AddLine( ImVec2( p.x, y ), ImVec2( q.x, y ), col, split_active ? 2.f : 1.f );
-    }
+    const float split_max = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
+    (void)draggableSplitterV( "##mode_split", results_h_, 80.f, split_max, /*pane_below=*/true );
 
     ImGui::BeginChild( "##mode_results", ImVec2( 0.f, results_h_ ), false );
     renderResults( ctx );
@@ -114,7 +104,7 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
                                                   - ImGui::GetStyle().ItemSpacing.x ) );
         ImGui::InputTextWithHint( "##mode_ref", "workspace/reference.npy", ref_path_, sizeof( ref_path_ ) );
         ImGui::SameLine();
-        return ImGui::Button( button_label, ImVec2( button_w, 0 ) );
+        return ghostButton( button_label, ImVec2( button_w, 0 ) );
     };
 
     if ( source_ == 0 ) {
@@ -189,8 +179,8 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
 
     ImGui::InputText( "Tag##mode", tag_, sizeof( tag_ ) );
 
-    ImGui::BeginDisabled( source_ != 3 && ctx.matrices.count() == 0 );
-    if ( ImGui::Button( "Add mode track##mode" ) && ctx.matrices.count() > 0 ) {
+    { ScopedDisabled lock( source_ != 3 && ctx.matrices.count() == 0 );
+    if ( accentButton( "Add mode track##mode" ) && ctx.matrices.count() > 0 ) {
         PHOENIX::Analysis::ModeTrackSpec spec;
         spec.matrix = ctx.matrices[matrix_].name;
         spec.tag    = tag_[0] ? std::string( tag_ )
@@ -219,7 +209,7 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
             ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
         }
     }
-    ImGui::EndDisabled();
+    }
 
     if ( !status_.empty() )
         ImGui::TextWrapped( "%s", status_.c_str() );
@@ -267,7 +257,7 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
             ImPlot::EndPlot();
         }
     } else if ( !preview_error_.empty() ) {
-        ImGui::TextColored( ImVec4( 1.f, 0.6f, 0.2f, 1.f ), "%s", preview_error_.c_str() );
+        ImGui::TextColored( Theme::warning(), "%s", preview_error_.c_str() );
     }
 }
 
@@ -297,7 +287,7 @@ void ModeWindow::renderList( GuiContext& ctx ) {
             if ( sel ) ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
             ImGui::SetCursorScreenPos( ImVec2( row0.x + full - bw, row0.y ) );
-            if ( ImGui::Button( "x##modedel", ImVec2( bw, 0 ) ) ) remove_row = i;
+            if ( dangerButton( ICON_XMARK "##modedel", ImVec2( bw, 0 ) ) ) remove_row = i;
             ImGui::PopID();
         }
         ImGui::EndListBox();
@@ -329,7 +319,7 @@ void ModeWindow::renderResults( GuiContext& ctx ) {
     }
     if ( times.empty() ) { ImGui::TextDisabled( "No samples yet." ); return; }
     if ( !has_ref )
-        ImGui::TextColored( ImVec4( 1.f, 0.6f, 0.2f, 1.f ), "Reference could not be loaded." );
+        ImGui::TextColored( Theme::warning(), "Reference could not be loaded." );
 
     if ( ImPlot::BeginPlot( "##mode_plot", ImVec2( -1.f, -1.f ) ) ) {
         ImPlot::SetupAxis( ImAxis_X1, "Time (ps)" );

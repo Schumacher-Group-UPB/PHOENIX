@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -23,8 +24,10 @@
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -91,7 +94,7 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     // backend that cannot.
     const bool live_ok = liveInstrumentationSupported( ctx );
     if ( !live_ok ) {
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.9f, 0.75f, 0.3f, 1.f ) ); // warning
+        ImGui::PushStyleColor( ImGuiCol_Text, Theme::warning() ); // warning
         ImGui::TextWrapped( "Live benchmarking is not available on the '%s' backend. Run\n"
                             "'PHOENIX --benchmark kernels ...' headless instead, which works on every backend.",
                             ctx.system().backend.c_str() );
@@ -106,9 +109,10 @@ void BenchmarkWindow::render( GuiContext& ctx ) {
     // is what actually keeps dispatcher().invalidate() / measureBandwidthGBs()
     // from being reached — a disabled widget cannot be clicked, but a keyboard or
     // a future refactor still could.
-    ImGui::BeginDisabled( !live_ok );
-    tabBar( ctx, "##bench_tabs", tabs( ctx ) );
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !live_ok );
+        tabBar( ctx, "##bench_tabs", tabs( ctx ) );
+    }
 
     endWindow();
 }
@@ -187,7 +191,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     const auto& all_times = frozen_view ? stopped_.times : live_times;
 
     if ( frozen_view ) {
-        ImGui::TextColored( ImVec4( 0.9f, 0.75f, 0.3f, 1.f ),
+        ImGui::TextColored( Theme::warning(),
                             "Stopped run — frozen timings (%zu iterations, %.2f s wall).",
                             stopped_.iterations, stopped_.wall_s );
         attachTooltip( "The run has ended. These are the timings copied out of the global\n"
@@ -213,8 +217,9 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     bool& bench_on = sys.benchmark.enabled;
     // Live sampling instruments the running execution plan, so the toggle only
     // has an effect with a solver.
-    ImGui::BeginDisabled( !ctx.hasSolver() );
-    if ( ImGui::Checkbox( "Enable##bench_toggle", &bench_on ) && ctx.hasSolver() ) {
+    {
+        ScopedDisabled lock( !ctx.hasSolver() );
+        if ( labeledSwitch( "Enable", bench_on, "##bench_toggle" ) && ctx.hasSolver() ) {
         // The solver thread reads sys.benchmark.* every step — park it around
         // the write; clear() is itself mutex-guarded.
         ScopedSolverPause pause( ctx.solver_ctl );
@@ -242,7 +247,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
             PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
         }
     }
-    ImGui::EndDisabled();
+    }
     ImGui::SameLine();
     {
         const bool cache_full = bench_on && !sys.benchmarkingActive() &&
@@ -254,7 +259,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                                                     : "off  (no overhead)" );
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Export JSON+CSV..." ) ) {
+    if ( ghostButton( "Export JSON+CSV..." ) ) {
         nfdchar_t* out = nullptr;
         if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
             const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
@@ -271,18 +276,12 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
     // Record window (same backend config the CLI parses).
     double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
-    ImGui::Text( "Record window [ps]" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::InputDouble( "##bench_from", &w_from, 0.0, 0.0, "%.3g" ) ) {
+    if ( inlineDouble( "Record window [ps]", "##bench_from", &w_from, 90.f, "%.3g" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.from = (PHOENIX::Type::real)w_from;
     }
     ImGui::SameLine();
-    ImGui::TextUnformatted( "to" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::InputDouble( "##bench_to", &w_to, 0.0, 0.0, "%.3g" ) ) {
+    if ( inlineDouble( "to", "##bench_to", &w_to, 90.f, "%.3g" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.to = (PHOENIX::Type::real)w_to;
     }
@@ -294,10 +293,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     // --benchmark warmup/iter/every/peak).
     {
         int warmup = sys.benchmark.warmup;
-        ImGui::Text( "Warmup:" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 70.f );
-        if ( ImGui::InputInt( "##bench_warmup", &warmup, 0, 0 ) ) {
+        if ( inlineInt( "Warmup:", "##bench_warmup", &warmup, 0, std::numeric_limits<int>::max(), 70.f ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             sys.benchmark.warmup = std::max( 0, warmup );
         }
@@ -307,10 +303,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         int iter = sys.benchmark.iter;
-        ImGui::Text( "Stop after:" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 70.f );
-        if ( ImGui::InputInt( "##bench_iter", &iter, 0, 0 ) ) {
+        if ( inlineInt( "Stop after:", "##bench_iter", &iter, 0, std::numeric_limits<int>::max(), 70.f ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             sys.benchmark.iter = std::max( 0, iter );
         }
@@ -319,10 +312,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         int every = sys.benchmark.every;
-        ImGui::Text( "Read back every:" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 70.f );
-        if ( ImGui::InputInt( "##bench_every", &every, 0, 0 ) ) {
+        if ( inlineInt( "Read back every:", "##bench_every", &every, 1, std::numeric_limits<int>::max(), 70.f ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             sys.benchmark.every = std::max( 1, every );
         }
@@ -333,10 +323,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
 
         ImGui::SameLine();
         double peak = sys.benchmark.peak_gbs;
-        ImGui::Text( "Peak GB/s:" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 80.f );
-        if ( ImGui::InputDouble( "##bench_peak", &peak, 0.0, 0.0, "%.0f" ) ) {
+        if ( inlineDouble( "Peak GB/s:", "##bench_peak", &peak, 80.f, "%.0f" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
             sys.benchmark.peak_gbs = std::max( 0.0, peak );
         }
@@ -359,11 +346,8 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
 
     ImGui::SameLine();
-    ImGui::Text( "Max cache [MB]:" );
-    ImGui::SameLine();
     double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
-    ImGui::SetNextItemWidth( 90.f );
-    if ( ImGui::InputDouble( "##bench_max_space", &max_mb, 0.0, 0.0, "%.0f" ) ) {
+    if ( inlineDouble( "Max cache [MB]:", "##bench_max_space", &max_mb, 90.f, "%.0f" ) ) {
         ScopedSolverPause pause( ctx.solver_ctl );
         sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0; // 0 -> default 1 GB
     }
@@ -506,7 +490,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     }
 
     if ( !has_reference_ ) {
-        if ( ImGui::Button( "Set reference##bench_ref" ) ) {
+        if ( accentButton( "Set reference##bench_ref" ) ) {
             reference_.clear();
             for ( const auto& s : stats ) {
                 reference_[s.name] = s.mean_us;
@@ -516,15 +500,15 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         }
         attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
     } else {
-        ImGui::TextColored( ImVec4( 0.6f, 0.8f, 0.6f, 1.f ), "Reference set" );
+        ImGui::TextColored( Theme::success(), "Reference set" );
         ImGui::SameLine();
-        if ( ImGui::Button( "Clear reference##bench_ref" ) ) {
+        if ( ghostButton( "Clear reference##bench_ref" ) ) {
             reference_.clear();
             has_reference_ = false;
         }
     }
     ImGui::SameLine();
-    ImGui::Checkbox( "Group by stage##bench_group", &grouped_ );
+    (void)labeledSwitch( "Group by stage", grouped_, "##bench_group" );
 
     ImGui::Separator();
 
@@ -613,7 +597,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
             if ( grouped_ && ( first_group || r.group != last_group ) ) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex( 0 );
-                ImGui::TextColored( ImVec4( 0.6f, 0.7f, 1.f, 1.f ), "%s   (%d kernels, %.1f us/step)",
+                ImGui::TextColored( Theme::accent(), "%s   (%d kernels, %.1f us/step)",
                                     groupName( r.group ), group_count[r.group], group_sum[r.group] );
                 last_group = r.group;
                 first_group = false;
@@ -654,9 +638,9 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                     // Green near the roof (bandwidth-bound, nothing to win),
                     // red far from it (worth a look).
                     const float frac = (float)std::min( 1.0, r.pct_peak / 100.0 );
-                    const ImVec4 col = frac > 0.7f   ? ImVec4( 0.35f, 0.8f, 0.4f, 1.f )
-                                       : frac > 0.4f ? ImVec4( 0.9f, 0.75f, 0.3f, 1.f )
-                                                     : ImVec4( 0.9f, 0.45f, 0.4f, 1.f );
+                    const ImVec4 col = frac > 0.7f   ? Theme::success()
+                                       : frac > 0.4f ? Theme::warning()
+                                                     : Theme::danger();
                     ImGui::PushStyleColor( ImGuiCol_PlotHistogram, col );
                     ImGui::ProgressBar( frac, ImVec2( 60.f, 0.f ), "" );
                     ImGui::PopStyleColor();
@@ -666,7 +650,7 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
             }
             if ( has_reference_ && ImGui::TableSetColumnIndex( 12 ) ) {
                 if ( r.has_delta ) {
-                    ImVec4 col = r.delta_pct <= 0.0 ? ImVec4( 0.4f, 0.85f, 0.4f, 1.f ) : ImVec4( 0.9f, 0.4f, 0.4f, 1.f );
+                    const ImVec4 col = r.delta_pct <= 0.0 ? Theme::success() : Theme::danger();
                     ImGui::TextColored( col, "%+.1f%%", r.delta_pct );
                 } else {
                     ImGui::TextDisabled( "-" );
@@ -684,15 +668,11 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
     } else {
         ImGui::Text( "Detail: %s", selected_name_.c_str() );
         ImGui::SameLine();
-        const char* mode_label = ( detail_mode_ == DetailMode::Histogram ) ? "Histogram" : "Trend";
-        ImGui::SetNextItemWidth( 140.f );
-        if ( ImGui::BeginCombo( "##bench_mode", mode_label ) ) {
-            if ( ImGui::Selectable( "Histogram", detail_mode_ == DetailMode::Histogram ) )
-                detail_mode_ = DetailMode::Histogram;
-            if ( ImGui::Selectable( "Trend", detail_mode_ == DetailMode::Trend ) )
-                detail_mode_ = DetailMode::Trend;
-            ImGui::EndCombo();
-        }
+        static const SegmentItem kDetailItems[] = { { "Histogram", Theme::accent() },
+                                                   { "Trend", Theme::accent() } };
+        int mode = (int)detail_mode_;
+        if ( segmentedSingle( "##bench_mode", kDetailItems, 2, mode ) )
+            detail_mode_ = (DetailMode)mode;
         attachTooltip( "Histogram: distribution of the windowed samples.\n"
                        "Trend: rolling mean with min/max envelope — shows drift over the run." );
 
@@ -894,9 +874,9 @@ void isolatedTable( const char* id, const char* title, const std::vector<PHOENIX
             } else {
                 const double pct = cg / peak_gbs * 100.0;
                 const float frac = (float)std::min( 1.0, pct / 100.0 );
-                const ImVec4 c = frac > 0.7f   ? ImVec4( 0.35f, 0.8f, 0.4f, 1.f )
-                                 : frac > 0.4f ? ImVec4( 0.9f, 0.75f, 0.3f, 1.f )
-                                               : ImVec4( 0.9f, 0.45f, 0.4f, 1.f );
+                const ImVec4 c = frac > 0.7f   ? Theme::success()
+                                 : frac > 0.4f ? Theme::warning()
+                                               : Theme::danger();
                 ImGui::PushStyleColor( ImGuiCol_PlotHistogram, c );
                 ImGui::ProgressBar( frac, ImVec2( 45.f, 0.f ), "" );
                 ImGui::PopStyleColor();
@@ -930,34 +910,29 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
 
     // Knobs (the same set --benchmark kernels parses).
     ImGui::SeparatorText( "Protocol" );
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "warmup##kb", &cfg.warmup, 0, 0 );
+    (void)inlineInt( "warmup", "##kb_warmup", &cfg.warmup, 0, std::numeric_limits<int>::max(), 90.f );
     attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "batch##kb", &cfg.batch, 0, 0 );
+    (void)inlineInt( "batch", "##kb_batch", &cfg.batch, 1, 4096, 90.f );
     attachTooltip( "Launches recorded into one plan per replay.\n"
                    "This is what amortises the backend's per-submit cost — on Vulkan a launch\n"
                    "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
                    "kernels being measured. Larger is more accurate and slower." );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "reps##kb", &cfg.reps, 0, 0 );
+    (void)inlineInt( "reps", "##kb_reps", &cfg.reps, 1, 10000, 90.f );
     attachTooltip( "Timed replays of the batch; the median of these is reported." );
 
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "max sum order##kb", &cfg.maxorder, 0, 0 );
+    (void)inlineInt( "max sum order", "##kb_maxorder", &cfg.maxorder, 0, 32, 90.f );
     attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
                    "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
                    "the cost curve tells you what a higher-order iterator would cost." );
     ImGui::SameLine();
-    ImGui::Checkbox( "cold column##kb", &cfg.cold );
+    (void)toggleChip( "cold column##kb", cfg.cold, Theme::accent() );
     attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
                    "Roughly doubles the run time. Approximate and noise-limited — see the\n"
                    "noise floor reported with the results." );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "flush MB##kb", &cfg.flushmb, 0, 0 );
+    (void)inlineInt( "flush MB", "##kb_flushmb", &cfg.flushmb, 0, 8192, 90.f );
     attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
                    "0 = twice the device's reported L2 cache size." );
 
@@ -971,8 +946,9 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
     ImGui::Separator();
 
     // BenchKernels::measure drives the live dispatcher, so it needs a solver.
-    ImGui::BeginDisabled( !ctx.hasSolver() );
-    if ( ImGui::Button( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
+    {
+        ScopedDisabled lock( !ctx.hasSolver() );
+        if ( accentButton( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
         // Park the solver for the whole measurement. This drives the dispatcher
         // directly — recording plans, submitting batches, tearing them down —
         // so nothing else may touch the device while it runs. ScopedSolverPause
@@ -990,13 +966,13 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
                                ? ""
                                : "No kernels measured — see the console for why.";
     }
-    ImGui::EndDisabled();
+    }
     attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
                    "Takes a few seconds; longer with the cold column on." );
 
     if ( isolated_has_results_ ) {
         ImGui::SameLine();
-        if ( ImGui::Button( "Export report...##kb" ) ) {
+        if ( ghostButton( "Export report...##kb" ) ) {
             nfdchar_t* out = nullptr;
             if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
                 const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
@@ -1060,7 +1036,7 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
         const double step_us = ( wall_s > 0.0 && iters > 0 ) ? wall_s * 1.0e6 / double( iters ) : 0.0;
         if ( step_us > 0.0 ) {
             const bool sane = hot < step_us;
-            ImGui::TextColored( sane ? ImVec4( 0.5f, 0.8f, 0.5f, 1.f ) : ImVec4( 0.9f, 0.5f, 0.4f, 1.f ),
+            ImGui::TextColored( sane ? Theme::success() : Theme::danger(),
                                 "run's actual step time: %.1f us  ->  kernels are %.0f%% of it%s", step_us,
                                 hot / step_us * 100.0, sane ? "" : "   (IMPOSSIBLE - measurement suspect)" );
             attachTooltip( "The kernel total must come in below the real per-step wall time: a step\n"

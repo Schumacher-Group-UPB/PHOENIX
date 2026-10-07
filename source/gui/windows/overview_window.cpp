@@ -17,9 +17,11 @@
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/windows/window_registry.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -251,6 +253,10 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_env_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
+    // Canonical component colours (|z|, Re, Im) so the legend text and the
+    // envelope curves can never drift from the shared component table.
+    const auto comps = standardComponents();
+
     for ( auto& h : histories ) {
         if ( h.values.empty() ) continue;
 
@@ -259,7 +265,7 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         const int env_total  = (int)h.values.size();
         const int env_window = std::min( h.hist_window, env_total );
         const int env_offset = env_total - env_window;
-        histWindowSlider( ( "##hw_env_" + h.label ).c_str(), h.hist_window, 10, eff_cap );
+        (void)histWindowSlider( ( "##hw_env_" + h.label ).c_str(), h.hist_window, 10, eff_cap );
 
         std::vector<float> abs_v( h.values.begin()    + env_offset, h.values.end()    );
         std::vector<float> re_v ( h.values_re.begin() + env_offset, h.values_re.end() );
@@ -280,15 +286,15 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 
         ImGui::Text( "%s:", h.label.c_str() );
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 1.f, 1.f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompAbs].col );
         ImGui::Text( "abs" );
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.3f, 1.f, 0.3f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompRe].col );
         ImGui::Text( "re" );
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 1.f, 0.5f, 0.1f, 1.f ) );
+        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompIm].col );
         ImGui::Text( "im" );
         ImGui::PopStyleColor();
 
@@ -307,14 +313,14 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
             ImPlot::SetupAxes( "t (ps)", nullptr, ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations );
             ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
             ImPlot::SetupAxisLimits( ImAxis_Y1, gmin, gmax, ImPlotCond_Always );
-            { ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 1.f );
+            { ImPlotSpec _s; _s.LineColor = comps[CompAbs].col;
               ImPlot::PlotLine( ( "abs##" + h.label ).c_str(), t_v.data(), abs_v.data(), n, _s ); }
             if ( !re_v.empty() ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 0.3f, 1.f, 0.3f, 1.f );
+                ImPlotSpec _s; _s.LineColor = comps[CompRe].col;
                 ImPlot::PlotLine( ( "re##" + h.label ).c_str(), t_v.data(), re_v.data(), n, _s );
             }
             if ( !im_v.empty() ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 0.5f, 0.1f, 1.f );
+                ImPlotSpec _s; _s.LineColor = comps[CompIm].col;
                 ImPlot::PlotLine( ( "im##" + h.label ).c_str(), t_v.data(), im_v.data(), n, _s );
             }
             if ( t_now >= t_lo && t_now <= t_hi ) {
@@ -332,7 +338,7 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 }
 
 void OverviewWindow::renderPanels( GuiContext& ctx ) {
-    histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
+    (void)histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
     attachTooltip( "Number of history samples to display for all panels" );
 
     // Draggable divider: controls pinned above, the panel list scrolls below.
@@ -341,6 +347,8 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
     if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
+
+    const auto comps = standardComponents(); // canonical series colours (|z| …)
 
     int shown = 0;
     for ( auto& p : ctx.panels.panels ) {
@@ -359,7 +367,7 @@ void OverviewWindow::renderPanels( GuiContext& ctx ) {
                                 ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
                                 ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect ) ) {
             ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_AutoFit );
-            { ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 1.f, 1.f );
+            { ImPlotSpec _s; _s.LineColor = comps[CompAbs].col;
               ImPlot::PlotLine( ( "##plt_max_" + p.title ).c_str(), maxv.data(), (int)maxv.size(), 1.0, 0.0, _s ); }
             if ( minv.size() == maxv.size() ) {
                 ImPlotSpec _s; _s.LineColor = ImVec4( 0.6f, 0.6f, 0.9f, 1.f );
@@ -381,13 +389,17 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
         return;
     }
 
-    ImGui::Checkbox( "Show histories##ovw_hist", &show_matrix_history_ );
+    (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
     attachTooltip( "Draw a max-|z| history mini-plot under each matrix row" );
     if ( show_matrix_history_ ) {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 160.f );
-        ImGui::SliderFloat( "##ovw_mwin", &matrix_hist_window_, 16.f,
-                            (float)MatrixStatsEntry::kMaxHist, "window %.0f" );
+        // inlineInt needs an int field, but the layout field stays float; edit a
+        // copy and write it back, clamping to [16, kMaxHist] as the old slider did.
+        int window_samples = (int)matrix_hist_window_;
+        if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
+                        (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
+            matrix_hist_window_ =
+                (float)std::clamp( window_samples, 16, (int)MatrixStatsEntry::kMaxHist );
     }
     // Draggable divider: the controls stay pinned above, the matrix rows scroll
     // in their own resizable pane.

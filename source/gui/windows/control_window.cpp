@@ -15,8 +15,10 @@
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/mini_plot.hpp"
 
@@ -68,9 +70,9 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
     // Phase advance and colour are the whole state readout: brisk white while
     // stepping, a slow amber idle while paused or stopped.
     spinner_nextdot_ -= running ? 0.07f : 0.010f;
-    const ImColor spin_col = running ? ImColor( 1.f, 1.f, 1.f, 0.95f )
-                             : live  ? ImColor( 0.95f, 0.68f, 0.20f, 1.f )
-                                     : ImColor( 0.60f, 0.60f, 0.60f, 0.8f );
+    const ImColor spin_col = running ? ImColor( Theme::text() )
+                             : live  ? ImColor( Theme::warning() )
+                                     : ImColor( Theme::withAlpha( Theme::textDim(), 0.8f ) );
 
     // Integrate the rotation phase, then pass the speed that makes SpinnerDots'
     // own `GetTime() * speed` land on it. Rotating the rate instead of the phase
@@ -85,21 +87,22 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
 
     // Colour carries the state, so the toggle is styled by hand rather than via
     // accentButton: green while stepping, amber while paused.
-    const ImVec4 base = !live    ? ImVec4( 0.35f, 0.35f, 0.35f, 1.f )
-                        : running ? ImVec4( 0.20f, 0.55f, 0.32f, 1.f )
-                                  : ImVec4( 0.72f, 0.52f, 0.14f, 1.f );
-    const ImVec4 hovered( base.x * 1.25f, base.y * 1.25f, base.z * 1.25f, 1.f );
-    const ImVec4 active( base.x * 0.82f, base.y * 0.82f, base.z * 0.82f, 1.f );
+    const ImVec4 base = !live    ? Theme::textDim()
+                        : running ? Theme::success()
+                                  : Theme::warning();
+    const ImVec4 hovered = Theme::shade( base, 1.25f );
+    const ImVec4 active  = Theme::shade( base, 0.82f );
     ImGui::PushStyleColor( ImGuiCol_Button, base );
     ImGui::PushStyleColor( ImGuiCol_ButtonHovered, hovered );
     ImGui::PushStyleColor( ImGuiCol_ButtonActive, active );
 
-    ImGui::BeginDisabled( !live );
-    // Button id stays "##ctrl"; the label is drawn by hand so a spinner can sit
-    // inside it while the solver is running, plus a dim "Space" shortcut hint.
-    if ( ImGui::Button( "##ctrl", ImVec2( -stop_w - spacing, 0 ) ) )
-        ctx.solver_ctl.togglePaused();
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !live );
+        // Button id stays "##ctrl"; the label is drawn by hand so a spinner can sit
+        // inside it while the solver is running, plus a dim "Space" shortcut hint.
+        if ( ImGui::Button( "##ctrl", ImVec2( -stop_w - spacing, 0 ) ) )
+            ctx.solver_ctl.togglePaused();
+    }
     ImGui::PopStyleColor( 3 );
     attachTooltip( paused ? "Resume stepping the solver." : "Park the solver between iterations." );
 
@@ -113,7 +116,7 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
         // "##ctrl" label) so the "Space" hint below can share the same frame.
         const char*  action = running ? "Pause" : "Resume";
         const ImVec2 ah     = ImGui::CalcTextSize( action );
-        const ImU32  txt = live ? IM_COL32( 255, 255, 255, 255 ) : IM_COL32( 255, 255, 255, 120 );
+        const ImU32  txt = ImGui::GetColorU32( live ? Theme::contrastOn( base ) : Theme::textDim() );
         dl->AddText( ImVec2( cx - ah.x * 0.5f, cy - ah.y * 0.5f ), txt, action );
 
         // Dim "Space" shortcut hint, right-aligned inside the button (the key
@@ -121,7 +124,9 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
         const char*  hint = "Space";
         const ImVec2 hs   = ImGui::CalcTextSize( hint );
         dl->AddText( ImVec2( mx.x - hs.x - 8.f, cy - hs.y * 0.5f ),
-                     live ? IM_COL32( 255, 255, 255, 110 ) : IM_COL32( 255, 255, 255, 60 ), hint );
+                     ImGui::GetColorU32( live ? Theme::withAlpha( Theme::contrastOn( base ), 0.45f )
+                                              : Theme::withAlpha( Theme::textDim(), 0.30f ) ),
+                     hint );
     }
 
     ImGui::SameLine();
@@ -131,10 +136,11 @@ void ControlWindow::renderRunButtons( GuiContext& ctx ) {
     // every other window still rendering against exactly those objects. GuiApp
     // consumes the flag at a frame boundary, the same deferral the layout
     // save/load requests use.
-    ImGui::BeginDisabled( !live );
-    if ( dangerButton( "Stop##ctrl" ) )
-        ctx.pending_stop = true;
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !live );
+        if ( dangerButton( "Stop##ctrl" ) )
+            ctx.pending_stop = true;
+    }
     attachTooltip( "End the run: finalize output, then destroy the solver.\n"
                    "Panels, plots, tracked points/cuts and snapshots are kept as results.\n"
                    "The window stays open." );
@@ -162,7 +168,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
             char overlay[80];
             std::snprintf( overlay, sizeof( overlay ), "%.0f%%  \xc2\xb7  %.1f / %.1f ps",
                            frac * 100.0, (double)sys.p.t, (double)sys.t_max );
-            ImGui::PushStyleColor( ImGuiCol_PlotHistogram, ImVec4( 0.537f, 0.706f, 0.980f, 0.85f ) );
+            ImGui::PushStyleColor( ImGuiCol_PlotHistogram, Theme::withAlpha( Theme::accent(), 0.85f ) );
             ImGui::ProgressBar( (float)frac, ImVec2( -1, ImGui::GetFrameHeight() ), overlay );
             ImGui::PopStyleColor();
             // dt is a number a user reads precisely, not a progress indicator.
@@ -181,7 +187,7 @@ void ControlWindow::renderSimulationStats( GuiContext& ctx ) {
             char overlay[32];
             std::snprintf( overlay, sizeof( overlay ), "dt=%.2e", dtv.back() );
             drawMiniHistPlot( dl, p0, p1, dtv.data(), (int)dtv.size(),
-                              IM_COL32( 137, 224, 180, 220 ), overlay );
+                              ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 0.86f ) ), overlay );
             ImGui::Dummy( ImVec2( col_w, col_h ) );
         }
 
@@ -305,12 +311,13 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
     // solver thread also uses — must run with the solver parked.
     // Disabled without a solver: the matrices to write are device-owned and do
     // not exist yet.
-    ImGui::BeginDisabled( !ctx.hasSolver() );
-    if ( accentButton( "Save matrices now" ) && ctx.hasSolver() ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+    {
+        ScopedDisabled lock( !ctx.hasSolver() );
+        if ( accentButton( "Save matrices now" ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+        }
     }
-    ImGui::EndDisabled();
     attachTooltip( "Write every output matrix once, right now, with a \"_manual\" suffix." );
 
     auto& sched = sys.output_schedule;
@@ -418,15 +425,12 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
         ImGui::TableSetColumnIndex( 1 );
         {
             bool enabled = sys.fft_cadence.enabled;
-            if ( toggleSwitch( "##fftenable", enabled ) ) {
+            if ( switchControl( "##fftenable", enabled, "Turn on FFT",
+                                "FFT mask filter on/off. Off by default; enable to apply the filter at the given cadence." ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 sys.fft_cadence.enabled = enabled;
                 ctx.solver_ctl.markParametersDirty();
             }
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted( "Turn on FFT" );
-            attachTooltip( "FFT mask filter on/off. Off by default; enable to apply the filter at the given cadence." );
         }
 
         ImGui::EndTable();

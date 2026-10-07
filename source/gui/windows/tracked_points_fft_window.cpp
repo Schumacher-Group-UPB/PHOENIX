@@ -17,9 +17,12 @@
 #include "solver/solver.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/render/panel_export.hpp"
@@ -171,37 +174,38 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     }
 
     {
-        const char* db_names[] = { "Linear", "Log", "dB" };
-        ImGui::SetNextItemWidth( 110.f );
-        ImGui::Combo( "##tevfft_db", &fft_ui_.db_mode, db_names, 3 );
+        const SegmentItem db_items[] = { { "Linear", Theme::accent() },
+                                         { "Log",    Theme::accent() },
+                                         { "dB",     Theme::accent() } };
+        (void)segmentedSingle( "##tevfft_db", db_items, 3, fft_ui_.db_mode );
         attachTooltip( "Amplitude scale: linear, log10, or dB re: the line's own maximum" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Peaks##tevfft_pks", &fft_ui_.show_peaks );
+        (void)toggleChip( "Peaks##tevfft_pks", fft_ui_.show_peaks, Theme::accent() );
         attachTooltip( "Annotate the detected peaks on the spectrum" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Peak track##tevfft_trk", &fft_ui_.show_peak_track );
+        (void)toggleChip( "Peak track##tevfft_trk", fft_ui_.show_peak_track, Theme::accent() );
         attachTooltip( "Plot each activated peak's frequency over time. Activate a peak in\n"
                        "the Peaks tab (the \xe2\x80\x98Track\xe2\x80\x98 toggle); peaks are followed by\n"
                        "frequency continuity within a tolerance window. A short-time Fourier\n"
                        "readout: the spectrum is already computed over the trailing window." );
         ImGui::SameLine();
         if ( fft_ui_.show_peak_track ) {
-            ImGui::Checkbox( "Amp##tevfft_amp", &fft_ui_.show_amplitude );
+            (void)toggleChip( "Amp##tevfft_amp", fft_ui_.show_amplitude, Theme::accent() );
             attachTooltip( "Show the dominant peak amplitude on the secondary Y axis" );
             ImGui::SameLine();
-            static const char* modes[] = { "Mapped", "Scatter" };
-            ImGui::SetNextItemWidth( 74.f );
-            ImGui::Combo( "##tevfft_mode", &fft_ui_.peak_track_mode, modes, 2 );
+            const SegmentItem mode_items[] = { { "Mapped",  Theme::accent() },
+                                               { "Scatter", Theme::accent() } };
+            (void)segmentedSingle( "##tevfft_mode", mode_items, 2, fft_ui_.peak_track_mode );
             attachTooltip( "Mapped: follow peaks by frequency continuity.\n"
                            "Scatter: plot every detected peak as a point (energy\n"
                            "landscape), with no association between frames." );
             ImGui::SameLine();
         }
-        ImGui::Checkbox( "Peak FFT##tevfft_pfft", &fft_ui_.show_peak_track_fft );
+        (void)toggleChip( "Peak FFT##tevfft_pfft", fft_ui_.show_peak_track_fft, Theme::accent() );
         attachTooltip( "FFT of the peak-frequency track: slow modulation of the\n"
                        "oscillation frequency (needs a few tracked peak samples)" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Band##tevfft_band", &fft_ui_.show_band );
+        (void)toggleChip( "Band##tevfft_band", fft_ui_.show_band, Theme::accent() );
         attachTooltip( "Drag the two band lines on the spectrum; the Cursor tab\n"
                        "reports the integrated band power per point" );
     }
@@ -246,36 +250,36 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     {
         ImGui::TextDisabled( "Export:" );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Spectrum CSV##gev_spec" ) )
+        if ( ghostButton( "Spectrum CSV##gev_spec" ) )
             exportPeakGraph( ctx, PeakGraph::Spectrum );
         if ( fft_ui_.show_peak_track ) {
             ImGui::SameLine();
             const bool scat = fft_ui_.peak_track_mode == 1;
-            if ( ImGui::SmallButton( scat ? "Scatter CSV##gev_scat" : "Track CSV##gev_trk" ) )
+            if ( ghostButton( scat ? "Scatter CSV##gev_scat" : "Track CSV##gev_trk" ) )
                 exportPeakGraph( ctx, scat ? PeakGraph::Scatter : PeakGraph::PeakTrack );
         }
         if ( fft_ui_.show_peak_track_fft ) {
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "Peak FFT CSV##gev_pfft" ) )
+            if ( ghostButton( "Peak FFT CSV##gev_pfft" ) )
                 exportPeakGraph( ctx, PeakGraph::PeakFft );
         }
         if ( fft_ui_.show_fwhm ) {
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "FWHM CSV##gev_fwhm" ) )
+            if ( ghostButton( "FWHM CSV##gev_fwhm" ) )
                 exportPeakGraph( ctx, PeakGraph::Fwhm );
         }
         if ( fft_ui_.show_relpow ) {
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "Share CSV##gev_rel" ) )
+            if ( ghostButton( "Share CSV##gev_rel" ) )
                 exportPeakGraph( ctx, PeakGraph::RelPow );
         }
         if ( fft_ui_.show_spacing ) {
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "Spacing CSV##gev_sp" ) )
+            if ( ghostButton( "Spacing CSV##gev_sp" ) )
                 exportPeakGraph( ctx, PeakGraph::Spacing );
         }
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "Save PNG##tevfft_png" ) ) {
+        if ( ghostButton( "Save PNG##tevfft_png" ) ) {
             const std::string saved = saveWindowPng( ctx, "fft", "time_evolution",
                                                      "spectrum", (double)ctx.system().p.t );
             last_export_age_ = 0.f;
@@ -639,7 +643,7 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
     }
 
     // Splitter: drag the line to resize the graphs vs the tabs.
-    draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
+    (void)draggableSplitterV( "##tevfft_split", fft_ui_.subplot_h, 100.f, max_sub );
 
     ImGui::Separator();
 
@@ -864,30 +868,27 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
 void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    ImGui::SetNextItemWidth( 180.f );
-    dragOrEditFloat( "Threshold##pk_thr", &fft_ui_.peak_threshold, 0.f, 0.01f, 0.5f, "%.2f" );
+    (void)inlineFloat( "Threshold", "##pk_thr", &fft_ui_.peak_threshold, 180.f, "%.2f" );
     fft_ui_.peak_threshold = std::clamp( fft_ui_.peak_threshold, 0.01f, 0.5f );
     attachTooltip( "Peak detection threshold, relative to the spectrum maximum" );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 60.f );
-    dragOrEditInt( "Max##pk_mx", &fft_ui_.max_peaks, 0.f, 1, 32 );
+    (void)inlineInt( "Max", "##pk_mx", &fft_ui_.max_peaks, 1, 32, 60.f );
     fft_ui_.max_peaks = std::clamp( fft_ui_.max_peaks, 1, 32 );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    dragOrEditFloat( "Tol##pk_tol", &fft_ui_.track_tolerance, 0.f, 0.f, 5.f, "%.4f" );
+    (void)inlineFloat( "Tol", "##pk_tol", &fft_ui_.track_tolerance, 100.f, "%.4f" );
+    fft_ui_.track_tolerance = std::clamp( fft_ui_.track_tolerance, 0.f, 5.f );
     attachTooltip( "Association window for frequency-continuation tracking (1/ps).\n"
                    "Auto-seeded to ~2.5\u00c3\x97 the spectrum resolution (df); 0 = reseed." );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 60.f );
-    dragOrEditInt( "Gap##pk_gap", &fft_ui_.max_gap, 0.f, 1, 100 );
+    (void)inlineInt( "Gap", "##pk_gap", &fft_ui_.max_gap, 1, 100, 60.f );
     attachTooltip( "Frames a track survives unmatched before it is dropped." );
     ImGui::SameLine();
-    ImGui::Checkbox( "Auto track new peaks##pk_auto", &fft_ui_.auto_track_new );
+    (void)labeledSwitch( "Auto track new peaks", fft_ui_.auto_track_new, "##pk_auto" );
     attachTooltip( "Automatically activate any newly detected peak, following it by\n"
                    "frequency continuity (up to the per-point track cap). A track is\n"
                    "only created for a peak not already followed within the tolerance." );
     ImGui::SameLine();
-    if ( ImGui::Button( "Reset peak analysis##pk_reset" ) ) {
+    if ( dangerButton( ICON_ROTATE_LEFT "  Reset peak analysis##pk_reset" ) ) {
         for ( auto& tp : points ) {
             tp.peak_tracks.clear();
             tp.next_peak_id = 1;
@@ -945,7 +946,7 @@ void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
                 bool       tracked_state = tracked_now;
                 char idbuf[32];
                 std::snprintf( idbuf, sizeof( idbuf ), "##pk_trk_%d_%d", i, p.bin );
-                if ( ImGui::Checkbox( idbuf, &tracked_state ) ) {
+                if ( toggleChip( idbuf, tracked_state, Theme::accent() ) ) {
                     if ( tracked_state ) { // activate
                         if ( !times_ok ) { /* no time to seed */ }
                         else /* cap reached → addPeakTrack returns false silently */ {
@@ -1064,7 +1065,7 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
         return std::string( b );
     };
 
-    if ( ImGui::Button( "Export FFT CSV##tevfft_expfft" ) && !fft_ui_.cache.empty() ) {
+    if ( ghostButton( ICON_DOWNLOAD "  Export FFT CSV##tevfft_expfft" ) && !fft_ui_.cache.empty() ) {
         std::vector<std::string> header{ "freq_1ps" };
         for ( const auto& [i, c] : fft_ui_.cache ) {
             header.push_back( c.point_name + "_mag" );
@@ -1095,7 +1096,7 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     }
     attachTooltip( "Write freq, per-point magnitude and phase to CSV (primary FFT component)" );
     ImGui::SameLine();
-    if ( ImGui::Button( "Export peaks CSV##tevfft_exppk" ) ) {
+    if ( ghostButton( ICON_DOWNLOAD "  Export peaks CSV##tevfft_exppk" ) ) {
         const std::vector<std::string> header{ "point", "freq_1ps", "amplitude",
                                                "fwhm_1ps", "q", "rel_power" };
         std::vector<std::vector<std::string>> rows;
@@ -1114,7 +1115,7 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
     }
     attachTooltip( "Write the peak characterisation table to CSV" );
     ImGui::SameLine();
-    if ( ImGui::Button( "Export peak tracks CSV##tevfft_exptrk" ) ) {
+    if ( ghostButton( ICON_DOWNLOAD "  Export peak tracks CSV##tevfft_exptrk" ) ) {
         const std::vector<std::string> header{ "point", "track", "t", "freq_1ps",
                                                "amplitude", "fwhm_1ps", "q", "rel_power",
                                                "gap", "chirp_1ps", "growth_1ps", "onset_ps" };
@@ -1163,23 +1164,23 @@ void TrackedPointsWindow::renderCursorTab( GuiContext& ctx ) {
 void TrackedPointsWindow::renderAnalysisTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    ImGui::Checkbox( "Chirp fit##an_chirp", &fft_ui_.overlay_chirp );
+    (void)toggleChip( "Chirp fit##an_chirp", fft_ui_.overlay_chirp, Theme::accent() );
     attachTooltip( "Overlay the linear df/dt fit on each track (Peak track sub-plot)." );
     ImGui::SameLine();
-    ImGui::Checkbox( "Growth fit##an_grow", &fft_ui_.overlay_growth );
+    (void)toggleChip( "Growth fit##an_grow", fft_ui_.overlay_growth, Theme::accent() );
     attachTooltip( "Overlay the exponential growth/decay envelope (\xcf\x82) on the amplitude axis." );
     ImGui::SameLine();
-    ImGui::Checkbox( "FWHM##an_fwhm", &fft_ui_.show_fwhm );
+    (void)toggleChip( "FWHM##an_fwhm", fft_ui_.show_fwhm, Theme::accent() );
     attachTooltip( "Extra row: linewidth (FWHM) vs time \xe2\x80\x94 line narrowing." );
     ImGui::SameLine();
-    ImGui::Checkbox( "Rel. power##an_rel", &fft_ui_.show_relpow );
+    (void)toggleChip( "Rel. power##an_rel", fft_ui_.show_relpow, Theme::accent() );
     attachTooltip( "Extra row: relative power share vs time." );
     ImGui::SameLine();
-    ImGui::Checkbox( "Mode spacing##an_sp", &fft_ui_.show_spacing );
+    (void)toggleChip( "Mode spacing##an_sp", fft_ui_.show_spacing, Theme::accent() );
     attachTooltip( "Extra row: |f_a \xe2\x88\x92 f_b| between two activated tracks of one point." );
 
-    ImGui::SetNextItemWidth( 120.f );
-    dragOrEditFloat( "Onset frac##an_onset", &fft_ui_.onset_frac, 0.f, 0.f, 1.f, "%.2f" );
+    (void)inlineFloat( "Onset frac", "##an_onset", &fft_ui_.onset_frac, 120.f, "%.2f" );
+    fft_ui_.onset_frac = std::clamp( fft_ui_.onset_frac, 0.f, 1.f );
     attachTooltip( "Onset = first time a track's amplitude reaches this fraction of its max." );
     ImGui::Separator();
 
@@ -1482,37 +1483,29 @@ void TrackedPointsWindow::renderWindowFnPanel() {
     static const char* kWinTypeNames[] = { "Gaussian", "Hann", "Blackman", "Flat" };
 
     // Controls row: type | sigma (Gaussian only) | power (Gaussian only) | Apply buttons
-    ImGui::SetNextItemWidth( 110.f );
-    ImGui::Combo( "##tev_wftype", &window_fn_type_, kWinTypeNames, 4 );
+    const SegmentItem win_items[] = { { "Gaussian", Theme::accent() },
+                                      { "Hann",     Theme::accent() },
+                                      { "Blackman", Theme::accent() },
+                                      { "Flat",     Theme::accent() } };
+    (void)segmentedSingle( "##tev_wftype", win_items, 4, window_fn_type_ );
     attachTooltip( "Window function shape" );
     if ( window_fn_type_ == 0 ) {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 130.f );
-        ImGui::SliderFloat( "##tev_wfsig", &window_fn_sigma_, 0.05f, 0.99f, "\xcf\x83=%.2f" );
+        (void)inlineFloat( "\xcf\x83", "##tev_wfsig", &window_fn_sigma_, 130.f, "%.2f" );
+        window_fn_sigma_ = std::clamp( window_fn_sigma_, 0.05f, 0.99f );
         attachTooltip( "Gaussian width as fraction of half-window (0.4 = standard)" );
         ImGui::SameLine();
-        ImGui::SetNextItemWidth( 55.f );
-        ImGui::InputInt( "##tev_wfpow", &window_fn_power_, 0, 0 );
+        (void)inlineInt( "N", "##tev_wfpow", &window_fn_power_, 1, 20, 55.f );
         window_fn_power_ = std::clamp( window_fn_power_, 1, 20 );
         attachTooltip( "Super-Gaussian order N: exp(-(x\xc2\xb2/\xcf\x83\xc2\xb2)^N)\nN=1: standard Gaussian  N\xe2\x89\xab" "1: flat-top" );
     }
     ImGui::SameLine();
-    {
-        const bool on = apply_smoothing_;
-        if ( on ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.7f, 0.3f, 0.9f ) );
-        if ( ImGui::Button( "Apply Smoothing##tev_wfapp" ) ) apply_smoothing_ = !apply_smoothing_;
-        if ( on ) ImGui::PopStyleColor();
-        attachTooltip( "Apply this window function to the data before computing the FFT" );
-    }
+    (void)toggleChip( "Apply Smoothing##tev_wfapp", apply_smoothing_, Theme::accent() );
+    attachTooltip( "Apply this window function to the data before computing the FFT" );
     ImGui::SameLine();
-    {
-        const bool on = smooth_preview_;
-        if ( on ) ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.2f, 0.5f, 0.8f, 0.9f ) );
-        if ( ImGui::Button( "Apply to Preview##tev_wfprev" ) ) smooth_preview_ = !smooth_preview_;
-        if ( on ) ImGui::PopStyleColor();
-        attachTooltip( "Also multiply the time-series plots by the window function\n"
-                       "(affects the Time Evolution window's main plot)" );
-    }
+    (void)toggleChip( "Apply to Preview##tev_wfprev", smooth_preview_, Theme::accent() );
+    attachTooltip( "Also multiply the time-series plots by the window function\n"
+                   "(affects the Time Evolution window's main plot)" );
 
     // Preview plot: only the window function shape
     const int wfn_n = std::max( 2, hist_window_ );

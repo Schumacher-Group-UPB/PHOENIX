@@ -14,11 +14,14 @@
 #include "solver/solver.hpp"
 #include "system/definition/active_system.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/render/value_transform.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/zoom_pan.hpp"
 #include "gui/widgets/image_overlays.hpp"
@@ -385,30 +388,31 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
         const bool has_solver = ctx.hasSolver();
 
-        ImGui::BeginDisabled( !has_solver );
-        constexpr float kSpinR = 6.f;
-        const ImVec2    row    = ImGui::GetCursorScreenPos();
-        const bool      spinning = live_refresh_ && has_live;
-        spinner_nextdot_ -= spinning ? 0.07f : 0.010f;
-        const ImColor spin_col = spinning ? ImColor( 1.f, 1.f, 1.f, 0.95f )
-                                         : ImColor( 0.60f, 0.60f, 0.60f, 0.8f );
-        spinner_phase_ += ImGui::GetIO().DeltaTime * ( spinning ? 2.f : 0.35f );
-        const double now   = ImGui::GetTime();
-        const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
-        ImGui::SetCursorScreenPos(
-            ImVec2( row.x, row.y + ImGui::GetFrameHeight() * 0.5f - kSpinR -
-                                ImGui::GetStyle().FramePadding.y ) );
-        ImSpinner::SpinnerDots( "##cmp_refresh_spinner", &spinner_nextdot_, kSpinR, 2.f,
-                                spin_col, speed, 8 );
-        ImGui::SetCursorScreenPos(
-            ImVec2( row.x + 2.f * kSpinR + ImGui::GetStyle().ItemSpacing.x, row.y ) );
+        {
+            ScopedDisabled lock( !has_solver );
+            constexpr float kSpinR = 6.f;
+            const ImVec2    row    = ImGui::GetCursorScreenPos();
+            const bool      spinning = live_refresh_ && has_live;
+            spinner_nextdot_ -= spinning ? 0.07f : 0.010f;
+            const ImColor spin_col = spinning ? ImColor( Theme::withAlpha( Theme::text(), 0.95f ) )
+                                             : ImColor( Theme::withAlpha( Theme::textDim(), 0.8f ) );
+            spinner_phase_ += ImGui::GetIO().DeltaTime * ( spinning ? 2.f : 0.35f );
+            const double now   = ImGui::GetTime();
+            const float  speed = ( now > 1e-4 ) ? (float)( spinner_phase_ / now ) : 0.f;
+            ImGui::SetCursorScreenPos(
+                ImVec2( row.x, row.y + ImGui::GetFrameHeight() * 0.5f - kSpinR -
+                                    ImGui::GetStyle().FramePadding.y ) );
+            ImSpinner::SpinnerDots( "##cmp_refresh_spinner", &spinner_nextdot_, kSpinR, 2.f,
+                                    spin_col, speed, 8 );
+            ImGui::SetCursorScreenPos(
+                ImVec2( row.x + 2.f * kSpinR + ImGui::GetStyle().ItemSpacing.x, row.y ) );
 
-        if ( ImGui::Checkbox( "Live refresh##cmplive", &live_refresh_ ) ) {
-            if ( live_refresh_ ) refresh_last_ = FftClock::now(); // avoid an instant fire
+            if ( toggleChip( "Live refresh##cmplive", live_refresh_, Theme::accent() ) ) {
+                if ( live_refresh_ ) refresh_last_ = FftClock::now(); // avoid an instant fire
+            }
+            attachTooltip( "Automatically re-sample a Live source under a solver pause. Stored "
+                           "snapshots are static and re-read only on a source change." );
         }
-        attachTooltip( "Automatically re-sample a Live source under a solver pause. Stored "
-                       "snapshots are static and re-read only on a source change." );
-        ImGui::EndDisabled();
 
         ImGui::SameLine();
         if ( fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ ) ) { /* cadence is pure UI */ }
@@ -453,22 +457,22 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         attachTooltip( "How to visualize the complex field" );
     }
     ImGui::SameLine();
-    if ( ImGui::Checkbox( "Square", &square_aspect_ ) ) changed = true;
+    if ( toggleChip( "Square", square_aspect_, Theme::accent() ) ) changed = true;
     attachTooltip( "Letterbox so grid pixels stay square (vs. stretching to fill)" );
 
     ImGui::TextDisabled( "View" );
     ImGui::SameLine();
-    if ( ImGui::Checkbox( "Log", &log_scale_ ) ) changed = true;
+    if ( toggleChip( "Log", log_scale_, Theme::accent() ) ) changed = true;
     ImGui::SameLine();
-    if ( ImGui::Checkbox( "FFT shift", &fft_shift_ ) ) changed = true;
+    if ( toggleChip( "FFT shift", fft_shift_, Theme::accent() ) ) changed = true;
     ImGui::SameLine();
-    if ( ImGui::Checkbox( "Colorbar", &show_colorbar_ ) ) changed = true;
+    if ( toggleChip( "Colorbar", show_colorbar_, Theme::accent() ) ) changed = true;
     ImGui::SameLine();
-    if ( ImGui::Checkbox( "Axes", &show_axis_ticks_ ) ) changed = true;
+    if ( toggleChip( "Axes", show_axis_ticks_, Theme::accent() ) ) changed = true;
     ImGui::SameLine();
-    if ( ImGui::Button( "Reset view##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
+    if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
     ImGui::SameLine();
-    if ( ImGui::SmallButton( "Refresh sources##cmprefresh" ) ) dirty_ = true;
+    if ( ghostButton( "Refresh sources##cmprefresh" ) ) dirty_ = true;
     attachTooltip( "Re-sample a Live source under a solver pause. Stored snapshots are static and "
                    "re-read from RAM on the next rebuild." );
 
@@ -487,7 +491,7 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
             if ( ImGui::Combo( "##cmp_deltadisp", &delta_display_, delta_disp, 3 ) ) changed = true;
         }
         ImGui::SameLine();
-        if ( ImGui::Checkbox( "Normalize", &normalize_ ) ) changed = true;
+        if ( toggleChip( "Normalize", normalize_, Theme::accent() ) ) changed = true;
         attachTooltip( "Normalize scales the difference by the larger amplitude so it reads as a\n"
                        "relative change (absolute values still label the colorbar)." );
     }

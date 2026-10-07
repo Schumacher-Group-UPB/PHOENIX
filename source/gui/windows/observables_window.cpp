@@ -12,8 +12,12 @@
 
 #include "analysis/analysis_engine.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -70,8 +74,7 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
     ImGui::SetNextItemWidth( 110.f );
     ImGui::Combo( "Key##obs_add", &key_, kKeys, IM_ARRAYSIZE( kKeys ) );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 90.f );
-    ImGui::InputInt( "Every##obs_add", &every_ );
+    (void)inlineInt( "Every", "##obs_add", &every_, 1, 1000000, 90.f );
     if ( every_ < 1 ) every_ = 1;
 
     const float btn_w = 150.f;
@@ -84,9 +87,11 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
     ImGui::SameLine();
 
     const bool can_add = ( name_[0] != '\0' ) && ( expr_[0] != '\0' );
-    if ( !can_add ) ImGui::BeginDisabled();
-    const bool add = ImGui::Button( "Add observable##obs_addbtn", ImVec2( btn_w, 0 ) );
-    if ( !can_add ) ImGui::EndDisabled();
+    bool add = false;
+    {
+        ScopedDisabled lock( !can_add );
+        add = accentButton( "Add observable##obs_addbtn", ImVec2( btn_w, 0 ) );
+    }
 
     if ( add ) {
         auto* eng = ctx.analysisEngine();
@@ -117,8 +122,7 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
                       || status_.find( "error" ) != std::string::npos
                       || status_.find( "No active run" ) != std::string::npos
                       || status_.find( "expected" ) != std::string::npos;
-        ImGui::TextColored( err ? ImVec4( 1.f, 0.55f, 0.3f, 1.f ) : ImVec4( 0.5f, 0.85f, 0.5f, 1.f ),
-                            "%s", status_.c_str() );
+        ImGui::TextColored( err ? Theme::warning() : Theme::success(), "%s", status_.c_str() );
     } else {
         ImGui::TextDisabled( "Scalar-key observables append a column to scalar.txt; analysis-key "
                              "observables are written as their own CSV at the end of the run." );
@@ -173,7 +177,7 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
             else                     ImGui::TextDisabled( "-" );
             ImGui::TableSetColumnIndex( 4 );
             ImGui::PushID( d.index );
-            if ( ImGui::SmallButton( "x##obsdel" ) ) remove_obs = d.index;
+            if ( dangerButton( ICON_XMARK "##obsdel" ) ) remove_obs = d.index;
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -185,7 +189,7 @@ void ObservablesWindow::renderSeries( GuiContext& ctx ) {
         return;
     }
 
-    ImGui::Checkbox( "Overlay all", &show_all_ );
+    (void)labeledSwitch( "Overlay all", show_all_, "##obs_overlay" );
     if ( !show_all_ ) {
         selected_ = std::clamp( selected_, 0, (int)data.size() - 1 );
         if ( ImGui::BeginCombo( "##obs_sel", data[(std::size_t)selected_].name.c_str() ) ) {

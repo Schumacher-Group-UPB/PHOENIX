@@ -11,8 +11,11 @@
 #include "system/envelope.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/envelope/envelope_editor_window.hpp"
 #include "gui/envelope/envelope_registry.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/zoom_pan.hpp"
@@ -27,9 +30,9 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
                                    ? ctx.envelopes[p.selected_target].is_complex : false;
 
     {
-        static const char* tab_labels[] = { "Spatial", "Temporal" };
+        const SegmentItem tab_items[] = { { "Spatial", Theme::accent() }, { "Temporal", Theme::accent() } };
         int tab_int = (int)p.active_preview_tab;
-        if ( radioRow( tab_labels, 2, tab_int ) )
+        if ( segmentedSingle( "##envtab", tab_items, 2, tab_int ) )
             p.active_preview_tab = (EnvelopeEditorPanel::PreviewTab)tab_int;
     }
     ImGui::SameLine();
@@ -51,57 +54,52 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
             ImGui::SameLine();
         }
         {
-            if ( ImGui::Checkbox( "Log##envplog", &p.log_scale ) ) p.preview_dirty = true;
+            if ( toggleChip( "Log##envplog", p.log_scale, Theme::accent() ) ) p.preview_dirty = true;
             ImGui::SameLine();
-            if ( ImGui::Checkbox( "Fix range##envpfr", &p.use_manual_range ) ) p.preview_dirty = true;
+            if ( toggleChip( "Fix range##envpfr", p.use_manual_range, Theme::accent() ) ) p.preview_dirty = true;
             ImGui::SameLine();
-            ImGui::Checkbox( "Square##envsq", &p.square_aspect );
+            (void)toggleChip( "Square##envsq", p.square_aspect, Theme::accent() );
             attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
             ImGui::SameLine();
-            if ( ImGui::Checkbox( "Time##envptime", &p.preview_time_mode ) ) p.preview_dirty = true;
+            if ( toggleChip( "Time##envptime", p.preview_time_mode, Theme::accent() ) ) p.preview_dirty = true;
             attachTooltip( "Preview the superposition the simulation sees: each temporal group is weighted by\n"
                            "its temporal envelope at a chosen time. Off = static sum of the raw spatial parts\n"
                            "(all groups weight 1)." );
             ImGui::SameLine();
-            if ( ImGui::SmallButton( "Reset view##envrv" ) ) { p.zoom_scale = 1.f; p.pan_u = p.pan_v = 0.f; }
+            if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##envrv" ) ) { p.zoom_scale = 1.f; p.pan_u = p.pan_v = 0.f; }
             attachTooltip( "Reset zoom and pan to default (double-click preview also works)" );
             if ( p.use_manual_range ) {
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth( 70.f );
-                if ( ImGui::InputDouble( "##envpmin", &p.manual_min, 0, 0, "%.2e" ) ) p.preview_dirty = true;
+                if ( inlineDouble( "min", "##envpmin", &p.manual_min, 70.f, "%.2e" ) ) p.preview_dirty = true;
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth( 70.f );
-                if ( ImGui::InputDouble( "##envpmax", &p.manual_max, 0, 0, "%.2e" ) ) p.preview_dirty = true;
+                if ( inlineDouble( "max", "##envpmax", &p.manual_max, 70.f, "%.2e" ) ) p.preview_dirty = true;
             }
             if ( p.preview_time_mode ) {
-                if ( ImGui::Checkbox( "Follow t##envptfollow", &p.preview_follow_sim ) ) p.preview_dirty = true;
+                if ( toggleChip( "Follow t##envptfollow", p.preview_follow_sim, Theme::accent() ) ) p.preview_dirty = true;
                 attachTooltip( "Use the current simulation time for the temporal weighting." );
                 if ( !p.preview_follow_sim ) {
                     ImGui::SameLine();
-                    ImGui::SetNextItemWidth( 80.f );
-                    if ( ImGui::InputFloat( "t##envpt", &p.preview_time, 0.f, 0.f, "%.2f" ) ) p.preview_dirty = true;
+                    if ( inlineFloat( "t", "##envpt", &p.preview_time, 80.f, "%.2f" ) ) p.preview_dirty = true;
                 }
             }
         }
 
         renderSpatialCanvas( ctx, p );
     } else {
-        ImGui::Checkbox( "Auto##tpauto", &p.temporal_auto_range );
+        (void)labeledSwitch( "Auto", p.temporal_auto_range, "##tpauto" );
         attachTooltip( "Auto-fit time axis to component extents" );
         if ( !p.temporal_auto_range ) {
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 60.f );
-            ImGui::InputFloat( "t_lo##tplo", &p.temporal_t_lo, 0.f, 0.f, "%.2f" );
+            (void)inlineFloat( "t_lo", "##tplo", &p.temporal_t_lo, 60.f, "%.2f" );
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 60.f );
-            ImGui::InputFloat( "t_hi##tphi", &p.temporal_t_hi, 0.f, 0.f, "%.2f" );
+            (void)inlineFloat( "t_hi", "##tphi", &p.temporal_t_hi, 60.f, "%.2f" );
         }
         ImGui::SameLine();
-        ImGui::Checkbox( "|A|##tpabs", &p.temporal_show_abs ); ImGui::SameLine();
-        ImGui::Checkbox( "Re##tpre",   &p.temporal_show_re  ); ImGui::SameLine();
-        ImGui::Checkbox( "Im##tpim",   &p.temporal_show_im  );
+        (void)toggleChip( "|A|##tpabs", p.temporal_show_abs, Theme::accent() ); ImGui::SameLine();
+        (void)toggleChip( "Re##tpre",   p.temporal_show_re,  Theme::accent() ); ImGui::SameLine();
+        (void)toggleChip( "Im##tpim",   p.temporal_show_im,  Theme::accent() );
         ImGui::SameLine();
-        ImGui::Checkbox( "Σ##tpsum",   &p.temporal_show_superpos );
+        (void)toggleChip( "Σ##tpsum",   p.temporal_show_superpos, Theme::accent() );
         attachTooltip( "Overlay the superposition: complex sum of all components' temporal envelopes" );
         ImGui::SameLine();
         {
@@ -322,7 +320,7 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         tex_id = p.preview.imguiTextureId();
         dl->AddImage( tex_id, img_cursor, img_p1, uv0, uv1 );
     } else {
-        dl->AddRectFilled( img_cursor, img_p1, IM_COL32( 20, 20, 30, 255 ) );
+        dl->AddRectFilled( img_cursor, img_p1, ImGui::GetColorU32( Theme::windowBg() ) );
     }
 
     // InvisibleButton covers full layout space; interaction restricted to image bounds
@@ -447,10 +445,12 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
         const bool is_sel    = ( ci == p.selected_component );
         const bool is_locked = comp.locked;
         // Locked: grey out handles to signal they can't be dragged
-        ImU32 col_circle = is_locked ? IM_COL32( 140, 140, 140, 130 )
-                         : ( is_sel ? IM_COL32( 255, 220, 50, 200 ) : IM_COL32( 180, 180, 255, 140 ) );
-        ImU32 col_handle = is_locked ? IM_COL32( 110, 110, 110, 130 )
-                         : ( is_sel ? IM_COL32( 255, 100, 100, 220 ) : IM_COL32( 150, 200, 150, 180 ) );
+        ImU32 col_circle = is_locked ? ImGui::GetColorU32( Theme::withAlpha( Theme::textDim(), 130.f / 255.f ) )
+                         : ( is_sel ? ImGui::GetColorU32( Theme::withAlpha( Theme::warning(), 200.f / 255.f ) )
+                                    : ImGui::GetColorU32( Theme::withAlpha( Theme::accent(),  140.f / 255.f ) ) );
+        ImU32 col_handle = is_locked ? ImGui::GetColorU32( Theme::withAlpha( Theme::textDim(), 130.f / 255.f ) )
+                         : ( is_sel ? ImGui::GetColorU32( Theme::withAlpha( Theme::danger(),  220.f / 255.f ) )
+                                    : ImGui::GetColorU32( Theme::withAlpha( Theme::success(), 180.f / 255.f ) ) );
 
         dl->AddCircle( center, r, col_circle, 32, 1.5f );
         dl->AddLine( center, hx, col_circle, 1.0f );

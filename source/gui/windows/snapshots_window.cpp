@@ -2,16 +2,20 @@
 
 #include "gui/windows/snapshots_window.hpp"
 
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/envelope/envelope_registry.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -40,9 +44,10 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     // its actions are disabled.
     const bool live = ctx.hasSolver();
 
-    ImGui::BeginDisabled( !live );
-    const bool take_snap = accentButton( "Take Snapshot##snaptake" );
-    ImGui::EndDisabled();
+    const bool take_snap = [&]() {
+        ScopedDisabled lock( !live );
+        return accentButton( "Take Snapshot##snaptake" );
+    }();
     attachTooltip( "Copy the current wavefunctions and parameters into a new snapshot." );
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
@@ -52,19 +57,16 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::TextUnformatted( "Storage" );
     ImGui::SameLine();
     {
-        const char* mode_names[] = { "RAM", "Disk", "Both" };
         int mode = (int)snapshots.storage_mode;
-        ImGui::SetNextItemWidth( 90.f );
-        if ( ImGui::Combo( "##snap_mode", &mode, mode_names, 3 ) )
+        const SegmentItem mode_items[] = { { "RAM", Theme::accent() },
+                                           { "Disk", Theme::accent() },
+                                           { "Both", Theme::accent() } };
+        if ( segmentedSingle( "##snap_mode", mode_items, 3, mode ) )
             snapshots.storage_mode = (SnapshotStorage)mode;
     }
     attachTooltip( "Where NEW snapshots are kept: host memory, disk, or both." );
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Max snapshots" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 60.f );
-    ImGui::InputInt( "##snap_max", &snapshots.max_snapshots );
+    (void)inlineInt( "Max snapshots", "##snap_max", &snapshots.max_snapshots, 1, INT_MAX, 70.f );
     if ( snapshots.max_snapshots < 1 ) snapshots.max_snapshots = 1;
     attachTooltip( "Host-RAM cap: beyond this many, the oldest snapshot is auto-trimmed." );
     ImGui::SameLine();
@@ -95,42 +97,49 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     const bool has_selection = snapshots.hasSelection();
 
     // Routine actions on the selection first...
-    ImGui::BeginDisabled( !has_selection || !live );
-    const bool restore_snap = ImGui::Button( "Restore##snaprestore" );
-    ImGui::SameLine();
-    renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
-    ImGui::EndDisabled();
+    const bool restore_snap = [&]() {
+        ScopedDisabled lock( !has_selection || !live );
+        const bool r = ghostButton( "Restore##snaprestore" );
+        ImGui::SameLine();
+        renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
+        return r;
+    }();
     ImGui::SameLine();
     // The preview window is only listed while a solver exists (it renders
     // device-captured wavefunctions), so opening it without one would raise a
     // flag nothing consumes.
-    ImGui::BeginDisabled( !has_selection || !live );
-    if ( ImGui::Button( "Preview##snapprev" ) && has_selection )
-        ctx.windows.snapshot_preview.openFor( snapshots.selected );
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !has_selection || !live );
+        if ( ghostButton( "Preview##snapprev" ) && has_selection )
+            ctx.windows.snapshot_preview.openFor( snapshots.selected );
+    }
     ImGui::SameLine();
-    ImGui::BeginDisabled( !has_selection );
-    if ( ImGui::Button( "Rename##snapren" ) && has_selection )
-        ImGui::OpenPopup( "Rename Snapshot##snpren" );
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !has_selection );
+        if ( ghostButton( "Rename##snapren" ) && has_selection )
+            ImGui::OpenPopup( "Rename Snapshot##snpren" );
+    }
     ImGui::SameLine();
-    ImGui::BeginDisabled( !has_selection );
-    if ( ImGui::Button( "Compare##snapcmp" ) && has_selection )
-        ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
-    ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( !has_selection );
+        if ( ghostButton( "Compare##snapcmp" ) && has_selection )
+            ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
+    }
     attachTooltip( "Open the comparison tool for this snapshot — side-by-side, a computed\n"
                    "difference/phase panel and a metric readout. The right side defaults to\n"
                    "the live state when a solver exists, else to a snapshot you pick." );
 
     // ...destructive ones last, visually separated.
     ImGui::Separator();
-    ImGui::BeginDisabled( !has_selection || !live );
-    const bool delete_snap = dangerButton( "Delete##snapdel" );
-    ImGui::EndDisabled();
+    const bool delete_snap = [&]() {
+        ScopedDisabled lock( !has_selection || !live );
+        return dangerButton( "Delete##snapdel" );
+    }();
     ImGui::SameLine();
-    ImGui::BeginDisabled( !live );
-    const bool restore_initial = dangerButton( "Reset to Initial##snapresetinit" );
-    ImGui::EndDisabled();
+    const bool restore_initial = [&]() {
+        ScopedDisabled lock( !live );
+        return dangerButton( "Reset to Initial##snapresetinit" );
+    }();
     ImGui::SameLine();
     renderResetFlagsPopup( "##reset_initial_opts", /*for_reset*/ true );
     attachTooltip( "Choose which parts Restore / Reset revert." );
@@ -153,12 +162,12 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
         }
         ImGui::SetNextItemWidth( 280.f );
         ImGui::InputText( "##snaprenin", rename_buf_, sizeof( rename_buf_ ) );
-        if ( ImGui::Button( "OK##snapren_ok" ) ) {
+        if ( accentButton( "OK##snapren_ok" ) ) {
             if ( has_selection ) snapshots.snapshots[snapshots.selected].label = rename_buf_;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if ( ImGui::Button( "Cancel##snapren_can" ) ) ImGui::CloseCurrentPopup();
+        if ( ghostButton( "Cancel##snapren_can" ) ) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -225,8 +234,8 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
 bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
     bool changed = false;
     char btn[64];
-    snprintf( btn, sizeof( btn ), "\xe2\x8b\xb1##%s", id ); // ⋱
-    if ( ImGui::Button( btn ) )
+    snprintf( btn, sizeof( btn ), ICON_CHEVRON_DOWN "##%s", id );
+    if ( ghostButton( btn ) )
         ImGui::OpenPopup( id );
     if ( ImGui::BeginPopup( id ) ) {
         ImGui::TextUnformatted( "Restore:" );
@@ -234,24 +243,24 @@ bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
         bool m = ( reset_flags_ & SystemParameters::ResetMatrices )  != 0;
         bool p = ( reset_flags_ & SystemParameters::ResetParams )    != 0;
         bool e = ( reset_flags_ & SystemParameters::ResetEnvelopes ) != 0;
-        if ( ImGui::Checkbox( "Matrices", &m ) ) { reset_flags_ ^= SystemParameters::ResetMatrices;  changed = true; }
+        if ( labeledSwitch( "Matrices", m ) ) { reset_flags_ ^= SystemParameters::ResetMatrices;  changed = true; }
         attachTooltip( for_reset
                            ? "Restore the wavefunction and reservoir to their initial state and clear the\n"
                              "Runge-Kutta scratch buffers. Pumps, pulses, potentials and masks are left\nalone."
                            : "Restore the wavefunction and reservoir of the selected snapshot and clear the\n"
                              "Runge-Kutta scratch buffers. Pumps, pulses, potentials and masks are left\nalone." );
-        if ( ImGui::Checkbox( "Parameters", &p ) ) { reset_flags_ ^= SystemParameters::ResetParams;    changed = true; }
+        if ( labeledSwitch( "Parameters", p ) ) { reset_flags_ ^= SystemParameters::ResetParams;    changed = true; }
         attachTooltip( for_reset
                            ? "Restore the physics parameters (gammaC, g_c, ...) to the values the run started with."
                            : "Restore the physics parameters (gammaC, g_c, ...) to the selected snapshot's values." );
-        if ( ImGui::Checkbox( "Envelopes", &e ) ) { reset_flags_ ^= SystemParameters::ResetEnvelopes; changed = true; }
+        if ( labeledSwitch( "Envelopes", e ) ) { reset_flags_ ^= SystemParameters::ResetEnvelopes; changed = true; }
         attachTooltip( for_reset
                            ? "Rebuild the pump, pulse, potential and FFT-mask matrices from the envelope\ndefinitions the run started with."
                            : "Rebuild the pump, pulse, potential and FFT-mask matrices from the selected\nsnapshot's envelope definitions." );
         ImGui::Separator();
-        if ( ImGui::Button( "All" ) ) { reset_flags_ = SystemParameters::ResetAll; changed = true; }
+        if ( ghostButton( "All" ) ) { reset_flags_ = SystemParameters::ResetAll; changed = true; }
         ImGui::SameLine();
-        if ( ImGui::Button( "None" ) ) { reset_flags_ = 0; changed = true; }
+        if ( ghostButton( "None" ) ) { reset_flags_ = 0; changed = true; }
         ImGui::EndPopup();
     }
     return changed;

@@ -7,10 +7,13 @@
 #include "imspinner.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/parameter_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
@@ -65,7 +68,7 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
 
     // One-click jump to the browser: switches to the Browse tab and re-scans
     // the output directory so freshly recorded frames show up.
-    if ( ImGui::SmallButton( "Browse recorded frames##histbrowse" ) ) {
+    if ( ghostButton( ICON_EXPAND "  Browse recorded frames##histbrowse" ) ) {
         request_browse_ = true;
         viewer_.requestRescan();
     }
@@ -118,7 +121,7 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
                 ImGui::SameLine();
                 spinner_nextdot_ -= 0.07f;
                 ImSpinner::SpinnerDots( "##history_spinner", &spinner_nextdot_, 8.f, 3.f,
-                                        ImColor( 0.35f, 0.75f, 0.45f ), 2.5f, 8 );
+                                        ImColor( Theme::success() ), 2.5f, 8 );
                 if ( ImGui::IsItemHovered() )
                     ImGui::SetTooltip( "History output active" );
             }
@@ -126,7 +129,7 @@ void HistoryMatrixWindow::renderRecordTab( GuiContext& ctx ) {
 
         // After the region end rows: one-click reset to the full grid.
         if ( std::strcmp( key, "--historyEndY" ) == 0 ) {
-            if ( ImGui::SmallButton( "Reset History Matrix Region##hist" ) ) {
+            if ( ghostButton( "Reset History Matrix Region##hist" ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 sys.history_matrix_start_x = 0;
                 sys.history_matrix_start_y = 0;

@@ -16,7 +16,10 @@
 #include "analysis/kymograph.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/plot_controls.hpp"
@@ -167,7 +170,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 820, 640 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Kymograph##kymo", &open );
 
-    if ( ImGui::Button( "Clear All##kymo_clr" ) )
+    if ( dangerButton( ICON_XMARK "  Clear All##kymo_clr" ) )
         cuts.clear();
     ImGui::SameLine();
     {
@@ -195,24 +198,22 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     // Second row: the FFT default rate + Apply to all + Export — kept off the
     // history row so nothing runs off the right edge.
     {
-        char fft_lbl[32];
-        std::snprintf( fft_lbl, sizeof( fft_lbl ), "Default FFT rate: %.1fs", (double)fft_interval_s_ );
-        ImGui::SetNextItemWidth( 190.f );
-        ImGui::SliderFloat( "##kymo_fftiv", &fft_interval_s_, 0.1f, 10.0f, fft_lbl );
+        (void)inlineFloat( "Default FFT rate", "##kymo_fftiv", &fft_interval_s_, 190.f, "%.1fs" );
+        fft_interval_s_ = std::clamp( fft_interval_s_, 0.1f, 10.f );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Default interval between FFT recomputes, seeded into every\n"
                                "newly tracked cut. Each FFT popout has its own rate control;\n"
                                "the transform is always recomputed immediately when the\n"
                                "displayed window changes." );
         ImGui::SameLine();
-        if ( ImGui::Button( "Apply to all##kymo_fft_all" ) )
+        if ( ghostButton( "Apply to all##kymo_fft_all" ) )
             for ( auto& tc : cuts ) {
                 tc.sfft_cadence.interval_s = fft_interval_s_;
                 tc.tfft_cadence.interval_s = fft_interval_s_;
             }
         attachTooltip( "Write this rate into the k-FFT and f-FFT of every existing cut" );
         ImGui::SameLine();
-        if ( ImGui::Button( "Export CSV##kymo_exp" ) ) {
+        if ( ghostButton( ICON_DOWNLOAD "  Export CSV##kymo_exp" ) ) {
         const std::string dir = exportDir( sys, ExportKind::Csv );
         auto fmt = []( double v, const char* spec ) {
             char b[48];
@@ -259,7 +260,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
     ImGui::SameLine();
-    if ( ImGui::Button( "Save PNG##kymo_png" ) ) {
+    if ( accentButton( ICON_FLOPPY "  Save PNG##kymo_png" ) ) {
         const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );
         last_export_age_ = 0.f;
         last_export_     = saved.empty() ? "ERROR: could not write kymograph PNG"
@@ -297,27 +298,23 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     for ( int i = 0; i < (int)cuts.size(); ++i ) {
         auto& tc = cuts[i];
         ImGui::PushID( i );
-        ImGui::Checkbox( "##kymo_en", &tc.enabled );
+        (void)toggleChip( "##kymo_en", tc.enabled, Theme::accent() );
         ImGui::SameLine();
         ImGui::TextUnformatted( tc.label.c_str() );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "x##kymo_del" ) ) to_delete = i;
+        if ( dangerButton( ICON_XMARK "##kymo_del" ) ) to_delete = i;
 
         ImGui::Indent( 22.f );
         // Row A: source component + shared colormap / fixed-range row. No Log
         // here — the main heatmap has no log toggle.
-        static const char* comp_names[] = { "|z|", "|z|^2", "Re", "Im", "arg" };
+        const SegmentItem comp_items[] = { { "|z|",   Theme::accent() },
+                                           { "|z|^2", Theme::accent() },
+                                           { "Re",    Theme::accent() },
+                                           { "Im",    Theme::accent() },
+                                           { "arg",   Theme::accent() } };
         int comp_int = (int)tc.display_comp;
-        ImGui::SetNextItemWidth( 72.f );
-        if ( ImGui::BeginCombo( "##comp", comp_names[comp_int] ) ) {
-            for ( int m = 0; m < 5; ++m ) {
-                bool sel = ( comp_int == m );
-                if ( ImGui::Selectable( comp_names[m], sel ) )
-                    tc.display_comp = (TrackedCut::DisplayComp)m;
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
+        if ( segmentedSingle( "##comp", comp_items, 5, comp_int ) )
+            tc.display_comp = (TrackedCut::DisplayComp)comp_int;
         ImGui::SameLine();
         {
             // The cut keeps its own serialized fields; the widget is a local
@@ -339,28 +336,28 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
         // with row A's indent.
         ImGui::SetCursorPosY( ImGui::GetCursorPosY() + ImGui::GetTextLineHeightWithSpacing() );
         ImGui::SetCursorPosX( 22.f );
-        ImGui::Checkbox( "k-FFT##sfft", &tc.show_spatial_fft );
+        (void)toggleChip( "k-FFT##sfft", tc.show_spatial_fft, Theme::accent() );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Open the k-space kymograph: spatial Fourier transform of each\n"
                                "recorded frame, showing the cut's momentum/energy content vs time." );
         ImGui::SameLine();
-        ImGui::Checkbox( "f-FFT##tfft", &tc.show_temporal_fft );
+        (void)toggleChip( "f-FFT##tfft", tc.show_temporal_fft, Theme::accent() );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Open the spectrogram: temporal Fourier transform of each column,\n"
                                "showing the oscillation spectrum at every position along the cut." );
         ImGui::SameLine();
         (void)autoscaleButtons( "##kymo_auto_N", tc.main_follow );
         ImGui::SameLine();
-        ImGui::Checkbox( "Mini##kymo_mini", &tc.main_minimap );
+        (void)toggleChip( "Mini##kymo_mini", tc.main_minimap, Theme::accent() );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Corner minimap on this cut's main heatmap" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Track##kymo_track", &tc.main_track );
+        (void)toggleChip( "Track##kymo_track", tc.main_track, Theme::accent() );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Draw the position of the maximum displayed value per frame\n"
                                "as a line over the main heatmap" );
         ImGui::SameLine();
-        ImGui::Checkbox( "Now##kymo_now", &tc.main_now );
+        (void)toggleChip( "Now##kymo_now", tc.main_now, Theme::accent() );
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Draw a cursor line at the current simulation time" );
         ImGui::Unindent( 22.f );
@@ -496,19 +493,15 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
     {
         (void)autoscaleButtons( "##fft_auto", follow );
         ImGui::SameLine();
-        ImGui::Checkbox( "Minimap##fft_mini", &minimap );
+        (void)toggleChip( "Minimap##fft_mini", minimap, Theme::accent() );
         ImGui::SameLine();
-        static const char* comp_names[] = { "|F|", "|F|\xc2\xb2", "Re", "Im" };
+        const SegmentItem fft_comp_items[] = { { "|F|",        Theme::accent() },
+                                               { "|F|\xc2\xb2", Theme::accent() },
+                                               { "Re",         Theme::accent() },
+                                               { "Im",         Theme::accent() } };
         int comp_int = (int)comp;
-        ImGui::SetNextItemWidth( 55.f );
-        if ( ImGui::BeginCombo( "##fft_comp", comp_names[comp_int] ) ) {
-            for ( int m = 0; m < 4; ++m ) {
-                const bool sel = ( comp_int == m );
-                if ( ImGui::Selectable( comp_names[m], sel ) ) comp = (TrackedCut::FftComponent)m;
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
+        if ( segmentedSingle( "##fft_comp", fft_comp_items, 4, comp_int ) )
+            comp = (TrackedCut::FftComponent)comp_int;
         attachTooltip( "Spectrum component to display:\n"
                        "  |F|   magnitude spectrum\n"
                        "  |F|\xc2\xb2  power spectrum\n"
@@ -526,7 +519,7 @@ void TrackedCutsWindow::renderFftWindow( GuiContext& ctx, int cut_idx, bool spat
         attachTooltip( "How often this transform is recomputed. The transform is always\n"
                        "recomputed immediately when the displayed window changes." );
         ImGui::SameLine();
-        if ( ImGui::Button( "Save PNG##kymofft_png" ) ) {
+        if ( accentButton( ICON_FLOPPY "  Save PNG##kymofft_png" ) ) {
             const std::string saved = saveWindowPng( ctx, spatial ? "kymo_kfft" : "kymo_tfft",
                                                      tc.label, "heatmap", (double)ctx.system().p.t );
             last_export_age_ = 0.f;

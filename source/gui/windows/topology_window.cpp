@@ -3,6 +3,7 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -16,9 +17,12 @@
 #include "analysis/csv.hpp"
 #include "analysis/topology.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_topology.hpp"
@@ -98,11 +102,13 @@ void TopologyWindow::render( GuiContext& ctx ) {
     }
 
     ImGui::SeparatorText( "Scope" );
-    ImGui::RadioButton( "Whole matrix##topo_scope", &scope_, 0 );
-    attachTooltip( "Detect vortices over the entire matrix (no region)." );
-    ImGui::SameLine();
-    ImGui::RadioButton( "Circle region##topo_scope2", &scope_, 1 );
-    attachTooltip( "Track only inside a circle; total charge is the loop winding around it." );
+    {
+        const SegmentItem scope_items[] = { { "Whole matrix", Theme::accent() },
+                                            { "Circle region", Theme::accent() } };
+        (void)segmentedSingle( "##topo_scope", scope_items, 2, scope_ );
+    }
+    attachTooltip( "Whole matrix: detect vortices over the entire matrix (no region).\n"
+                   "Circle region: track only inside a circle; total charge is the loop winding around it." );
     if ( scope_ == 1 ) {
         ImGui::DragFloat2( "Center (x,y)  ##topo", &center_x_, 0.1f );
         ImGui::DragFloat( "Radius##topo", &radius_, 0.1f, 0.f, 0.f, "%.3f" );
@@ -111,24 +117,22 @@ void TopologyWindow::render( GuiContext& ctx ) {
     }
 
     ImGui::SeparatorText( "Vortex definition" );
-    ImGui::SetNextItemWidth( 140.f );
-    ImGui::DragFloat( "Threshold##topo", &threshold_, 0.01f, 0.f, 0.f, "%.3g" );
+    (void)inlineFloat( "Threshold", "##topo_thr", &threshold_, 140.f, "%.3g" );
     attachTooltip( "A core counts only when its amplitude is below this value." );
-    ImGui::SetNextItemWidth( 140.f );
-    ImGui::InputInt( "Min size (cells)##topo", &min_size_ );
+    (void)inlineInt( "Min size (cells)", "##topo_min_size", &min_size_, 0, INT_MAX, 140.f );
     if ( min_size_ < 0 ) min_size_ = 0;
     attachTooltip( "Reject clusters spanning fewer than N cells (0/1 = keep all).\n"
                    "Filters single-cell specks." );
-    ImGui::SetNextItemWidth( 140.f );
-    ImGui::InputInt( "Boundary margin##topo", &min_radius_ );
+    (void)inlineInt( "Boundary margin", "##topo_margin", &min_radius_, 0, INT_MAX, 140.f );
     if ( min_radius_ < 0 ) min_radius_ = 0;
     attachTooltip( "Ignore singularities within N cells of the grid boundary." );
-    ImGui::SetNextItemWidth( 140.f );
-    ImGui::DragFloat( "Min dip (0=off)##topo", &min_dip_, 0.01f, 0.f, 1.f, "%.3f" );
+    (void)inlineFloat( "Min dip (0=off)", "##topo_dip", &min_dip_, 140.f, "%.3f" );
+    if ( min_dip_ < 0.f ) min_dip_ = 0.f;
+    if ( min_dip_ > 1.f ) min_dip_ = 1.f;
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Reject a vortex unless its core dips below this fraction of the\n"
                            "surrounding amplitude. Removes phase noise in near-empty regions." );
-    ImGui::Checkbox( "Core = local min##topo_lm", &local_min_ );
+    (void)labeledSwitch( "Core = local min", local_min_, "##topo_lm" );
     if ( ImGui::IsItemHovered() )
         ImGui::SetTooltip( "Accept a vortex only where the amplitude is a local minimum\n"
                            "(a real core). Rejects phase noise in flat, near-empty regions." );
@@ -160,50 +164,52 @@ void TopologyWindow::render( GuiContext& ctx ) {
     };
 
     const bool can_add = ctx.matrices.count() > 0 && eng != nullptr;
-    if ( !can_add ) ImGui::BeginDisabled();
-    if ( ImGui::Button( "Add topology track##topo_addbtn" ) ) {
-        PHOENIX::Analysis::TopologyTrackSpec spec =
-            makeSpec( tag_[0] ? std::string( tag_ )
-                              : ( "topology" + std::to_string( eng->topologyCount() + 1 ) ) );
+    {
+        ScopedDisabled lock( !can_add );
+        if ( accentButton( "Add topology track##topo_addbtn" ) ) {
+            PHOENIX::Analysis::TopologyTrackSpec spec =
+                makeSpec( tag_[0] ? std::string( tag_ )
+                                  : ( "topology" + std::to_string( eng->topologyCount() + 1 ) ) );
 
-        ScopedSolverPause pause( ctx.solver_ctl );
-        auto              lk = ctx.solver_ctl.displayLock();
-        const int engine_idx = eng->addTopology( spec );
+            ScopedSolverPause pause( ctx.solver_ctl );
+            auto              lk = ctx.solver_ctl.displayLock();
+            const int engine_idx = eng->addTopology( spec );
 
-        TrackedTopology tt;
-        tt.matrix_idx = matrix_;
-        tt.engine_idx = engine_idx;
-        tt.matrix     = ctx.matrices[matrix_].name;
-        tt.label      = spec.tag;
-        tt.center_x   = spec.center_x;
-        tt.center_y   = spec.center_y;
-        tt.radius     = spec.radius;
-        const std::string added_label = tt.label;
-        ctx.tracked_topologies.add( std::move( tt ) );
-        ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
+            TrackedTopology tt;
+            tt.matrix_idx = matrix_;
+            tt.engine_idx = engine_idx;
+            tt.matrix     = ctx.matrices[matrix_].name;
+            tt.label      = spec.tag;
+            tt.center_x   = spec.center_x;
+            tt.center_y   = spec.center_y;
+            tt.radius     = spec.radius;
+            const std::string added_label = tt.label;
+            ctx.tracked_topologies.add( std::move( tt ) );
+            ctx.system().ensureAnalysisChannel( PHOENIX::OutputChannel::Stats );
 
-        selected_        = engine_idx;
-        loaded_selected_ = engine_idx;
-        status_          = "Added track '" + added_label + "'.";
+            selected_        = engine_idx;
+            loaded_selected_ = engine_idx;
+            status_          = "Added track '" + added_label + "'.";
+        }
     }
-    if ( !can_add ) ImGui::EndDisabled();
 
     ImGui::SameLine();
     const bool can_apply = can_add && eng->topologyCount() > 0;
-    if ( !can_apply ) ImGui::BeginDisabled();
-    if ( ImGui::Button( "Apply to selected##topo_apply" ) ) {
-        PHOENIX::Analysis::TopologyTrackSpec spec =
-            makeSpec( tag_[0] ? std::string( tag_ )
-                              : ( "topology" + std::to_string( selected_ + 1 ) ) );
-        ScopedSolverPause pause( ctx.solver_ctl );
-        {
-            auto lk = ctx.solver_ctl.displayLock();
-            eng->updateTopology( selected_, spec );
+    {
+        ScopedDisabled lock( !can_apply );
+        if ( ghostButton( "Apply to selected##topo_apply" ) ) {
+            PHOENIX::Analysis::TopologyTrackSpec spec =
+                makeSpec( tag_[0] ? std::string( tag_ )
+                                  : ( "topology" + std::to_string( selected_ + 1 ) ) );
+            ScopedSolverPause pause( ctx.solver_ctl );
+            {
+                auto lk = ctx.solver_ctl.displayLock();
+                eng->updateTopology( selected_, spec );
+            }
+            ctx.tracked_topologies.updateMeta( selected_, spec.center_x, spec.center_y, spec.radius, spec.tag );
+            status_ = "Updated track '" + spec.tag + "'.";
         }
-        ctx.tracked_topologies.updateMeta( selected_, spec.center_x, spec.center_y, spec.radius, spec.tag );
-        status_ = "Updated track '" + spec.tag + "'.";
     }
-    if ( !can_apply ) ImGui::EndDisabled();
     if ( !status_.empty() ) ImGui::TextWrapped( "%s", status_.c_str() );
 
     if ( !eng ) { endWindow(); return; }
@@ -235,7 +241,7 @@ void TopologyWindow::render( GuiContext& ctx ) {
             if ( sel ) ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
             ImGui::SetCursorScreenPos( ImVec2( row0.x + full - bw, row0.y ) );
-            if ( ImGui::Button( "x##topodel", ImVec2( bw, 0 ) ) ) remove_row = i;
+            if ( dangerButton( ICON_XMARK "##topodel", ImVec2( bw, 0 ) ) ) remove_row = i;
             ImGui::PopID();
         }
         ImGui::EndListBox();
@@ -329,7 +335,7 @@ void TopologyWindow::render( GuiContext& ctx ) {
 
     // Trajectory scatter: one point cloud per continuity track, coloured by
     // charge sign (positive red, negative blue).
-    ImGui::Checkbox( "Show trajectories##topo_tracks", &show_tracks_ );
+    (void)toggleChip( "Show trajectories##topo_tracks", show_tracks_, Theme::accent() );
     if ( show_tracks_ ) {
         ImGui::SameLine();
         (void)autoscaleButtons( "##topo_traj_auto", traj_follow_ );
@@ -361,10 +367,10 @@ void TopologyWindow::render( GuiContext& ctx ) {
         }
     }
 
-    ImGui::Checkbox( "Overlay vortices on matrix views", &ctx.tracked_topologies.show_overlay );
+    (void)toggleChip( "Overlay vortices##topo_ovl", ctx.tracked_topologies.show_overlay, Theme::accent() );
 
     // --- Export CSV ---
-    if ( ImGui::Button( "Export CSV##topo_exp" ) ) {
+    if ( ghostButton( "Export CSV##topo_exp" ) ) {
         auto&       sys = ctx.system();
         const std::string dir = exportDir( sys, ExportKind::Csv );
         int written = 0, failed = 0;

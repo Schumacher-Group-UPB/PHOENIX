@@ -6,6 +6,7 @@
 #include "system/system_parameters.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/widgets/controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -28,10 +29,10 @@ void RunstringWindow::render( GuiContext& ctx ) {
     if ( buf_.empty() )
         refresh( ctx.system() );
 
-    if ( ImGui::Button( "Refresh" ) )
+    if ( ghostButton( "Refresh" ) )
         refresh( ctx.system() );
     ImGui::SameLine();
-    if ( ImGui::Button( "Copy to Clipboard" ) )
+    if ( ghostButton( "Copy to Clipboard" ) )
         ImGui::SetClipboardText( cache_.c_str() );
 
     ImGui::Separator();

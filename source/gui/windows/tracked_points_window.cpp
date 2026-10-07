@@ -12,10 +12,13 @@
 #include "solver/solver.hpp"
 #include "analysis/spectrum.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_points.hpp"
@@ -260,12 +263,12 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
 void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    ImGui::Checkbox( "FFT##tev_fft", &show_fft_ );
+    (void)toggleChip( "FFT##tev_fft", show_fft_, Theme::accent() );
     attachTooltip( "Open the spectral analysis window for the tracked points." );
     ImGui::SameLine();
     (void)autoscaleButtons( "##tev_as_ts", autoscale_ts_ );
     ImGui::SameLine();
-    if ( ImGui::Button( "Export CSV##tev_exp" ) && !points.empty() ) {
+    if ( ghostButton( ICON_DOWNLOAD "  Export CSV##tev_exp" ) && !points.empty() ) {
         const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
         const std::string path = uniqueExportPath( dir,
             exportFileName( "Time Evolution", "tracked", (double)ctx.system().p.t, "series", "csv" ) );
@@ -325,16 +328,16 @@ bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    ImGui::Checkbox( "Overlay##tev_ovl", &overlay_mode_ );
+    (void)toggleChip( "Overlay##tev_ovl", overlay_mode_, Theme::accent() );
     attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
     ImGui::SameLine();
-    if ( ImGui::Button( "Clear All##tev_clr" ) ) {
+    if ( dangerButton( ICON_XMARK "  Clear All##tev_clr" ) ) {
         points.clear();
         fft_ui_.cache.clear();
     }
     attachTooltip( "Remove every tracked point" );
     ImGui::SameLine();
-    if ( ImGui::Button( "Clear history##tev_clrh" ) ) {
+    if ( ghostButton( "Clear history##tev_clrh" ) ) {
         auto lock = ctx.solver_ctl.displayLock();
         for ( auto& tp : points ) {
             tp.times.clear();
@@ -359,7 +362,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         bool any_collapsed = false;
         for ( const auto& tp : points )
             if ( !tp.expanded ) { any_collapsed = true; break; }
-        if ( ImGui::Button( any_collapsed ? "Expand all##tev_xpa" : "Collapse all##tev_xpa" ) )
+        if ( ghostButton( any_collapsed ? "Expand all##tev_xpa" : "Collapse all##tev_xpa" ) )
             for ( auto& tp : points ) tp.expanded = any_collapsed;
         attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
     }
@@ -409,12 +412,12 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         if ( tp.flash_frames > 0 )
             ImGui::GetWindowDrawList()->AddRect(
                 rmin, ImVec2( rmin.x + card_w, rmin.y + row_h ),
-                ImGui::ColorConvertFloat4ToU32( ImVec4( 1.f, 0.9f, 0.25f, 0.9f ) ), 0.f, 0, 2.f );
+                ImGui::ColorConvertFloat4ToU32( Theme::warning() ), 0.f, 0, 2.f );
 
         if ( ImGui::ArrowButton( "##tev_caret", tp.expanded ? ImGuiDir_Down : ImGuiDir_Right ) )
             tp.expanded = !tp.expanded;
         ImGui::SameLine();
-        const bool en_changed = ImGui::Checkbox( "##tev_en", &tp.enabled );
+        const bool en_changed = toggleChip( "##tev_en", tp.enabled, Theme::accent() );
         if ( en_changed && ImGui::GetIO().KeyAlt ) {
             // Solo: alt-click a point on → only it stays enabled; alt-click it
             // (or any point) off again → all restored.
@@ -486,13 +489,13 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             if ( rename_idx_ == i && ImGui::BeginPopupModal( "Rename Point##tp_ren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
                 ImGui::SetNextItemWidth( 280.f );
                 ImGui::InputText( "##renin", rename_buf_, sizeof( rename_buf_ ) );
-                if ( ImGui::Button( "OK##ren_ok" ) ) {
+                if ( accentButton( "OK##ren_ok" ) ) {
                     points[rename_idx_].label = rename_buf_;
                     rename_idx_ = -1;
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::SameLine();
-                if ( ImGui::Button( "Cancel##ren_can" ) ) {
+                if ( ghostButton( "Cancel##ren_can" ) ) {
                     rename_idx_ = -1;
                     ImGui::CloseCurrentPopup();
                 }
@@ -504,7 +507,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
         ImGui::SameLine( pre_label + label_w );
         (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
         ImGui::SameLine();
-        if ( ImGui::SmallButton( "x##tev_del" ) ) to_delete = i;
+        if ( dangerButton( ICON_XMARK "##tev_del" ) ) to_delete = i;
 
         if ( tp.expanded ) {
             ImGui::Indent( 22.f );
@@ -520,7 +523,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 if ( ImGui::ColorEdit4( "##tpcfull", cw ) )
                     tp.color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
                 ImGui::SameLine();
-                if ( ImGui::SmallButton( "Show on matrix##tev_show" ) ) {
+                if ( ghostButton( ICON_LOCATION_DOT "  Show on matrix##tev_show" ) ) {
                     for ( auto& pan : ctx.panels.panels ) {
                         if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
                             pan.view_mode = MatrixPanel::ViewMode::Image2D;

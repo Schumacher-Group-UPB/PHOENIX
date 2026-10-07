@@ -21,32 +21,18 @@
 
 #include "system/system_parameters.hpp" // sys.filehandler (exportDir forwarder)
 #include "gui/core/colormap_store.hpp"  // ColormapStore::combo
+#include "gui/core/theme_palette.hpp"   // Theme:: colours (no hardcoded literals)
+#include "gui/widgets/controls.hpp"     // chip / segmented / inline-field library
 
 namespace PHOENIX::Gui {
 
 namespace {
-
-// Colour used by the "Auto X" / "Auto Y" buttons when a follow is armed.
-constexpr ImVec4 kFollowColor{ 0.20f, 0.60f, 0.20f, 0.90f };
 
 // History-buffer control clamps. Shared by historyWindowRow (window + capacity)
 // and bufferCapRow (capacity only) so a buffer whose cap is edited outside a
 // display-window row gets the same lower clamps. There is no upper ceiling.
 constexpr int kMinHistoryWindow  = 10; // lower clamp for window AND capacity
 constexpr int kMinMaxDiv2        = 16; // floor for the ÷2 button
-
-// Full-word tooltip for each standard component, in CompBits order.
-const char* componentTooltip( int idx ) {
-    static const char* s_tooltips[] = {
-        "|z| magnitude",
-        "|z|\xc2\xb2 intensity",
-        "Re real part",
-        "Im imaginary part",
-        "arg phase",
-        "z complex-input FFT",
-    };
-    return s_tooltips[ std::clamp( idx, 0, (int)std::size( s_tooltips ) - 1 ) ];
-}
 
 // Single-letter label for the compact variant, in CompBits order.
 const char* componentShortLabel( int idx ) {
@@ -81,14 +67,18 @@ float dragSensitivityScale() {
 } // namespace
 
 bool autoscaleButtons( const char* id, AxisFollow& f ) {
-    ImGui::PushID( id );
-    const bool x_changed = toggleButton( "Auto X", "Auto X", f.x, kFollowColor );
-    attachTooltip( "Auto-fit the X axis to the newest data" );
-    ImGui::SameLine();
-    const bool y_changed = toggleButton( "Auto Y", "Auto Y", f.y, kFollowColor );
-    attachTooltip( "Auto-fit the Y axis to the newest data" );
-    ImGui::PopID();
-    return x_changed || y_changed;
+    // Both axis follows are independent, so they use the library's multi-select
+    // segmented bar (the same pattern the matrix line-cut toolbar uses), tinted
+    // with the theme accent. Was two hand-tinted toggle buttons.
+    const SegmentItem items[] = { { "Auto X", Theme::accent() }, { "Auto Y", Theme::accent() } };
+    unsigned          mask    = ( f.x ? 1u : 0u ) | ( f.y ? 2u : 0u );
+    const bool        changed = segmentedMulti( id, items, 2, mask );
+    if ( changed ) {
+        f.x = ( mask & 1u ) != 0;
+        f.y = ( mask & 2u ) != 0;
+    }
+    attachTooltip( "Auto-fit each axis to the newest data" );
+    return changed;
 }
 
 void applyAxisFollow( const AxisFollow& f, ImPlotAxisFlags& x_flags, ImPlotAxisFlags& y_flags ) {
@@ -122,23 +112,21 @@ bool scaleControlsRow( const char* id, const ColormapStore& colormaps, ScaleCont
     ImGui::PushID( id );
 
     if ( show_mask & ScaleShowLog ) {
-        changed |= ImGui::Checkbox( "Log##log", &s.log );
+        changed |= toggleChip( "Log##log", s.log, Theme::accent() );
         attachTooltip( "Display values on a log10 scale" );
         first = false;
     }
 
     if ( show_mask & ScaleShowFixRange ) {
         if ( !first ) ImGui::SameLine();
-        changed |= ImGui::Checkbox( "Fix range##fr", &s.fix_range );
+        changed |= toggleChip( "Fix range##fr", s.fix_range, Theme::accent() );
         attachTooltip( "Lock the scale to a fixed min/max instead of auto-fitting" );
         first = false;
         if ( s.fix_range ) {
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            changed |= dragOrEditFloat( "##min", &s.vmin, 0.f, 0.f, 0.f, "%.3e" );
+            changed |= inlineFloat( "min", "##min", &s.vmin, 90.f, "%.3e" );
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 90.f );
-            changed |= dragOrEditFloat( "##max", &s.vmax, 0.f, 0.f, 0.f, "%.3e" );
+            changed |= inlineFloat( "max", "##max", &s.vmax, 90.f, "%.3e" );
         }
     }
 
@@ -166,16 +154,18 @@ bool bufferCapRow( int& cap ) {
     changed |= dragOrEditInt( "##max", &cap, 0.f, kMinHistoryWindow, kMaxCapacity ); // lower clamp, no ceiling
 
     ImGui::SameLine();
-    if ( cap >= kMaxCapacity ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\x97" "2##dbl" ) )
-        cap = ( cap > kMaxCapacity / 2 ) ? kMaxCapacity : cap * 2;
-    if ( cap >= kMaxCapacity ) ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( cap >= kMaxCapacity );
+        if ( ghostButton( "\xc3\x97" "2##dbl" ) )
+            cap = ( cap > kMaxCapacity / 2 ) ? kMaxCapacity : cap * 2;
+    }
     attachTooltip( "Double the buffer capacity" );
 
     ImGui::SameLine();
-    if ( cap <= kMinMaxDiv2 ) ImGui::BeginDisabled();
-    if ( ImGui::SmallButton( "\xc3\xb7" "2##hlf" ) ) cap = std::max( cap / 2, kMinMaxDiv2 );
-    if ( cap <= kMinMaxDiv2 ) ImGui::EndDisabled();
+    {
+        ScopedDisabled lock( cap <= kMinMaxDiv2 );
+        if ( ghostButton( "\xc3\xb7" "2##hlf" ) ) cap = std::max( cap / 2, kMinMaxDiv2 );
+    }
     attachTooltip( "Halve the buffer capacity" );
 
     return changed;
@@ -230,16 +220,16 @@ bool fftCadenceRow( const char* id, FftCadence& c ) {
     bool changed = false;
     ImGui::PushID( id );
 
-    changed |= ImGui::Checkbox( "Every frame##evfr", &c.every_frame );
+    changed |= toggleChip( "Every frame##evfr", c.every_frame, Theme::accent() );
     attachTooltip( "Recomputes the transform on every rendered frame \xe2\x80\x94 "
                    "accurate but costly on large windows." );
 
     ImGui::SameLine();
-    char lbl[32];
-    std::snprintf( lbl, sizeof( lbl ), "Recompute: %.2f s", (double)c.interval_s );
-    ImGui::SetNextItemWidth( 170.f );
-    changed |= ImGui::SliderFloat( "##ivl", &c.interval_s, 0.05f, 10.0f, lbl,
-                                   ImGuiSliderFlags_Logarithmic );
+    if ( inlineFloat( "Recompute", "##ivl", &c.interval_s, 130.f, "%.2fs" ) )
+        changed = true;
+    // Compact drag field replaces the slider: clamp to the interval that was
+    // previously the slider's range.
+    c.interval_s = std::clamp( c.interval_s, 0.05f, 10.0f );
 
     ImGui::PopID();
     return changed;
@@ -266,59 +256,34 @@ std::span<const CompInfo> standardComponents() {
     return s_comps;
 }
 
+// The component toggles are a multi-select whose entries carry the standard
+// curve colours, which is exactly the library's segmented bar. Bit order is
+// preserved: item i is bit (1<<i), and disallowed entries are hidden by passing
+// allowed_mask through, so the mask argument keeps its documented meaning.
+bool componentSegmentedRow( const char* id, unsigned& mask, unsigned allowed_mask,
+                            bool compact ) {
+    const auto comps = standardComponents();
+    std::vector<SegmentItem> items;
+    items.reserve( comps.size() );
+    for ( int i = 0; i < (int)comps.size(); ++i )
+        items.push_back( SegmentItem{ compact ? componentShortLabel( i ) : comps[i].suffix,
+                                      comps[i].col } );
+    return segmentedMulti( id, items.data(), (int)items.size(), mask, allowed_mask );
+}
+
 bool componentToggleRow( const char* id, unsigned& mask, unsigned allowed_mask, const char* prefix ) {
-    bool changed = false;
-    bool first   = true;
-    ImGui::PushID( id );
     if ( prefix && prefix[0] ) {
         ImGui::TextDisabled( "%s", prefix );
-        first = false;
+        ImGui::SameLine();
     }
-    const auto comps = standardComponents();
-    for ( int i = 0; i < (int)comps.size(); ++i ) {
-        const unsigned bit = 1u << i;
-        if ( !( allowed_mask & bit ) ) continue;
-        if ( !first ) ImGui::SameLine();
-        first = false;
-        bool on = ( mask & bit ) != 0;
-        ImGui::PushID( i );
-        ImGui::PushStyleColor( ImGuiCol_Text, comps[i].col );
-        if ( ImGui::Checkbox( comps[i].suffix, &on ) ) {
-            changed = true;
-            if ( on ) mask |= bit;
-            else      mask &= ~bit;
-        }
-        ImGui::PopStyleColor();
-        ImGui::PopID();
-        attachTooltip( "%s", componentTooltip( i ) );
-    }
-    ImGui::PopID();
+    const bool changed = componentSegmentedRow( id, mask, allowed_mask, false );
+    attachTooltip( "Toggle which components the plot draws" );
     return changed;
 }
 
 bool componentToggleRowCompact( const char* id, unsigned& mask, unsigned allowed_mask ) {
-    bool changed = false;
-    bool first   = true;
-    ImGui::PushID( id );
-    const auto comps = standardComponents();
-    for ( int i = 0; i < (int)comps.size(); ++i ) {
-        const unsigned bit = 1u << i;
-        if ( !( allowed_mask & bit ) ) continue;
-        if ( !first ) ImGui::SameLine();
-        first = false;
-        bool on = ( mask & bit ) != 0;
-        ImGui::PushID( i );
-        ImGui::PushStyleColor( ImGuiCol_Text, comps[i].col );
-        if ( ImGui::Checkbox( componentShortLabel( i ), &on ) ) {
-            changed = true;
-            if ( on ) mask |= bit;
-            else      mask &= ~bit;
-        }
-        ImGui::PopStyleColor();
-        ImGui::PopID();
-        attachTooltip( "%s", componentTooltip( i ) );
-    }
-    ImGui::PopID();
+    const bool changed = componentSegmentedRow( id, mask, allowed_mask, true );
+    attachTooltip( "Toggle which components the plot draws" );
     return changed;
 }
 

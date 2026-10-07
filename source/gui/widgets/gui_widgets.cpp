@@ -13,6 +13,7 @@
 #include <sstream>
 #include <unordered_map>
 #include "system/system_parameters.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/widgets/controls.hpp"
 
@@ -24,7 +25,9 @@ namespace {
 // otherwise snap back to the last committed value on the next frame).
 std::unordered_map<std::string, PHOENIX::ParamValue> g_param_edits;
 
-constexpr ImVec4 kInvalidColor{ 0.75f, 0.20f, 0.20f, 0.55f };
+// Validation tint for an out-of-range edit: the theme's danger colour, kept
+// translucent so the field's text stays readable. Was a hardcoded literal.
+ImVec4 invalidColor() { return Theme::withAlpha( Theme::danger(), 0.55f ); }
 
 bool inRealRange( const PHOENIX::ParameterDescriptor& d, Type::real v ) {
     if ( d.min && v < *d.min ) return false;
@@ -103,13 +106,11 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
     bool changed = false;
     for ( int i = 0; i < count; i++ ) {
         if ( i > 0 ) ImGui::SameLine();
-        const bool disabled = ( disabled_mask >> i ) & 1u;
-        if ( disabled ) ImGui::BeginDisabled();
+        ScopedDisabled lock( ( disabled_mask >> i ) & 1u );
         if ( ImGui::RadioButton( names[i], idx == i ) ) {
             idx     = i;
             changed = true;
         }
-        if ( disabled ) ImGui::EndDisabled();
     }
     return changed;
 }
@@ -124,7 +125,7 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
     // The default theme sets no frame border, so both the colour and the border
     // size must be pushed for the tint to be visible.
     if ( active ) {
-        ImGui::PushStyleColor( ImGuiCol_Border, ImVec4( 0.36f, 0.68f, 0.98f, 0.95f ) );
+        ImGui::PushStyleColor( ImGuiCol_Border, Theme::withAlpha( Theme::accent(), 0.95f ) );
         ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 1.5f );
     }
 
@@ -215,11 +216,13 @@ bool tintedButton( const char* label, const ImVec2& size, ImVec4 base ) {
 } // namespace
 
 bool accentButton( const char* label, const ImVec2& size ) {
-    return tintedButton( label, size, ImVec4( 0.20f, 0.55f, 0.35f, 1.f ) );
+    // The primary action now follows the active theme's accent instead of a
+    // hardcoded green, so it tracks the compiled-in / selected theme.
+    return tintedButton( label, size, Theme::accent() );
 }
 
 bool dangerButton( const char* label, const ImVec2& size ) {
-    return tintedButton( label, size, ImVec4( 0.62f, 0.18f, 0.18f, 1.f ) );
+    return tintedButton( label, size, Theme::danger() );
 }
 
 bool toggleSwitch( const char* id, bool& v ) {
@@ -282,7 +285,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             double v = buffer_it != g_param_edits.end() ? (double)std::get<Type::real>( buffer_it->second )
                                                         : (double)live;
             const bool was_invalid = buffer_it != g_param_edits.end();
-            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
+            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, invalidColor() );
 
             bool edited;
             if ( keepsPlainInput( d ) ) {
@@ -320,7 +323,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             const int live = std::get<int>( cur );
             int v = buffer_it != g_param_edits.end() ? std::get<int>( buffer_it->second ) : live;
             const bool was_invalid = buffer_it != g_param_edits.end();
-            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
+            if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, invalidColor() );
 
             bool edited = false;
             if ( d.choices && d.choices[0] != '\0' ) {
@@ -361,8 +364,11 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
         }
         case ParamType::Bool: {
             bool v = std::get<bool>( staged ? *staged : d.get( sys ) );
-            const bool changed = d.use_toggle ? toggleSwitch( id.c_str(), v )
-                                              : ImGui::Checkbox( id.c_str(), &v );
+            // Every boolean parameter now renders as the themed ON/OFF switch
+            // (the "##name" id doubles as the switch's id; the caller draws the
+            // display name). d.use_toggle no longer changes the widget, only the
+            // legacy call sites did.
+            const bool changed = toggleSwitch( id.c_str(), v );
             if ( changed ) return ParamValue{ v };
             break;
         }
@@ -408,7 +414,7 @@ bool renderMessageBox( const char* id, const char* message, const char* ok_label
 
     ImGui::TextWrapped( "%s", message ? message : "" );
     ImGui::Separator();
-    const bool dismissed = ImGui::Button( ok_label ? ok_label : "OK" );
+    const bool dismissed = accentButton( ok_label ? ok_label : "OK" );
     if ( dismissed ) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return dismissed;
@@ -421,13 +427,13 @@ ConfirmResult renderConfirmBox( const char* id, const char* message ) {
 
     ImGui::TextWrapped( "%s", message ? message : "" );
     ImGui::Separator();
-    if ( ImGui::Button( "OK" ) ) {
+    if ( accentButton( "OK" ) ) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return ConfirmResult::Confirmed;
     }
     ImGui::SameLine();
-    if ( ImGui::Button( "Cancel" ) ) {
+    if ( ghostButton( "Cancel" ) ) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return ConfirmResult::Cancelled;
