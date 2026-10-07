@@ -2,81 +2,68 @@
 
 #include "gui/windows/snapshot_preview_window.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 #include "imgui.h"
 #include "solver/solver.hpp"
+#include "system/definition/active_system.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/parameter_registry.hpp"
-#include "gui/core/colormap_store.hpp"
+#include "gui/panels/matrix_panel_window.hpp"
+#include "gui/widgets/gui_widgets.hpp"
 
 namespace PHOENIX::Gui {
 
 namespace {
-// Downsample factor so the preview stays small regardless of grid size.
-constexpr int kPreviewSize = 160;
+// Default plot-child height; the Parameters/Envelopes tables scroll below it.
+constexpr float kPreviewPlotHeight = 380.f;
 } // namespace
 
-void SnapshotPreviewWindow::rebuildPreview( GuiContext& ctx ) {
-    preview_dirty_ = false;
-    preview_index_ = snapshot_index;
+void SnapshotPreviewWindow::loadField( GuiContext& ctx, const std::string& component ) {
+    reload_      = false;
+    built_index_ = snapshot_index;
     if ( snapshot_index < 0 || snapshot_index >= (int)ctx.snapshots.snapshots.size() )
         return;
 
     auto& s = ctx.snapshots.snapshots[snapshot_index];
-    // Preview the first captured state component (the primary wavefunction).
-    const Type::host_vector<Type::complex>* wf = nullptr;
-    for ( const auto& [name, v] : s.states )
-        if ( !v.empty() ) { wf = &v; break; }
-    if ( !wf )
+
+    // The requested component, else the first captured state component.
+    const Type::host_vector<Type::complex>* wf =
+        component.empty() ? nullptr : s.state( component );
+    if ( !wf ) {
+        for ( const auto& [name, v] : s.states )
+            if ( !v.empty() ) { wf = &v; break; }
+    }
+    if ( !wf || wf->empty() )
         return; // disk-only not yet loaded; nothing to show
 
-    const int W = kPreviewSize, H = kPreviewSize;
-    preview_.init( W, H );
+    // The snapshot may have been captured on a different grid — only ever feed
+    // the panel exactly the captured data.
+    const int N_c = (int)( s.N_c ? s.N_c : ctx.system().p.N_c );
+    const int N_r = (int)( s.N_r ? s.N_r : ctx.system().p.N_r );
+    if ( N_c <= 0 || N_r <= 0 || (int)wf->size() < N_c * N_r )
+        return;
 
-    // Downsample the field abs2 into the preview pixels.
-    const size_t Nc = ctx.system().p.N_c;
-    const size_t Nr = ctx.system().p.N_r;
-    if ( Nc == 0 || Nr == 0 ) return;
-    // The snapshot may have been captured on a different grid — never index
-    // beyond the loaded data.
-    if ( wf->size() < Nc * Nr ) return;
-
-    // Value at the preview texel (r, c) for the current mode.
-    const auto sampleValue = [&]( int r, int c ) -> double {
-        const size_t sr = std::min( (size_t)( (double)r * Nr / H ), Nr - 1 );
-        const size_t sc = std::min( (size_t)( (double)c * Nc / W ), Nc - 1 );
-        const auto&   z = (*wf)[sr * Nc + sc];
-        if      ( preview_mode_ == 1 ) return (double)Math::real( z );
-        else if ( preview_mode_ == 2 ) return (double)Math::imag( z );
-        else                           return (double)Math::abs2( z );
-    };
-
-    // Determine value range from the (downsampled) data.
-    double vmin = 1e30, vmax = -1e30;
-    for ( int r = 0; r < H; r++ ) {
-        for ( int c = 0; c < W; c++ ) {
-            const double v = sampleValue( r, c );
-            vmin = std::min( vmin, v );
-            vmax = std::max( vmax, v );
-        }
-    }
-    const double range = vmax - vmin;
-    const double scale = ( range > 1e-30 && std::isfinite( range ) ) ? 1.0 / range : 0.0;
-
-    ColorPalette& cp = ctx.colormaps.resolve( colormap_idx_, /*is_phase=*/false );
-    for ( int r = 0; r < H; r++ ) {
-        for ( int c = 0; c < W; c++ ) {
-            const double t = ( sampleValue( r, c ) - vmin ) * scale;
-            auto& col = cp.getColor( t );
-            preview_.pix[r * W + c] = sf::Vertex( sf::Vector2f( c + 0.5f, r + 0.5f ),
-                                                  sf::Color( col.r, col.g, col.b ) );
-        }
-    }
-    preview_.upload();
+    // Feed the snapshot state into the embedded panel as a result panel so the
+    // 2D / 1D / 3D views, scales, colormaps and colorbars behave exactly as in
+    // the Matrix View windows. result_dirty makes renderMatrixPanelBody re-blit
+    // (and re-size its image to N_c x N_r) on the next call.
+    frame_panel_.selected          = -1; // never bound to the live registry
+    frame_panel_.is_result         = true;
+    frame_panel_.result_is_complex = true;
+    frame_panel_.result_complex    = *wf;
+    frame_panel_.result_real.clear();
+    frame_panel_.result_N_c        = N_c;
+    frame_panel_.result_N_r        = N_r;
+    frame_panel_.result_L_x        = (float)ctx.system().p.L_x;
+    frame_panel_.result_L_y        = (float)ctx.system().p.L_y;
+    frame_panel_.result_t          = s.time;
+    frame_panel_.result_label      = component.empty() ? s.label : component;
+    frame_panel_.result_dirty      = true;
+    frame_panel_.title             = s.label + "##snapprev_view";
 }
 
 void SnapshotPreviewWindow::render( GuiContext& ctx ) {
@@ -88,7 +75,7 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
 
     auto& s = ctx.snapshots.snapshots[snapshot_index];
 
-    ImGui::SetNextWindowSize( ImVec2( 480, 460 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 640, 700 ), ImGuiCond_FirstUseEver );
     if ( !beginWindow( ctx, "Snapshot Preview##snapprev", &open ) ) {
         endWindow();
         return;
@@ -99,32 +86,61 @@ void SnapshotPreviewWindow::render( GuiContext& ctx ) {
     ImGui::TextDisabled( "t = %.4g ps", (double)s.time );
     ImGui::Separator();
 
+    // Field selector: the snapshot's captured state components, labelled from
+    // the active system document. Empty when nothing was captured.
     {
-        static const char* modes[] = { "Abs\xC2\xB2", "Real", "Imag" };
-        int mode = preview_mode_;
-        if ( ImGui::Combo( "##snaprev_mode", &mode, modes, 3 ) ) {
-            preview_mode_  = mode;
-            preview_dirty_ = true;
+        std::vector<std::pair<std::string, std::string>> fields;
+        const System::SystemDocument& doc = System::activeDocument();
+        for ( int mi : doc.stateMatrices() ) {
+            const System::MatrixDecl& d = doc.matrices[(std::size_t)mi];
+            if ( s.state( d.name ) )
+                fields.emplace_back( d.name, d.label.empty() ? d.name : d.label );
         }
-        ImGui::SameLine();
-        if ( ctx.colormaps.combo( "##snaprev_cmap", colormap_idx_ ) )
-            preview_dirty_ = true;
-        ImGui::SameLine();
-        if ( ImGui::Button( "Refresh##snaprev" ) )
-            preview_dirty_ = true;
+
+        if ( !fields.empty() ) {
+            int cur = 0;
+            for ( int i = 0; i < (int)fields.size(); ++i )
+                if ( fields[i].first == field_ ) { cur = i; break; }
+            if ( field_.empty() ) {
+                field_  = fields[cur].first;
+                reload_ = true;
+            }
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted( "Field" );
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 240.f );
+            if ( ImGui::BeginCombo( "##snaprev_field", fields[cur].second.c_str() ) ) {
+                for ( int i = 0; i < (int)fields.size(); ++i ) {
+                    const bool sel = ( i == cur );
+                    if ( ImGui::Selectable( fields[i].second.c_str(), sel ) ) {
+                        field_  = fields[i].first;
+                        reload_ = true;
+                    }
+                    if ( sel ) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            attachTooltip( "Which captured state component to show." );
+        }
     }
 
     bool has_data = false;
     for ( const auto& [name, v] : s.states )
         if ( !v.empty() ) { has_data = true; break; }
+
     if ( !has_data ) {
         ImGui::TextWrapped( "Snapshot has no RAM matrix data (disk-only, not loaded). "
                             "Restore it first, or it will load on restore." );
     } else {
-        if ( preview_dirty_ || preview_index_ != snapshot_index )
-            rebuildPreview( ctx );
-        if ( preview_.valid() )
-            ImGui::Image( preview_.imguiTextureId(), ImVec2( 300, 300 ) );
+        if ( reload_ || built_index_ != snapshot_index )
+            loadField( ctx, field_ );
+        // A full MatrixPanel body (2D / 1D / 3D + scales + colormaps +
+        // colorbars), exactly like the Matrix View windows.
+        if ( ImGui::BeginChild( "##snaprev_plot", ImVec2( 0.f, kPreviewPlotHeight ),
+                                ImGuiChildFlags_Borders ) )
+            renderMatrixPanelBody( ctx, frame_panel_ );
+        ImGui::EndChild();
     }
 
     ImGui::Separator();

@@ -97,11 +97,27 @@ class SolverControl {
             paused_ = true;
             st_->paused.store( true );
         }
-        constexpr int kMaxWaitMs = 500;
+        // Wait for the solver thread to confirm it is parked. A long in-flight
+        // step (a whole output cadence on the wall-clock channels) can exceed
+        // the old 500 ms budget; the bound is generous so a slow but healthy
+        // step still settles. Callers read pauseConfirmed() and refuse to
+        // mutate device state when it never settled.
+        constexpr int kMaxWaitMs = 2000;
         for ( int i = 0; i < kMaxWaitMs && !st_->solver_actually_paused.load(); ++i )
             std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
-        return !was_paused && st_->solver_actually_paused.load();
+        pause_confirmed_ = st_->solver_actually_paused.load();
+        return !was_paused && pause_confirmed_;
     }
+
+    /**
+     * @brief Whether the solver thread confirmed it was idle during the last
+     * pauseForUpdate() call.
+     *
+     * False when no solver thread is attached, or when it did not park within
+     * the wait budget. A caller that is about to mutate device matrices MUST
+     * check this and abort otherwise (see ScopedSolverPause::confirmed()).
+     */
+    [[nodiscard]] bool pauseConfirmed() const { return pause_confirmed_; }
 
     /** @brief Resume iff @p auto_paused is true (the value returned by pauseForUpdate()). */
     void resumeAfterUpdate( bool auto_paused ) {
@@ -177,13 +193,17 @@ class SolverControl {
     static constexpr std::chrono::milliseconds kDebounceDelay{ 250 }; ///< settle time before the deferred dirty fires
     std::chrono::steady_clock::time_point last_edit_{};              ///< time of the most recent debounced edit
     bool dirty_pending_ = false;                                     ///< a deferred dirty flag is waiting
+    bool pause_confirmed_ = false;                                   ///< whether the last pauseForUpdate() saw the solver park
 };
 
 /** @brief RAII guard for "pause solver -> mutate parameters/matrices -> resume". */
 class ScopedSolverPause {
    public:
     /** @brief Pause (if needed) for the guard's lifetime. */
-    explicit ScopedSolverPause( SolverControl& ctl ) : ctl_( ctl ), auto_paused_( ctl.pauseForUpdate() ) {}
+    explicit ScopedSolverPause( SolverControl& ctl ) : ctl_( ctl ), auto_paused_( ctl.pauseForUpdate() ), confirmed_( ctl.pauseConfirmed() ) {}
+
+    /** @brief Whether the solver thread confirmed it was idle before the mutation. */
+    [[nodiscard]] bool confirmed() const { return confirmed_; }
 
     /** @brief Resume iff this guard was the one that auto-paused. */
     ~ScopedSolverPause() { ctl_.resumeAfterUpdate( auto_paused_ ); }
@@ -195,6 +215,7 @@ class ScopedSolverPause {
    private:
     SolverControl& ctl_;         ///< the control this guard pauses.
     bool           auto_paused_; ///< whether this guard performed the pause.
+    bool           confirmed_;   ///< whether the solver confirmed idleness
 };
 
 } // namespace PHOENIX::Gui

@@ -295,28 +295,70 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
     // Disk-only snapshots: load files into the RAM fields before restoring.
     loadToRam( solver, s );
 
-    // Rebuild envelopes (if flagged) so the pulse/pump/potential layout
-    // matches the snapshot — not just the wavefunction.
-    if ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) {
-        for ( const auto& [key, run] : s.envelopes )
-            sys.rebuildEnvelope( key, run );
-        // Re-evaluate all envelope matrices + reseed wavefunction/reservoir
-        // from the (now restored) envelopes. Reconstructs device memory, so
-        // the CUDA graph must be recaptured (parameters_are_dirty).
-        solver.initializeMatricesFromSystem();
+    const bool do_params    = ( reset_flags & PHOENIX::SystemParameters::ResetParams ) != 0;
+    const bool do_envelopes = ( reset_flags & PHOENIX::SystemParameters::ResetEnvelopes ) != 0;
+
+    // Parameters first: they feed the envelope rebuild below. Unlike "Reset to
+    // Initial", a snapshot restore must adopt the SNAPSHOT's captured values,
+    // not the run-start ones, so s.params / s.system_values are applied directly
+    // instead of resetSimulationState() (which restores initial_*).
+    //
+    // The solver-derived grid geometry is preserved exactly as
+    // resetSimulationState() does: initial_kernel_parameters is snapshotted
+    // before Solver::initialize() derives the halo/subgrid layout, so reverting
+    // those fields would make every kernel read garbage.
+    if ( do_params ) {
+        const Type::uint32 saved_halo_size       = sys.kernel_parameters.halo_size;
+        const Type::uint32 saved_subgrid_N_c     = sys.kernel_parameters.subgrid_N_c;
+        const Type::uint32 saved_subgrid_N_r     = sys.kernel_parameters.subgrid_N_r;
+        const Type::uint32 saved_subgrid_N2      = sys.kernel_parameters.subgrid_N2;
+        const Type::uint32 saved_subgrid_N2_halo = sys.kernel_parameters.subgrid_N2_with_halo;
+        const Type::uint32 saved_subgrid_row_off = sys.kernel_parameters.subgrid_row_offset;
+
+        sys.kernel_parameters = s.params;
+        for ( const auto& [name, v] : s.system_values )
+            sys.setSystemValue( name, v );
+
+        sys.kernel_parameters.halo_size            = saved_halo_size;
+        sys.kernel_parameters.subgrid_N_c          = saved_subgrid_N_c;
+        sys.kernel_parameters.subgrid_N_r          = saved_subgrid_N_r;
+        sys.kernel_parameters.subgrid_N2           = saved_subgrid_N2;
+        sys.kernel_parameters.subgrid_N2_with_halo = saved_subgrid_N2_halo;
+        sys.kernel_parameters.subgrid_row_offset   = saved_subgrid_row_off;
+        sys.evaluateDerivedFormulas();
+        // Parity with the old resetSimulationState() path: re-queue the timeline
+        // replay when parameters are restored.
+        sys.timeline.resetReplay();
     }
 
-    // Restore parameters (if flagged) from the snapshot.
-    if ( reset_flags & PHOENIX::SystemParameters::ResetParams )
-        sys.resetSimulationState( PHOENIX::SystemParameters::ResetParams );
+    // Rebuild envelope MATRICES from the restored definitions, into EXISTING
+    // storage. ensureMatrix() grows a slot whose group count changed since the
+    // snapshot; that is the only device reallocation on this path, and the
+    // caller rebuilds the GUI registries afterwards.
+    //
+    // Deliberately NOT initializeMatricesFromSystem(): that reconstructs every
+    // DeviceMatrix, which invalidates the panel/envelope registry pointers (the
+    // GUI holds raw DeviceMatrix*) and frees memory the recorded execution plan
+    // still references. reinitializeEnvelopeMatrices() re-evaluates into the
+    // current storage, exactly like restoreInitial().
+    if ( do_envelopes ) {
+        for ( const auto& [key, run] : s.envelopes )
+            sys.rebuildEnvelope( key, run );
+        for ( const System::EnvelopeSlot& slot : sys.envelope_registry.slots() ) {
+            if ( !slot.envelope || slot.envelope->size() == 0 ) continue;
+            solver.ensureMatrix( slot.name, std::max( 1, slot.envelope->groupSize() ) );
+        }
+        reinitializeEnvelopeMatrices( solver );
+    }
 
-    // Always restore the state host data to the device, matched by component
-    // name. Guard against empty data (e.g. disk load failed / grid mismatch) so
-    // a broken snapshot can't wipe the live matrices.
+    // Restore the state into BOTH the current and the step buffer, matched by
+    // component name. The buffer copy matters: the next swapBuffers() would
+    // otherwise bring stale propagated data back as the active wavefunction.
     for ( const MatrixContainer::StateComponent& c : mat.components() ) {
         const auto it = s.states.find( c.name );
-        if ( it != s.states.end() && !it->second.empty() )
-            c.current->setFromHost( it->second );
+        if ( it == s.states.end() || it->second.empty() ) continue;
+        c.current->setFromHost( it->second );
+        if ( c.buffer ) c.buffer->setFromHost( it->second );
     }
     sys.p.t = s.time;
     PHOENIX::print::info( "Restored snapshot: " + s.label );

@@ -502,6 +502,12 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
 
             for ( ;; ) {
                 if ( system.p.t >= system.t_max || st.stop.load() ) break;
+                // Honour a pause request between steps, not only at the top of
+                // the outer pass: a pass can otherwise run for a whole output
+                // cadence (up to the wall-clock GUI interval), which is long
+                // enough for the GUI's pause handshake to time out and mutate
+                // matrices while this thread is still iterating.
+                if ( st.paused.load() ) break;
                 const double now_active = active_wall +
                     std::chrono::duration<double>( std::chrono::steady_clock::now() - pass_start ).count();
                 bool any_due = false;

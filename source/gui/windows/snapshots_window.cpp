@@ -7,9 +7,11 @@
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/timeline_recorder.hpp"
 #include "gui/core/window_frame.hpp"
+#include "gui/envelope/envelope_registry.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/windows/snapshot_manager.hpp"
 #include "gui/windows/window_registry.hpp"
@@ -108,12 +110,12 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled( !has_selection );
-    if ( ImGui::SmallButton( "Rename##snapren" ) && has_selection )
+    if ( ImGui::Button( "Rename##snapren" ) && has_selection )
         ImGui::OpenPopup( "Rename Snapshot##snpren" );
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled( !has_selection );
-    if ( ImGui::SmallButton( "Compare##snapcmp" ) && has_selection )
+    if ( ImGui::Button( "Compare##snapcmp" ) && has_selection )
         ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
     ImGui::EndDisabled();
     attachTooltip( "Open the comparison tool for this snapshot — side-by-side, a computed\n"
@@ -171,29 +173,44 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     // The buttons above are disabled without one; the guard here is what keeps
     // that true for any other path into this block.
     const bool snap_action = ( take_snap || restore_snap || restore_initial || delete_snap ) && ctx.hasSolver();
+    bool did_action = false;
     if ( snap_action ) {
         Solver& solver = ctx.solver();
         ScopedSolverPause pause( ctx.solver_ctl );
-        if ( take_snap )         snapshots.take( solver );
-        if ( delete_snap )       snapshots.removeSelected( solver );
-        if ( restore_snap )      snapshots.restoreSelected( solver, reset_flags_ );
-        if ( restore_initial )   snapshots.restoreInitial( solver, reset_flags_ );
+        // The guard can give up waiting if the solver thread does not park in
+        // time (a long in-flight step). Mutating device matrices then races the
+        // solver thread on host_data + CUDA graph memory, so refuse instead of
+        // corrupting the run.
+        if ( !pause.confirmed() ) {
+            ctx.notifications.push( NotificationLevel::Warning, "Snapshot action skipped",
+                                    "The solver could not be paused in time. Pause the run and try again." );
+        } else {
+            if ( take_snap )         snapshots.take( solver );
+            if ( delete_snap )       snapshots.removeSelected( solver );
+            if ( restore_snap )      snapshots.restoreSelected( solver, reset_flags_ );
+            if ( restore_initial )   snapshots.restoreInitial( solver, reset_flags_ );
 
-        // Restore/reset may have re-initialized matrices (device pointers
-        // changed) or rebuilt envelopes/params — force a CUDA graph recapture.
-        if ( restore_snap || restore_initial ) {
-            solver.parameters_are_dirty.store( true );
+            // Restore/reset may have grown an envelope slot (ensureMatrix) or
+            // otherwise rebuilt device storage — force a CUDA graph recapture
+            // and re-resolve the GUI registries, whose raw DeviceMatrix
+            // pointers would otherwise dangle.
+            if ( restore_snap || restore_initial ) {
+                solver.parameters_are_dirty.store( true );
+                ctx.matrices.build( solver );
+                ctx.envelopes.build( solver );
+            }
+            did_action = true;
         }
     }
 
-    // Gated on snap_action, not on the raw button flags: without a solver the
-    // action above did not run, so there is nothing to record.
-    if ( snap_action && take_snap && !snapshots.snapshots.empty() )
+    // Gated on did_action, not on the raw button flags: a refused pause (or no
+    // solver) means the action never ran, so there is nothing to record.
+    if ( did_action && take_snap && !snapshots.snapshots.empty() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "snapshot",
             snapshots.snapshots.back().label,
             sys.iteration, sys.p.t );
-    if ( snap_action && restore_snap && snapshots.hasSelection() )
+    if ( did_action && restore_snap && snapshots.hasSelection() )
         ctx.timeline_recorder.record(
             EventCategory::Snapshot, "restore",
             snapshots.snapshots[snapshots.selected].label,
@@ -209,7 +226,7 @@ bool SnapshotsWindow::renderResetFlagsPopup( const char* id, bool for_reset ) {
     bool changed = false;
     char btn[64];
     snprintf( btn, sizeof( btn ), "\xe2\x8b\xb1##%s", id ); // ⋱
-    if ( ImGui::SmallButton( btn ) )
+    if ( ImGui::Button( btn ) )
         ImGui::OpenPopup( id );
     if ( ImGui::BeginPopup( id ) ) {
         ImGui::TextUnformatted( "Restore:" );
