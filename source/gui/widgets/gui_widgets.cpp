@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include "system/system_parameters.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/widgets/controls.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -222,25 +223,10 @@ bool dangerButton( const char* label, const ImVec2& size ) {
 }
 
 bool toggleSwitch( const char* id, bool& v ) {
-    const ImVec2  p       = ImGui::GetCursorScreenPos();
-    ImDrawList*   draw    = ImGui::GetWindowDrawList();
-    const float   height  = ImGui::GetFrameHeight();
-    const float   width   = height * 1.55f;
-    const float   radius  = height * 0.50f;
-
-    const bool clicked = ImGui::InvisibleButton( id, ImVec2( width, height ) );
-    if ( clicked ) v = !v;
-
-    ImU32 col_bg;
-    if ( ImGui::IsItemHovered() )
-        col_bg = v ? IM_COL32( 145 + 20, 211, 68 + 20, 255 ) : IM_COL32( 218 - 20, 218 - 20, 218 - 20, 255 );
-    else
-        col_bg = v ? IM_COL32( 145, 211, 68, 255 ) : IM_COL32( 218, 218, 218, 255 );
-
-    draw->AddRectFilled( p, ImVec2( p.x + width, p.y + height ), col_bg, height * 0.5f );
-    draw->AddCircleFilled( ImVec2( v ? ( p.x + width - radius ) : ( p.x + radius ), p.y + radius ),
-                           radius - 1.5f, IM_COL32( 255, 255, 255, 255 ) );
-    return clicked;
+    // Thin forwarder to the shared, theme-aware switch (gui/widgets/controls.hpp).
+    // The old hardcoded green is gone: the ON fill now follows the active theme's
+    // accent, so the switch tracks whichever theme is compiled in.
+    return switchControl( id, v );
 }
 
 bool histWindowSlider( const char* id, int& value, int min_value, int max_value ) {

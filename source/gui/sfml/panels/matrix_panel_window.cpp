@@ -7,11 +7,14 @@
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
+#include "gui/core/theme_palette.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/render/panel_export.hpp"
+#include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/plot_controls.hpp"
 
@@ -36,23 +39,23 @@ ColorizeKey colorizeKey( const MatrixPanel& p ) {
 }
 
 // The line-cut component toggles are stored as individual bools
-// (show_abs_curve & co — layout persistence serialises those), while
-// componentToggleRow operates on a bitmask. These two convert between the
-// views; linecut_comp_mask on MatrixPanel is rebuilt from the bools each frame.
-unsigned linecutMaskFromBools( const MatrixPanel& p ) {
+// (show_abs_curve & co — layout persistence serialises those), while the
+// segmented component bar operates on a small bitmask. This converts the bools
+// into the segment-mask order (Abs, Re, Im, Arg).
+unsigned linecutSegMaskFromBools( const MatrixPanel& p ) {
     unsigned mask = 0;
-    if ( p.show_abs_curve ) mask |= CompAbs;
-    if ( p.show_re_curve  ) mask |= CompRe;
-    if ( p.show_im_curve  ) mask |= CompIm;
-    if ( p.show_arg_curve ) mask |= CompArg;
+    if ( p.show_abs_curve ) mask |= 1u << 0;
+    if ( p.show_re_curve  ) mask |= 1u << 1;
+    if ( p.show_im_curve  ) mask |= 1u << 2;
+    if ( p.show_arg_curve ) mask |= 1u << 3;
     return mask;
 }
 
-void applyMaskToBools( MatrixPanel& p, unsigned mask ) {
-    p.show_abs_curve = ( mask & CompAbs ) != 0;
-    p.show_re_curve  = ( mask & CompRe  ) != 0;
-    p.show_im_curve  = ( mask & CompIm  ) != 0;
-    p.show_arg_curve = ( mask & CompArg ) != 0;
+void applyLinecutSegMask( MatrixPanel& p, unsigned mask ) {
+    p.show_abs_curve = ( mask & ( 1u << 0 ) ) != 0;
+    p.show_re_curve  = ( mask & ( 1u << 1 ) ) != 0;
+    p.show_im_curve  = ( mask & ( 1u << 2 ) ) != 0;
+    p.show_arg_curve = ( mask & ( 1u << 3 ) ) != 0;
 }
 } // namespace
 
@@ -90,19 +93,41 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                     : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
     const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
 
-    // Groups wrap onto a new row via beginToolbarGroup when they do not fit;
-    // per-view-mode controls are hidden (not disabled) — except result-panel
-    // state restrictions, which stay BeginDisabled.
-    //
-    // Tighter vertical spacing for the toolbar only: the groups are two rows
-    // (caption + controls) each, so the default ItemSpacing.y makes the wrapped
-    // rows look far apart. The horizontal spacing is left alone.
-    ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing,
-                         ImVec2( ImGui::GetStyle().ItemSpacing.x, 3.f ) );
+    const ImVec4 accent = Theme::accent();
 
-    beginToolbarGroup( "Source" );
-    {
-        ImGui::SetNextItemWidth( 200.f );
+    // Toolbars use the original-card inline mode: a clicked bubble expands into
+    // its own slot in the flow and pushes the following items to the right / onto
+    // the next row. The stacked and floating-panel modes remain available.
+    const ToolbarExpandMode expand_mode   = ToolbarExpandMode::InlineOriginal;
+    const bool              inline_mode   = ( expand_mode != ToolbarExpandMode::FloatingPanel );
+    const bool              stacked_bodies = ( expand_mode == ToolbarExpandMode::Inline );
+
+    // A bubble is tinted when its settings differ from the defaults, so the
+    // collapsed bar still communicates panel state. Stride is deliberately not
+    // part of this: it is auto-initialised per grid (PanelManager) to a value
+    // that is rarely 4, and it is a performance knob rather than a setting the
+    // user is likely to have "changed".
+    const bool scale_active = p.log_scale || p.use_manual_range || p.colormap_idx != -1;
+    const bool view_active  = !p.square_aspect || p.fft_shift || !p.show_colorbar || p.show_axis_ticks;
+    const bool inter_active = p.linked_zoom || p.frozen || p.download_every > 1;
+    const bool hist_active  = !p.show_history_region;
+    const bool track_active = p.topology_tool || p.line_tool || p.point_tool;
+
+    ImVec2 pos_src( 0, 0 ), pos_scale( 0, 0 ), pos_view( 0, 0 ), pos_inter( 0, 0 ),
+           pos_hist( 0, 0 ), pos_track( 0, 0 ), pos_export( 0, 0 );
+    bool just_src = false, just_scale = false, just_view = false, just_inter = false,
+         just_hist = false, just_track = false, just_export = false;
+
+    // Opens one group's detached panel (floating-panel mode).
+    auto panel_open = [&]( const char* name, bool* open, bool just, const ImVec2& pos ) -> bool {
+        if ( just ) ImGui::SetNextWindowPos( ImVec2( pos.x, pos.y + 4.f ), ImGuiCond_Always );
+        const std::string id = std::string( name ) + "###mpcard" + std::to_string( p.panel_id ) + name;
+        return beginToolbarPanel( id.c_str(), open );
+    };
+
+    // --- group bodies (shared by every expansion mode) ----------------------
+    auto body_source = [&]() {
+        ImGui::SetNextItemWidth( stacked_bodies ? 240.f : 200.f );
         const char* combo_preview = ctx.matrices.validIndex( p.selected )
             ? ctx.matrices[p.selected].label.c_str()
             : "---";
@@ -111,235 +136,228 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         // the selector is disabled rather than offering to re-bind it to a matrix of
         // some later run — that would silently turn a kept result back into a live
         // view of different data.
-        ImGui::BeginDisabled( p.is_result );
-        if ( ImGui::BeginCombo( "##matsel", combo_preview ) ) {
-            for ( int i = 0; i < ctx.matrices.count(); i++ ) {
-                const auto& d = ctx.matrices[i];
-                const bool disabled = !d.available;
-                if ( disabled ) ImGui::BeginDisabled();
-                bool sel = ( p.selected == i );
-                if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
-                    p.selected     = i;
-                    p.needs_redraw = true; // redraw once even while paused
-                    p.title = d.label + "##view_" + std::to_string( p.panel_id );
-                }
-                if ( disabled ) {
-                    ImGui::EndDisabled();
-                    if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
-                        ImGui::SetTooltip( "Not active in this simulation (enable with matching CLI flag)" );
-                }
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::EndDisabled();
+        { ScopedDisabled lock( p.is_result );
+          if ( ImGui::BeginCombo( "##matsel", combo_preview ) ) {
+              for ( int i = 0; i < ctx.matrices.count(); i++ ) {
+                  const auto& d = ctx.matrices[i];
+                  const bool disabled = !d.available;
+                  if ( disabled ) ImGui::BeginDisabled();
+                  bool sel = ( p.selected == i );
+                  if ( ImGui::Selectable( d.label.c_str(), sel ) ) {
+                      p.selected     = i;
+                      p.needs_redraw = true; // redraw once even while paused
+                      p.title = d.label + "##view_" + std::to_string( p.panel_id );
+                  }
+                  if ( disabled ) {
+                      ImGui::EndDisabled();
+                      if ( ImGui::IsItemHovered( ImGuiHoveredFlags_AllowWhenDisabled ) )
+                          ImGui::SetTooltip( "Not active in this simulation (enable with matching CLI flag)" );
+                  }
+                  if ( sel ) ImGui::SetItemDefaultFocus();
+              }
+              ImGui::EndCombo();
+          } }
 
-        // Display mode selector (complex matrices only).
-        // Enabled on result panels too: the retained buffer holds the raw complex
-        // values, so every mode is still reachable after the run has ended.
+        // Display mode selector (complex matrices only). Enabled on result panels too:
+        // the retained buffer holds the raw complex values, so every mode is still
+        // reachable after the run has ended.
         if ( src_is_complex ) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth( 80.f );
+            if ( !stacked_bodies ) ImGui::SameLine();
+            ImGui::SetNextItemWidth( stacked_bodies ? 240.f : 80.f );
             int mode_int = static_cast<int>( p.display_mode );
             if ( displayModeCombo( "##dmode", mode_int ) )
                 p.display_mode = static_cast<DisplayMode>( mode_int );
         }
 
-        ImGui::SameLine();
-        {
-            // The 2D image and the line cut both resample the panel's retained
-            // buffer, so both work on a result panel. The 3D surface reads the
-            // same retained buffer too (renderMatrixPanelBody / the surface3d
-            // result branch), so all three are reachable on a result panel — as
-            // long as there IS retained data. A result panel with no data yet
-            // (result_N == 0) can only offer the 2D view.
-            static const char* view_labels[] = { "Image", "Line cut", "3D" };
-            int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
-            ImGui::SetNextItemWidth( 90.f );
-            if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
-                for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
-                    const bool item_disabled =
-                        p.is_result && !has_result_data &&
-                        ( i != (int)MatrixPanel::ViewMode::Image2D );
-                    if ( item_disabled ) ImGui::BeginDisabled();
-                    bool sel = ( vm == i );
-                    if ( ImGui::Selectable( view_labels[i], sel ) )
-                        p.view_mode = static_cast<MatrixPanel::ViewMode>( i );
-                    if ( sel ) ImGui::SetItemDefaultFocus();
-                    if ( item_disabled ) ImGui::EndDisabled();
-                }
-                ImGui::EndCombo();
+        // View mode. The 2D image / line cut / 3D surface all resample the panel's
+        // retained buffer, so all three are reachable on a result panel — as long as
+        // there IS retained data.
+        if ( !stacked_bodies ) ImGui::SameLine();
+        static const char* view_labels[] = { "Image", "Line cut", "3D" };
+        int vm = std::clamp( static_cast<int>( p.view_mode ), 0, (int)std::size( view_labels ) - 1 );
+        ImGui::SetNextItemWidth( stacked_bodies ? 240.f : 100.f );
+        if ( ImGui::BeginCombo( "##viewmode", view_labels[vm] ) ) {
+            for ( int i = 0; i < (int)std::size( view_labels ); i++ ) {
+                const bool item_disabled =
+                    p.is_result && !has_result_data &&
+                    ( i != (int)MatrixPanel::ViewMode::Image2D );
+                if ( item_disabled ) ImGui::BeginDisabled();
+                bool sel = ( vm == i );
+                if ( ImGui::Selectable( view_labels[i], sel ) )
+                    p.view_mode = static_cast<MatrixPanel::ViewMode>( i );
+                if ( sel ) ImGui::SetItemDefaultFocus();
+                if ( item_disabled ) ImGui::EndDisabled();
             }
-            attachTooltip( "Switch between 2D image, 1D line-cut, and 3D surface views" );
+            ImGui::EndCombo();
         }
-    }
-    endToolbarGroup();
-    toolbarSeparator( "Scale" );
+    };
 
-    beginToolbarGroup( "Scale" );
-    {
-        // Shared row: the panel keeps its own serialized fields, the widget is
-        // a local ScaleControls view over them.
-        ScaleControls sc;
-        sc.log       = p.log_scale;
-        sc.fix_range = p.use_manual_range;
-        sc.vmin      = (float)p.manual_min;
-        sc.vmax      = (float)p.manual_max;
-        sc.colormap  = p.colormap_idx;
-        if ( scaleControlsRow( "##mp_scale", ctx.colormaps, sc,
-                               ScaleShowLog | ScaleShowFixRange | ScaleShowColormap ) ) {
-            p.log_scale        = sc.log;
-            p.use_manual_range = sc.fix_range;
-            p.manual_min       = (double)sc.vmin;
-            p.manual_max       = (double)sc.vmax;
-            p.colormap_idx     = sc.colormap;
+    auto body_scale = [&]() {
+        (void)toggleChip( "Log##log", p.log_scale, accent );
+        attachTooltip( "Display values on a log10 scale" );
+
+        ImGui::SameLine();
+        static const char* k_range_modes[] = { "Auto", "Fixed" };
+        int range_mode = p.use_manual_range ? 1 : 0;
+        ImGui::SetNextItemWidth( 100.f );
+        if ( ImGui::Combo( "##scale_mode", &range_mode, k_range_modes, 2 ) )
+            p.use_manual_range = ( range_mode == 1 );
+        attachTooltip( "Auto fits the colormap to the data; Fixed locks it to the range here" );
+
+        if ( p.use_manual_range ) {
+            ImGui::SameLine();
+            float vmin = (float)p.manual_min;
+            float vmax = (float)p.manual_max;
+            bool  range_changed = false;
+            range_changed |= inlineFloat( "min", "##mp_vmin", &vmin, 110.f, "%.3e" );
+            ImGui::SameLine();
+            range_changed |= inlineFloat( "max", "##mp_vmax", &vmax, 110.f, "%.3e" );
+            if ( range_changed ) {
+                p.manual_min = (double)vmin;
+                p.manual_max = (double)vmax;
+            }
         }
+
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 160.f );
+        ctx.colormaps.combo( "##cmap", p.colormap_idx );
+        attachTooltip( "Colormap used to colour the values" );
+    };
+
+    auto body_view = [&]() {
+        (void)toggleChip( "Square##sq", p.square_aspect, accent );
+        attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
+
+        ImGui::SameLine();
+        (void)toggleChip( "FFT shift##fftsh", p.fft_shift, accent );
+        attachTooltip( "Remap indices so DC (k=0) is at the centre instead of the corners" );
 
         if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
             ImGui::SameLine();
-            ImGui::Checkbox( "Colorbar##cb", &p.show_colorbar );
+            (void)toggleChip( "Colorbar##cb", p.show_colorbar, accent );
             attachTooltip( "Show a colorbar legend on the right edge of the image" );
+
             ImGui::SameLine();
-            ImGui::Checkbox( "Axes##at", &p.show_axis_ticks );
+            (void)toggleChip( "Axes##at", p.show_axis_ticks, accent );
             attachTooltip( "Draw physical coordinate tick marks outside the image edges" );
         }
-    }
-    endToolbarGroup();
-    toolbarSeparator( "View" );
 
-    beginToolbarGroup( "View" );
-    {
-        ImGui::Checkbox( "Square##sq", &p.square_aspect );
-        attachTooltip( "Force square pixels (letterbox to N_c:N_r aspect ratio)" );
         ImGui::SameLine();
-        ImGui::Checkbox( "FFT shift##fftsh", &p.fft_shift );
-        attachTooltip( "Remap indices so DC (k=0) is at the centre instead of the corners" );
-        ImGui::SameLine();
-        if ( ImGui::Button( "Reset view##rvbtn" ) ) {
+        if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##rvbtn" ) ) {
             p.zoom_scale = 1.0f;
             p.pan_u = p.pan_v = 0.0f;
             p.request_3d_reset = true; // consumed by the Surface3D render
         }
         attachTooltip( "Reset zoom, pan and (in 3D) the camera. Double-clicking the plot does the same." );
-        ImGui::SameLine();
-        {
-            // Freeze button (color turns orange when frozen). A result panel is
-            // frozen permanently — there is no run left to resume it against — so
-            // the toggle is disabled rather than lying about what unfreezing does.
-            ImGui::BeginDisabled( p.is_result );
-            toggleButton( "Freeze##frz", "Unfreeze##frz", p.frozen, ImVec4( 0.75f, 0.45f, 0.10f, 0.9f ) );
-            ImGui::EndDisabled();
-            attachTooltip( p.is_result
-                           ? "Result panel: the run that produced it has ended."
-                           : p.frozen
-                           ? "Panel frozen: GPU updates paused. Click to resume."
-                           : "Freeze this panel at its current state while others keep updating" );
-        }
-        ImGui::SameLine();
-        toggleButton( "Link view##lnk", nullptr, p.linked_zoom, ImVec4( 0.20f, 0.60f, 0.80f, 0.8f ) );
+    };
+
+    auto body_interaction = [&]() {
+        (void)toggleChip( "Link view##lnk", p.linked_zoom, accent );
         attachTooltip( p.linked_zoom
                        ? "Linked: zoom/pan changes propagate to all other linked panels. Click to unlink."
                        : "Link zoom/pan with other panels that also have this enabled" );
+
+        // Freeze: a result panel is frozen permanently — there is no run left to
+        // resume it against — so the toggle is disabled rather than lying about
+        // what unfreezing does.
         ImGui::SameLine();
+        { ScopedDisabled lock( p.is_result );
+          (void)toggleChip( p.frozen ? "Unfreeze##frz" : "Freeze##frz", p.frozen, accent ); }
+        attachTooltip( p.is_result
+                       ? "Result panel: the run that produced it has ended."
+                       : p.frozen
+                       ? "Panel frozen: GPU updates paused. Click to resume."
+                       : "Freeze this panel at its current state while others keep updating" );
+
         // Download cadence only means something while a solver is producing frames.
-        ImGui::BeginDisabled( p.is_result );
-        ImGui::SetNextItemWidth( 80.f );
-        ImGui::SliderInt( "DL rate##dl", &p.download_every, 1, 32 );
-        ImGui::EndDisabled();
+        ImGui::SameLine();
+        { ScopedDisabled lock( p.is_result );
+          (void)inlineInt( "DL rate", "##dl", &p.download_every, 1, 32, 75.f ); }
         p.download_every = std::max( 1, p.download_every );
         attachTooltip( "How often the device buffer is downloaded to the host for display \xe2\x80\x94 1 = every frame" );
+
         if ( p.view_mode != MatrixPanel::ViewMode::LineCut ) {
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( 80.f );
-            ImGui::SliderInt( "Stride##3ds", &p.subsample_3d, 1, 64 );
+            (void)inlineInt( "Stride", "##3ds", &p.subsample_3d, 1, 64, 75.f );
             attachTooltip( "Subsampling stride - display every N-th pixel (1 = full, higher = faster)" );
         }
         if ( p.view_mode == MatrixPanel::ViewMode::LineCut ) {
             ImGui::SameLine();
-            ImGui::Checkbox( "Mini##lcmini", &p.linecut_minimap );
+            (void)toggleChip( "Mini##lcmini", p.linecut_minimap, accent );
             attachTooltip( "Corner minimap on the line cut showing the picked cut" );
-            ImGui::SameLine();
-            autoscaleButtons( "##lc_auto", p.linecut_follow );
-        }
-    }
-    endToolbarGroup();
-
-    if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
-        toolbarSeparator( "History region" );
-        beginToolbarGroup( "History region" );
-        {
-            // Both act on the LIVE system's history-matrix region, which a result
-            // panel's grid no longer matches — so they are disabled there.
-            ImGui::BeginDisabled( p.is_result );
-            if ( ImGui::Button( p.history_region_pick ? "Cancel Pick##hr" : "Pick Region##hr" ) )
-                p.history_region_pick = !p.history_region_pick;
-            attachTooltip( "Drag on the image to select the sub-rectangle that --historyMatrix records.\n"
-                           "The selection is used for history output and the History panel." );
-            ImGui::SameLine();
-            if ( ImGui::Button( p.show_history_region ? "Hide Region##hr" : "Show Region##hr" ) )
-                p.show_history_region = !p.show_history_region;
-            attachTooltip( "Stop drawing the selection overlay. The region itself is kept." );
-            ImGui::EndDisabled();
-        }
-        endToolbarGroup();
-
-        toolbarSeparator( "Track" );
-        beginToolbarGroup( "Track" );
-        {
-            const bool valid_mat   = ctx.matrices.validIndex( p.selected );
-            const bool complex_mat = valid_mat && ctx.matrices[p.selected].isComplex();
-            const bool live        = !p.is_result && valid_mat;
-
-            // Arm exactly one tracking tool (and never the history-region picker):
-            // the hover previews/commits in the 2D view assume a single active tool.
-            const auto armOnly = [&]( bool& tool, bool on ) {
-                p.topology_tool = p.line_tool = p.point_tool = false;
-                p.history_region_pick  = false;
-                p.topology_dragging    = false;
-                p.region_dragging      = false;
-                tool = on;
-            };
-            const ImVec4 accent( 0.20f, 0.62f, 0.42f, 0.9f );
-
-            ImGui::BeginDisabled( !live || !complex_mat || p.fft_shift );
-            if ( toggleButton( "Topology##trk", nullptr, p.topology_tool, accent ) )
-                armOnly( p.topology_tool, p.topology_tool );
-            ImGui::EndDisabled();
-            attachTooltip( "Drag on the image: press at the centre, drag out to the radius.\n"
-                           "A click without dragging tracks the whole matrix.\n"
-                           "(Needs a complex matrix, no FFT-shift.)" );
 
             ImGui::SameLine();
-            ImGui::BeginDisabled( !live );
-            if ( toggleButton( "Line##trk", nullptr, p.line_tool, accent ) )
-                armOnly( p.line_tool, p.line_tool );
-            ImGui::EndDisabled();
-            attachTooltip( "Hover the image to preview a cut (line + data inset);\n"
-                           "click to start tracking it. Pick the direction with X / Y." );
-            if ( p.line_tool ) {
-                ImGui::SameLine();
-                ImGui::RadioButton( "X##trkaxis", &p.line_axis, 0 );
-                ImGui::SameLine();
-                ImGui::RadioButton( "Y##trkaxis", &p.line_axis, 1 );
-                attachTooltip( "Line-cut direction: X cuts a column (plot along y),\n"
-                               "Y cuts a row (plot along x)." );
+            const SegmentItem auto_items[] = { { "Auto X", accent }, { "Auto Y", accent } };
+            unsigned           follow      = ( p.linecut_follow.x ? 1u : 0u ) | ( p.linecut_follow.y ? 2u : 0u );
+            if ( segmentedMulti( "##lc_auto", auto_items, 2, follow ) ) {
+                p.linecut_follow.x = ( follow & 1u ) != 0;
+                p.linecut_follow.y = ( follow & 2u ) != 0;
             }
-
-            ImGui::SameLine();
-            ImGui::BeginDisabled( !live );
-            if ( toggleButton( "Point##trk", nullptr, p.point_tool, accent ) )
-                armOnly( p.point_tool, p.point_tool );
-            ImGui::EndDisabled();
-            attachTooltip( "Hover the image to preview the tracked value at the pixel;\n"
-                           "click to start tracking it (same as right-click on the image)." );
+            attachTooltip( "Auto-fit each line-cut axis to the newest data" );
         }
-        endToolbarGroup();
-    }
+    };
 
-    toolbarSeparator( "Export" );
-    beginToolbarGroup( "Export" );
-    {
-        if ( ImGui::Button( "Save##ss" ) ) {
+    auto body_history = [&]() {
+        // Both act on the LIVE system's history-matrix region, which a result
+        // panel's grid no longer matches — so they are disabled there.
+        { ScopedDisabled lock( p.is_result );
+          (void)toggleChip( p.history_region_pick ? "Cancel Pick##hr_pick" : "Pick Region##hr_pick",
+                            p.history_region_pick, accent ); }
+        attachTooltip( "Drag on the image to select the sub-rectangle that --historyMatrix records.\n"
+                       "The selection is used for history output and the History panel." );
+
+        ImGui::SameLine();
+        (void)toggleChip( "Show Region##hr_show", p.show_history_region, accent );
+        attachTooltip( "Stop drawing the selection overlay. The region itself is kept." );
+    };
+
+    auto body_track = [&]() {
+        const bool valid_mat   = ctx.matrices.validIndex( p.selected );
+        const bool complex_mat = valid_mat && ctx.matrices[p.selected].isComplex();
+        const bool live        = !p.is_result && valid_mat;
+
+        // Arm exactly one tracking tool (and never the history-region picker):
+        // the hover previews/commits in the 2D view assume a single active tool.
+        const auto armOnly = [&]( bool& tool, bool on ) {
+            p.topology_tool = p.line_tool = p.point_tool = false;
+            p.history_region_pick  = false;
+            p.topology_dragging    = false;
+            p.region_dragging      = false;
+            tool = on;
+        };
+
+        { ScopedDisabled lock( !live || !complex_mat || p.fft_shift );
+          if ( toggleChip( ICON_PROJECT "  Topology##trk_topo", p.topology_tool, accent ) )
+              armOnly( p.topology_tool, p.topology_tool ); }
+        attachTooltip( "Drag on the image: press at the centre, drag out to the radius.\n"
+                       "A click without dragging tracks the whole matrix.\n"
+                       "(Needs a complex matrix, no FFT-shift.)" );
+
+        ImGui::SameLine();
+        { ScopedDisabled lock( !live );
+          if ( toggleChip( ICON_CHART_LINE "  Line##trk_line", p.line_tool, accent ) )
+              armOnly( p.line_tool, p.line_tool ); }
+        attachTooltip( "Hover the image to preview a cut (line + data inset);\n"
+                       "click to start tracking it. Pick the direction with X / Y." );
+
+        if ( p.line_tool ) {
+            ImGui::SameLine();
+            const SegmentItem axis_items[] = { { "X", accent }, { "Y", accent } };
+            (void)segmentedSingle( "##trkaxis", axis_items, 2, p.line_axis );
+            attachTooltip( "Line-cut direction: X cuts a column (plot along y),\n"
+                           "Y cuts a row (plot along x)." );
+        }
+
+        ImGui::SameLine();
+        { ScopedDisabled lock( !live );
+          if ( toggleChip( ICON_CROSSHAIRS "  Point##trk_point", p.point_tool, accent ) )
+              armOnly( p.point_tool, p.point_tool ); }
+        attachTooltip( "Hover the image to preview the tracked value at the pixel;\n"
+                       "click to start tracking it (same as right-click on the image)." );
+    };
+
+    auto body_export = [&]() {
+        if ( accentButton( ICON_FLOPPY "  Save" ) ) {
             // Matrix label for the filename: from the registry for live panels,
             // from the retained result metadata for frozen ones.
             std::string matrix_label;
@@ -376,20 +394,87 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             else
                 ImGui::SetTooltip( "%s", p.save_status_msg.c_str() );
         }
+    };
+
+    // --- toolbar: one flow of bubble/card items -----------------------------
+    // A collapsed group is a bubble; an expanded group is its card, occupying the
+    // bubble's slot so opening it does not move the other bubbles (they just shift
+    // right, or wrap). The card's ✕ collapses it.
+    toolbarBubbleBarBegin( expand_mode );
+    auto item = [&]( const char* name, bool* flag, bool& just, ImVec2& pos, const char* icon,
+                     const char* bubble_label, bool active, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, bubble_label, active ) ) {
+                *flag = true;
+                pos   = toolbarLastBubblePos();
+                just  = true;
+            }
+        } else if ( inline_mode ) {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+
+    item( "Source", &p.card_source, just_src, pos_src, ICON_LAYER_GROUP, "Source##bb_src", false, body_source );
+    item( "Scale", &p.card_scale, just_scale, pos_scale, ICON_CHART_SIMPLE, "Scale##bb_scale", scale_active, body_scale );
+    item( "View", &p.card_view, just_view, pos_view, ICON_EYE, "View##bb_view", view_active, body_view );
+    item( "Interaction", &p.card_interaction, just_inter, pos_inter, ICON_SLIDERS, "Interaction##bb_inter",
+          inter_active, body_interaction );
+    if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
+        item( "History region", &p.card_history, just_hist, pos_hist, ICON_CROP, "History##bb_hist",
+              hist_active, body_history );
+        item( "Track", &p.card_track, just_track, pos_track, ICON_NODES, "Track##bb_track", track_active, body_track );
     }
-    endToolbarGroup();
-    // endToolbarGroup() already left the cursor on a fresh row below the groups
-    // (no SameLine flow to escape), so anything below flows normally.
-    ImGui::PopStyleVar();
+    item( "Export", &p.card_export, just_export, pos_export, ICON_DOWNLOAD, "Export##bb_export", false, body_export );
+    toolbarBubbleBarEnd();
+
+    // Floating-panel mode: render the open groups as detached panels instead.
+    if ( !inline_mode ) {
+        if ( p.card_source && panel_open( "Source", &p.card_source, just_src, pos_src ) ) {
+            body_source(); endToolbarPanel();
+        }
+        if ( p.card_scale && panel_open( "Scale", &p.card_scale, just_scale, pos_scale ) ) {
+            body_scale(); endToolbarPanel();
+        }
+        if ( p.card_view && panel_open( "View", &p.card_view, just_view, pos_view ) ) {
+            body_view(); endToolbarPanel();
+        }
+        if ( p.card_interaction && panel_open( "Interaction", &p.card_interaction, just_inter, pos_inter ) ) {
+            body_interaction(); endToolbarPanel();
+        }
+        if ( p.view_mode == MatrixPanel::ViewMode::Image2D ) {
+            if ( p.card_history && panel_open( "History region", &p.card_history, just_hist, pos_hist ) ) {
+                body_history(); endToolbarPanel();
+            }
+            if ( p.card_track && panel_open( "Track", &p.card_track, just_track, pos_track ) ) {
+                body_track(); endToolbarPanel();
+            }
+        }
+        if ( p.card_export && panel_open( "Export", &p.card_export, just_export, pos_export ) ) {
+            body_export(); endToolbarPanel();
+        }
+    }
 
     // Line-cut component visibility / legend (only in 1D mode, complex matrices):
-    // rendered through the shared colour-coded row; the mask is a view over the
+    // rendered through the shared segmented bar; the mask is a view over the
     // panel's show_*_curve bools (kept for layout persistence).
     if ( p.view_mode == MatrixPanel::ViewMode::LineCut && src_is_complex ) {
-        p.linecut_comp_mask = linecutMaskFromBools( p );
-        if ( componentToggleRow( "##lc_comp", p.linecut_comp_mask,
-                                 CompAbs | CompRe | CompIm | CompArg, nullptr ) )
-            applyMaskToBools( p, p.linecut_comp_mask );
+        const auto comps = standardComponents(); // |z|, |z|², Re, Im, arg, z
+        const SegmentItem comp_items[] = {
+            { comps[0].suffix, comps[0].col }, // |z|
+            { comps[2].suffix, comps[2].col }, // Re
+            { comps[3].suffix, comps[3].col }, // Im
+            { comps[4].suffix, comps[4].col }, // arg
+        };
+        unsigned mask = linecutSegMaskFromBools( p );
+        if ( segmentedMulti( "##lc_comp", comp_items, 4, mask ) )
+            applyLinecutSegMask( p, mask );
+        p.linecut_comp_mask = ( p.show_abs_curve ? CompAbs : 0u )
+                            | ( p.show_re_curve  ? CompRe  : 0u )
+                            | ( p.show_im_curve  ? CompIm  : 0u )
+                            | ( p.show_arg_curve ? CompArg : 0u );
+        attachTooltip( "Which components of the complex line cut are drawn (colours match the legend)" );
     }
 
     // Re-render when a colorize control changed. A result panel re-transforms

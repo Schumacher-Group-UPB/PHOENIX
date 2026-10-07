@@ -11,6 +11,10 @@ include( "${PROJECT_SOURCE_DIR}/cmake/embed_resource.cmake" )
 if( SFML )
     phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/logo.png"
                             "resources/logo_png.hpp" "logo_png" )
+    # FontAwesome 6 solid subset (see include/gui/core/icons.hpp) merged into the
+    # UI font for the toolbar/button icon glyphs.
+    phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/fontawesome/fa-solid-900-subset.ttf"
+                            "resources/fa_solid_900_ttf.hpp" "fa_solid_900_ttf" )
 endif()
 
 list(FILTER HOST_SOURCES EXCLUDE REGEX ".*/source/dsl/.*")

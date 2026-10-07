@@ -14,6 +14,7 @@
 #include "imgui-SFML.h"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "resources/fa_solid_900_ttf.hpp" // embedded FontAwesome solid subset
 
 namespace PHOENIX::Gui {
 
@@ -70,6 +71,28 @@ inline void loadUiFont() {
         return;
     }
 
+    // Merge the embedded FontAwesome solid subset FIRST, so it owns the whole
+    // Private-Use-Area range (U+E000..U+F8FF) that the icon macros in
+    // gui/core/icons.hpp live in. It must precede the symbol font below: that
+    // font also maps parts of the PUA, and MergeMode only fills codepoints still
+    // missing, so merging it first would shadow the icons.
+    {
+        ImFontConfig cfg;
+        cfg.MergeMode            = true;
+        cfg.FontDataOwnedByAtlas = false; // the byte vector is a static global
+        static const ImWchar icon_ranges[] = {
+            0xE000, 0xF8FF, // Private Use Area: every FontAwesome glyph
+            0,
+        };
+        if ( io.Fonts->AddFontFromMemoryTTF(
+                 PHOENIX::Misc::Resources::fa_solid_900_ttf.data(),
+                 (int)PHOENIX::Misc::Resources::fa_solid_900_ttf.size(), sz, &cfg, icon_ranges ) ) {
+            PHOENIX::print::info( "Merged FontAwesome icon font (solid subset)" );
+        } else {
+            PHOENIX::print::warn( "Failed to merge FontAwesome icon font" );
+        }
+    }
+
     // Merge a symbol font for glyphs the primary font lacks (e.g. ✓ U+2713,
     // ✗ U+2717 in Segoe UI). MergeMode adds only codepoints missing from the
     // primary font, so the primary font's look is preserved everywhere else.
@@ -90,7 +113,8 @@ inline void loadUiFont() {
         // already has a glyph. Supplementary-plane ranges (> U+FFFF) are not
         // usable here: ImGui's ImWchar glyph ranges are 16-bit unsigned.
         static const ImWchar sym_ranges[] = {
-            0x0020, 0xFFFF, // full BMP: ✓ ✗ γ ≥ ¹ ² µ arrows math …
+            0x0020, 0xD7FF, // BMP below the PUA
+            0xF900, 0xFFFF, // BMP above the PUA (the PUA itself belongs to the icon font)
             0,
         };
         if ( io.Fonts->AddFontFromFileTTF( sym_path.c_str(), sz, &cfg, sym_ranges ) ) {
@@ -108,7 +132,7 @@ inline void loadUiFont() {
     PHOENIX::print::info( "Loaded UI font: " + path );
 
     // imgui-sfml must re-upload the font atlas after adding a font.
-    ImGui::SFML::UpdateFontTexture();
+    (void)ImGui::SFML::UpdateFontTexture();
 }
 
 } // namespace PHOENIX::Gui

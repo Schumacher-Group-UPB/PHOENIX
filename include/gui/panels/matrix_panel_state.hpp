@@ -250,6 +250,14 @@ struct MatrixPanel {
     bool show_axis_ticks = false; ///< draw physical coordinate tick marks
 
     std::string save_status_msg; ///< Save-to-PNG status feedback (shown as tooltip on the Save button)
+
+    /**
+     * @brief Collapsed-toolbar group panels (one flag per bubble). Toggled by the
+     * toolbar bubbles; several may be open at once. Not persisted, so panels start
+     * closed.
+     */
+    bool card_source = false, card_scale = false, card_view = false, card_interaction = false,
+         card_history = false, card_track = false, card_export = false;
 };
 
 } // namespace PHOENIX::Gui

@@ -106,6 +106,9 @@ Design rules:
 | `render/value_transform.hpp` | `DisplayMode`, complex→scalar reduction, log transform, FFT-shift indexing, colormap range |
 | `render/pixel_image.hpp` | `PixelImage`: CPU pixel grid → SFML texture → ImGui image — SFML-specific |
 | `widgets/gui_widgets.hpp` | Small shared widgets: tooltips, radio rows, labeled inputs, toggle buttons, history slider, display-mode combo |
+| `widgets/controls.hpp` | Themed control library: themed switch, toggle chips, segmented selectors, compact labelled fields, ghost button, bordered card toolbar |
+| `core/theme_palette.hpp` | Semantic palette read live from the active ImGui style (accent, surfaces, semantic signals) — no widget hardcodes a colour |
+| `core/icons.hpp` | FontAwesome 6 glyph codepoints (embedded solid subset merged into the UI font) |
 | `widgets/zoom_pan.hpp` | Scroll-zoom/drag-pan interaction + letterbox layout |
 | `widgets/mini_plot.hpp` | Compact polyline mini-plot |
 | `widgets/image_overlays.hpp` | Minimap, colorbar, physical axis ticks |
@@ -153,6 +156,7 @@ Design rules:
 | `envelope/envelope_preview.cu` | Right column: spatial drag canvas + temporal plot |
 | `envelope/envelope_apply.cu` | CPU preview rebuild + apply-to-GPU-matrix |
 | `widgets/gui_widgets.cu` | Shared widget implementations |
+| `widgets/controls.cpp` | Themed control library + bordered card toolbar implementations (`controls.hpp`) |
 | `windows/*.cu` | One implementation per window (see headers above) |
 
 ### Sources: `source/gui/sfml/` (SFML-specific)
