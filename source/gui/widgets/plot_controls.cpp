@@ -57,7 +57,25 @@ const char* componentShortLabel( int idx ) {
 // "drag to change · double-click to edit" tooltip attached to every
 // dragOrEdit* widget.
 void attachDragTooltip() {
-    attachTooltip( "drag to change \xc2\xb7 double-click to edit" );
+    attachTooltip( "drag to change (hold Shift for fine) \xc2\xb7 double-click to edit" );
+}
+
+/**
+ * @brief Progressive drag sensitivity multiplier for the dragOrEdit* widgets.
+ *
+ * ImGui charges a fixed "speed" per pixel, which makes small parameters jump and
+ * large ones crawl. Scale that speed by how far the mouse has travelled from the
+ * press point: 1x for a nudge, up to ~100x for a long sweep. Holding Shift
+ * divides it by ten for precise work. Returns 1 when not dragging, so it is inert
+ * for every other widget.
+ */
+float dragSensitivityScale() {
+    if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) return 1.0f;
+    const float travel = std::fabs( ImGui::GetMouseDragDelta( ImGuiMouseButton_Left ).x );
+    float       scale  = 1.0f + ( travel / 50.0f ) * ( travel / 50.0f );
+    if ( scale > 100.0f ) scale = 100.0f;
+    if ( ImGui::GetIO().KeyShift ) scale *= 0.1f;
+    return scale;
 }
 
 } // namespace
@@ -450,6 +468,7 @@ void toolbarSeparator( const char* next_label ) {
 bool dragOrEditFloat( const char* label, float* v, float speed, float min, float max,
                       const char* fmt ) {
     if ( speed == 0.f ) speed = std::max( std::fabs( *v ), 1.f ) * 0.01f;
+    speed *= dragSensitivityScale();
     const float lo = ( min == max ) ? -std::numeric_limits<float>::max() : min;
     const float hi = ( min == max ) ?  std::numeric_limits<float>::max() : max;
     const bool changed = ImGui::DragFloat( label, v, speed, lo, hi, fmt,
@@ -461,6 +480,7 @@ bool dragOrEditFloat( const char* label, float* v, float speed, float min, float
 bool dragOrEditDouble( const char* label, double* v, float speed, double min, double max,
                        const char* fmt ) {
     if ( speed == 0.f ) speed = (float)( std::max( std::fabs( *v ), 1.0 ) * 0.01 );
+    speed *= dragSensitivityScale();
     const bool changed = ImGui::DragScalar( label, ImGuiDataType_Double, v, speed,
                                             ( min == max ) ? nullptr : &min,
                                             ( min == max ) ? nullptr : &max,
@@ -471,6 +491,7 @@ bool dragOrEditDouble( const char* label, double* v, float speed, double min, do
 
 bool dragOrEditInt( const char* label, int* v, float speed, int min, int max, const char* fmt ) {
     if ( speed == 0.f ) speed = (float)std::max( std::abs( *v ), 1 ) * 0.01f;
+    speed *= dragSensitivityScale();
     const int lo = ( min == max ) ? std::numeric_limits<int>::min() : min;
     const int hi = ( min == max ) ? std::numeric_limits<int>::max() : max;
     const bool changed = ImGui::DragInt( label, v, speed, lo, hi, fmt,

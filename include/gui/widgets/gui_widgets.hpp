@@ -66,10 +66,15 @@ struct CadenceEdit {
  * the offending value is kept in a per-descriptor buffer until corrected).
  * Restart-required descriptors still return the proposed value; the caller
  * decides to show a restart prompt instead of applying.
+ *
+ * When @p staged is non-null the widget shows that value instead of the live one,
+ * which lets the Parameters window display edits it has staged (Live Apply off)
+ * without writing them to SystemParameters yet.
  */
 std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
                                                        PHOENIX::SystemParameters& sys,
-                                                       bool& invalid );
+                                                       bool& invalid,
+                                                       const PHOENIX::ParamValue* staged = nullptr );
 
 /**
  * @brief Small toggle button tinted with base_color while active.

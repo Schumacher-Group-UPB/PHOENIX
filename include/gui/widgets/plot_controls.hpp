@@ -248,6 +248,12 @@ void toolbarGroupBreakIfNeeded( float estimated_width );
  * rather than a (0,0)+AlwaysClamp, which vendored ImGui would fold into
  * ClampZeroRange and lock the value at 0.)
  *
+ * The per-pixel speed ramps up with the total mouse travel while dragging, so a
+ * small nudge is fine and a long sweep covers ground; holding Shift divides the
+ * speed by ten for precise edits. Parameter rows pass an explicit speed derived
+ * from the descriptor (see ParameterDescriptor::step), which overrides the auto
+ * fallback for the starting speed.
+ *
  * EXCLUSION LIST — where plain typed input stays correct, because dragging is
  * meaningless or dangerous. Do NOT convert these (editParameterValue() in
  * gui_widgets.cpp enforces the first three):

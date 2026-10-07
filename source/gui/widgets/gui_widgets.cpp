@@ -3,6 +3,7 @@
 #include "gui/widgets/gui_widgets.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,20 @@ bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
     if ( d.choices && d.choices[0] != '\0' ) return true;
     if ( d.cli_key && std::strcmp( d.cli_key, "--seed" ) == 0 ) return true;
     return false;
+}
+
+// Per-parameter starting drag speed (value change per pixel, before the shared
+// acceleration ramp). Order: explicit descriptor step -> finite declared span
+// -> the live value's order of magnitude, so sub-unit parameters stop jumping.
+float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
+    if ( d.step > 0 ) return (float)d.step;
+    if ( d.min && d.max ) {
+        const double span = (double)*d.max - (double)*d.min;
+        if ( std::isfinite( span ) && span > 0.0 ) return (float)( span * 0.002 );
+    }
+    const double mag = std::fabs( v );
+    const double m   = mag > 1e-12 ? mag : 1e-12;
+    return (float)( std::pow( 10.0, std::floor( std::log10( m ) ) ) * 0.01 );
 }
 
 // Split a descriptor "v1 v2 ..." choices string into a stable C-string array.
@@ -238,7 +253,8 @@ std::string formatScientific( Type::real in ) {
 
 std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
                                                        PHOENIX::SystemParameters& sys,
-                                                       bool& invalid ) {
+                                                       bool& invalid,
+                                                       const PHOENIX::ParamValue* staged ) {
     if ( !d.get ) return std::nullopt;
 
     // The widget renders WITHOUT a visible label ("##…"); the caller draws the
@@ -248,7 +264,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
 
     switch ( d.type ) {
         case ParamType::Real: {
-            const Type::real live = std::get<Type::real>( d.get( sys ) );
+            const ParamValue cur  = staged ? *staged : d.get( sys );
+            const Type::real live = std::get<Type::real>( cur );
             double v = buffer_it != g_param_edits.end() ? (double)std::get<Type::real>( buffer_it->second )
                                                         : (double)live;
             const bool was_invalid = buffer_it != g_param_edits.end();
@@ -260,10 +277,11 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                 edited = ImGui::InputDouble( id.c_str(), &v, 0.0, 0.0, "%.6g" );
             } else {
                 // Drag-or-edit with the registry's [min, max] as the widget
-                // clamp; validation below still runs for unbounded ranges.
+                // clamp; validation below still runs for unbounded ranges. The
+                // starting speed is per-parameter (see paramDragSpeed).
                 const bool bounded = d.min && d.max;
                 ImGui::SetNextItemWidth( -1.f );
-                edited = dragOrEditDouble( id.c_str(), &v, 0.f,
+                edited = dragOrEditDouble( id.c_str(), &v, paramDragSpeed( d, v ),
                                            bounded ? (double)*d.min : 0.0,
                                            bounded ? (double)*d.max : 0.0, "%.6g" );
             }
@@ -285,7 +303,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             break;
         }
         case ParamType::Int: {
-            const int live = std::get<int>( d.get( sys ) );
+            const ParamValue cur = staged ? *staged : d.get( sys );
+            const int live = std::get<int>( cur );
             int v = buffer_it != g_param_edits.end() ? std::get<int>( buffer_it->second ) : live;
             const bool was_invalid = buffer_it != g_param_edits.end();
             if ( was_invalid ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kInvalidColor );
@@ -328,14 +347,14 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             break;
         }
         case ParamType::Bool: {
-            bool v = std::get<bool>( d.get( sys ) );
+            bool v = std::get<bool>( staged ? *staged : d.get( sys ) );
             const bool changed = d.use_toggle ? toggleSwitch( id.c_str(), v )
                                               : ImGui::Checkbox( id.c_str(), &v );
             if ( changed ) return ParamValue{ v };
             break;
         }
         case ParamType::String: {
-            const std::string cur = std::get<std::string>( d.get( sys ) );
+            const std::string cur = std::get<std::string>( staged ? *staged : d.get( sys ) );
 
             // An enumerated string parameter (--precision, ...) must never be a
             // free-text box: its setter rejects anything off the list and falls

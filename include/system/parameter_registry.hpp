@@ -290,10 +290,19 @@ struct ParameterDescriptor {
 
     /**
      * @brief Optional validation metadata. A value is invalid when it falls outside
-     * [min, max]; step is reserved for future spinner widgets.
+     * [min, max].
      */
     std::optional<Type::real> min;
     std::optional<Type::real> max;
+
+    /**
+     * @brief Per-parameter drag sensitivity: the value change per pixel of mouse
+     *        travel when a numeric field is dragged (see dragOrEditDouble). Zero
+     *        means "auto": the widget derives a speed from the declared range, or
+     *        from the live value's order of magnitude when the range is open.
+     *        System parameters get a default derived from their declared range in
+     *        systemParameters(); anything can override it here.
+     */
     Type::real step = 0;
     const char* choices = nullptr; ///< "v1 v2 ..." enum for Int/String editors (rendered as combo).
 
@@ -1378,6 +1387,13 @@ inline std::vector<ParameterDescriptor> systemParameters( const System::SystemDo
         if ( d.range ) {
             if ( std::isfinite( d.range->min ) ) p.min = Type::real( d.range->min );
             if ( std::isfinite( d.range->max ) ) p.max = Type::real( d.range->max );
+            // Per-parameter drag sensitivity: 0.2% of a finite span per pixel.
+            // Open ranges keep step == 0 so the widget falls back to the live
+            // value's order of magnitude (which adapts as the value is dragged).
+            if ( std::isfinite( d.range->min ) && std::isfinite( d.range->max ) ) {
+                const double span = d.range->max - d.range->min;
+                if ( span > 0.0 ) p.step = Type::real( span * 0.002 );
+            }
         }
         if ( !d.set.empty() ) {
             std::string joined;

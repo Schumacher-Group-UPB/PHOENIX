@@ -6,6 +6,7 @@
 #include <cstring>
 #include <variant>
 #include "imgui.h"
+#include "imspinner.h"
 #include "compute/device.hpp"
 #include "solver/solver.hpp"
 #include "solver/solver_factory.hpp"
@@ -19,6 +20,9 @@
 
 namespace PHOENIX::Gui {
 namespace {
+
+// Soft yellow frame tint marking a staged (not-yet-applied) parameter value.
+constexpr ImVec4 kStagedColor{ 0.95f, 0.85f, 0.35f, 0.35f };
 
 // History-matrix keys live in their own window (History Matrix); the Parameters
 // window must skip them or they would be edited in two places at once.
@@ -47,6 +51,11 @@ bool isCadenceKey( const char* cli_key ) {
 }
 } // namespace
 
+std::string ParametersWindow::keyOf( const ParameterDescriptor& d ) {
+    if ( d.cli_key ) return std::string( d.cli_key );
+    return d.display_name ? std::string( d.display_name ) : std::string();
+}
+
 void ParametersWindow::captureDefaults( SystemParameters& sys ) {
     saved_defaults_.clear();
     for ( const auto& d : ParameterRegistry::all() )
@@ -54,11 +63,152 @@ void ParametersWindow::captureDefaults( SystemParameters& sys ) {
             saved_defaults_.emplace( d.display_name, d.get( sys ) );
 }
 
-void ParametersWindow::renderParamLabel( const ParameterDescriptor& d ) {
+const ParamValue* ParametersWindow::stagedValue( const ParameterDescriptor& d ) const {
+    if ( live_apply_ ) return nullptr;
+    const auto it = pending_.find( keyOf( d ) );
+    return it == pending_.end() ? nullptr : &it->second;
+}
+
+void ParametersWindow::renderParamLabel( const ParameterDescriptor& d, float label_col ) {
+    ImGui::TableSetColumnIndex( 0 );
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( d.display_name );
-    if ( d.tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d.tooltip );
+    const char* full = d.display_name ? d.display_name : "";
+    const bool  truncated = ImGui::CalcTextSize( full ).x > label_col;
+    if ( !truncated ) {
+        ImGui::TextUnformatted( full );
+    } else {
+        std::string s = full;
+        const float ell_w = ImGui::CalcTextSize( "\xe2\x80\xa6" ).x;
+        while ( !s.empty() && ImGui::CalcTextSize( s.c_str() ).x + ell_w > label_col )
+            s.pop_back();
+        s += "\xe2\x80\xa6";
+        ImGui::TextUnformatted( s.c_str() );
+    }
+    if ( !ImGui::IsItemHovered() ) return;
+    if ( truncated && d.tooltip ) ImGui::SetTooltip( "%s\n%s", full, d.tooltip );
+    else if ( truncated )         ImGui::SetTooltip( "%s", full );
+    else if ( d.tooltip )         ImGui::SetTooltip( "%s", d.tooltip );
+}
+
+void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
+    constexpr float kSpinR  = 7.f;
+    const float     spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float     frame_h = ImGui::GetFrameHeight();
+    const ImVec2    row     = ImGui::GetCursorScreenPos();
+    const bool      on      = live_apply_;
+
+    // Spinner slot at the head of the row, positioned explicitly so the toggle
+    // anchors to the row's top-left rather than the spinner's line box.
+    spinner_nextdot_ -= on ? 0.07f : 0.010f;
+    const ImColor spin_col = on ? ImColor( 0.35f, 0.80f, 0.45f, 1.f )
+                                : ImColor( 0.60f, 0.60f, 0.60f, 0.85f );
+    ImGui::SetCursorScreenPos(
+        ImVec2( row.x, row.y + frame_h * 0.5f - kSpinR - ImGui::GetStyle().FramePadding.y ) );
+    ImSpinner::SpinnerDots( "##live_apply_spin", &spinner_nextdot_, kSpinR, 2.f, spin_col,
+                            on ? 2.0f : 0.35f, 8 );
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( on ? "Live Apply is on: edits apply immediately"
+                              : "Live Apply is off: edits are staged" );
+    ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + spacing, row.y ) );
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Live Apply" );
+    attachTooltip( "When on, parameter edits are applied to the running solver immediately.\n"
+                   "When off, edits are staged (soft yellow) until you press Apply Now." );
+
+    ImGui::SameLine();
+    if ( toggleSwitch( "##live_apply", live_apply_ ) ) {
+        // Turning Live Apply on flushes anything staged while it was off.
+        if ( live_apply_ ) applyPending( ctx );
+    }
+
+    ImGui::SameLine();
+    const bool has_pending = !pending_.empty();
+    if ( !has_pending ) ImGui::BeginDisabled();
+    if ( accentButton( "Apply Now" ) ) applyPending( ctx );
+    if ( !has_pending ) ImGui::EndDisabled();
+    attachTooltip( "Apply every staged parameter change at once." );
+
+    if ( has_pending ) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored( ImVec4( 0.95f, 0.85f, 0.35f, 1.f ), "%d staged", (int)pending_.size() );
+    }
+
+    ImGui::Separator();
+}
+
+void ParametersWindow::proposeParameter( GuiContext& ctx, const ParameterDescriptor& d,
+                                         const ParamValue& v ) {
+    if ( live_apply_ ) {
+        commitParameter( ctx, d, v );
+        return;
+    }
+    pending_[keyOf( d )] = v;
+}
+
+void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescriptor& d,
+                                        const ParamValue& v ) {
+    auto&                    sys      = ctx.system();
+    const ParamEditContext   edit_ctx = ctx.paramEditContext();
+
+    // Mid-run a restart-required value can never be applied: say so instead of
+    // pretending (same protocol as before, now collected so Apply Now can raise
+    // one prompt for several entries).
+    if ( d.requires_restart && edit_ctx == ParamEditContext::Running ) {
+        const std::string name = d.display_name ? d.display_name : keyOf( d );
+        pending_restart_list_.push_back( name + " (" + paramValueToString( v ) + ")" );
+        return;
+    }
+    // Pre-launch there is nothing to restart and nothing to pause; the value is
+    // simply what the next launch is built from.
+    if ( edit_ctx == ParamEditContext::Setup ) {
+        if ( d.set ) d.set( sys, v );
+        return;
+    }
+
+    ScopedSolverPause pause( ctx.solver_ctl );
+
+    // Switching the RNG engine also rebuilds the device RNG from the current seed.
+    if ( d.cli_key && std::strcmp( d.cli_key, "--rngEngine" ) == 0 ) {
+        const std::string chosen = std::get<std::string>( v );
+        if ( ctx.hasSolver() ) ctx.solver().setRngEngine( chosen );
+        else if ( d.set )      d.set( sys, v );
+        ctx.solver_ctl.markParametersDirty();
+        ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
+                                      sys.iteration, sys.p.t );
+        return;
+    }
+
+    const bool noise_was_active = sys.evaluateStochastic();
+    if ( d.set ) d.set( sys, v );
+    // Debounced: rapid edits / slider drags coalesce into a single re-bake +
+    // recompile + graph re-capture.
+    ctx.solver_ctl.markParametersDirtyDebounced();
+    // The seed lives in SystemParameters and has just been set; re-seeding the
+    // device RNG is only meaningful when one exists. Without a solver the new
+    // seed is simply picked up when the RNG is first created.
+    if ( d.cli_key && std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
+        ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
+    // Turning the noise off (e.g. a regen field's `scale` parameter set to 0)
+    // must also clear the RNG noise buffer, or the last generated noise field
+    // stays in the matrix a later re-enable would read.
+    if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
+        ctx.solver().clearRandomNumberBuffer();
+    ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, paramValueToString( v ),
+                                  sys.iteration, sys.p.t );
+}
+
+void ParametersWindow::applyPending( GuiContext& ctx ) {
+    if ( pending_.empty() ) return;
+    // Walk the registry (stable order) rather than the map, so the apply order
+    // does not depend on hash ordering.
+    for ( const auto& d : ParameterRegistry::all() ) {
+        const auto it = pending_.find( keyOf( d ) );
+        if ( it == pending_.end() ) continue;
+        if ( d.set ) commitParameter( ctx, d, it->second );
+    }
+    pending_.clear();
 }
 
 void ParametersWindow::render( GuiContext& ctx ) {
@@ -82,132 +232,135 @@ void ParametersWindow::render( GuiContext& ctx ) {
         schedule_synced_ = true;
     }
 
-    ParamCategory current_cat = static_cast<ParamCategory>( -1 );
-    bool section_open = false;
-    bool any_invalid = false;
-
     // In Setup mode the run does not exist yet, so "can this be applied to a
     // live solver?" is the wrong question — the only one that matters is whether
-    // the registry can write it at all. That is what unlocks --precision,
-    // --backend, --gpu and --seed for pre-launch editing without a
-    // single registry change. See editableIn() in gui/core/parameter_registry.hpp.
+    // the registry can write it at all. See editableIn() in parameter_registry.hpp.
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
+    renderLiveApplyHeader( ctx );
+
+    // Group the visible rows by category first, so each section's table can size
+    // its label column to the rows it will actually draw.
+    struct Group {
+        ParamCategory                    cat;
+        std::vector<const ParameterDescriptor*> rows;
+    };
+    std::vector<Group> groups;
     for ( const auto& d : ParameterRegistry::all() ) {
         if ( !editableIn( d, edit_ctx ) ) continue;
         if ( d.cpu_only ) continue;
         // Launch directives (-start) say how the process was started, not what
-        // to simulate. They only have a setter so the CLI can parse them, which
-        // in Setup mode would otherwise surface them here as editable rows.
+        // to simulate; they must never surface as editable rows.
         if ( d.launch_directive ) continue;
-        // History-matrix keys are edited in the dedicated History Matrix window.
         if ( isHistoryKey( d.cli_key ) ) continue;
         if ( isCadenceKey( d.cli_key ) ) continue;
-
-        if ( d.category != current_cat ) {
-            if ( section_open ) ImGui::Separator();
-            current_cat = d.category;
-            section_open = ImGui::CollapsingHeader( categoryTitle( d.category ) );
-        }
-        if ( !section_open ) continue;
-
         // Adaptive-dependent fields only make sense while adaptive stepping is on.
         if ( !sys.use_adaptive_timestep &&
              ( std::strcmp( d.cli_key, "--rkvdt" ) == 0 || std::strcmp( d.cli_key, "--tol" ) == 0 ) )
             continue;
 
-        if ( std::strcmp( d.cli_key, "--gpu" ) == 0 ) {
-            renderParamLabel( d );
-            ImGui::SameLine();
-            renderDeviceCombo( ctx, d );
-            continue;
-        }
-        if ( std::strcmp( d.cli_key, "--backend" ) == 0 ) {
-            renderParamLabel( d );
-            ImGui::SameLine();
-            renderBackendCombo( ctx, d );
-            continue;
-        }
-        if ( std::strcmp( d.cli_key, "--rngEngine" ) == 0 ) {
-            renderParamLabel( d );
-            ImGui::SameLine();
-            renderRngEngineCombo( ctx, d );
-            continue;
-        }
-        if ( std::strcmp( d.cli_key, "--noiseType" ) == 0 ) {
-            renderParamLabel( d );
-            ImGui::SameLine();
-            const bool noise_off = !sys.evaluateStochastic();
-            if ( noise_off ) ImGui::BeginDisabled();
-            renderNoiseTypeCombo( ctx, d );
-            if ( noise_off ) ImGui::EndDisabled();
-            continue;
-        }
-        if ( std::strcmp( d.cli_key, "--dt-adaptive" ) == 0 ) {
-            renderDtScheduleEditor( ctx, d );
-            continue;
-        }
-
-        // The seed only matters while noise is active (or the initial state is random);
-        // the perlin correlation length only matters while perlin noise is selected.
-        const bool noise_active = sys.evaluateStochastic();
-        const bool seed_disabled = std::strcmp( d.cli_key, "--seed" ) == 0 &&
-                                   !noise_active &&
-                                   !sys.randomly_initialize_system;
-        const bool corr_disabled = std::strcmp( d.cli_key, "--noiseCorrLength" ) == 0 &&
-                                   ( !noise_active || sys.noise_type != "perlin" );
-        // The amplitude only matters once the Imaginary Time checkbox is on.
-        const bool imag_disabled = std::strcmp( d.cli_key, "--imagTime" ) == 0 &&
-                                   !sys.use_imaginary_time;
-
-        renderParamLabel( d );
-        ImGui::SameLine();
-        if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::BeginDisabled();
-
-        std::optional<ParamValue> newval;
-        {
-            bool invalid = false;
-            newval = editParameterValue( d, sys, invalid );
-            if ( newval ) {
-                if ( d.requires_restart && edit_ctx == ParamEditContext::Running ) {
-                    // Mid-run: cannot be applied, so say so instead of pretending.
-                    pending_restart_ = { d.display_name, paramValueToString( *newval ) };
-                } else if ( edit_ctx == ParamEditContext::Setup ) {
-                    // Pre-launch there is nothing to restart and nothing to pause;
-                    // the value is simply what the next launch is built from.
-                    d.set( sys, *newval );
-                } else {
-                    ScopedSolverPause pause( ctx.solver_ctl );
-                    const bool noise_was_active = sys.evaluateStochastic();
-                    d.set( sys, *newval );
-                    // Debounced: rapid edits / slider drags coalesce into a
-                    // single re-bake + recompile + graph re-capture.
-                    ctx.solver_ctl.markParametersDirtyDebounced();
-                    // The seed lives in SystemParameters and has just been set;
-                    // re-seeding the device RNG is only meaningful when one
-                    // exists. Without a solver the new seed is simply picked up
-                    // when the RNG is first created.
-                    if ( std::strcmp( d.cli_key, "--seed" ) == 0 && ctx.hasSolver() )
-                        ctx.solver().reseedRandomNumberGenerator( sys.random_seed );
-                    // Turning the noise off (e.g. a regen field's `scale`
-                    // parameter set to 0) must also clear the RNG noise buffer,
-                    // or the last generated noise field stays in the matrix a
-                    // later re-enable would read.
-                    if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
-                        ctx.solver().clearRandomNumberBuffer();
-                    ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key,
-                                                  paramValueToString( *newval ),
-                                                  sys.iteration, sys.p.t );
-                }
-            } else if ( invalid ) {
-                any_invalid = true;
-            }
-        }
-
-        if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::EndDisabled();
+        if ( groups.empty() || groups.back().cat != d.category )
+            groups.push_back( { d.category, {} } );
+        groups.back().rows.push_back( &d );
     }
 
-    if ( section_open ) ImGui::Separator();
+    bool        any_invalid = false;
+    const float char_w      = ImGui::CalcTextSize( "M" ).x;
+
+    for ( auto& g : groups ) {
+        ImGui::Separator();
+        if ( !ImGui::CollapsingHeader( categoryTitle( g.cat ) ) ) continue;
+
+        // Fixed label column: the average label width plus a few characters
+        // (your "average length + a few" rule), clamped so one long name cannot
+        // widen the whole section. Longer names are truncated with an ellipsis.
+        float sum = 0.f;
+        for ( const auto* d : g.rows )
+            sum += ImGui::CalcTextSize( d->display_name ? d->display_name : "" ).x;
+        const float avg       = g.rows.empty() ? 0.f : sum / (float)g.rows.size();
+        const float label_col = std::clamp( avg + 4.f * char_w, 8.f * char_w, 22.f * char_w );
+
+        const std::string     tid    = std::string( "##ptbl_" ) + categoryTitle( g.cat );
+        const ImGuiTableFlags tflags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX;
+        if ( ImGui::BeginTable( tid.c_str(), 3, tflags ) ) {
+            ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, label_col );
+            ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
+            ImGui::TableSetupColumn( "reset", ImGuiTableColumnFlags_WidthFixed,
+                                     ImGui::GetFrameHeight() );
+
+            for ( const auto* d : g.rows ) {
+                const std::string key       = keyOf( *d );
+                const ParamValue* staged    = stagedValue( *d );
+                const bool        is_staged = staged != nullptr;
+                const char*       ck        = d->cli_key ? d->cli_key : "";
+
+                ImGui::TableNextRow();
+                renderParamLabel( *d, label_col );
+
+                ImGui::TableSetColumnIndex( 1 );
+
+                if ( std::strcmp( ck, "--gpu" ) == 0 ) {
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    renderDeviceCombo( ctx, *d );
+                    if ( is_staged ) ImGui::PopStyleColor();
+                } else if ( std::strcmp( ck, "--backend" ) == 0 ) {
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    renderBackendCombo( ctx, *d );
+                    if ( is_staged ) ImGui::PopStyleColor();
+                } else if ( std::strcmp( ck, "--rngEngine" ) == 0 ) {
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    renderRngEngineCombo( ctx, *d );
+                    if ( is_staged ) ImGui::PopStyleColor();
+                } else if ( std::strcmp( ck, "--noiseType" ) == 0 ) {
+                    const bool noise_off = !sys.evaluateStochastic();
+                    if ( noise_off ) ImGui::BeginDisabled();
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+                    renderNoiseTypeCombo( ctx, *d );
+                    if ( is_staged ) ImGui::PopStyleColor();
+                    if ( noise_off ) ImGui::EndDisabled();
+                } else if ( std::strcmp( ck, "--dt-adaptive" ) == 0 ) {
+                    renderDtScheduleEditor( ctx, *d );
+                } else {
+                    // The seed only matters while noise is active (or the initial
+                    // state is random); the perlin correlation length only matters
+                    // while perlin noise is selected; the amplitude only once the
+                    // Imaginary Time checkbox is on.
+                    const bool noise_active = sys.evaluateStochastic();
+                    const bool seed_disabled = std::strcmp( ck, "--seed" ) == 0 &&
+                                               !noise_active && !sys.randomly_initialize_system;
+                    const bool corr_disabled = std::strcmp( ck, "--noiseCorrLength" ) == 0 &&
+                                               ( !noise_active || sys.noise_type != "perlin" );
+                    const bool imag_disabled = std::strcmp( ck, "--imagTime" ) == 0 &&
+                                               !sys.use_imaginary_time;
+
+                    if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::BeginDisabled();
+                    if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, kStagedColor );
+
+                    bool                     invalid = false;
+                    std::optional<ParamValue> newval = editParameterValue( *d, sys, invalid, staged );
+
+                    if ( is_staged ) ImGui::PopStyleColor();
+                    if ( seed_disabled || corr_disabled || imag_disabled ) ImGui::EndDisabled();
+
+                    if ( newval ) proposeParameter( ctx, *d, *newval );
+                    else if ( invalid ) any_invalid = true;
+                }
+
+                // Per-row reset: only while a change is staged.
+                ImGui::TableSetColumnIndex( 2 );
+                if ( is_staged ) {
+                    ImGui::PushID( key.c_str() );
+                    if ( ImGui::SmallButton( "\xe2\x86\xba" ) ) pending_.erase( key );
+                    if ( ImGui::IsItemHovered() )
+                        ImGui::SetTooltip( "Revert this staged change to the applied value" );
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    ImGui::Separator();
 
     if ( any_invalid )
         ImGui::TextColored( ImVec4( 0.90f, 0.35f, 0.35f, 1.f ),
@@ -225,6 +378,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         }
         ctx.solver_ctl.markParametersDirty();
         schedule_synced_ = false; // re-read the schedule on the next frame
+        pending_.clear();         // drop anything staged against the old baseline
     }
 
     renderRestartPopup();
@@ -232,21 +386,16 @@ void ParametersWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-void ParametersWindow::applyRestartParam( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v ) {
-    if ( ctx.paramEditContext() == ParamEditContext::Running ) {
-        pending_restart_ = { d.display_name, paramValueToString( v ) };
-        return;
-    }
-    if ( d.set ) d.set( ctx.system(), v );
-}
-
 void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
+
+    const ParamValue* staged = stagedValue( d );
+    const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.backend;
 
     // Compile-time-activated backends, straight from BackendRegistry::all() --
     // so a build with -DPHOENIX_BACKEND_VULKAN=ON lists Vulkan here with no GUI
     // change at all. Any change requires a restart (matching --solver/--gpu).
-    const auto& backends = BackendRegistry::all();
+    const auto&              backends = BackendRegistry::all();
     std::vector<std::string> labels;
     for ( const auto& b : backends )
         labels.push_back( std::string( b.name ) + " (" + BackendRegistry::precisionString( b ) + ")" );
@@ -255,13 +404,13 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
 
     int sel = 0;
     for ( int i = 0; i < (int)backends.size(); ++i )
-        if ( backends[i].name == sys.backend ) { sel = i; break; }
+        if ( backends[i].name == cur ) { sel = i; break; }
 
     ImGui::SetNextItemWidth( -1.f );
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, items.data(), (int)items.size() ) ) {
-        if ( sel >= 0 && backends[sel].name != sys.backend )
-            applyRestartParam( ctx, d, ParamValue{ std::string( backends[sel].name ) } );
+        if ( sel >= 0 && backends[sel].name != cur )
+            proposeParameter( ctx, d, ParamValue{ std::string( backends[sel].name ) } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
@@ -270,6 +419,9 @@ void ParametersWindow::renderBackendCombo( GuiContext& ctx, const ParameterDescr
 void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
+    const ParamValue* staged = stagedValue( d );
+    const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.rng_engine;
+
     // Whatever the ACTIVE backend can actually build — so Vulkan does not offer
     // curand, which it has no way to construct. Same list the --rngEngine
     // validator uses, so the GUI cannot present a choice the CLI would reject.
@@ -277,24 +429,14 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
     const int   n       = (int)engines.size();
     int         sel     = 0;
     for ( int i = 0; i < n; ++i )
-        if ( sys.rng_engine == engines[i] ) { sel = i; break; }
+        if ( cur == engines[i] ) { sel = i; break; }
 
     ImGui::SetNextItemWidth( -1.f );
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, engines.data(), n ) ) {
         const std::string chosen = engines[sel];
-        if ( chosen != sys.rng_engine ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            // Solver::setRngEngine writes system.rng_engine and then rebuilds the
-            // device RNG from it. With no solver only the first half applies —
-            // the RNG is built from system.rng_engine when the solver is created.
-            if ( ctx.hasSolver() )
-                ctx.solver().setRngEngine( chosen );
-            else
-                sys.rng_engine = chosen;
-            ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
-                                          sys.iteration, sys.p.t );
-        }
+        if ( chosen != cur )
+            proposeParameter( ctx, d, ParamValue{ chosen } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
@@ -303,23 +445,22 @@ void ParametersWindow::renderRngEngineCombo( GuiContext& ctx, const ParameterDes
 void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
+    const ParamValue* staged = stagedValue( d );
+    const std::string cur    = staged ? std::get<std::string>( *staged ) : sys.noise_type;
+
     static const char* values[] = { "gauss", "random", "perlin" };
     static const char* labels[] = { "Gauss", "Random", "Perlin" };
     const int          n        = (int)( sizeof( values ) / sizeof( values[0] ) );
     int                sel      = 0;
     for ( int i = 0; i < n; ++i )
-        if ( sys.noise_type == values[i] ) { sel = i; break; }
+        if ( cur == values[i] ) { sel = i; break; }
 
     ImGui::SetNextItemWidth( -1.f );
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, labels, n ) ) {
         const std::string chosen = values[sel];
-        if ( chosen != sys.noise_type ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            d.set( sys, ParamValue{ chosen } );
-            ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, chosen,
-                                          sys.iteration, sys.p.t );
-        }
+        if ( chosen != cur )
+            proposeParameter( ctx, d, ParamValue{ chosen } );
     }
     if ( d.tooltip && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", d.tooltip );
@@ -328,11 +469,13 @@ void ParametersWindow::renderNoiseTypeCombo( GuiContext& ctx, const ParameterDes
 void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
+    const ParamValue* staged = stagedValue( d );
+    const int         cur    = staged ? std::get<int>( *staged ) : sys.cuda_device;
+
     // The SELECTED backend's devices, not CUDA's. Under --backend vulkan this
     // lists what the Vulkan loader sees, which may be a different set and a
     // different order than CUDA's.
     const int n = Compute::Device::count( sys.backend );
-    const int cur = sys.cuda_device;
 
     ImGui::SetNextItemWidth( -1.f );
     if ( n <= 0 ) {
@@ -352,7 +495,7 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
     const std::string id = std::string( "##" ) + ( d.display_name ? d.display_name : "" );
     if ( ImGui::Combo( id.c_str(), &sel, names.data(), (int)names.size() ) ) {
         if ( sel != cur )
-            applyRestartParam( ctx, d, ParamValue{ sel } );
+            proposeParameter( ctx, d, ParamValue{ sel } );
     }
     if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
         ImGui::SetTooltip( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );
@@ -361,7 +504,7 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
-    ImGui::TextDisabled( "dt schedule: trigger time (ps) -> dt (ps)" );
+    ImGui::TextDisabled( "trigger time (ps) -> dt (ps)" );
     ImGui::SameLine();
     if ( ImGui::SmallButton( "Load##sched" ) ) {
         if ( d.get ) {
@@ -406,16 +549,20 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
     if ( changed ) {
         std::sort( schedule_edit_.begin(), schedule_edit_.end(),
                    []( const auto& a, const auto& b ) { return a.first < b.first; } );
-        ScopedSolverPause pause( ctx.solver_ctl );
-        if ( d.set ) d.set( sys, ParamValue{ encodeDtSchedule( schedule_edit_ ) } );
-        ctx.solver_ctl.markParametersDirty();
+        // The schedule editor owns its own buffer, so it applies directly rather
+        // than through the staging path (a staged schedule could not be shown or
+        // reset consistently from the row editor).
+        commitParameter( ctx, d, ParamValue{ encodeDtSchedule( schedule_edit_ ) } );
     }
 }
 
 void ParametersWindow::renderRestartPopup() {
-    if ( pending_restart_ ) {
-        restart_msg_ = pending_restart_->first + " (" + pending_restart_->second + ")";
-        pending_restart_ = std::nullopt;
+    if ( !pending_restart_list_.empty() ) {
+        std::string joined;
+        for ( size_t i = 0; i < pending_restart_list_.size(); ++i )
+            joined += ( i ? ", " : "" ) + pending_restart_list_[i];
+        restart_msg_ = joined;
+        pending_restart_list_.clear();
         ImGui::OpenPopup( "Requires Restart##params" );
     }
     renderMessageBox( "Requires Restart##params",
