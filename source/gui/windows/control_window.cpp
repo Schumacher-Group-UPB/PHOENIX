@@ -347,7 +347,7 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
                        "it = iterations, ps = simulation time, s = wall-clock seconds (default 0.5 s)." );
         ImGui::TableSetColumnIndex( 1 );
         {
-            const CadenceEdit e = cadenceEditor( "outputcad", sched.global, false );
+            const CadenceEdit e = cadenceEditor( "outputcad", sched.global, false, sys.p.dt );
             if ( e.changed ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 sched.global = e.value;
@@ -372,7 +372,7 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
                            ? "Overridden cadence. Edit to change it; right-click to inherit the global cadence again."
                            : "Inherits the global cadence. Drag or edit the field to override it." );
             ImGui::TableSetColumnIndex( 1 );
-            const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci] );
+            const CadenceEdit e = cadenceEditor( id, sched.channel[ci], sched.overridden[ci], sys.p.dt );
 
             if ( e.activated && !sched.overridden[ci] ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
@@ -404,7 +404,7 @@ void ControlWindow::renderOutput( GuiContext& ctx ) {
         label_cell( "FFT every" );
         ImGui::TableSetColumnIndex( 1 );
         {
-            const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false );
+            const CadenceEdit e = cadenceEditor( "fftcad", sys.fft_cadence, false, sys.p.dt );
             if ( e.changed ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 sys.fft_cadence = e.value;

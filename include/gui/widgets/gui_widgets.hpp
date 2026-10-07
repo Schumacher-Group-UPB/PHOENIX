@@ -54,8 +54,14 @@ struct CadenceEdit {
  *        ScopedSolverPause (single apply path, same as editParameterValue).
  *        When @p active the magnitude frame gets an accent border, marking an
  *        explicitly overridden channel.
+ *
+ *        The magnitude field is unit-aware: iterations are a whole count of at
+ *        least 1, while time-based cadences are clamped to at least the current
+ *        timestep (@p dt_ps, the ps magnitude used as the floor) so they can
+ *        never go negative.
  */
-[[nodiscard]] CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active );
+[[nodiscard]] CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
+                                         PHOENIX::Type::real dt_ps = 0.0 );
 
 /**
  * @brief Editor for one registry parameter bound to a live SystemParameters. Renders the

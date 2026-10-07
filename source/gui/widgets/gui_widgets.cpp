@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include "system/system_parameters.hpp"
@@ -52,6 +53,13 @@ bool keepsPlainInput( const PHOENIX::ParameterDescriptor& d ) {
     return false;
 }
 
+// Starting drag speed from a value's order of magnitude: 1% of its leading
+// digit per pixel, so sub-unit values do not jump.
+float magnitudeDragSpeed( double v ) {
+    const double m = std::fabs( v ) > 1e-12 ? std::fabs( v ) : 1e-12;
+    return (float)( std::pow( 10.0, std::floor( std::log10( m ) ) ) * 0.01 );
+}
+
 // Per-parameter starting drag speed (value change per pixel, before the shared
 // acceleration ramp). Order: explicit descriptor step -> finite declared span
 // -> the live value's order of magnitude, so sub-unit parameters stop jumping.
@@ -61,9 +69,7 @@ float paramDragSpeed( const PHOENIX::ParameterDescriptor& d, double v ) {
         const double span = (double)*d.max - (double)*d.min;
         if ( std::isfinite( span ) && span > 0.0 ) return (float)( span * 0.002 );
     }
-    const double mag = std::fabs( v );
-    const double m   = mag > 1e-12 ? mag : 1e-12;
-    return (float)( std::pow( 10.0, std::floor( std::log10( m ) ) ) * 0.01 );
+    return magnitudeDragSpeed( v );
 }
 
 // Split a descriptor "v1 v2 ..." choices string into a stable C-string array.
@@ -107,7 +113,8 @@ bool radioRow( const char* const* names, int count, int& idx, unsigned disabled_
     return changed;
 }
 
-CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active ) {
+CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool active,
+                           PHOENIX::Type::real dt_ps ) {
     const std::string base( id ? id : "cad" );
     CadenceEdit       out;
     out.value = cur;
@@ -121,12 +128,29 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
     }
 
     ImGui::SetNextItemWidth( 110.f );
-    double v = (double)out.value.value;
     // Drag-or-edit: drag to change, double-click to type (same primitive the
     // parameter table uses). Bound on the returned copy, not the live system.
-    if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, 0.f, 0.0, 0.0, "%.6g" ) ) {
-        out.value.value = (Type::real)v;
-        out.changed     = true;
+    // Iterations are a whole count of at least one; time-based cadences may not
+    // fall below one timestep (which is also what keeps them positive).
+    if ( out.value.unit == PHOENIX::CadenceUnit::Iterations ) {
+        int iv = (int)std::lround( (double)out.value.value );
+        if ( iv < 1 ) iv = 1;
+        // One iteration per pixel at the ramp's 1x start.
+        if ( dragOrEditInt( ( "##val" + base ).c_str(), &iv, 1.0f, 1,
+                            std::numeric_limits<int>::max() ) ) {
+            out.value.value = (Type::real)iv;
+            out.changed     = true;
+        }
+    } else {
+        double v = (double)out.value.value;
+        // Clamp to at least the current timestep magnitude, which also keeps the
+        // cadence from ever going negative.
+        const double minv = (double)dt_ps > 0.0 ? (double)dt_ps : 0.0;
+        if ( dragOrEditDouble( ( "##val" + base ).c_str(), &v, magnitudeDragSpeed( v ),
+                               minv, std::numeric_limits<double>::max(), "%.6g" ) ) {
+            out.value.value = (Type::real)v;
+            out.changed     = true;
+        }
     }
     out.activated |= ImGui::IsItemActivated();
 
@@ -141,6 +165,9 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
         out.value.unit = u == 1 ? PHOENIX::CadenceUnit::Picoseconds
                        : u == 2 ? PHOENIX::CadenceUnit::Seconds
                                 : PHOENIX::CadenceUnit::Iterations;
+        // Switching to iterations rounds the magnitude to a whole count.
+        if ( out.value.unit == PHOENIX::CadenceUnit::Iterations )
+            out.value.value = (Type::real)std::max( 1.0, std::round( (double)out.value.value ) );
         out.changed = true;
     }
     out.activated |= ImGui::IsItemActivated();
