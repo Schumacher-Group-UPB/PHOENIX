@@ -201,7 +201,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             attachTooltip( "Show a colorbar legend on the right edge of the image" );
             ImGui::SameLine();
             ImGui::Checkbox( "Axes##at", &p.show_axis_ticks );
-            attachTooltip( "Overlay physical coordinate tick marks along the image edges" );
+            attachTooltip( "Draw physical coordinate tick marks outside the image edges" );
         }
     }
     endToolbarGroup();
@@ -283,17 +283,55 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
         endToolbarGroup();
 
-        toolbarSeparator( "Topology" );
-        beginToolbarGroup( "Topology" );
+        toolbarSeparator( "Track" );
+        beginToolbarGroup( "Track" );
         {
-            const bool complex_mat = ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex();
-            ImGui::BeginDisabled( p.is_result || !complex_mat || p.fft_shift );
-            if ( ImGui::Button( p.topology_tool ? "Cancel Circle##topotool" : "Track Circle##topotool" ) )
-                p.topology_tool = !p.topology_tool;
+            const bool valid_mat   = ctx.matrices.validIndex( p.selected );
+            const bool complex_mat = valid_mat && ctx.matrices[p.selected].isComplex();
+            const bool live        = !p.is_result && valid_mat;
+
+            // Arm exactly one tracking tool (and never the history-region picker):
+            // the hover previews/commits in the 2D view assume a single active tool.
+            const auto armOnly = [&]( bool& tool, bool on ) {
+                p.topology_tool = p.line_tool = p.point_tool = false;
+                p.history_region_pick  = false;
+                p.topology_dragging    = false;
+                p.region_dragging      = false;
+                tool = on;
+            };
+            const ImVec4 accent( 0.20f, 0.62f, 0.42f, 0.9f );
+
+            ImGui::BeginDisabled( !live || !complex_mat || p.fft_shift );
+            if ( toggleButton( "Topology##trk", nullptr, p.topology_tool, accent ) )
+                armOnly( p.topology_tool, p.topology_tool );
             ImGui::EndDisabled();
             attachTooltip( "Drag on the image: press at the centre, drag out to the radius.\n"
-                           "Creates a topology track that follows the vortex charge inside the circle.\n"
+                           "A click without dragging tracks the whole matrix.\n"
                            "(Needs a complex matrix, no FFT-shift.)" );
+
+            ImGui::SameLine();
+            ImGui::BeginDisabled( !live );
+            if ( toggleButton( "Line##trk", nullptr, p.line_tool, accent ) )
+                armOnly( p.line_tool, p.line_tool );
+            ImGui::EndDisabled();
+            attachTooltip( "Hover the image to preview a cut (line + data inset);\n"
+                           "click to start tracking it. Pick the direction with X / Y." );
+            if ( p.line_tool ) {
+                ImGui::SameLine();
+                ImGui::RadioButton( "X##trkaxis", &p.line_axis, 0 );
+                ImGui::SameLine();
+                ImGui::RadioButton( "Y##trkaxis", &p.line_axis, 1 );
+                attachTooltip( "Line-cut direction: X cuts a column (plot along y),\n"
+                               "Y cuts a row (plot along x)." );
+            }
+
+            ImGui::SameLine();
+            ImGui::BeginDisabled( !live );
+            if ( toggleButton( "Point##trk", nullptr, p.point_tool, accent ) )
+                armOnly( p.point_tool, p.point_tool );
+            ImGui::EndDisabled();
+            attachTooltip( "Hover the image to preview the tracked value at the pixel;\n"
+                           "click to start tracking it (same as right-click on the image)." );
         }
         endToolbarGroup();
     }

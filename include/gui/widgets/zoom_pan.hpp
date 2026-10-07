@@ -78,6 +78,21 @@ inline LetterboxLayout computeLetterboxLayout( ImVec2 avail, int img_w, int img_
     return out;
 }
 
+/**
+ * @brief As computeLetterboxLayout(), but reserves a left and bottom margin for
+ * axis ticks/labels drawn OUTSIDE the image. The returned cursor_offset already
+ * includes margin_l, so callers place the image at cursor + cursor_offset.
+ */
+inline LetterboxLayout computeLetterboxLayoutInset( ImVec2 avail, int img_w, int img_h,
+                                                    bool square_aspect,
+                                                    float margin_l, float margin_b ) {
+    const float inner_w = std::max( 1.f, avail.x - margin_l );
+    const float inner_h = std::max( 1.f, avail.y - margin_b );
+    LetterboxLayout out = computeLetterboxLayout( ImVec2( inner_w, inner_h ), img_w, img_h, square_aspect );
+    out.cursor_offset.x += margin_l;
+    return out;
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

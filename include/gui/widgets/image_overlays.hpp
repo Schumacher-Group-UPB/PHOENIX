@@ -190,6 +190,50 @@ inline void drawAxisTicks( ImDrawList* dl,
     drawAxis( /*horizontal=*/false, /*flip=*/true,  L_y );
 }
 
+/**
+ * @brief Physical coordinate tick marks drawn OUTSIDE the image: X ticks below
+ * the bottom edge, Y ticks to the left of the left edge, with the numeric
+ * labels beyond the ticks. Callers reserve the matching margins with
+ * computeLetterboxLayoutInset() so the labels are not clipped; this keeps the
+ * data itself free of overlaid axes (the matrix view's preference).
+ */
+inline void drawAxisTicksOutside( ImDrawList* dl,
+                                  ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
+                                  float zoom_scale, float pan_u, float pan_v,
+                                  float L_x, float L_y ) {
+    const float tick_len = 5.f;
+    const ImU32 tick_col = IM_COL32( 220, 220, 220, 200 );
+    const int   n_ticks  = 5;
+    const float uv_sz    = 1.0f / zoom_scale;
+
+    // X axis: ticks hang below the image, labels below the ticks.
+    for ( int ti = 0; ti <= n_ticks; ++ti ) {
+        const float frac = (float)ti / (float)n_ticks;
+        const float vis  = ( frac - pan_u ) / uv_sz;
+        if ( vis < 0.f || vis > 1.f ) continue;
+        const float pos  = img_cursor.x + vis * img_size.x;
+        const float phys = frac * L_x - L_x * 0.5f;
+        dl->AddLine( ImVec2( pos, img_p1.y ), ImVec2( pos, img_p1.y + tick_len ), tick_col, 1.f );
+        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
+        const float tw = ImGui::CalcTextSize( lbl ).x;
+        dl->AddText( ImVec2( pos - tw * 0.5f, img_p1.y + tick_len + 1.f ), tick_col, lbl );
+    }
+
+    // Y axis: ticks stick out left of the image, labels right-aligned beyond.
+    for ( int ti = 0; ti <= n_ticks; ++ti ) {
+        const float frac = (float)ti / (float)n_ticks;
+        const float vis  = ( frac - pan_v ) / uv_sz;
+        if ( vis < 0.f || vis > 1.f ) continue;
+        const float pos  = img_cursor.y + vis * img_size.y;
+        const float phys = ( 1.0f - frac ) * L_y - L_y * 0.5f;
+        dl->AddLine( ImVec2( img_cursor.x - tick_len, pos ), ImVec2( img_cursor.x, pos ), tick_col, 1.f );
+        char lbl[20]; snprintf( lbl, sizeof( lbl ), "%.1f", phys );
+        const float tw = ImGui::CalcTextSize( lbl ).x;
+        dl->AddText( ImVec2( img_cursor.x - tick_len - 2.f - tw,
+                             pos - ImGui::GetTextLineHeight() * 0.5f ), tick_col, lbl );
+    }
+}
+
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER

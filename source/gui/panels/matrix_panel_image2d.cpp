@@ -7,16 +7,19 @@
 #include <optional>
 #include <utility>
 #include <vector>
+#include "implot.h"
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
+#include "gui/panels/matrix_cut_sample.hpp"
 #include "gui/panels/matrix_panel_window.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/gui_widgets.hpp"
 #include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/mini_plot.hpp"
+#include "gui/widgets/plot_controls.hpp"
 #include "gui/widgets/zoom_pan.hpp"
 #include "gui/windows/tracked_cuts.hpp"
 #include "gui/windows/tracked_points.hpp"
@@ -64,6 +67,78 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
     p.history_region_pick = false;
     p.show_history_region = true;
 }
+
+// Floating inset preview of the line cut the Line tool would commit. Drawn with
+// a tiny nested ImPlot (same cursor save/restore pattern as drawPlotMinimap)
+// and positioned in the corner AWAY from the highlighted line, so the line the
+// user is about to pick is never covered.
+void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
+                           ImVec2 img_cursor, ImVec2 img_p1, ImVec2 img_size,
+                           int axis, int index, float line_pos ) {
+    CutSamples cs;
+    if ( !sampleCutInto( ctx, p, axis, index, cs ) ) return;
+    const int n = (int)cs.abs_v.size();
+    if ( n < 2 ) return;
+
+    const float margin = 8.f;
+    float iw = std::min( 240.f, std::max( 120.f, img_size.x * 0.42f ) );
+    float ih = std::min( 140.f, std::max( 90.f,  img_size.y * 0.30f ) );
+    iw = std::min( iw, img_size.x - 2.f * margin );
+    ih = std::min( ih, img_size.y - 2.f * margin );
+    if ( iw < 40.f || ih < 40.f ) return;
+
+    ImVec2 p0;
+    if ( axis == 0 ) {
+        // Vertical line at line_pos: put the inset on whichever side is wider.
+        const bool line_right = line_pos > ( img_cursor.x + img_size.x * 0.5f );
+        p0.x = line_right ? ( img_cursor.x + margin ) : ( img_p1.x - iw - margin );
+        p0.y = img_cursor.y + margin;
+    } else {
+        // Horizontal line at line_pos: put the inset in the opposite half.
+        const bool line_low = line_pos > ( img_cursor.y + img_size.y * 0.5f );
+        p0.x = img_cursor.x + margin;
+        p0.y = line_low ? ( img_cursor.y + margin ) : ( img_p1.y - ih - margin );
+    }
+    p0.x = std::clamp( p0.x, img_cursor.x + margin, img_p1.x - iw - margin );
+    p0.y = std::clamp( p0.y, img_cursor.y + margin, img_p1.y - ih - margin );
+    const ImVec2 p1( p0.x + iw, p0.y + ih );
+
+    const double coord_min = -0.5 * cs.L_along;
+    const double xscale    = cs.L_along / (double)n;
+    const double xstart    = coord_min + 0.5 * xscale;
+    // Table order is CompBits order: 0 = |z|, 2 = Re, 3 = Im, 4 = arg.
+    const auto comps = standardComponents();
+
+    const ImVec2 cursor_before = ImGui::GetCursorPos();
+    ImGui::SetCursorScreenPos( p0 );
+    ImGui::PushID( "cutprev" );
+    if ( ImPlot::BeginPlot( "##cutprev", ImVec2( iw, ih ), ImPlotFlags_CanvasOnly ) ) {
+        ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoTickLabels, ImPlotAxisFlags_NoTickLabels );
+        // Mirror the line-cut view's curve visibility/colours.
+        if ( !cs.is_complex || p.show_abs_curve ) {
+            ImPlotSpec s; s.LineColor = comps[0].col;
+            ImPlot::PlotLine( "|z|", cs.abs_v.data(), n, (float)xscale, (float)xstart, s );
+        }
+        if ( cs.is_complex && p.show_re_curve ) {
+            ImPlotSpec s; s.LineColor = comps[2].col;
+            ImPlot::PlotLine( "Re", cs.re_v.data(), n, (float)xscale, (float)xstart, s );
+        }
+        if ( cs.is_complex && p.show_im_curve ) {
+            ImPlotSpec s; s.LineColor = comps[3].col;
+            ImPlot::PlotLine( "Im", cs.im_v.data(), n, (float)xscale, (float)xstart, s );
+        }
+        if ( cs.is_complex && p.show_arg_curve ) {
+            ImPlotSpec s; s.LineColor = comps[4].col;
+            ImPlot::PlotLine( "arg", cs.arg_v.data(), n, (float)xscale, (float)xstart, s );
+        }
+        ImPlot::EndPlot();
+    }
+    ImGui::PopID();
+    ImGui::SetCursorPos( cursor_before );
+
+    // Border on top of the nested plot's own frame.
+    ImGui::GetWindowDrawList()->AddRect( p0, p1, IM_COL32( 90, 210, 255, 220 ), 0.f, 0, 1.5f );
+}
 } // namespace
 
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
@@ -71,9 +146,13 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     const float full_w = avail.x;
     const float full_h = std::max( 10.f, avail.y );
+    // When axes are shown, reserve space outside the image for the ticks and
+    // their labels, so nothing is drawn over the data.
+    const float axis_margin_l = p.show_axis_ticks ? 46.f : 0.f;
+    const float axis_margin_b = p.show_axis_ticks ? 22.f : 0.f;
     // Letterbox to square grid pixels via the shared layout helper.
-    const auto layout = computeLetterboxLayout( ImVec2( full_w, full_h ), p.image.width, p.image.height,
-                                                p.square_aspect );
+    const auto layout = computeLetterboxLayoutInset( ImVec2( full_w, full_h ), p.image.width, p.image.height,
+                                                     p.square_aspect, axis_margin_l, axis_margin_b );
     ImVec2 img_size = layout.img_size;
     const float off_x = layout.cursor_offset.x, off_y = layout.cursor_offset.y;
 
@@ -179,7 +258,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                                           ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y };
     };
 
-    // Point picker: crosshair preview, click tracks the pixel.
+    // Point picker: crosshair + live value readout preview, click tracks pixel.
     if ( tools_free && p.point_tool && in_image ) {
         int c = 0, r = 0; scrToCell( mouse, c, r );
         float sx = 0.f, sy = 0.f; cellToScreen( c, r, sx, sy );
@@ -187,12 +266,44 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         dl->AddLine( ImVec2( sx - 8.f, sy ), ImVec2( sx + 8.f, sy ), col, 1.5f );
         dl->AddLine( ImVec2( sx, sy - 8.f ), ImVec2( sx, sy + 8.f ), col, 1.5f );
         dl->AddCircle( ImVec2( sx, sy ), 5.f, col, 0, 1.5f );
+
+        // Value preview: read the live host mirror at the hovered source cell.
+        double val = 0.0;
+        bool   ok  = false;
+        if ( auto lock = ctx.solver_ctl.displayLock(); ctx.matrices.validIndex( p.selected ) ) {
+            const auto& desc = ctx.matrices[p.selected];
+            const std::size_t idx = (std::size_t)r * (std::size_t)p.image.width + (std::size_t)c;
+            if ( desc.complex_mat ) {
+                const auto& hd = desc.complex_mat->getDisplayData();
+                if ( idx < hd.size() ) { val = complexComponent( hd[idx], p.display_mode ); ok = true; }
+            } else if ( desc.real_mat ) {
+                const auto& hd = desc.real_mat->getDisplayData();
+                if ( idx < hd.size() ) { val = (double)hd[idx]; ok = true; }
+            }
+        }
+        const double x_phys = ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x;
+        const double y_phys = ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y;
+        char buf[192];
+        if ( ok )
+            std::snprintf( buf, sizeof( buf ), "(%d, %d)\nx=%.3f  y=%.3f\nval=%.4e", c, r, x_phys, y_phys, val );
+        else
+            std::snprintf( buf, sizeof( buf ), "(%d, %d)\nx=%.3f  y=%.3f\nval=n/a", c, r, x_phys, y_phys );
+        const ImVec2 tsz = ImGui::CalcTextSize( buf );
+        ImVec2       box_p( sx + 14.f, sy + 12.f );
+        box_p.x = std::clamp( box_p.x, img_cursor.x + 4.f, img_p1.x - tsz.x - 6.f );
+        box_p.y = std::clamp( box_p.y, img_cursor.y + 4.f, img_p1.y - tsz.y - 6.f );
+        dl->AddRectFilled( ImVec2( box_p.x - 5.f, box_p.y - 4.f ),
+                           ImVec2( box_p.x + tsz.x + 5.f, box_p.y + tsz.y + 4.f ), IM_COL32( 0, 0, 0, 195 ) );
+        dl->AddRect( ImVec2( box_p.x - 5.f, box_p.y - 4.f ),
+                     ImVec2( box_p.x + tsz.x + 5.f, box_p.y + tsz.y + 4.f ), col, 0.f, 0, 1.f );
+        dl->AddText( box_p, IM_COL32( 255, 255, 255, 235 ), buf );
+
         if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             TrackedPoint tp;
             tp.matrix_idx = p.selected;
             tp.col = c; tp.row = r;
-            tp.x_phys = (float)( ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x );
-            tp.y_phys = (float)( ( r + 0.5 ) * (double)sys.p.dy - 0.5 * (double)sys.p.L_y );
+            tp.x_phys = (float)x_phys;
+            tp.y_phys = (float)y_phys;
             char lbuf[128];
             std::snprintf( lbuf, sizeof( lbuf ), "%s @ (%d,%d)  t\xe2\x82\x80=%.1fps",
                            ctx.matrices[p.selected].label.c_str(), c, r, (double)sys.p.t );
@@ -204,16 +315,19 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         }
     }
 
-    // Line picker: hover previews the cut, click starts tracking it.
+    // Line picker: hover previews the cut line + an inset of the sampled data,
+    // click starts tracking it.
     if ( tools_free && p.line_tool && in_image ) {
         int c = 0, r = 0; scrToCell( mouse, c, r );
         const ImU32 col = IM_COL32( 90, 210, 255, 235 );
         if ( p.line_axis == 0 ) {
             float sx = 0.f, sy = 0.f; cellToScreen( c, 0, sx, sy );
             dl->AddLine( ImVec2( sx, img_cursor.y ), ImVec2( sx, img_p1.y ), col, 1.5f );
+            drawLinePreviewInset( ctx, p, img_cursor, img_p1, img_size, 0, c, sx );
         } else {
             float sx = 0.f, sy = 0.f; cellToScreen( 0, r, sx, sy );
             dl->AddLine( ImVec2( img_cursor.x, sy ), ImVec2( img_p1.x, sy ), col, 1.5f );
+            drawLinePreviewInset( ctx, p, img_cursor, img_p1, img_size, 1, r, sy );
         }
         if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) {
             const int idx = ( p.line_axis == 0 ) ? c : r;
@@ -337,7 +451,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             const double y_phys = ( ri + 0.5 ) / (double)p.result_N_r * (double)p.result_L_y - 0.5 * (double)p.result_L_y;
             ImGui::SetTooltip( "x = %.3f\ny = %.3f\nval = %.4e", x_phys, y_phys, val );
         }
-    } else if ( is_hovered && ctx.matrices.validIndex( p.selected ) ) {
+    } else if ( is_hovered && ctx.matrices.validIndex( p.selected )
+                && !( p.point_tool || p.line_tool || p.topology_tool ) ) {
+        // Suppressed while a tracking tool is armed: each tool draws its own
+        // hover feedback (crosshair + value readout, line + cut inset, circle).
         const auto& desc       = ctx.matrices[p.selected];
         const bool  is_complex = desc.isComplex();
 
@@ -669,9 +786,9 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     if ( p.show_axis_ticks && p.image.width > 0 && p.image.height > 0 ) {
         const float axis_L_x = p.is_result ? p.result_L_x : (float)sys.p.L_x;
         const float axis_L_y = p.is_result ? p.result_L_y : (float)sys.p.L_y;
-        drawAxisTicks( dl, img_cursor, img_p1, img_size,
-                       p.zoom_scale, p.pan_u, p.pan_v,
-                       axis_L_x, axis_L_y );
+        drawAxisTicksOutside( dl, img_cursor, img_p1, img_size,
+                              p.zoom_scale, p.pan_u, p.pan_v,
+                              axis_L_x, axis_L_y );
     }
 }
 

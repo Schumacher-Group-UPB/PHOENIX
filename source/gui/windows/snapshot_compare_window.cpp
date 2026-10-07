@@ -304,7 +304,11 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
     if ( !img.tex ) { ImGui::Dummy( avail ); return; }
 
     const float   full_h  = std::max( 10.f, avail.y );
-    const auto    layout  = computeLetterboxLayout( avail, img.width, img.height, square_aspect_ );
+    // Reserve outside-the-image space for the axis ticks/labels when shown.
+    const float   axis_margin_l = show_axis_ticks_ ? 46.f : 0.f;
+    const float   axis_margin_b = show_axis_ticks_ ? 22.f : 0.f;
+    const auto    layout  = computeLetterboxLayoutInset( avail, img.width, img.height, square_aspect_,
+                                                         axis_margin_l, axis_margin_b );
     const ImVec2  cursor0 = ImGui::GetCursorScreenPos();
     const ImVec2  img_cursor( cursor0.x + layout.cursor_offset.x, cursor0.y + layout.cursor_offset.y );
     const ImVec2  img_p1( img_cursor.x + layout.img_size.x, img_cursor.y + layout.img_size.y );
@@ -336,8 +340,8 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         drawColorbar( dl, cp, img_cursor, img_p1, layout.img_size, vmin, vmax );
     }
     if ( show_axis_ticks_ && img.width > 0 && img.height > 0 )
-        drawAxisTicks( dl, img_cursor, img_p1, layout.img_size, zoom_, pan_u_, pan_v_,
-                       (float)ctx.system().p.L_x, (float)ctx.system().p.L_y );
+        drawAxisTicksOutside( dl, img_cursor, img_p1, layout.img_size, zoom_, pan_u_, pan_v_,
+                              (float)ctx.system().p.L_x, (float)ctx.system().p.L_y );
     if ( zoom_ > 1.01f )
         drawMinimap( dl, img.imguiTextureId(), img_cursor, img_p1, layout.img_size,
                      zoom_, pan_u_, pan_v_ );

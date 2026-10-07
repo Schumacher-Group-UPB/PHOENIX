@@ -200,16 +200,17 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 p.minimap_tick = p.download_counter;
                 const int  mw = std::min( N_c, 128 );
                 const int  mh = std::min( N_r, 128 );
-                const int  sw = ( N_c + mw - 1 ) / mw;
-                const int  sh = ( N_r + mh - 1 ) / mh;
                 const bool phase_mode = isPhase( p.display_mode );
                 p.minimap_w = mw; p.minimap_h = mh;
                 p.minimap_thumb.resize( (size_t)mh * (size_t)mw );
                 for ( int ri = 0; ri < mh; ri++ ) {
+                    // Centre-of-cell mapping: every output cell samples a distinct
+                    // source region, so the last row/column is never duplicated
+                    // (which used to show a stretched band at the far edge).
+                    const int src_r = std::min( (int)( ( ri + 0.5 ) * (double)N_r / (double)mh ), N_r - 1 );
                     for ( int ci = 0; ci < mw; ci++ ) {
-                        const int src = fftShiftIndex( std::min( ri * sh, N_r - 1 ),
-                                                       std::min( ci * sw, N_c - 1 ),
-                                                       N_c, N_r, p.fft_shift );
+                        const int src_c = std::min( (int)( ( ci + 0.5 ) * (double)N_c / (double)mw ), N_c - 1 );
+                        const int src = fftShiftIndex( src_r, src_c, N_c, N_r, p.fft_shift );
                         const double raw = cdata ? complexComponent( cdata[src], p.display_mode )
                                                  : (double)rdata[src];
                         p.minimap_thumb[(size_t)ri * (size_t)mw + ci] =
