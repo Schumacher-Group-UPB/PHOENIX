@@ -54,7 +54,6 @@ class ModeWindow {
 
     PHOENIX::Gui::HistoryIndex history_; ///< lazy index of the run's history frames
 
-    void renderSourceInputs( GuiContext& ctx );
     void renderList( GuiContext& ctx );
     void renderResults( GuiContext& ctx );
     void refreshPreviewFromFile( const std::string& path );

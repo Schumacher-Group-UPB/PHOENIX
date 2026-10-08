@@ -148,6 +148,9 @@ class OverviewWindow {
     bool  show_matrix_history_ = false;         ///< per-matrix history mini-plots
     float matrix_hist_window_ = 128.f;          ///< samples per matrix mini-plot
 
+    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
+    bool card_hist_ = false, card_cap_ = false, card_win_ = false;
+
     /**
      * @brief Height of the scrolling list pane below the controls, shared by the
      *        three tabs; 0 = fill the remaining space (before the user drags the

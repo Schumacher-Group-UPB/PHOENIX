@@ -361,9 +361,10 @@ void SetupWindow::render( GuiContext& ctx ) {
         ImGui::Separator();
     }
 
-    // Two tabs: Configure (workspace + structural + launch) and Project (import +
-    // additive export-at-end). The Project tab can be force-selected from the
-    // menu / a boot --project import via tabBar()'s force index.
+    // Two tabs: Configure (system, workspace, grid, device, solver and launch
+    // inline sections) and Project (import + additive export-at-end). The
+    // Project tab can be force-selected from the menu / a boot --project import
+    // via tabBar()'s force index.
     tabBar( ctx, "##setup_tabs", tabs( ctx ), force_tab );
 
     endWindow();
@@ -372,21 +373,16 @@ void SetupWindow::render( GuiContext& ctx ) {
 std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
     (void)ctx;
     return {
-        { "Configure", [this]( GuiContext& c ) {
-            renderSystemSection( c );
-            renderWorkspaceSection( c );
-            renderStructuralSection( c );
-            renderLaunchSection( c );
-        } },
-        { "Project", [this]( GuiContext& c ) { renderProjectSection( c ); } },
+        { "Configure", [this]( GuiContext& c ) { renderConfigureTab( c ); } },
+        { "Project", [this]( GuiContext& c ) { renderProjectTab( c ); } },
     };
 }
 
-void SetupWindow::renderSystemSection( GuiContext& ctx ) {
+void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
+    // --- group bodies (moved verbatim from the former section renderers) ------
+    auto body_system = [&]() {
     System::SystemCatalog& cat     = ctx.catalog;
     const auto&            entries = cat.entries();
-
-    ImGui::SeparatorText( "System" );
 
     // Resolve the staged selection to a combo index; fall back to the active
     // system (which the catalogue always lists), then to the first entry.
@@ -463,12 +459,10 @@ void SetupWindow::renderSystemSection( GuiContext& ctx ) {
     } else {
         ImGui::TextDisabled( "Active system: %s", active.c_str() );
     }
-}
+    };
 
-void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
+    auto body_workspace = [&]() {
     auto& sys = ctx.system();
-
-    ImGui::SeparatorText( "Workspace" );
 
     if ( !workspace_synced_ ) {
         std::strncpy( workspace_buf_, sys.filehandler.workspacePath.c_str(), sizeof( workspace_buf_ ) - 1 );
@@ -509,13 +503,12 @@ void SetupWindow::renderWorkspaceSection( GuiContext& ctx ) {
     }
 
     ImGui::TextDisabled( "Run output: %srun_NNN/", sys.filehandler.workspacePath.c_str() );
-}
+    };
 
-void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
+    auto body_grid = [&]() {
     auto& sys    = ctx.system();
     auto& staged = ctx.setup.staged;
 
-    ImGui::SeparatorText( "Grid and allocation" );
     ImGui::TextDisabled( "Fixed for the whole run: every matrix is allocated against these and\n"
                          "every kernel is code-generated with them baked in." );
 
@@ -526,8 +519,10 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
     if ( ghostButton( "Re-seed from current configuration##setup_reseed" ) )
         ctx.setup.seedFrom( sys );
     attachTooltip( "Discard the staged edits and read these fields back from the loaded configuration." );
+    };
 
-    ImGui::SeparatorText( "Device and codegen" );
+    auto body_device = [&]() {
+    auto& sys = ctx.system();
 
     {
         registryStringCombo( "Precision", ctx, "--precision",
@@ -595,14 +590,12 @@ void SetupWindow::renderStructuralSection( GuiContext& ctx ) {
             ImGui::Unindent();
         }
     }
-    ImGui::SeparatorText( "Solver and launch shape" );
-    stagedSolverSection( ctx );
-}
+    };
 
-void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
+    auto body_solver = [&]() { stagedSolverSection( ctx ); };
+
+    auto body_launch = [&]() {
     auto& sys = ctx.system();
-
-    ImGui::SeparatorText( "Launch" );
 
     (void)labeledSwitch( "Start paused", ctx.setup.start_paused, "##setup_startpaused" );
     attachTooltip( "Create the solver and stop before the first step, so pumps, envelopes and\n"
@@ -662,17 +655,26 @@ void SetupWindow::renderLaunchSection( GuiContext& ctx ) {
     ImGui::InputTextMultiline( "##setup_runstring", runstring_buf_.data(), runstring_buf_.size(),
                                ImVec2( -1.f, avail_y > 80.f ? avail_y : 80.f ),
                                ImGuiInputTextFlags_ReadOnly );
-}
+    };
 
-// Project tab: import a .phoenix (staged for the next launch) and the additive
-// export-at-end. Splitting these keeps the Configure tab untouched and the two
-// persistence concerns in one place.
-void SetupWindow::renderProjectSection( GuiContext& ctx ) {
-    ImGui::SeparatorText( "Import a project" );
-    renderImportSection( ctx );
-    ImGui::Separator();
-    ImGui::SeparatorText( "Export at end" );
-    renderExportSection( ctx );
+    // --- inline sections: each group renders in place, in original order -----
+    ImGui::SeparatorText( "System" );
+    body_system();
+
+    ImGui::SeparatorText( "Workspace" );
+    body_workspace();
+
+    ImGui::SeparatorText( "Grid & allocation" );
+    body_grid();
+
+    ImGui::SeparatorText( "Device & codegen" );
+    body_device();
+
+    ImGui::SeparatorText( "Solver & launch shape" );
+    body_solver();
+
+    ImGui::SeparatorText( "Launch" );
+    body_launch();
 }
 
 namespace {
@@ -686,7 +688,9 @@ std::string gridLabel( const PhoenixManifest& m ) {
 }
 } // namespace
 
-void SetupWindow::renderImportSection( GuiContext& ctx ) {
+void SetupWindow::renderProjectTab( GuiContext& ctx ) {
+    // --- group bodies (moved verbatim from the former section renderers) ------
+    auto body_import = [&]() {
     // A staged import: show what will change, let the user Launch (or edit).
     if ( ctx.setup.import_staged ) {
         ImGui::TextColored( Theme::success(), "Import staged: %s",
@@ -771,22 +775,9 @@ void SetupWindow::renderImportSection( GuiContext& ctx ) {
     }
     attachTooltip( "Import stages the project into this configuration (review the diff).\n"
                    "Import & run now also launches it — paused after the restored state." );
-}
+    };
 
-void SetupWindow::raiseImport( GuiContext& ctx, bool run_now ) {
-    if ( import_path_[0] == '\0' ) return;
-    ProjectDirective d;
-    d.verb    = ProjectDirective::Verb::Import;
-    d.file    = import_path_;
-    d.replay  = import_mode_ != 0;
-    ctx.pending_setup_import = SetupImportRequest{ d, run_now,
-                                                   import_restore_matrices_, import_restore_state_,
-                                                   import_restore_layout_, import_restore_snapshots_,
-                                                   import_restore_timeline_ };
-    have_report_ = false;
-}
-
-void SetupWindow::renderExportSection( GuiContext& ctx ) {
+    auto body_export = [&]() {
     auto& setup = ctx.setup;
     (void)labeledSwitch( "Export .phoenix project at end", setup.export_project, "##setup_export_project" );
     ImGui::TextDisabled( "Additive: the run still writes its workspace folder; this also writes a project." );
@@ -802,6 +793,27 @@ void SetupWindow::renderExportSection( GuiContext& ctx ) {
             setup.export_path = export_buf_;
     }
     attachTooltip( "Empty = <--path>/<name>.phoenix" );
+    };
+
+    // --- inline sections: import review then the additive export-at-end ------
+    ImGui::SeparatorText( "Import project" );
+    body_import();
+
+    ImGui::SeparatorText( "Export at end" );
+    body_export();
+}
+
+void SetupWindow::raiseImport( GuiContext& ctx, bool run_now ) {
+    if ( import_path_[0] == '\0' ) return;
+    ProjectDirective d;
+    d.verb    = ProjectDirective::Verb::Import;
+    d.file    = import_path_;
+    d.replay  = import_mode_ != 0;
+    ctx.pending_setup_import = SetupImportRequest{ d, run_now,
+                                                   import_restore_matrices_, import_restore_state_,
+                                                   import_restore_layout_, import_restore_snapshots_,
+                                                   import_restore_timeline_ };
+    have_report_ = false;
 }
 
 void SetupWindow::readImportManifestIfChanged() {

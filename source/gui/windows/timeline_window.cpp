@@ -46,6 +46,8 @@ void TimelineWindow::render( GuiContext& ctx ) {
         return;
     }
 
+    // --- group bodies (moved verbatim from the former action strip) ---------
+    auto body_recording = [&]() {
     // Arming only makes sense against a run that can still produce events;
     // stopping must stay possible after a Stop.
     const bool can_toggle = ctx.hasSolver() || rec.recording;
@@ -69,6 +71,10 @@ void TimelineWindow::render( GuiContext& ctx ) {
         ImGui::TextDisabled( "idle" );
 
     ImGui::SameLine();
+    ImGui::TextDisabled( "%zu events", rec.timeline->eventCount() );
+    };
+
+    auto body_io = [&]() {
     if ( ghostButton( "Export..." ) ) {
         if ( std::strlen( export_path_buf_ ) == 0 )
             std::strncpy( export_path_buf_, "timeline.json", sizeof( export_path_buf_ ) - 1 );
@@ -96,8 +102,54 @@ void TimelineWindow::render( GuiContext& ctx ) {
         rec.timeline->events.clear();
         selected_event_ = -1;
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled( "%zu events", rec.timeline->eventCount() );
+
+    if ( ImGui::BeginPopupModal( "Export Timeline##exportpop", nullptr,
+                                 ImGuiWindowFlags_AlwaysAutoResize ) ) {
+        ImGui::TextUnformatted( "Export timeline to:" );
+        ImGui::SetNextItemWidth( 400.f );
+        ImGui::InputText( "##tlpath", export_path_buf_, sizeof( export_path_buf_ ) );
+        ImGui::SameLine();
+        if ( ghostButton( "Browse..." ) ) {
+            nfdchar_t* out = nullptr;
+            nfdfilteritem_t filter = { "Timeline", "json" };
+            if ( NFD_SaveDialog( &out, &filter, 1, nullptr, "timeline.json" ) == NFD_OKAY ) {
+                std::strncpy( export_path_buf_, out, sizeof( export_path_buf_ ) - 1 );
+                export_path_buf_[sizeof( export_path_buf_ ) - 1] = '\0';
+                NFD_FreePath( out );
+            }
+        }
+        if ( accentButton( "Export" ) ) {
+            rec.timeline->meta.dt              = sys.p.dt;
+            rec.timeline->meta.t_max           = sys.t_max;
+            rec.timeline->meta.N_c             = (int)sys.p.N_c;
+            rec.timeline->meta.N_r             = (int)sys.p.N_r;
+            rec.timeline->meta.L_x             = sys.p.L_x;
+            rec.timeline->meta.L_y             = sys.p.L_y;
+            rec.timeline->meta.iterator_name   = sys.iterator;
+            rec.timeline->meta.phoenix_version = "v0.4.0-pre";
+            rec.timeline->meta.precision       = DSL::precisionCeilingName( sys.precision );
+            if ( rec.timeline->saveToFile( export_path_buf_ ) )
+                ImGui::CloseCurrentPopup();
+            else
+                ImGui::OpenPopup( "Export failed##tlfail" );
+        }
+        ImGui::SameLine();
+        if ( ghostButton( "Cancel" ) )
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if ( ImGui::BeginPopupModal( "Export failed##tlfail", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
+        ImGui::TextUnformatted( "Could not write to the specified path." );
+        if ( accentButton( "OK" ) ) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    };
+
+    ImGui::SeparatorText( "Recording" );
+    body_recording();
+    ImGui::SeparatorText( "Timeline I/O" );
+    body_io();
 
     ImGui::Separator();
 
@@ -217,48 +269,6 @@ void TimelineWindow::render( GuiContext& ctx ) {
         }
     }
     ImGui::EndChild();
-
-    if ( ImGui::BeginPopupModal( "Export Timeline##exportpop", nullptr,
-                                 ImGuiWindowFlags_AlwaysAutoResize ) ) {
-        ImGui::TextUnformatted( "Export timeline to:" );
-        ImGui::SetNextItemWidth( 400.f );
-        ImGui::InputText( "##tlpath", export_path_buf_, sizeof( export_path_buf_ ) );
-        ImGui::SameLine();
-        if ( ghostButton( "Browse..." ) ) {
-            nfdchar_t* out = nullptr;
-            nfdfilteritem_t filter = { "Timeline", "json" };
-            if ( NFD_SaveDialog( &out, &filter, 1, nullptr, "timeline.json" ) == NFD_OKAY ) {
-                std::strncpy( export_path_buf_, out, sizeof( export_path_buf_ ) - 1 );
-                export_path_buf_[sizeof( export_path_buf_ ) - 1] = '\0';
-                NFD_FreePath( out );
-            }
-        }
-        if ( accentButton( "Export" ) ) {
-            rec.timeline->meta.dt              = sys.p.dt;
-            rec.timeline->meta.t_max           = sys.t_max;
-            rec.timeline->meta.N_c             = (int)sys.p.N_c;
-            rec.timeline->meta.N_r             = (int)sys.p.N_r;
-            rec.timeline->meta.L_x             = sys.p.L_x;
-            rec.timeline->meta.L_y             = sys.p.L_y;
-            rec.timeline->meta.iterator_name   = sys.iterator;
-            rec.timeline->meta.phoenix_version = "v0.4.0-pre";
-            rec.timeline->meta.precision       = DSL::precisionCeilingName( sys.precision );
-            if ( rec.timeline->saveToFile( export_path_buf_ ) )
-                ImGui::CloseCurrentPopup();
-            else
-                ImGui::OpenPopup( "Export failed##tlfail" );
-        }
-        ImGui::SameLine();
-        if ( ghostButton( "Cancel" ) )
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-
-    if ( ImGui::BeginPopupModal( "Export failed##tlfail", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
-        ImGui::TextUnformatted( "Could not write to the specified path." );
-        if ( accentButton( "OK" ) ) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
 
     endWindow();
 }

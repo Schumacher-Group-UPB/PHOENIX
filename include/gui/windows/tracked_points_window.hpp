@@ -166,6 +166,15 @@ class TrackedPointsWindow {
     FftUI fft_ui_; ///< FFT popout UI state
 
     /**
+     * @brief FFT popout collapsed-toolbar group flags (one per bubble; several may
+     *        be open). The Peaks and Window tabs each have a single widget, so those
+     *        two default to expanded.
+     */
+    bool fft_card_spectrum_ = false, fft_card_peaks_ = true,
+         fft_card_export_ = false, fft_card_window_ = true,
+         fft_card_plot_ = false, fft_card_buffer_ = false;
+
+    /**
      * @brief Point rename modal state.
      *
      * Members, not function-locals, so they are per-window and never go stale
@@ -174,8 +183,6 @@ class TrackedPointsWindow {
     int  rename_idx_ = -1;          ///< index of the point being renamed
     char rename_buf_[256] = {};     ///< rename edit buffer
 
-    /** @brief Render the controls row above the point list. */
-    void renderControlsRow( GuiContext& ctx );
     /** @brief Render the list of tracked points and their cards. */
     void renderPointList( GuiContext& ctx );
     /** @brief Export the visible time series to CSV at @p path. */
@@ -192,6 +199,10 @@ class TrackedPointsWindow {
     /** @brief Message from the last Export CSV, faded by exportStatusLine() after ~5 s. */
     std::string last_export_;
     float       last_export_age_ = 0.f; ///< seconds since the last export message
+
+    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
+    bool card_view_ = false, card_points_ = false, card_export_ = false,
+         card_buffer_ = false;
 
     /**
      * @brief Trim every point's history + peak track to @p cap under the display

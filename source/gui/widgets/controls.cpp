@@ -255,7 +255,6 @@ ToolbarFlow& toolbarFlow() { static ToolbarFlow s; return s; }
 
 ToolbarExpandMode s_bubble_mode     = ToolbarExpandMode::InlineOriginal;
 ImVec2            s_last_bubble_pos = ImVec2( 0.f, 0.f );
-float             s_card_height     = 0.f; ///< last measured card height (bubbles match it)
 
 struct ToolbarCardState {
     ImDrawList* dl = nullptr;
@@ -265,6 +264,16 @@ struct ToolbarCardState {
 
 std::vector<ToolbarCardState>&      cardStack() { static std::vector<ToolbarCardState> s; return s; }
 std::unordered_map<ImGuiID, float>& cardWidths() { static std::unordered_map<ImGuiID, float> s; return s; }
+
+// Last measured expanded-card height, keyed by a per-window id. A single shared
+// value let one window's card (e.g. a two-line History card) raise the bubble
+// height of every other window's toolbar; keying by window keeps each bar
+// self-consistent — all its bubbles match its own cards.
+std::unordered_map<ImGuiID, float>& cardHeights() { static std::unordered_map<ImGuiID, float> s; return s; }
+
+// Stable map key for the current window. ImGui ids are already scoped to the
+// window, so the same literal resolves to a different id in each window.
+ImGuiID cardHeightKey() { return ImGui::GetID( "##toolbar_cardheight" ); }
 
 // Place the next item of width @p w, wrapping if it does not fit the current row.
 void flowPlace( float w ) {
@@ -311,13 +320,14 @@ void flowEnd() {
     ImGui::PopStyleVar();
 }
 
-// Height of one toolbar item. A collapsed bubble is raised to the expanded-card
-// height so the row never changes height when a group opens. Once a card has been
-// drawn, its measured height is used verbatim; until then the exact structural
-// formula stands in (top pad + header line + control row + bottom pad plus the
-// three inter-item spacings the layout inserts).
+// Height of one toolbar item. A collapsed bubble is raised to its window's
+// expanded-card height so the row never changes height when a group opens. Once a
+// card has been drawn in this window, its measured height is used verbatim; until
+// then the exact structural formula stands in (top pad + header line + control row
+// + bottom pad plus the three inter-item spacings the layout inserts).
 float toolbarItemHeight() {
-    if ( s_card_height > 0.f ) return s_card_height;
+    const auto it = cardHeights().find( cardHeightKey() );
+    if ( it != cardHeights().end() && it->second > 0.f ) return it->second;
     const ImGuiStyle& st = ImGui::GetStyle();
     return 2.f * kCardPadY + ImGui::GetTextLineHeight() + ImGui::GetFrameHeight() + 3.f * st.ItemSpacing.y;
 }
@@ -474,7 +484,7 @@ bool toolbarCardEnd() {
     cs.dl->ChannelsMerge();
 
     cardWidths()[cs.key] = b.x - a.x;
-    s_card_height        = b.y - a.y; // bubbles adopt this exact height
+    cardHeights()[cardHeightKey()] = b.y - a.y; // bubbles in this window adopt it
     flowCommit( b.x, b.y );
     return closed;
 }

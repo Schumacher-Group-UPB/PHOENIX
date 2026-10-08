@@ -62,21 +62,8 @@ void ModeWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    renderSourceInputs( ctx );
-    renderList( ctx );
-
-    // Draggable splitter between the list and the (resizable) results pane.
-    const float split_max = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
-    (void)draggableSplitterV( "##mode_split", results_h_, 80.f, split_max, /*pane_below=*/true );
-
-    ImGui::BeginChild( "##mode_results", ImVec2( 0.f, results_h_ ), false );
-    renderResults( ctx );
-    ImGui::EndChild();
-
-    endWindow();
-}
-
-void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
+    // --- Source group body (moved verbatim from renderSourceInputs) ----------
+    auto body_source = [&]() {
     auto* eng = ctx.analysisEngine();
     if ( !eng ) { ImGui::TextDisabled( "No analysis engine." ); return; }
 
@@ -259,6 +246,24 @@ void ModeWindow::renderSourceInputs( GuiContext& ctx ) {
     } else if ( !preview_error_.empty() ) {
         ImGui::TextColored( Theme::warning(), "%s", preview_error_.c_str() );
     }
+    };
+
+    // The track list and results below are data/plots, not settings, so they
+    // stay inline and are deliberately not part of the Source group.
+    ImGui::SeparatorText( "Source" );
+    body_source();
+
+    renderList( ctx );
+
+    // Draggable splitter between the list and the (resizable) results pane.
+    const float split_max = std::max( 80.f, ImGui::GetWindowHeight() - 120.f );
+    (void)draggableSplitterV( "##mode_split", results_h_, 80.f, split_max, /*pane_below=*/true );
+
+    ImGui::BeginChild( "##mode_results", ImVec2( 0.f, results_h_ ), false );
+    renderResults( ctx );
+    ImGui::EndChild();
+
+    endWindow();
 }
 
 void ModeWindow::renderList( GuiContext& ctx ) {

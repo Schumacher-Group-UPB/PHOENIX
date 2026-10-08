@@ -185,7 +185,7 @@ std::string bufferMemoryText( std::size_t elements, std::size_t bytes, int cap )
     return buf;
 }
 
-bool historyWindowRow( const char* id, HistoryWindowControl& h ) {
+bool historyWindowRow( const char* id, HistoryWindowControl& h, float slider_width ) {
     h.max    = std::max( h.max, kMinHistoryWindow );
     h.window = std::clamp( h.window, kMinHistoryWindow, h.max );
 
@@ -195,7 +195,7 @@ bool historyWindowRow( const char* id, HistoryWindowControl& h ) {
     char wlabel[32];
     if ( h.window >= h.max ) std::snprintf( wlabel, sizeof( wlabel ), "Window: All" );
     else                     std::snprintf( wlabel, sizeof( wlabel ), "Window: %d", h.window );
-    ImGui::SetNextItemWidth( -205.f );
+    ImGui::SetNextItemWidth( slider_width );
     changed |= ImGui::SliderInt( "##win", &h.window, kMinHistoryWindow, h.max, wlabel );
     attachTooltip( "Samples shown in the plot and used for the FFT" );
 

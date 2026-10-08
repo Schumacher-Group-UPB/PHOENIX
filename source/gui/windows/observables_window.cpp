@@ -56,15 +56,8 @@ void ObservablesWindow::render( GuiContext& ctx ) {
         return;
     }
 
-    renderAddControls( ctx );
-    ImGui::Separator();
-    renderSeries( ctx );
-
-    endWindow();
-}
-
-void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
-    ImGui::TextUnformatted( "Define an observable" );
+    // --- group body (moved verbatim from renderAddControls) -----------------
+    auto body_define = [&]() {
     ImGui::SetNextItemWidth( 160.f );
     ImGui::InputText( "Name##obs_add", name_, sizeof( name_ ) );
     ImGui::SameLine();
@@ -127,6 +120,15 @@ void ObservablesWindow::renderAddControls( GuiContext& ctx ) {
         ImGui::TextDisabled( "Scalar-key observables append a column to scalar.txt; analysis-key "
                              "observables are written as their own CSV at the end of the run." );
     }
+    };
+
+    ImGui::SeparatorText( "Define" );
+    body_define();
+
+    ImGui::Separator();
+    renderSeries( ctx );
+
+    endWindow();
 }
 
 void ObservablesWindow::renderSeries( GuiContext& ctx ) {

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 #include "imgui.h"
@@ -34,9 +35,17 @@ void ControlWindow::render( GuiContext& ctx ) {
     ImGui::SeparatorText( "Progress" );
     renderSimulationStats( ctx );
 
-    renderRetainedMemory( ctx );
+    const bool has_results = ctx.panels.retainedResultBytes() > 0;
 
+    // Inline sections: the output cadence (a tall table) and the retained-memory
+    // readout render in place, after the run controls and the live progress.
+    ImGui::SeparatorText( "Output" );
     renderOutput( ctx );
+
+    if ( has_results ) {
+        ImGui::SeparatorText( "Results" );
+        renderRetainedMemory( ctx );
+    }
 
     endWindow();
 }
@@ -290,7 +299,6 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
         if ( p.is_result && p.retainedBytes() > 0 )
             ++result_panels;
 
-    ImGui::SeparatorText( "Results" );
     ImGui::Text( "%.1f MB retained in %d result panel%s",
                  (double)bytes / ( 1024.0 * 1024.0 ), result_panels,
                  result_panels == 1 ? "" : "s" );
@@ -304,8 +312,6 @@ void ControlWindow::renderRetainedMemory( GuiContext& ctx ) {
 // matrices now" verb writes the current device matrices once.
 void ControlWindow::renderOutput( GuiContext& ctx ) {
     auto& sys = ctx.system();
-
-    ImGui::SeparatorText( "Output" );
 
     // outputMatrices writes the shared device_data_full staging buffer that the
     // solver thread also uses — must run with the solver parked.

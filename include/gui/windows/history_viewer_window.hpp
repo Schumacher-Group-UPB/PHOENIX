@@ -84,6 +84,9 @@ class HistoryViewerWindow {
     float         playback_fps_ = 5.f;    ///< playback speed of the frame timeline
     float         loading_spinner_ = 0.f; ///< phase for the "loading…" spinner
     std::string   status_;                ///< status line text
+
+    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
+    bool card_source_ = false, card_playback_ = false, card_cache_ = false;
 };
 
 } // namespace PHOENIX::Gui

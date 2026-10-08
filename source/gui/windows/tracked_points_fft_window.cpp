@@ -173,7 +173,11 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         fft_ui_.cadence_seeded     = true;
     }
 
-    {
+    // --- collapsed control groups (bubble toolbar) ---------------------------
+    // The FFT popout is an analysis viewer with tall groups, so a clicked bubble
+    // opens its group as a small detached, draggable panel that stays open while
+    // the user reads the spectra.
+    auto body_spectrum = [&]() {
         const SegmentItem db_items[] = { { "Linear", Theme::accent() },
                                          { "Log",    Theme::accent() },
                                          { "dB",     Theme::accent() } };
@@ -208,46 +212,11 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         (void)toggleChip( "Band##tevfft_band", fft_ui_.show_band, Theme::accent() );
         attachTooltip( "Drag the two band lines on the spectrum; the Cursor tab\n"
                        "reports the integrated band power per point" );
-    }
-    // Per-subplot autoscale, for the sub-plots that are shown.
-    {
-        ImGui::TextDisabled( "Spectrum" );
-        ImGui::SameLine();
-        (void)autoscaleButtons( "##fft_auto_spec", fft_ui_.fft_follow );
-        if ( fft_ui_.show_peak_track ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "Track" );
-            ImGui::SameLine();
-            (void)autoscaleButtons( "##fft_auto_trk", fft_ui_.peak_follow );
-        }
-        if ( fft_ui_.show_peak_track_fft ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "Peak FFT" );
-            ImGui::SameLine();
-            (void)autoscaleButtons( "##fft_auto_pfft", fft_ui_.peakfft_follow );
-        }
-        if ( fft_ui_.show_fwhm ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "FWHM" );
-            ImGui::SameLine();
-            (void)autoscaleButtons( "##fft_auto_fwhm", fft_ui_.fwhm_follow );
-        }
-        if ( fft_ui_.show_relpow ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "Share" );
-            ImGui::SameLine();
-            (void)autoscaleButtons( "##fft_auto_relpow", fft_ui_.relpow_follow );
-        }
-        if ( fft_ui_.show_spacing ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled( "Spacing" );
-            ImGui::SameLine();
-            (void)autoscaleButtons( "##fft_auto_sp", fft_ui_.spacing_follow );
-        }
-    }
+    };
+
     // Per-graph CSV export: one button per visible graph row, exporting exactly
     // the current contents of that graph.
-    {
+    auto body_export = [&]() {
         ImGui::TextDisabled( "Export:" );
         ImGui::SameLine();
         if ( ghostButton( "Spectrum CSV##gev_spec" ) )
@@ -288,23 +257,82 @@ void TrackedPointsWindow::renderFftWindow( GuiContext& ctx ) {
         if ( ImGui::IsItemHovered() )
             ImGui::SetTooltip( "Save the FFT window to a PNG (captures the whole window)" );
         exportStatusLine( last_export_, last_export_age_ );
-    }
-    // FFT recompute cadence on its own line.
-    (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
+    };
+
+    // Plot controls: per-subplot autoscale (for the sub-plots that are shown)
+    // plus the recompute cadence. Purely view controls — grouped apart from the
+    // Spectrum display toggles.
+    auto body_plot = [&]() {
+        ImGui::TextDisabled( "Spectrum" );
+        ImGui::SameLine();
+        (void)autoscaleButtons( "##fft_auto_spec", fft_ui_.fft_follow );
+        if ( fft_ui_.show_peak_track ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Track" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_trk", fft_ui_.peak_follow );
+        }
+        if ( fft_ui_.show_peak_track_fft ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Peak FFT" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_pfft", fft_ui_.peakfft_follow );
+        }
+        if ( fft_ui_.show_fwhm ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "FWHM" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_fwhm", fft_ui_.fwhm_follow );
+        }
+        if ( fft_ui_.show_relpow ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Share" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_relpow", fft_ui_.relpow_follow );
+        }
+        if ( fft_ui_.show_spacing ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "Spacing" );
+            ImGui::SameLine();
+            (void)autoscaleButtons( "##fft_auto_sp", fft_ui_.spacing_follow );
+        }
+        // Recompute cadence on the same row, keeping the Plot card one row tall
+        // like the other toolbar cards.
+        ImGui::SameLine();
+        (void)fftCadenceRow( "##tevfft_rate", fft_ui_.cadence );
+    };
+
     // Sliding window for the spectra — how many samples the FFT runs over.
     // "Window: All" means the full recorded history, up to the buffer cap.
-    {
+    auto body_buffer = [&]() {
         int& max_hist = ctx.tracked_points.max_hist;
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        if ( historyWindowRow( "##tevfft_win", h ) ) {
+        // Fixed slider width keeps the Buffer card compact (uniform toolbar row).
+        if ( historyWindowRow( "##tevfft_win", h, 220.f ) ) {
             hist_window_ = h.window;
             // Propagate the cap to the store so the backend keeps that many.
             ctx.tracked_points.setMaxHist( ctx, h.max );
             if ( h.max < old_max )
                 trimHistoryLocked( ctx, h.max );
         }
-    }
+    };
+
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Spectrum", &fft_card_spectrum_, ICON_CHART_LINE,   "Spectrum##bb_fft_spec",   body_spectrum );
+    item( "Plot",     &fft_card_plot_,     ICON_CHART_SIMPLE, "Plot##bb_fft_plot",       body_plot );
+    item( "Buffer",   &fft_card_buffer_,   ICON_CROP,         "Buffer##bb_fft_buffer",   body_buffer );
+    item( "Export",   &fft_card_export_,   ICON_DOWNLOAD,     "Export##bb_fft_export",   body_export );
+    toolbarBubbleBarEnd();
     ImGui::Separator();
 
     // Recompute gate, same FftCadence protocol as the Kymograph.
@@ -868,38 +896,54 @@ void TrackedPointsWindow::exportPeakGraph( GuiContext& ctx, PeakGraph graph ) {
 void TrackedPointsWindow::renderPeaksTab( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
 
-    (void)inlineFloat( "Threshold", "##pk_thr", &fft_ui_.peak_threshold, 180.f, "%.2f" );
-    fft_ui_.peak_threshold = std::clamp( fft_ui_.peak_threshold, 0.01f, 0.5f );
-    attachTooltip( "Peak detection threshold, relative to the spectrum maximum" );
-    ImGui::SameLine();
-    (void)inlineInt( "Max", "##pk_mx", &fft_ui_.max_peaks, 1, 32, 60.f );
-    fft_ui_.max_peaks = std::clamp( fft_ui_.max_peaks, 1, 32 );
-    ImGui::SameLine();
-    (void)inlineFloat( "Tol", "##pk_tol", &fft_ui_.track_tolerance, 100.f, "%.4f" );
-    fft_ui_.track_tolerance = std::clamp( fft_ui_.track_tolerance, 0.f, 5.f );
-    attachTooltip( "Association window for frequency-continuation tracking (1/ps).\n"
-                   "Auto-seeded to ~2.5\u00c3\x97 the spectrum resolution (df); 0 = reseed." );
-    ImGui::SameLine();
-    (void)inlineInt( "Gap", "##pk_gap", &fft_ui_.max_gap, 1, 100, 60.f );
-    attachTooltip( "Frames a track survives unmatched before it is dropped." );
-    ImGui::SameLine();
-    (void)labeledSwitch( "Auto track new peaks", fft_ui_.auto_track_new, "##pk_auto" );
-    attachTooltip( "Automatically activate any newly detected peak, following it by\n"
-                   "frequency continuity (up to the per-point track cap). A track is\n"
-                   "only created for a peak not already followed within the tolerance." );
-    ImGui::SameLine();
-    if ( dangerButton( ICON_ROTATE_LEFT "  Reset peak analysis##pk_reset" ) ) {
-        for ( auto& tp : points ) {
-            tp.peak_tracks.clear();
-            tp.next_peak_id = 1;
-            tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
-            tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
+    // --- collapsed control group (bubble toolbar) ----------------------------
+    auto body_peaks = [&]() {
+        (void)inlineFloat( "Threshold", "##pk_thr", &fft_ui_.peak_threshold, 180.f, "%.2f" );
+        fft_ui_.peak_threshold = std::clamp( fft_ui_.peak_threshold, 0.01f, 0.5f );
+        attachTooltip( "Peak detection threshold, relative to the spectrum maximum" );
+        ImGui::SameLine();
+        (void)inlineInt( "Max", "##pk_mx", &fft_ui_.max_peaks, 1, 32, 60.f );
+        fft_ui_.max_peaks = std::clamp( fft_ui_.max_peaks, 1, 32 );
+        ImGui::SameLine();
+        (void)inlineFloat( "Tol", "##pk_tol", &fft_ui_.track_tolerance, 100.f, "%.4f" );
+        fft_ui_.track_tolerance = std::clamp( fft_ui_.track_tolerance, 0.f, 5.f );
+        attachTooltip( "Association window for frequency-continuation tracking (1/ps).\n"
+                       "Auto-seeded to ~2.5\u00c3\x97 the spectrum resolution (df); 0 = reseed." );
+        ImGui::SameLine();
+        (void)inlineInt( "Gap", "##pk_gap", &fft_ui_.max_gap, 1, 100, 60.f );
+        attachTooltip( "Frames a track survives unmatched before it is dropped." );
+        ImGui::SameLine();
+        (void)labeledSwitch( "Auto track new peaks", fft_ui_.auto_track_new, "##pk_auto" );
+        attachTooltip( "Automatically activate any newly detected peak, following it by\n"
+                       "frequency continuity (up to the per-point track cap). A track is\n"
+                       "only created for a peak not already followed within the tolerance." );
+        ImGui::SameLine();
+        if ( dangerButton( ICON_ROTATE_LEFT "  Reset peak analysis##pk_reset" ) ) {
+            for ( auto& tp : points ) {
+                tp.peak_tracks.clear();
+                tp.next_peak_id = 1;
+                tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
+                tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
+            }
+            fft_ui_.cache.clear();      // cached spectra refer to the cleared window
+            fft_ui_.n_points_seen = -1; // force a recompute next cadence
         }
-        fft_ui_.cache.clear();      // cached spectra refer to the cleared window
-        fft_ui_.n_points_seen = -1; // force a recompute next cadence
-    }
-    attachTooltip( "Clear every tracked peak (mapped tracks + scatter) for all points.\n"
-                   "Peak detection parameters are left unchanged." );
+        attachTooltip( "Clear every tracked peak (mapped tracks + scatter) for all points.\n"
+                       "Peak detection parameters are left unchanged." );
+    };
+
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Peaks", &fft_card_peaks_, ICON_NODES, "Peaks##bb_fft_peaks", body_peaks );
+    toolbarBubbleBarEnd();
 
     ImGui::TextDisabled( "Click the \xe2\x80\x98Track\xe2\x80\x98 toggle on a peak to follow it over time "
                          "(frequency-continuation). Up to %d peaks per point.", TrackedPoint::kMaxTracks );
@@ -1482,30 +1526,46 @@ void TrackedPointsWindow::renderWindowFnPanel() {
     ImGui::Separator();
     static const char* kWinTypeNames[] = { "Gaussian", "Hann", "Blackman", "Flat" };
 
-    // Controls row: type | sigma (Gaussian only) | power (Gaussian only) | Apply buttons
-    const SegmentItem win_items[] = { { "Gaussian", Theme::accent() },
-                                      { "Hann",     Theme::accent() },
-                                      { "Blackman", Theme::accent() },
-                                      { "Flat",     Theme::accent() } };
-    (void)segmentedSingle( "##tev_wftype", win_items, 4, window_fn_type_ );
-    attachTooltip( "Window function shape" );
-    if ( window_fn_type_ == 0 ) {
+    // --- collapsed control group (bubble toolbar) ----------------------------
+    auto body_windowfn = [&]() {
+        // Controls row: type | sigma (Gaussian only) | power (Gaussian only) | Apply buttons
+        const SegmentItem win_items[] = { { "Gaussian", Theme::accent() },
+                                          { "Hann",     Theme::accent() },
+                                          { "Blackman", Theme::accent() },
+                                          { "Flat",     Theme::accent() } };
+        (void)segmentedSingle( "##tev_wftype", win_items, 4, window_fn_type_ );
+        attachTooltip( "Window function shape" );
+        if ( window_fn_type_ == 0 ) {
+            ImGui::SameLine();
+            (void)inlineFloat( "\xcf\x83", "##tev_wfsig", &window_fn_sigma_, 130.f, "%.2f" );
+            window_fn_sigma_ = std::clamp( window_fn_sigma_, 0.05f, 0.99f );
+            attachTooltip( "Gaussian width as fraction of half-window (0.4 = standard)" );
+            ImGui::SameLine();
+            (void)inlineInt( "N", "##tev_wfpow", &window_fn_power_, 1, 20, 55.f );
+            window_fn_power_ = std::clamp( window_fn_power_, 1, 20 );
+            attachTooltip( "Super-Gaussian order N: exp(-(x\xc2\xb2/\xcf\x83\xc2\xb2)^N)\nN=1: standard Gaussian  N\xe2\x89\xab" "1: flat-top" );
+        }
         ImGui::SameLine();
-        (void)inlineFloat( "\xcf\x83", "##tev_wfsig", &window_fn_sigma_, 130.f, "%.2f" );
-        window_fn_sigma_ = std::clamp( window_fn_sigma_, 0.05f, 0.99f );
-        attachTooltip( "Gaussian width as fraction of half-window (0.4 = standard)" );
+        (void)toggleChip( "Apply Smoothing##tev_wfapp", apply_smoothing_, Theme::accent() );
+        attachTooltip( "Apply this window function to the data before computing the FFT" );
         ImGui::SameLine();
-        (void)inlineInt( "N", "##tev_wfpow", &window_fn_power_, 1, 20, 55.f );
-        window_fn_power_ = std::clamp( window_fn_power_, 1, 20 );
-        attachTooltip( "Super-Gaussian order N: exp(-(x\xc2\xb2/\xcf\x83\xc2\xb2)^N)\nN=1: standard Gaussian  N\xe2\x89\xab" "1: flat-top" );
-    }
-    ImGui::SameLine();
-    (void)toggleChip( "Apply Smoothing##tev_wfapp", apply_smoothing_, Theme::accent() );
-    attachTooltip( "Apply this window function to the data before computing the FFT" );
-    ImGui::SameLine();
-    (void)toggleChip( "Apply to Preview##tev_wfprev", smooth_preview_, Theme::accent() );
-    attachTooltip( "Also multiply the time-series plots by the window function\n"
-                   "(affects the Time Evolution window's main plot)" );
+        (void)toggleChip( "Apply to Preview##tev_wfprev", smooth_preview_, Theme::accent() );
+        attachTooltip( "Also multiply the time-series plots by the window function\n"
+                       "(affects the Time Evolution window's main plot)" );
+    };
+
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Window", &fft_card_window_, ICON_SLIDERS, "Window##bb_fft_window", body_windowfn );
+    toolbarBubbleBarEnd();
 
     // Preview plot: only the window function shape
     const int wfn_n = std::max( 2, hist_window_ );

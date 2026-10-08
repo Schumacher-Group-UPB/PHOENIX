@@ -170,10 +170,8 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 820, 640 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Kymograph##kymo", &open );
 
-    if ( dangerButton( ICON_XMARK "  Clear All##kymo_clr" ) )
-        cuts.clear();
-    ImGui::SameLine();
-    {
+    // --- group bodies (shared by the bubble/card toolbar) -------------------
+    auto body_history = [&]() {
         HistoryWindowControl h{ hist_window_, max_hist };
         if ( historyWindowRow( "##kymo_win", h ) ) {
             hist_window_ = h.window;
@@ -192,12 +190,10 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
             bytes += frames * (size_t)std::max( 0, tc.slice_len ) * 4 * sizeof( float ); // abs/re/im/arg
             if ( frames_used == 0 && frames > 0 ) frames_used = frames;
         }
-        // Own line: beside the greedy history row it would run off the right edge.
         ImGui::TextDisabled( "%s", bufferMemoryText( frames_used, bytes, max_hist ).c_str() );
-    }
-    // Second row: the FFT default rate + Apply to all + Export — kept off the
-    // history row so nothing runs off the right edge.
-    {
+    };
+
+    auto body_fft = [&]() {
         (void)inlineFloat( "Default FFT rate", "##kymo_fftiv", &fft_interval_s_, 190.f, "%.1fs" );
         fft_interval_s_ = std::clamp( fft_interval_s_, 0.1f, 10.f );
         if ( ImGui::IsItemHovered() )
@@ -212,64 +208,90 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                 tc.tfft_cadence.interval_s = fft_interval_s_;
             }
         attachTooltip( "Write this rate into the k-FFT and f-FFT of every existing cut" );
-        ImGui::SameLine();
+    };
+
+    auto body_export = [&]() {
         if ( ghostButton( ICON_DOWNLOAD "  Export CSV##kymo_exp" ) ) {
-        const std::string dir = exportDir( sys, ExportKind::Csv );
-        auto fmt = []( double v, const char* spec ) {
-            char b[48];
-            std::snprintf( b, sizeof( b ), spec, v );
-            return std::string( b );
-        };
-        int written = 0, failed = 0;
-        for ( auto& tc : cuts ) {
-            if ( !tc.enabled || tc.times.empty() ) continue;
-            if ( tc.slice_len <= 0 ) continue;
-            const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
-            const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
+            const std::string dir = exportDir( sys, ExportKind::Csv );
+            auto fmt = []( double v, const char* spec ) {
+                char b[48];
+                std::snprintf( b, sizeof( b ), spec, v );
+                return std::string( b );
+            };
+            int written = 0, failed = 0;
+            for ( auto& tc : cuts ) {
+                if ( !tc.enabled || tc.times.empty() ) continue;
+                if ( tc.slice_len <= 0 ) continue;
+                const double dx = (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x ) / (double)tc.slice_len;
+                const double x0 = -0.5 * (double)( tc.slice_axis == 0 ? sys.p.L_y : sys.p.L_x );
 
-            std::vector<std::string> header{ "time_ps" };
-            for ( int c = 0; c < tc.slice_len; ++c )
-                header.push_back( fmt( x0 + ( c + 0.5 ) * dx, "%.6g" ) );
+                std::vector<std::string> header{ "time_ps" };
+                for ( int c = 0; c < tc.slice_len; ++c )
+                    header.push_back( fmt( x0 + ( c + 0.5 ) * dx, "%.6g" ) );
 
-            const int n = (int)tc.times.size();
-            std::vector<std::vector<std::string>> rows;
-            rows.reserve( (size_t)n );
-            for ( int r = 0; r < n; ++r ) {
-                std::vector<std::string> row{ fmt( (double)tc.times[r], "%g" ) };
-                for ( int c = 0; c < tc.slice_len; ++c ) {
-                    const double v = ( r < (int)tc.frames_abs.size() && c < (int)tc.frames_abs[r].size() )
-                                     ? (double)tc.frames_abs[r][c] : 0.0;
-                    row.push_back( fmt( v, "%g" ) );
+                const int n = (int)tc.times.size();
+                std::vector<std::vector<std::string>> rows;
+                rows.reserve( (size_t)n );
+                for ( int r = 0; r < n; ++r ) {
+                    std::vector<std::string> row{ fmt( (double)tc.times[r], "%g" ) };
+                    for ( int c = 0; c < tc.slice_len; ++c ) {
+                        const double v = ( r < (int)tc.frames_abs.size() && c < (int)tc.frames_abs[r].size() )
+                                         ? (double)tc.frames_abs[r][c] : 0.0;
+                        row.push_back( fmt( v, "%g" ) );
+                    }
+                    rows.push_back( std::move( row ) );
                 }
-                rows.push_back( std::move( row ) );
-            }
 
-            const std::string path = uniqueExportPath( dir,
-                exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
-            if ( writeCsvFile( path, header, rows ) ) ++written; else ++failed;
+                const std::string path = uniqueExportPath( dir,
+                    exportFileName( "Kymograph", tc.label, (double)sys.p.t, "cut", "csv" ) );
+                if ( writeCsvFile( path, header, rows ) ) ++written; else ++failed;
+            }
+            last_export_age_ = 0.f;
+            if ( failed > 0 )
+                last_export_ = "ERROR: could not write " + std::to_string( failed ) +
+                               " of " + std::to_string( written + failed ) + " cut CSV(s)";
+            else if ( written > 0 )
+                last_export_ = "Saved " + std::to_string( written ) + " cut CSV(s) to " + dir;
+            else
+                last_export_ = "No tracked cut to export";
         }
-        last_export_age_ = 0.f;
-        if ( failed > 0 )
-            last_export_ = "ERROR: could not write " + std::to_string( failed ) +
-                           " of " + std::to_string( written + failed ) + " cut CSV(s)";
-        else if ( written > 0 )
-            last_export_ = "Saved " + std::to_string( written ) + " cut CSV(s) to " + dir;
-        else
-            last_export_ = "No tracked cut to export";
-    }
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
-    ImGui::SameLine();
-    if ( accentButton( ICON_FLOPPY "  Save PNG##kymo_png" ) ) {
-        const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );
-        last_export_age_ = 0.f;
-        last_export_     = saved.empty() ? "ERROR: could not write kymograph PNG"
-                                         : ( "Saved: " + saved );
-    }
-    if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Save the current kymograph view to a PNG (captures the whole window)" );
-    exportStatusLine( last_export_, last_export_age_ );
-    }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
+        ImGui::SameLine();
+        if ( accentButton( ICON_FLOPPY "  Save PNG##kymo_png" ) ) {
+            const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );
+            last_export_age_ = 0.f;
+            last_export_     = saved.empty() ? "ERROR: could not write kymograph PNG"
+                                             : ( "Saved: " + saved );
+        }
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "Save the current kymograph view to a PNG (captures the whole window)" );
+        exportStatusLine( last_export_, last_export_age_ );
+    };
+
+    auto body_actions = [&]() {
+        if ( dangerButton( ICON_XMARK "  Clear All##kymo_clr" ) )
+            cuts.clear();
+    };
+
+    // --- toolbar: one flow of bubble/card items (matches the History viewer) ---
+    // A collapsed group is a bubble; an expanded group is its card in the same
+    // slot, so opening one only shifts the others. The card's X collapses it.
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "History", &card_history_, ICON_CROP, "History##bb_hist", body_history );
+    item( "FFT", &card_fft_, ICON_CHART_LINE, "FFT##bb_fft", body_fft );
+    item( "Export", &card_export_, ICON_DOWNLOAD, "Export##bb_export", body_export );
+    item( "Actions", &card_actions_, ICON_XMARK, "Actions##bb_actions", body_actions );
+    toolbarBubbleBarEnd();
 
     ImGui::Separator();
 

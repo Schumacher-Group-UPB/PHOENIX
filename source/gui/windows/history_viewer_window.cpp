@@ -163,8 +163,11 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         return;
     }
 
-    // Display mode / colormap / log live in the embedded matrix panel's toolbar.
-    {
+    const int n = index_.frameCount( key_ );
+    if ( n > 0 ) frame_idx_ = std::clamp( frame_idx_, 0, n - 1 );
+
+    // --- group bodies (shared by the bubble/card toolbar) -------------------
+    auto body_source = [&]() {
         int ki = 0;
         for ( int i = 0; i < (int)keys.size(); ++i )
             if ( keys[i] == key_ ) { ki = i; break; }
@@ -184,31 +187,19 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
             pending_frame_ = {};
             last_frame_idx_ = -1;
         }
+        attachTooltip( "Which history matrix (key) to browse" );
         ImGui::SameLine();
         if ( ghostButton( "Rescan##hview" ) ) dirty_ = true;
         attachTooltip( "Re-scan the output directory for new history files" );
         ImGui::SameLine();
         if ( dangerButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
         attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
-    }
+    };
 
-    const int n = index_.frameCount( key_ );
-    if ( n > 0 ) {
-        frame_idx_ = std::clamp( frame_idx_, 0, n - 1 );
-        const HistoryFrame* cur = index_.frameAt( key_, frame_idx_ );
-
-        char tlabel[64];
-        std::snprintf( tlabel, sizeof( tlabel ), "t = %.4f ps   [%d/%d]",
-                       cur ? (double)cur->t : 0.0, frame_idx_ + 1, n );
-        ImGui::SetNextItemWidth( -1.f );
-        if ( ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel ) ) {
-            // The non-blocking load block below picks the new frame up.
-        }
-
-        // Buttons on their own row (a SameLine after a full-width slider would
-        // push them past the window edge).
+    auto body_playback = [&]() {
         if ( accentButton( playing_ ? "Stop##hplay" : "Play##hplay" ) )
             playing_ = !playing_;
+        attachTooltip( "Play the frame timeline at the fps below" );
         ImGui::SameLine();
         if ( ghostButton( ICON_FLOPPY "  Export PNG##hview" ) ) exportPng( ctx );
         ImGui::SameLine();
@@ -218,10 +209,9 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         if ( inlineFloat( "fps", "##hview_fps", &playback_fps_, 90.f, "%.1f" ) )
             playback_fps_ = std::clamp( playback_fps_, 0.2f, 120.f );
         attachTooltip( "Playback speed in frames per second (drag to change, double-click to type)" );
-    }
+    };
 
-    // Matrix cache readout / control.
-    {
+    auto body_cache = [&]() {
         char buf[64];
         const std::size_t mb  = sys.filehandler.matrixCacheBytes() >> 20;
         const std::size_t lim = sys.filehandler.matrixCacheLimit() >> 20;
@@ -236,6 +226,35 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         if ( inlineInt( "MB", "##hview_cache", &limit_mb, 0, 16384, 90.f ) && limit_mb > 0 )
             sys.filehandler.setMatrixCacheLimit( (std::size_t)limit_mb << 20 );
         attachTooltip( "Cache memory budget in MB (drag to change, double-click to type)" );
+    };
+
+    // --- toolbar: one flow of bubble/card items (matches the Matrix View) ---
+    // A collapsed group is a bubble; an expanded group is its card in the same
+    // slot, so opening one only shifts the others. The card's ✕ collapses it.
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Source", &card_source_, ICON_DATABASE, "Source##bb_src", body_source );
+    if ( n > 0 ) item( "Playback", &card_playback_, ICON_CHART_LINE, "Playback##bb_play", body_playback );
+    item( "Cache", &card_cache_, ICON_DATABASE, "Cache##bb_cache", body_cache );
+    toolbarBubbleBarEnd();
+
+    // Frame scrubber stays below the toolbar: it is navigation, not a setting.
+    if ( n > 0 ) {
+        const HistoryFrame* cur = index_.frameAt( key_, frame_idx_ );
+        char tlabel[64];
+        std::snprintf( tlabel, sizeof( tlabel ), "t = %.4f ps   [%d/%d]",
+                       cur ? (double)cur->t : 0.0, frame_idx_ + 1, n );
+        ImGui::SetNextItemWidth( -1.f );
+        // The non-blocking load block below picks the new frame up.
+        (void)ImGui::SliderInt( "##hview_t", &frame_idx_, 0, n - 1, tlabel );
     }
 
     if ( confirm_delete_all_ ) {

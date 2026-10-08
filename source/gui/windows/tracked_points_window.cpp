@@ -113,15 +113,78 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     ImGui::SetNextWindowSize( ImVec2( 720, 580 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, kTimeEvolutionWindowId, &open );
 
-    auto& points = ctx.tracked_points.points;
+    auto& points   = ctx.tracked_points.points;
+    int&  max_hist = ctx.tracked_points.max_hist;
 
-    renderControlsRow( ctx );
+    // --- group bodies (shared by the bubble/card toolbar) -------------------
+    auto body_view = [&]() {
+        (void)toggleChip( "FFT##tev_fft", show_fft_, Theme::accent() );
+        attachTooltip( "Open the spectral analysis window for the tracked points." );
+        ImGui::SameLine();
+        (void)autoscaleButtons( "##tev_as_ts", autoscale_ts_ );
+    };
 
-    int& max_hist = ctx.tracked_points.max_hist;
-    {
+    auto body_points = [&]() {
+        (void)toggleChip( "Overlay##tev_ovl", overlay_mode_, Theme::accent() );
+        attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
+        ImGui::SameLine();
+        if ( dangerButton( ICON_XMARK "  Clear All##tev_clr" ) ) {
+            points.clear();
+            fft_ui_.cache.clear();
+        }
+        attachTooltip( "Remove every tracked point" );
+        ImGui::SameLine();
+        if ( ghostButton( "Clear history##tev_clrh" ) ) {
+            auto lock = ctx.solver_ctl.displayLock();
+            for ( auto& tp : points ) {
+                tp.times.clear();
+                tp.values_abs.clear();
+                tp.values_re.clear();
+                tp.values_im.clear();
+                tp.values_arg.clear();
+                for ( auto& tr : tp.peak_tracks ) {
+                    tr.t.clear(); tr.freq.clear(); tr.amp.clear();
+                    tr.fwhm.clear(); tr.q.clear(); tr.rel_power.clear();
+                    tr.gap = 0; tr.dropped = false;
+                }
+                tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
+                tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
+            }
+            fft_ui_.cache.clear(); // cached spectra refer to the cleared window
+        }
+        attachTooltip( "Empty every point's recorded history but keep the points\n"
+                       "(useful after a parameter change invalidates the transient)" );
+        ImGui::SameLine();
+        {
+            bool any_collapsed = false;
+            for ( const auto& tp : points )
+                if ( !tp.expanded ) { any_collapsed = true; break; }
+            if ( ghostButton( any_collapsed ? "Expand all##tev_xpa" : "Collapse all##tev_xpa" ) )
+                for ( auto& tp : points ) tp.expanded = any_collapsed;
+            attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
+        }
+    };
+
+    auto body_export = [&]() {
+        if ( ghostButton( ICON_DOWNLOAD "  Export CSV##tev_exp" ) && !points.empty() ) {
+            const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
+            const std::string path = uniqueExportPath( dir,
+                exportFileName( "Time Evolution", "tracked", (double)ctx.system().p.t, "series", "csv" ) );
+            ScopedSolverPause pause( ctx.solver_ctl );
+            last_export_age_ = 0.f;
+            last_export_ = exportCsv( ctx, path ) ? ( "Saved: " + path )
+                                                  : ( "ERROR: could not write " + path );
+        }
+        attachTooltip( "Write all enabled point time series to CSV" );
+        exportStatusLine( last_export_, last_export_age_ );
+    };
+
+    auto body_buffer = [&]() {
         HistoryWindowControl h{ hist_window_, max_hist };
         const int old_max = max_hist;
-        if ( historyWindowRow( "##tev_win", h ) ) {
+        // Fixed slider width (not the greedy full-width default) so the Buffer
+        // card stays compact and the toolbar remains one uniform-height row.
+        if ( historyWindowRow( "##tev_win", h, 220.f ) ) {
             hist_window_ = h.window;
             // Propagate the cap to the store so the backend keeps that many.
             ctx.tracked_points.setMaxHist( ctx, h.max );
@@ -129,10 +192,30 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
                 trimHistoryLocked( ctx, h.max );
             autoscale_ts_.x = autoscale_ts_.y = true; // re-follow after a window change
         }
-        // Δf readout on its own line — beside the greedy history slider it ran
-        // off the right edge of the window.
-        ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_, max_hist ).c_str() );
-    }
+    };
+
+    // --- toolbar: one flow of bubble/card items (matches the History viewer) ---
+    // A collapsed group is a bubble; an expanded group is its card in the same
+    // slot, so opening one only shifts the others. The card's X collapses it.
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "View", &card_view_, ICON_EYE, "View##bb_view", body_view );
+    item( "Points", &card_points_, ICON_NODES, "Points##bb_points", body_points );
+    item( "Buffer", &card_buffer_, ICON_CROP, "Buffer##bb_buffer", body_buffer );
+    item( "Export", &card_export_, ICON_DOWNLOAD, "Export##bb_export", body_export );
+    toolbarBubbleBarEnd();
+
+    // Δf/f_max/memory readout under the toolbar (not inside the Buffer card: a
+    // second line there would make that card taller than its neighbours).
+    ImGui::TextDisabled( "%s", bufferReadout( points, hist_window_, max_hist ).c_str() );
 
     ImGui::Separator();
 
@@ -260,27 +343,6 @@ void TrackedPointsWindow::render( GuiContext& ctx ) {
     endWindow();
 }
 
-void TrackedPointsWindow::renderControlsRow( GuiContext& ctx ) {
-    auto& points = ctx.tracked_points.points;
-
-    (void)toggleChip( "FFT##tev_fft", show_fft_, Theme::accent() );
-    attachTooltip( "Open the spectral analysis window for the tracked points." );
-    ImGui::SameLine();
-    (void)autoscaleButtons( "##tev_as_ts", autoscale_ts_ );
-    ImGui::SameLine();
-    if ( ghostButton( ICON_DOWNLOAD "  Export CSV##tev_exp" ) && !points.empty() ) {
-        const std::string dir = exportDir( ctx.system(), ExportKind::Csv );
-        const std::string path = uniqueExportPath( dir,
-            exportFileName( "Time Evolution", "tracked", (double)ctx.system().p.t, "series", "csv" ) );
-        ScopedSolverPause pause( ctx.solver_ctl );
-        last_export_age_ = 0.f;
-        last_export_ = exportCsv( ctx, path ) ? ( "Saved: " + path )
-                                              : ( "ERROR: could not write " + path );
-    }
-    attachTooltip( "Write all enabled point time series to CSV" );
-    exportStatusLine( last_export_, last_export_age_ );
-}
-
 bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) {
     auto& points = ctx.tracked_points.points;
 
@@ -327,45 +389,6 @@ bool TrackedPointsWindow::exportCsv( GuiContext& ctx, const std::string& path ) 
 
 void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
     auto& points = ctx.tracked_points.points;
-
-    (void)toggleChip( "Overlay##tev_ovl", overlay_mode_, Theme::accent() );
-    attachTooltip( "All points in one graph (on) vs individual graphs per point (off)" );
-    ImGui::SameLine();
-    if ( dangerButton( ICON_XMARK "  Clear All##tev_clr" ) ) {
-        points.clear();
-        fft_ui_.cache.clear();
-    }
-    attachTooltip( "Remove every tracked point" );
-    ImGui::SameLine();
-    if ( ghostButton( "Clear history##tev_clrh" ) ) {
-        auto lock = ctx.solver_ctl.displayLock();
-        for ( auto& tp : points ) {
-            tp.times.clear();
-            tp.values_abs.clear();
-            tp.values_re.clear();
-            tp.values_im.clear();
-            tp.values_arg.clear();
-            for ( auto& tr : tp.peak_tracks ) {
-                tr.t.clear(); tr.freq.clear(); tr.amp.clear();
-                tr.fwhm.clear(); tr.q.clear(); tr.rel_power.clear();
-                tr.gap = 0; tr.dropped = false;
-            }
-            tp.scat_t.clear(); tp.scat_freq.clear(); tp.scat_amp.clear();
-            tp.scat_fwhm.clear(); tp.scat_q.clear(); tp.scat_rel_power.clear();
-        }
-        fft_ui_.cache.clear(); // cached spectra refer to the cleared window
-    }
-    attachTooltip( "Empty every point's recorded history but keep the points\n"
-                   "(useful after a parameter change invalidates the transient)" );
-    ImGui::SameLine();
-    {
-        bool any_collapsed = false;
-        for ( const auto& tp : points )
-            if ( !tp.expanded ) { any_collapsed = true; break; }
-        if ( ghostButton( any_collapsed ? "Expand all##tev_xpa" : "Collapse all##tev_xpa" ) )
-            for ( auto& tp : points ) tp.expanded = any_collapsed;
-        attachTooltip( any_collapsed ? "Expand every point card" : "Collapse every point card" );
-    }
 
     // Scrollable card list. By default it grows to fit its entries (capped so
     // the time-series plot below keeps room); once the user drags the divider
@@ -428,23 +451,27 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             ImGui::SetTooltip( "Show this point's series. Alt-click: solo this point\n"
                                "(alt-click again to restore all)" );
         ImGui::SameLine();
-        {
+        // The colour swatch lives in the header only while collapsed; when
+        // expanded it moves into the detail row, so there is exactly one picker.
+        if ( !tp.expanded ) {
             float cw[4] = { tp.color.x, tp.color.y, tp.color.z, tp.color.w };
             if ( ImGui::ColorEdit4( "##tpc", cw,
                     ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
                     ImGuiColorEditFlags_NoTooltip ) )
                 tp.color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
+            ImGui::SameLine();
         }
-        ImGui::SameLine();
 
         // Label, truncated to the space left before the trailing controls.
         // pop_back removes bytes; back up to a character boundary afterwards so
         // a multi-byte glyph (e.g. t₀) is never split. The pre-label items
         // (caret/check/swatch) have already consumed `pre_label` px of the card,
-        // so the label and the trailing toggles+delete together exactly fill the
-        // remaining width — this keeps the last compact toggle (φ) on screen.
+        // so the label and the trailing controls together exactly fill the
+        // remaining width. Expanded cards hide the compact picker (the full
+        // Series row replaces it), so they only reserve the delete button.
         const float pre_label  = ImGui::GetCursorPos().x;
-        const float trailing_w = 235.f; // compact toggles (5 × ~35 px) + delete + spacing
+        const float trailing_w = tp.expanded ? 40.f
+                                             : 235.f; // compact (5 × ~35 px) + delete
         const float label_w    = std::max( 20.f, card_w - pre_label - trailing_w );
         std::string lbl = tp.label;
         while ( !lbl.empty() && ImGui::CalcTextSize( lbl.c_str() ).x > label_w )
@@ -503,41 +530,62 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
             }
         }
 
-        // Right-aligned compact component toggles + delete.
+        // Right-aligned compact component toggles + delete. The compact picker is
+        // hidden while expanded: its full Series counterpart below covers the same
+        // selection, so showing both would be redundant.
         ImGui::SameLine( pre_label + label_w );
-        (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
-        ImGui::SameLine();
+        if ( !tp.expanded ) {
+            (void)componentToggleRowCompact( "##tc", tp.ts_mask, kTsMaskAll );
+            ImGui::SameLine();
+        }
         if ( dangerButton( ICON_XMARK "##tev_del" ) ) to_delete = i;
 
         if ( tp.expanded ) {
             ImGui::Indent( 22.f );
-            (void)componentToggleRow( "##tc_full", tp.ts_mask, kTsMaskAll, "Series:" );
+            // One tidy row: Series picker, FFT picker, colour swatch, Show on matrix.
+            // The two captions are drawn a touch larger than the body text.
+            auto compLabel = []( const char* text ) {
+                ImGui::SetWindowFontScale( 1.12f );
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted( text );
+                ImGui::SetWindowFontScale( 1.0f );
+                ImGui::SameLine();
+            };
+            compLabel( "Series:" );
+            (void)componentToggleRow( "##tc_full", tp.ts_mask, kTsMaskAll );
+            ImGui::SameLine();
+            compLabel( "FFT:" );
             {
                 const unsigned allowed = tp.is_complex
                     ? (unsigned)( CompAbs | CompAbs2 | CompRe | CompIm | CompArg | CompZ )
                     : kTsMaskAll;
-                (void)componentToggleRow( "##fft_full", tp.fft_mask, allowed, "FFT:" );
+                (void)componentToggleRow( "##fft_full", tp.fft_mask, allowed );
             }
+            ImGui::SameLine();
+            // Compact swatch (no RGBA fields): the header's single coloured picker,
+            // moved down here while expanded.
             {
                 float cw[4] = { tp.color.x, tp.color.y, tp.color.z, tp.color.w };
-                if ( ImGui::ColorEdit4( "##tpcfull", cw ) )
+                if ( ImGui::ColorEdit4( "##tpcfull", cw,
+                        ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                        ImGuiColorEditFlags_NoTooltip ) )
                     tp.color = ImVec4( cw[0], cw[1], cw[2], cw[3] );
-                ImGui::SameLine();
-                if ( ghostButton( ICON_LOCATION_DOT "  Show on matrix##tev_show" ) ) {
-                    for ( auto& pan : ctx.panels.panels ) {
-                        if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
-                            pan.view_mode = MatrixPanel::ViewMode::Image2D;
-                            const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
-                            const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
-                            const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
-                            pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
-                            pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
-                            break;
-                        }
+            }
+            ImGui::SameLine();
+            if ( ghostButton( ICON_LOCATION_DOT "  Show on matrix##tev_show" ) ) {
+                for ( auto& pan : ctx.panels.panels ) {
+                    if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
+                        pan.view_mode = MatrixPanel::ViewMode::Image2D;
+                        const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
+                        const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
+                        const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
+                        pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
+                        pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
+                        break;
                     }
                 }
-                attachTooltip( "Focus the Matrix View panel showing this point and centre on the pixel" );
             }
+            attachTooltip( "Focus the Matrix View panel showing this point and centre on the pixel" );
             if ( !tp.times.empty() )
                 ImGui::TextDisabled( "%d samples, t = %.1f \xe2\x80\xa6 %.1f ps",
                                      (int)tp.times.size(), (double)tp.times.front(), (double)tp.times.back() );

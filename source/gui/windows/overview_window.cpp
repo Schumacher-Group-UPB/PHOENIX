@@ -15,6 +15,7 @@
 #include "analysis/analysis_engine.hpp"
 #include "analysis/matrix_stats.hpp"
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
@@ -221,7 +222,7 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
     // Every envelope history shares one retained cap; each still owns its own
     // display-window slider below (a distinct feature). No hard ceiling on cap.
     int& cap = ctx.env_histories.max_hist;
-    {
+    auto body_cap = [&]() {
         const int old_cap = cap;
         ImGui::PushID( "env_cap" );
         const bool cap_changed = bufferCapRow( cap );
@@ -243,7 +244,21 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
             auto lock = ctx.solver_ctl.displayLock();
             ctx.env_histories.trimTo( cap );
         }
-    }
+    };
+
+    // --- collapsed control group (bubble toolbar) ----------------------------
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Capacity", &card_cap_, ICON_DATABASE, "Capacity##bb_ovw_cap", body_cap );
+    toolbarBubbleBarEnd();
 
     // Draggable divider: the capacity controls stay pinned above, the history
     // list below scrolls in its own resizable pane.
@@ -338,8 +353,24 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 }
 
 void OverviewWindow::renderPanels( GuiContext& ctx ) {
-    (void)histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
-    attachTooltip( "Number of history samples to display for all panels" );
+    auto body_win = [&]() {
+        (void)histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
+        attachTooltip( "Number of history samples to display for all panels" );
+    };
+
+    // --- collapsed control group (bubble toolbar) ----------------------------
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "Window", &card_win_, ICON_CHART_SIMPLE, "Window##bb_ovw_win", body_win );
+    toolbarBubbleBarEnd();
 
     // Draggable divider: controls pinned above, the panel list scrolls below.
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
@@ -389,18 +420,35 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
         return;
     }
 
-    (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
-    attachTooltip( "Draw a max-|z| history mini-plot under each matrix row" );
-    if ( show_matrix_history_ ) {
-        ImGui::SameLine();
-        // inlineInt needs an int field, but the layout field stays float; edit a
-        // copy and write it back, clamping to [16, kMaxHist] as the old slider did.
-        int window_samples = (int)matrix_hist_window_;
-        if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
-                        (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
-            matrix_hist_window_ =
-                (float)std::clamp( window_samples, 16, (int)MatrixStatsEntry::kMaxHist );
-    }
+    auto body_hist = [&]() {
+        (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
+        attachTooltip( "Draw a max-|z| history mini-plot under each matrix row" );
+        if ( show_matrix_history_ ) {
+            ImGui::SameLine();
+            // inlineInt needs an int field, but the layout field stays float; edit a
+            // copy and write it back, clamping to [16, kMaxHist] as the old slider did.
+            int window_samples = (int)matrix_hist_window_;
+            if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
+                            (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
+                matrix_hist_window_ =
+                    (float)std::clamp( window_samples, 16, (int)MatrixStatsEntry::kMaxHist );
+        }
+    };
+
+    // --- collapsed control group (bubble toolbar) ----------------------------
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
+        if ( !*flag ) {
+            if ( toolbarBubble( icon, label ) ) *flag = true;
+        } else {
+            toolbarCard( icon, name );
+            body();
+            if ( toolbarCardEnd() ) *flag = false;
+        }
+    };
+    item( "History", &card_hist_, ICON_CHART_LINE, "History##bb_ovw_hist", body_hist );
+    toolbarBubbleBarEnd();
+
     // Draggable divider: the controls stay pinned above, the matrix rows scroll
     // in their own resizable pane.
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );

@@ -44,34 +44,31 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
     // its actions are disabled.
     const bool live = ctx.hasSolver();
 
-    const bool take_snap = [&]() {
-        ScopedDisabled lock( !live );
-        return accentButton( "Take Snapshot##snaptake" );
-    }();
-    attachTooltip( "Copy the current wavefunctions and parameters into a new snapshot." );
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled( "[S]" );
+    // Storage / Actions / Reset are the setting groups; the stored-snapshot list
+    // below is DATA and stays inline.
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Storage" );
-    ImGui::SameLine();
-    {
-        int mode = (int)snapshots.storage_mode;
-        const SegmentItem mode_items[] = { { "RAM", Theme::accent() },
-                                           { "Disk", Theme::accent() },
-                                           { "Both", Theme::accent() } };
-        if ( segmentedSingle( "##snap_mode", mode_items, 3, mode ) )
-            snapshots.storage_mode = (SnapshotStorage)mode;
-    }
-    attachTooltip( "Where NEW snapshots are kept: host memory, disk, or both." );
+    // --- group bodies -------------------------------------------------------
+    auto body_storage = [&]() {
+        {
+            int mode = (int)snapshots.storage_mode;
+            const SegmentItem mode_items[] = { { "RAM", Theme::accent() },
+                                               { "Disk", Theme::accent() },
+                                               { "Both", Theme::accent() } };
+            if ( segmentedSingle( "##snap_mode", mode_items, 3, mode ) )
+                snapshots.storage_mode = (SnapshotStorage)mode;
+        }
+        attachTooltip( "Where NEW snapshots are kept: host memory, disk, or both." );
 
-    (void)inlineInt( "Max snapshots", "##snap_max", &snapshots.max_snapshots, 1, INT_MAX, 70.f );
-    if ( snapshots.max_snapshots < 1 ) snapshots.max_snapshots = 1;
-    attachTooltip( "Host-RAM cap: beyond this many, the oldest snapshot is auto-trimmed." );
-    ImGui::SameLine();
-    ImGui::TextDisabled( "memory: %.1f MB", (double)snapshots.storedBytes() / ( 1024.0 * 1024.0 ) );
-    attachTooltip( "Host RAM held by the stored wavefunction/reservoir snapshots." );
+        (void)inlineInt( "Max snapshots", "##snap_max", &snapshots.max_snapshots, 1, INT_MAX, 70.f );
+        if ( snapshots.max_snapshots < 1 ) snapshots.max_snapshots = 1;
+        attachTooltip( "Host-RAM cap: beyond this many, the oldest snapshot is auto-trimmed." );
+        ImGui::SameLine();
+        ImGui::TextDisabled( "memory: %.1f MB", (double)snapshots.storedBytes() / ( 1024.0 * 1024.0 ) );
+        attachTooltip( "Host RAM held by the stored wavefunction/reservoir snapshots." );
+    };
+
+    ImGui::SeparatorText( "Storage" );
+    body_storage();
 
     ImGui::SeparatorText( "Stored" );
 
@@ -96,80 +93,104 @@ void SnapshotsWindow::render( GuiContext& ctx ) {
 
     const bool has_selection = snapshots.hasSelection();
 
-    // Routine actions on the selection first...
-    const bool restore_snap = [&]() {
-        ScopedDisabled lock( !has_selection || !live );
-        const bool r = ghostButton( "Restore##snaprestore" );
+    // Action results consumed by the single pause block below; the IIFEs inside
+    // the group bodies assign them.
+    bool take_snap = false, restore_snap = false, delete_snap = false, restore_initial = false;
+
+    auto body_actions = [&]() {
+        take_snap = [&]() {
+            ScopedDisabled lock( !live );
+            return accentButton( "Take Snapshot##snaptake" );
+        }();
+        attachTooltip( "Copy the current wavefunctions and parameters into a new snapshot." );
         ImGui::SameLine();
-        renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
-        return r;
-    }();
-    ImGui::SameLine();
-    // The preview window is only listed while a solver exists (it renders
-    // device-captured wavefunctions), so opening it without one would raise a
-    // flag nothing consumes.
-    {
-        ScopedDisabled lock( !has_selection || !live );
-        if ( ghostButton( "Preview##snapprev" ) && has_selection )
-            ctx.windows.snapshot_preview.openFor( snapshots.selected );
-    }
-    ImGui::SameLine();
-    {
-        ScopedDisabled lock( !has_selection );
-        if ( ghostButton( "Rename##snapren" ) && has_selection )
-            ImGui::OpenPopup( "Rename Snapshot##snpren" );
-    }
-    ImGui::SameLine();
-    {
-        ScopedDisabled lock( !has_selection );
-        if ( ghostButton( "Compare##snapcmp" ) && has_selection )
-            ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
-    }
-    attachTooltip( "Open the comparison tool for this snapshot — side-by-side, a computed\n"
-                   "difference/phase panel and a metric readout. The right side defaults to\n"
-                   "the live state when a solver exists, else to a snapshot you pick." );
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled( "[S]" );
 
-    // ...destructive ones last, visually separated.
-    ImGui::Separator();
-    const bool delete_snap = [&]() {
-        ScopedDisabled lock( !has_selection || !live );
-        return dangerButton( "Delete##snapdel" );
-    }();
-    ImGui::SameLine();
-    const bool restore_initial = [&]() {
-        ScopedDisabled lock( !live );
-        return dangerButton( "Reset to Initial##snapresetinit" );
-    }();
-    ImGui::SameLine();
-    renderResetFlagsPopup( "##reset_initial_opts", /*for_reset*/ true );
-    attachTooltip( "Choose which parts Restore / Reset revert." );
-
-    // One-line summary of what the current flag combination will reset, so the
-    // user does not have to open the dropdown to find out.
-    {
-        std::string what;
-        if ( reset_flags_ & SystemParameters::ResetMatrices )  what += "matrices";
-        if ( reset_flags_ & SystemParameters::ResetParams )    what += ( what.empty() ? "" : ", " ) + std::string( "params" );
-        if ( reset_flags_ & SystemParameters::ResetEnvelopes ) what += ( what.empty() ? "" : ", " ) + std::string( "envelopes" );
-        ImGui::TextDisabled( "Will reset: %s", what.empty() ? "nothing" : what.c_str() );
-    }
-
-    if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
-        if ( ImGui::IsWindowAppearing() && has_selection ) {
-            std::strncpy( rename_buf_, snapshots.snapshots[snapshots.selected].label.c_str(),
-                          sizeof( rename_buf_ ) - 1 );
-            rename_buf_[sizeof( rename_buf_ ) - 1] = '\0';
-        }
-        ImGui::SetNextItemWidth( 280.f );
-        ImGui::InputText( "##snaprenin", rename_buf_, sizeof( rename_buf_ ) );
-        if ( accentButton( "OK##snapren_ok" ) ) {
-            if ( has_selection ) snapshots.snapshots[snapshots.selected].label = rename_buf_;
-            ImGui::CloseCurrentPopup();
+        // Routine actions on the selection first...
+        restore_snap = [&]() {
+            ScopedDisabled lock( !has_selection || !live );
+            const bool r = ghostButton( "Restore##snaprestore" );
+            ImGui::SameLine();
+            renderResetFlagsPopup( "##restore_snap_opts", /*for_reset*/ false );
+            return r;
+        }();
+        ImGui::SameLine();
+        // The preview window is only listed while a solver exists (it renders
+        // device-captured wavefunctions), so opening it without one would raise a
+        // flag nothing consumes.
+        {
+            ScopedDisabled lock( !has_selection || !live );
+            if ( ghostButton( "Preview##snapprev" ) && has_selection )
+                ctx.windows.snapshot_preview.openFor( snapshots.selected );
         }
         ImGui::SameLine();
-        if ( ghostButton( "Cancel##snapren_can" ) ) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
+        {
+            ScopedDisabled lock( !has_selection );
+            if ( ghostButton( "Rename##snapren" ) && has_selection )
+                ImGui::OpenPopup( "Rename Snapshot##snpren" );
+        }
+        ImGui::SameLine();
+        {
+            ScopedDisabled lock( !has_selection );
+            if ( ghostButton( "Compare##snapcmp" ) && has_selection )
+                ctx.windows.snapshot_compare.openCompareSnapshot( ctx, snapshots.selected );
+        }
+        attachTooltip( "Open the comparison tool for this snapshot — side-by-side, a computed\n"
+                       "difference/phase panel and a metric readout. The right side defaults to\n"
+                       "the live state when a solver exists, else to a snapshot you pick." );
+
+        // The modal is opened by the Rename button just above; it must be begun
+        // in the same window scope so the popup id matches.
+        if ( ImGui::BeginPopupModal( "Rename Snapshot##snpren", nullptr, ImGuiWindowFlags_AlwaysAutoResize ) ) {
+            if ( ImGui::IsWindowAppearing() && has_selection ) {
+                std::strncpy( rename_buf_, snapshots.snapshots[snapshots.selected].label.c_str(),
+                              sizeof( rename_buf_ ) - 1 );
+                rename_buf_[sizeof( rename_buf_ ) - 1] = '\0';
+            }
+            ImGui::SetNextItemWidth( 280.f );
+            ImGui::InputText( "##snaprenin", rename_buf_, sizeof( rename_buf_ ) );
+            if ( accentButton( "OK##snapren_ok" ) ) {
+                if ( has_selection ) snapshots.snapshots[snapshots.selected].label = rename_buf_;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if ( ghostButton( "Cancel##snapren_can" ) ) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    };
+
+    auto body_reset = [&]() {
+        // ...destructive ones; the reset group is the destructive half.
+        delete_snap = [&]() {
+            ScopedDisabled lock( !has_selection || !live );
+            return dangerButton( "Delete##snapdel" );
+        }();
+        ImGui::SameLine();
+        restore_initial = [&]() {
+            ScopedDisabled lock( !live );
+            return dangerButton( "Reset to Initial##snapresetinit" );
+        }();
+        ImGui::SameLine();
+        renderResetFlagsPopup( "##reset_initial_opts", /*for_reset*/ true );
+        attachTooltip( "Choose which parts Restore / Reset revert." );
+
+        // One-line summary of what the current flag combination will reset, so the
+        // user does not have to open the dropdown to find out.
+        {
+            std::string what;
+            if ( reset_flags_ & SystemParameters::ResetMatrices )  what += "matrices";
+            if ( reset_flags_ & SystemParameters::ResetParams )    what += ( what.empty() ? "" : ", " ) + std::string( "params" );
+            if ( reset_flags_ & SystemParameters::ResetEnvelopes ) what += ( what.empty() ? "" : ", " ) + std::string( "envelopes" );
+            ImGui::TextDisabled( "Will reset: %s", what.empty() ? "nothing" : what.c_str() );
+        }
+    };
+
+    ImGui::SeparatorText( "Actions" );
+    body_actions();
+
+    ImGui::SeparatorText( "Reset" );
+    body_reset();
 
     // Snapshot take/restore/reset mutates solver matrices AND device memory
     // (setTo().hostToDeviceSync() writes the shared device_data_full staging

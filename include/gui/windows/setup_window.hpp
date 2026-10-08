@@ -72,20 +72,14 @@ class SetupWindow {
     void setLaunchReport( bool ok, std::vector<std::string> errors, std::vector<std::string> warnings );
 
    private:
-    /** @brief Render the system / parameter section. */
-    void renderSystemSection( GuiContext& ctx );
-    /** @brief Render the workspace-directory section. */
-    void renderWorkspaceSection( GuiContext& ctx );
-    /** @brief Render the structural-parameters section. */
-    void renderStructuralSection( GuiContext& ctx );
-    /** @brief Render the launch section. */
-    void renderLaunchSection( GuiContext& ctx );
-    /** @brief Render the Project tab's project section. */
-    void renderProjectSection( GuiContext& ctx );
-    /** @brief Render the Project tab's import section. */
-    void renderImportSection( GuiContext& ctx );
-    /** @brief Render the Project tab's export section. */
-    void renderExportSection( GuiContext& ctx );
+    /**
+     * @brief Render the Configure tab: system, workspace, grid, device, solver
+     *        and launch groups, each an inline section under its own
+     *        SeparatorText header.
+     */
+    void renderConfigureTab( GuiContext& ctx );
+    /** @brief Render the Project tab: inline import review + additive export-at-end. */
+    void renderProjectTab( GuiContext& ctx );
     /** @brief Raise a deferred import request, launching the run when @p run_now. */
     void raiseImport( GuiContext& ctx, bool run_now );
 

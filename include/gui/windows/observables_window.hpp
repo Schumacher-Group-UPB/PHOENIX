@@ -38,7 +38,6 @@ class ObservablesWindow {
     int         every_     = 1;     ///< analysis-key sample cadence
     std::string status_;            ///< last add status
 
-    void renderAddControls( GuiContext& ctx );
     void renderSeries( GuiContext& ctx );
 };
 

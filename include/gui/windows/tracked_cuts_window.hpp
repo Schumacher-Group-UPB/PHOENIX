@@ -65,6 +65,9 @@ class TrackedCutsWindow {
     /** @brief Message from the last Export CSV, faded by exportStatusLine() after ~5 s. */
     std::string last_export_;
     float       last_export_age_ = 0.f; ///< seconds since the last export message
+
+    /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
+    bool card_history_ = false, card_fft_ = false, card_export_ = false, card_actions_ = false;
 };
 
 } // namespace PHOENIX::Gui

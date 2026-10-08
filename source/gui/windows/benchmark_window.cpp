@@ -215,159 +215,172 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
                            "'Isolated kernels' tab." );
 
     bool& bench_on = sys.benchmark.enabled;
-    // Live sampling instruments the running execution plan, so the toggle only
-    // has an effect with a solver.
-    {
-        ScopedDisabled lock( !ctx.hasSolver() );
-        if ( labeledSwitch( "Enable", bench_on, "##bench_toggle" ) && ctx.hasSolver() ) {
-        // The solver thread reads sys.benchmark.* every step — park it around
-        // the write; clear() is itself mutex-guarded.
-        ScopedSolverPause pause( ctx.solver_ctl );
-        PHOENIX::TimeIt::clear(); // flush stale data on toggle
 
-        // Force the execution plan to be re-recorded, or this checkbox does
-        // nothing on a run that did not start with --benchmark.
-        //
-        // The per-kernel timestamps are recorded INTO the plan (graph event
-        // nodes on CUDA, query writes on Vulkan) at the moment it is recorded.
-        // A plan captured while benchmarking was off contains no timestamp
-        // nodes, and replaying it forever after produces no samples however
-        // this flag is set. Re-recording is what actually turns sampling on and
-        // off — and switching it off matters just as much, since it is what
-        // stops paying for the nodes.
-        ctx.solver().dispatcher().invalidate();
-
-        // The device bandwidth is probed at startup only when the run began
-        // with --benchmark, so a run that enables it here has none and every
-        // "% peak" would read "-". Probe it now, once.
-        if ( bench_on && PHOENIX::KernelCostStore::peakBandwidthGBs() <= 0.0 ) {
-            const double gbs = sys.benchmark.peak_gbs > 0.0
-                                   ? sys.benchmark.peak_gbs
-                                   : PHOENIX::measureBandwidthGBs( ctx.solver().dispatcher(), sys.precision, sys.block_size );
-            PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
-        }
-    }
-    }
-    ImGui::SameLine();
-    {
-        const bool cache_full = bench_on && !sys.benchmarkingActive() &&
-                                PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
-        ImGui::TextDisabled( !live                    ? "run stopped  (no recording)"
-                            : sys.benchmarkingActive() ? "recording  (one sync/step)"
-                            : cache_full            ? "cache full — recording stopped"
-                            : bench_on              ? "outside record window"
-                                                    : "off  (no overhead)" );
-    }
-    ImGui::SameLine();
-    if ( ghostButton( "Export JSON+CSV..." ) ) {
-        nfdchar_t* out = nullptr;
-        if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
-            const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
-            export_status_ = run_id.empty()
-                                 ? "ERROR: benchmark export failed"
-                                 : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
-            NFD_FreePath( out );
-        }
-    }
-    if ( !export_status_.empty() ) {
-        ImGui::SameLine();
-        ImGui::TextDisabled( "%s", export_status_.c_str() );
-    }
-
-    // Record window (same backend config the CLI parses).
-    double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
-    if ( inlineDouble( "Record window [ps]", "##bench_from", &w_from, 90.f, "%.3g" ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        sys.benchmark.from = (PHOENIX::Type::real)w_from;
-    }
-    ImGui::SameLine();
-    if ( inlineDouble( "to", "##bench_to", &w_to, 90.f, "%.3g" ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        sys.benchmark.to = (PHOENIX::Type::real)w_to;
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled( "0 = t_end" );
-    attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
-
-    // Sampling controls (the rest of BenchmarkConfig, which the CLI exposes as
-    // --benchmark warmup/iter/every/peak).
-    {
-        int warmup = sys.benchmark.warmup;
-        if ( inlineInt( "Warmup:", "##bench_warmup", &warmup, 0, std::numeric_limits<int>::max(), 70.f ) ) {
+    // --- group bodies -------------------------------------------------------
+    auto body_sampling = [&]() {
+        // Live sampling instruments the running execution plan, so the toggle only
+        // has an effect with a solver.
+        {
+            ScopedDisabled lock( !ctx.hasSolver() );
+            if ( labeledSwitch( "Enable", bench_on, "##bench_toggle" ) && ctx.hasSolver() ) {
+            // The solver thread reads sys.benchmark.* every step — park it around
+            // the write; clear() is itself mutex-guarded.
             ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.warmup = std::max( 0, warmup );
+            PHOENIX::TimeIt::clear(); // flush stale data on toggle
+
+            // Force the execution plan to be re-recorded, or this checkbox does
+            // nothing on a run that did not start with --benchmark.
+            //
+            // The per-kernel timestamps are recorded INTO the plan (graph event
+            // nodes on CUDA, query writes on Vulkan) at the moment it is recorded.
+            // A plan captured while benchmarking was off contains no timestamp
+            // nodes, and replaying it forever after produces no samples however
+            // this flag is set. Re-recording is what actually turns sampling on and
+            // off — and switching it off matters just as much, since it is what
+            // stops paying for the nodes.
+            ctx.solver().dispatcher().invalidate();
+
+            // The device bandwidth is probed at startup only when the run began
+            // with --benchmark, so a run that enables it here has none and every
+            // "% peak" would read "-". Probe it now, once.
+            if ( bench_on && PHOENIX::KernelCostStore::peakBandwidthGBs() <= 0.0 ) {
+                const double gbs = sys.benchmark.peak_gbs > 0.0
+                                       ? sys.benchmark.peak_gbs
+                                       : PHOENIX::measureBandwidthGBs( ctx.solver().dispatcher(), sys.precision, sys.block_size );
+                PHOENIX::KernelCostStore::setPeakBandwidthGBs( gbs );
+            }
         }
-        attachTooltip( "Samples discarded from the FRONT of each kernel's series before statistics.\n"
-                       "The first launches of a kernel pay module/pipeline load and run at\n"
-                       "pre-boost clocks, so including them biases the mean upward." );
+        }
+        ImGui::SameLine();
+        {
+            const bool cache_full = bench_on && !sys.benchmarkingActive() &&
+                                    PHOENIX::TimeIt::memoryBytes() >= sys.benchmark.maxSpaceBytes();
+            ImGui::TextDisabled( !live                    ? "run stopped  (no recording)"
+                                : sys.benchmarkingActive() ? "recording  (one sync/step)"
+                                : cache_full            ? "cache full — recording stopped"
+                                : bench_on              ? "outside record window"
+                                                        : "off  (no overhead)" );
+        }
+
+        // Record window (same backend config the CLI parses).
+        double w_from = (double)sys.benchmark.from, w_to = (double)sys.benchmark.to;
+        if ( inlineDouble( "Record window [ps]", "##bench_from", &w_from, 90.f, "%.3g" ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.from = (PHOENIX::Type::real)w_from;
+        }
+        ImGui::SameLine();
+        if ( inlineDouble( "to", "##bench_to", &w_to, 90.f, "%.3g" ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.to = (PHOENIX::Type::real)w_to;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled( "0 = t_end" );
+        attachTooltip( "Only records timing between these simulation times (in ps).\nChanging this affects future recording only." );
+
+        // Sampling controls (the rest of BenchmarkConfig, which the CLI exposes as
+        // --benchmark warmup/iter/every/peak).
+        {
+            int warmup = sys.benchmark.warmup;
+            if ( inlineInt( "Warmup:", "##bench_warmup", &warmup, 0, std::numeric_limits<int>::max(), 70.f ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.benchmark.warmup = std::max( 0, warmup );
+            }
+            attachTooltip( "Samples discarded from the FRONT of each kernel's series before statistics.\n"
+                           "The first launches of a kernel pay module/pipeline load and run at\n"
+                           "pre-boost clocks, so including them biases the mean upward." );
+
+            ImGui::SameLine();
+            int iter = sys.benchmark.iter;
+            if ( inlineInt( "Stop after:", "##bench_iter", &iter, 0, std::numeric_limits<int>::max(), 70.f ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.benchmark.iter = std::max( 0, iter );
+            }
+            attachTooltip( "Stop recording after this many steps (0 = unlimited).\n"
+                           "Caps the cost of leaving benchmarking on for a long run." );
+
+            ImGui::SameLine();
+            int every = sys.benchmark.every;
+            if ( inlineInt( "Read back every:", "##bench_every", &every, 1, std::numeric_limits<int>::max(), 70.f ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.benchmark.every = std::max( 1, every );
+            }
+            attachTooltip( "Steps between timestamp readbacks; this is also the sampling rate.\n"
+                           "Each readback costs one device synchronization, which is most of what\n"
+                           "makes live sampling expensive — raising it trades sample count (never\n"
+                           "scarce) for overhead. Default 10." );
+
+            ImGui::SameLine();
+            double peak = sys.benchmark.peak_gbs;
+            if ( inlineDouble( "Peak GB/s:", "##bench_peak", &peak, 80.f, "%.0f" ) ) {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                sys.benchmark.peak_gbs = std::max( 0.0, peak );
+            }
+            attachTooltip( "Device bandwidth the %peak column is measured against.\n"
+                           "0 = the figure probed at startup with a STREAM-style copy (the honest\n"
+                           "default). Set it to score against a datasheet number instead.\n"
+                           "NOTE: changing this here does not re-probe; it only changes the yardstick." );
+        }
 
         ImGui::SameLine();
-        int iter = sys.benchmark.iter;
-        if ( inlineInt( "Stop after:", "##bench_iter", &iter, 0, std::numeric_limits<int>::max(), 70.f ) ) {
+        double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
+        if ( inlineDouble( "Max cache [MB]:", "##bench_max_space", &max_mb, 90.f, "%.0f" ) ) {
             ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.iter = std::max( 0, iter );
+            sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0; // 0 -> default 1 GB
         }
-        attachTooltip( "Stop recording after this many steps (0 = unlimited).\n"
-                       "Caps the cost of leaving benchmarking on for a long run." );
+        attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
+                       "Recording stops once this is reached — min(with the record window)." );
 
         ImGui::SameLine();
-        int every = sys.benchmark.every;
-        if ( inlineInt( "Read back every:", "##bench_every", &every, 1, std::numeric_limits<int>::max(), 70.f ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.every = std::max( 1, every );
-        }
-        attachTooltip( "Steps between timestamp readbacks; this is also the sampling rate.\n"
-                       "Each readback costs one device synchronization, which is most of what\n"
-                       "makes live sampling expensive — raising it trades sample count (never\n"
-                       "scarce) for overhead. Default 10." );
-
+        ImGui::Text( "Sample window:" );
         ImGui::SameLine();
-        double peak = sys.benchmark.peak_gbs;
-        if ( inlineDouble( "Peak GB/s:", "##bench_peak", &peak, 80.f, "%.0f" ) ) {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            sys.benchmark.peak_gbs = std::max( 0.0, peak );
+        {
+            int slider_max = 512;
+            for ( const auto& [key, vec] : all_times )
+                slider_max = std::max( slider_max, (int)vec.size() );
+            hist_window_ = std::clamp( hist_window_, 10, slider_max );
+            char wlabel[32];
+            std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
+            ImGui::SetNextItemWidth( 160.f );
+            ImGui::SliderInt( "##bench_hw", &hist_window_, 10, slider_max, wlabel );
+            attachTooltip( "Number of recent samples used for statistics" );
         }
-        attachTooltip( "Device bandwidth the %peak column is measured against.\n"
-                       "0 = the figure probed at startup with a STREAM-style copy (the honest\n"
-                       "default). Set it to score against a datasheet number instead.\n"
-                       "NOTE: changing this here does not re-probe; it only changes the yardstick." );
-    }
+    };
 
-    ImGui::Text( "Export filter:" );
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 130.f );
-    char filt_buf[128];
-    std::strncpy( filt_buf, sys.benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
-    filt_buf[sizeof( filt_buf ) - 1] = '\0';
-    if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        sys.benchmark.filter = filt_buf;
-    }
-    attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
+    auto body_export = [&]() {
+        if ( ghostButton( "Export JSON+CSV..." ) ) {
+            nfdchar_t* out = nullptr;
+            if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
+                const auto run_id = PHOENIX::BenchmarkExport::exportRun( ctx.system(), out );
+                export_status_ = run_id.empty()
+                                     ? "ERROR: benchmark export failed"
+                                     : std::string( "Exported benchmark_" ) + run_id + ".json/.csv/_series.csv to " + out;
+                NFD_FreePath( out );
+            }
+        }
+        if ( !export_status_.empty() ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "%s", export_status_.c_str() );
+        }
 
-    ImGui::SameLine();
-    double max_mb = sys.benchmark.maxSpaceBytes() / ( 1024.0 * 1024.0 );
-    if ( inlineDouble( "Max cache [MB]:", "##bench_max_space", &max_mb, 90.f, "%.0f" ) ) {
-        ScopedSolverPause pause( ctx.solver_ctl );
-        sys.benchmark.max_space = max_mb > 0.0 ? (size_t)( max_mb * 1024.0 * 1024.0 ) : 0; // 0 -> default 1 GB
-    }
-    attachTooltip( "Total in-memory budget for all benchmark samples (the cache cap).\n"
-                   "Recording stops once this is reached — min(with the record window)." );
+        ImGui::Text( "Export filter:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 130.f );
+        char filt_buf[128];
+        std::strncpy( filt_buf, sys.benchmark.filter.c_str(), sizeof( filt_buf ) - 1 );
+        filt_buf[sizeof( filt_buf ) - 1] = '\0';
+        if ( ImGui::InputText( "##bench_filter", filt_buf, sizeof( filt_buf ) ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            sys.benchmark.filter = filt_buf;
+        }
+        attachTooltip( "Glob ('*'/'?') applied to the JSON/CSV/series export only.\nThe table below always shows every kernel." );
+    };
 
-    ImGui::SameLine();
-    ImGui::Text( "Sample window:" );
-    ImGui::SameLine();
-    {
-        int slider_max = 512;
-        for ( const auto& [key, vec] : all_times )
-            slider_max = std::max( slider_max, (int)vec.size() );
-        hist_window_ = std::clamp( hist_window_, 10, slider_max );
-        char wlabel[32];
-        std::snprintf( wlabel, sizeof( wlabel ), "%d", hist_window_ );
-        ImGui::SetNextItemWidth( 160.f );
-        ImGui::SliderInt( "##bench_hw", &hist_window_, 10, slider_max, wlabel );
-        attachTooltip( "Number of recent samples used for statistics" );
-    }
+    ImGui::SeparatorText( "Sampling" );
+    body_sampling();
+
+    ImGui::SeparatorText( "Export" );
+    body_export();
+
     ImGui::Separator();
 
     if ( all_times.empty() ) {
@@ -489,26 +502,30 @@ void BenchmarkWindow::renderRuntimeTab( GuiContext& ctx ) {
         ImGui::TextDisabled( "%s", cache );
     }
 
-    if ( !has_reference_ ) {
-        if ( accentButton( "Set reference##bench_ref" ) ) {
-            reference_.clear();
-            for ( const auto& s : stats ) {
-                reference_[s.name] = s.mean_us;
-                reference_gbs_[s.name] = s.achievedGBs();
+    auto body_reference = [&]() {
+        if ( !has_reference_ ) {
+            if ( accentButton( "Set reference##bench_ref" ) ) {
+                reference_.clear();
+                for ( const auto& s : stats ) {
+                    reference_[s.name] = s.mean_us;
+                    reference_gbs_[s.name] = s.achievedGBs();
+                }
+                has_reference_ = true;
             }
-            has_reference_ = true;
+            attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
+        } else {
+            ImGui::TextColored( Theme::success(), "Reference set" );
+            ImGui::SameLine();
+            if ( ghostButton( "Clear reference##bench_ref" ) ) {
+                reference_.clear();
+                has_reference_ = false;
+            }
         }
-        attachTooltip( "Captures the current per-kernel means; the table then shows a delta vs. this baseline." );
-    } else {
-        ImGui::TextColored( Theme::success(), "Reference set" );
         ImGui::SameLine();
-        if ( ghostButton( "Clear reference##bench_ref" ) ) {
-            reference_.clear();
-            has_reference_ = false;
-        }
-    }
-    ImGui::SameLine();
-    (void)labeledSwitch( "Group by stage", grouped_, "##bench_group" );
+        (void)labeledSwitch( "Group by stage", grouped_, "##bench_group" );
+    };
+    ImGui::SeparatorText( "Reference" );
+    body_reference();
 
     ImGui::Separator();
 
@@ -908,96 +925,104 @@ void BenchmarkWindow::renderIsolatedTab( GuiContext& ctx ) {
                            "re-records the execution plan afterwards. The physics is not disturbed\n"
                            "beyond that single step." );
 
-    // Knobs (the same set --benchmark kernels parses).
-    ImGui::SeparatorText( "Protocol" );
-    (void)inlineInt( "warmup", "##kb_warmup", &cfg.warmup, 0, std::numeric_limits<int>::max(), 90.f );
-    attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
-    ImGui::SameLine();
-    (void)inlineInt( "batch", "##kb_batch", &cfg.batch, 1, 4096, 90.f );
-    attachTooltip( "Launches recorded into one plan per replay.\n"
-                   "This is what amortises the backend's per-submit cost — on Vulkan a launch\n"
-                   "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
-                   "kernels being measured. Larger is more accurate and slower." );
-    ImGui::SameLine();
-    (void)inlineInt( "reps", "##kb_reps", &cfg.reps, 1, 10000, 90.f );
-    attachTooltip( "Timed replays of the batch; the median of these is reported." );
-
-    (void)inlineInt( "max sum order", "##kb_maxorder", &cfg.maxorder, 0, 32, 90.f );
-    attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
-                   "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
-                   "the cost curve tells you what a higher-order iterator would cost." );
-    ImGui::SameLine();
-    (void)toggleChip( "cold column##kb", cfg.cold, Theme::accent() );
-    attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
-                   "Roughly doubles the run time. Approximate and noise-limited — see the\n"
-                   "noise floor reported with the results." );
-    ImGui::SameLine();
-    (void)inlineInt( "flush MB", "##kb_flushmb", &cfg.flushmb, 0, 8192, 90.f );
-    attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
-                   "0 = twice the device's reported L2 cache size." );
-
-    // Clamp to sane values: these feed loop bounds and buffer sizes.
-    cfg.warmup = std::max( 0, cfg.warmup );
-    cfg.batch = std::clamp( cfg.batch, 1, 4096 );
-    cfg.reps = std::clamp( cfg.reps, 1, 10000 );
-    cfg.maxorder = std::clamp( cfg.maxorder, 0, 32 );
-    cfg.flushmb = std::clamp( cfg.flushmb, 0, 8192 );
-
-    ImGui::Separator();
-
-    // BenchKernels::measure drives the live dispatcher, so it needs a solver.
-    {
-        ScopedDisabled lock( !ctx.hasSolver() );
-        if ( accentButton( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
-        // Park the solver for the whole measurement. This drives the dispatcher
-        // directly — recording plans, submitting batches, tearing them down —
-        // so nothing else may touch the device while it runs. ScopedSolverPause
-        // is the same handshake every other solver-state mutation uses.
-        isolated_status_ = "measuring...";
-        const auto t0 = std::chrono::steady_clock::now();
-        {
-            ScopedSolverPause pause( ctx.solver_ctl );
-            isolated_ = PHOENIX::BenchKernels::measure( ctx.solver(), sys );
-        }
-        isolated_elapsed_s_ =
-            std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
-        isolated_has_results_ = !isolated_.step.empty();
-        isolated_status_ = isolated_has_results_
-                               ? ""
-                               : "No kernels measured — see the console for why.";
-    }
-    }
-    attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
-                   "Takes a few seconds; longer with the cold column on." );
-
-    if ( isolated_has_results_ ) {
+    // --- group bodies -------------------------------------------------------
+    auto body_protocol = [&]() {
+        // Knobs (the same set --benchmark kernels parses).
+        (void)inlineInt( "warmup", "##kb_warmup", &cfg.warmup, 0, std::numeric_limits<int>::max(), 90.f );
+        attachTooltip( "Untimed batch replays before measuring: module/pipeline load and clock boost." );
         ImGui::SameLine();
-        if ( ghostButton( "Export report...##kb" ) ) {
-            nfdchar_t* out = nullptr;
-            if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
-                const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
-                std::string dir = out;
-                if ( !dir.empty() && dir.back() != '/' && dir.back() != '\\' ) dir += '/';
-                const std::string path = dir + "kernel_bench_" + run_id + ".txt";
-                std::ofstream f( path );
-                if ( f.is_open() ) {
-                    // The same text the CLI mode writes — one formatter, so the
-                    // GUI export and the CLI report can never disagree.
-                    f << PHOENIX::BenchKernels::formatReport( isolated_, sys, run_id );
-                    isolated_export_status_ = "Wrote " + path;
-                } else {
-                    isolated_export_status_ = "ERROR: cannot write " + path;
+        (void)inlineInt( "batch", "##kb_batch", &cfg.batch, 1, 4096, 90.f );
+        attachTooltip( "Launches recorded into one plan per replay.\n"
+                       "This is what amortises the backend's per-submit cost — on Vulkan a launch\n"
+                       "outside a recorded plan blocks on a fence for ~100 us, comparable to the\n"
+                       "kernels being measured. Larger is more accurate and slower." );
+        ImGui::SameLine();
+        (void)inlineInt( "reps", "##kb_reps", &cfg.reps, 1, 10000, 90.f );
+        attachTooltip( "Timed replays of the batch; the median of these is reported." );
+
+        (void)inlineInt( "max sum order", "##kb_maxorder", &cfg.maxorder, 0, 32, 90.f );
+        attachTooltip( "Highest summation order to sweep. 0 = this iterator's k_max.\n"
+                       "Higher sweeps past what the current --solver scheme uses, which is the point:\n"
+                       "the cost curve tells you what a higher-order iterator would cost." );
+        ImGui::SameLine();
+        (void)toggleChip( "cold column##kb", cfg.cold, Theme::accent() );
+        attachTooltip( "Also measure each kernel with L2 evicted between launches.\n"
+                       "Roughly doubles the run time. Approximate and noise-limited — see the\n"
+                       "noise floor reported with the results." );
+        ImGui::SameLine();
+        (void)inlineInt( "flush MB", "##kb_flushmb", &cfg.flushmb, 0, 8192, 90.f );
+        attachTooltip( "Size of the buffer swept to evict L2 for the cold column.\n"
+                       "0 = twice the device's reported L2 cache size." );
+
+        // Clamp to sane values: these feed loop bounds and buffer sizes.
+        cfg.warmup = std::max( 0, cfg.warmup );
+        cfg.batch = std::clamp( cfg.batch, 1, 4096 );
+        cfg.reps = std::clamp( cfg.reps, 1, 10000 );
+        cfg.maxorder = std::clamp( cfg.maxorder, 0, 32 );
+        cfg.flushmb = std::clamp( cfg.flushmb, 0, 8192 );
+    };
+
+    auto body_actions = [&]() {
+        // BenchKernels::measure drives the live dispatcher, so it needs a solver.
+        {
+            ScopedDisabled lock( !ctx.hasSolver() );
+            if ( accentButton( "Run isolated benchmark##kb", ImVec2( 220.f, 0.f ) ) && ctx.hasSolver() ) {
+            // Park the solver for the whole measurement. This drives the dispatcher
+            // directly — recording plans, submitting batches, tearing them down —
+            // so nothing else may touch the device while it runs. ScopedSolverPause
+            // is the same handshake every other solver-state mutation uses.
+            isolated_status_ = "measuring...";
+            const auto t0 = std::chrono::steady_clock::now();
+            {
+                ScopedSolverPause pause( ctx.solver_ctl );
+                isolated_ = PHOENIX::BenchKernels::measure( ctx.solver(), sys );
+            }
+            isolated_elapsed_s_ =
+                std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+            isolated_has_results_ = !isolated_.step.empty();
+            isolated_status_ = isolated_has_results_
+                                   ? ""
+                                   : "No kernels measured — see the console for why.";
+        }
+        }
+        attachTooltip( "Pauses the simulation, measures every kernel, then resumes.\n"
+                       "Takes a few seconds; longer with the cold column on." );
+
+        if ( isolated_has_results_ ) {
+            ImGui::SameLine();
+            if ( ghostButton( "Export report...##kb" ) ) {
+                nfdchar_t* out = nullptr;
+                if ( NFD_PickFolder( &out, nullptr ) == NFD_OKAY ) {
+                    const std::string run_id = PHOENIX::BenchmarkExport::makeRunId();
+                    std::string dir = out;
+                    if ( !dir.empty() && dir.back() != '/' && dir.back() != '\\' ) dir += '/';
+                    const std::string path = dir + "kernel_bench_" + run_id + ".txt";
+                    std::ofstream f( path );
+                    if ( f.is_open() ) {
+                        // The same text the CLI mode writes — one formatter, so the
+                        // GUI export and the CLI report can never disagree.
+                        f << PHOENIX::BenchKernels::formatReport( isolated_, sys, run_id );
+                        isolated_export_status_ = "Wrote " + path;
+                    } else {
+                        isolated_export_status_ = "ERROR: cannot write " + path;
+                    }
+                    NFD_FreePath( out );
                 }
-                NFD_FreePath( out );
             }
         }
-    }
-    if ( !isolated_status_.empty() ) {
-        ImGui::SameLine();
-        ImGui::TextDisabled( "%s", isolated_status_.c_str() );
-    }
-    if ( !isolated_export_status_.empty() )
-        ImGui::TextDisabled( "%s", isolated_export_status_.c_str() );
+        if ( !isolated_status_.empty() ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "%s", isolated_status_.c_str() );
+        }
+        if ( !isolated_export_status_.empty() )
+            ImGui::TextDisabled( "%s", isolated_export_status_.c_str() );
+    };
+
+    ImGui::SeparatorText( "Protocol" );
+    body_protocol();
+
+    ImGui::SeparatorText( "Actions" );
+    body_actions();
 
     if ( !isolated_has_results_ ) {
         ImGui::Separator();

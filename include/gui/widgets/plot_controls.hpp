@@ -120,8 +120,14 @@ struct HistoryWindowControl {
  * int range. The ×2 button saturates at INT_MAX (guard against overflow) so it
  * never runs out; the display Window slider's range is [kMinHistoryWindow, max].
  * The lower clamp is kMinHistoryWindow (10). Returns true if window or max changed.
+ *
+ * @p slider_width is passed straight to SetNextItemWidth: negative means "fill to
+ * the right edge minus that amount" (the default, greedy behaviour); a positive
+ * value pins the slider to a fixed width, which a compact card wants so the row
+ * does not stretch across the window.
  */
-[[nodiscard]] bool historyWindowRow( const char* id, HistoryWindowControl& h );
+[[nodiscard]] bool historyWindowRow( const char* id, HistoryWindowControl& h,
+                                     float slider_width = -205.f );
 
 /**
  * @brief The "Max: N  [×2]  [÷2]" capacity widget of historyWindowRow, isolated so a

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <string>
 #include "imgui.h"
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
@@ -51,18 +52,6 @@ void renderNoiseParams( NoiseState& ns, const std::function<void()>& markDirty )
     if ( ghostButton( "Re-roll##nr" ) ) { ns.last_used_seed = 0; markDirty(); }
     if ( ns.last_used_seed != 0 )
         ImGui::TextDisabled( "seed: %u", ns.last_used_seed );
-}
-
-// Collapsible editor section with per-panel persistence. The header's open
-// state is forced from `open` every frame and written back on toggle, so the
-// sections keep their layout when the user switches components. `body` renders
-// the section's rows.
-template <typename Body>
-void guiSection( bool& open, const char* label, Body&& body ) {
-    ImGui::SetNextItemOpen( open, ImGuiCond_Always );
-    const bool is_open = ImGui::CollapsingHeader( label );
-    if ( is_open != open ) open = is_open;
-    if ( is_open ) body();
 }
 
 // Two-column table used by every component-editor section: a fixed 90 px label
@@ -344,10 +333,9 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     if ( !p.last_apply_status.empty() )
         ImGui::TextDisabled( "%s", p.last_apply_status.c_str() );
 
-    // The header stays pinned in the footer; its expanded body floats as a
-    // popup (spawned on the frame the header is clicked) so the footer height
-    // stays a fixed two rows no matter how many revisions exist.
-    if ( ImGui::CollapsingHeader( "Revisions" ) && ImGui::IsItemClicked() )
+    // "Revisions" opens the revision-list popup; a plain button keeps the footer
+    // at a fixed height no matter how many revisions exist.
+    if ( ghostButton( "Revisions" ) )
         ImGui::OpenPopup( "env_revisions_popup" );
     if ( ImGui::BeginPopup( "env_revisions_popup" ) ) {
         const float popup_w = 320.f;
@@ -420,59 +408,55 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     ScopedDisabled lock( c.locked );
 
-    if ( !c.is_noise_layer ) {
-        guiSection( p.sec_shape, "Shape", [&] {
-            if ( beginComponentTable( "##env_shape" ) ) {
-                if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
-                if ( tableFloatRowLinked( "Width X", "##wx", "=##wx_link", c.link_width, c.width_x ) ) {
-                    if ( c.link_width ) c.width_y = c.width_x;
-                    markDirty();
-                }
-                if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
-                if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
-                // Type flags on one row, wrapping when narrow (each keeps its own id).
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex( 0 );
-                ImGui::TextUnformatted( "Flags" );
-                ImGui::TableSetColumnIndex( 1 );
-                bool first = true;
-                if ( flagCheckbox( first, "Gauss##fg",    c.flag_gauss    ) ) markDirty();
-                if ( flagCheckbox( first, "Ring##fr",     c.flag_ring     ) ) markDirty();
-                if ( flagCheckbox( first, "NoDivide##fn", c.flag_noDivide ) ) markDirty();
-                if ( flagCheckbox( first, "OuterExp##fo", c.flag_outerExp ) ) markDirty();
-                if ( flagCheckbox( first, "Local##fl",    c.flag_local    ) ) markDirty();
-                ImGui::EndTable();
+    // --- collapsible section bodies -------------------------------------------
+    auto body_shape = [&]() {
+        if ( beginComponentTable( "##env_shape" ) ) {
+            if ( tableFloatRow( "Amplitude", "##amp", c.amp ) ) markDirty();
+            if ( tableFloatRowLinked( "Width X", "##wx", "=##wx_link", c.link_width, c.width_x ) ) {
+                if ( c.link_width ) c.width_y = c.width_x;
+                markDirty();
             }
-        } );
+            if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
+            if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
+            // Type flags on one row, wrapping when narrow (each keeps its own id).
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextUnformatted( "Flags" );
+            ImGui::TableSetColumnIndex( 1 );
+            bool first = true;
+            if ( flagCheckbox( first, "Gauss##fg",    c.flag_gauss    ) ) markDirty();
+            if ( flagCheckbox( first, "Ring##fr",     c.flag_ring     ) ) markDirty();
+            if ( flagCheckbox( first, "NoDivide##fn", c.flag_noDivide ) ) markDirty();
+            if ( flagCheckbox( first, "OuterExp##fo", c.flag_outerExp ) ) markDirty();
+            if ( flagCheckbox( first, "Local##fl",    c.flag_local    ) ) markDirty();
+            ImGui::EndTable();
+        }
+    };
 
-        guiSection( p.sec_place, "Placement", [&] {
-            if ( beginComponentTable( "##env_place" ) ) {
-                if ( tableFloatRowLinked( "Center X", "##cx", "=##cx_link", c.link_center, c.x ) ) {
-                    if ( c.link_center ) c.y = c.x;
-                    markDirty();
-                }
-                if ( tableFloatRow( "Center Y", "##cy", c.y ) ) markDirty();
-                ImGui::EndTable();
+    auto body_place = [&]() {
+        if ( beginComponentTable( "##env_place" ) ) {
+            if ( tableFloatRowLinked( "Center X", "##cx", "=##cx_link", c.link_center, c.x ) ) {
+                if ( c.link_center ) c.y = c.x;
+                markDirty();
             }
-        } );
+            if ( tableFloatRow( "Center Y", "##cy", c.y ) ) markDirty();
+            ImGui::EndTable();
+        }
+    };
 
-        guiSection( p.sec_phase, "Phase & momentum", [&] {
-            if ( beginComponentTable( "##env_phase" ) ) {
-                if ( tableFloatRowLinked( "k0_x", "##k0x", "=##k0x_link", c.link_k0, c.k0_x ) ) {
-                    if ( c.link_k0 ) c.k0_y = c.k0_x;
-                    markDirty();
-                }
-                if ( tableFloatRow( "k0_y", "##k0y", c.k0_y ) ) markDirty();
-                if ( tableIntRow( "Charge m", "##m", c.m ) ) markDirty();
-                ImGui::EndTable();
+    auto body_phase = [&]() {
+        if ( beginComponentTable( "##env_phase" ) ) {
+            if ( tableFloatRowLinked( "k0_x", "##k0x", "=##k0x_link", c.link_k0, c.k0_x ) ) {
+                if ( c.link_k0 ) c.k0_y = c.k0_x;
+                markDirty();
             }
-        } );
-    } else {
-        ImGui::Spacing();
-        renderNoiseParams( c.noise, markDirty );
-    }
+            if ( tableFloatRow( "k0_y", "##k0y", c.k0_y ) ) markDirty();
+            if ( tableIntRow( "Charge m", "##m", c.m ) ) markDirty();
+            ImGui::EndTable();
+        }
+    };
 
-    guiSection( p.sec_behavior, "Behaviour", [&] {
+    auto body_behavior = [&]() {
         if ( beginComponentTable( "##env_behavior" ) ) {
             if ( tableRadioRow( "Polarization", "##envpol", kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
             const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
@@ -497,9 +481,9 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
             ImGui::EndTable();
         }
-    } );
+    };
 
-    guiSection( p.sec_temporal, "Temporal components", [&] {
+    auto body_temporal = [&]() {
         int remove_idx = -1;
         for ( int ti = 0; ti < (int)c.temporals.size(); ti++ ) {
             auto& t = c.temporals[ti];
@@ -536,7 +520,31 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             c.temporals.push_back( TemporalComponentEdit{} );
         attachTooltip( "Several temporal components on one layer are summed on the host\n"
                        "into that layer's single amplitude." );
-    } );
+    };
+
+    // --- collapsible sections: one per component, with per-panel persistence.
+    // The sec_* open flags are per panel, so sections keep their open/closed
+    // state when the user switches components. A section's body only renders
+    // while it is expanded. Phase/Placement/Shape only exist for regular
+    // (non-noise) layers.
+    auto guiSection = []( const char* label, bool& open, auto&& body ) {
+        ImGui::SetNextItemOpen( open, ImGuiCond_Always );
+        const bool is_open = ImGui::CollapsingHeader( label );
+        if ( is_open != open ) open = is_open;
+        if ( is_open ) body();
+    };
+
+    if ( !c.is_noise_layer ) {
+        guiSection( "Shape", p.sec_shape, body_shape );
+        guiSection( "Placement", p.sec_place, body_place );
+        guiSection( "Phase & momentum", p.sec_phase, body_phase );
+    } else {
+        ImGui::Spacing();
+        renderNoiseParams( c.noise, markDirty );
+    }
+
+    guiSection( "Behaviour", p.sec_behavior, body_behavior );
+    guiSection( "Temporal components", p.sec_temporal, body_temporal );
 }
 
 } // namespace PHOENIX::Gui

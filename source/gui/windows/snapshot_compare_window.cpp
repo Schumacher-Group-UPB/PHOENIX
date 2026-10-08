@@ -380,14 +380,71 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
     bool changed = false;
 
     // All controls are gathered first, then ONE rebuild is run at the end.
-    changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
-    changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
+    // Sources / Display / Live refresh / Difference are the setting groups; the
+    // read-only Metrics table and the plots below stay inline.
 
     // Live-source auto-refresh, mirroring the FftCadence convention.
-    {
-        const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
-        const bool has_solver = ctx.hasSolver();
+    const bool has_live   = ( side_a_.type == SourceType::Live ) || ( side_b_.type == SourceType::Live );
+    const bool has_solver = ctx.hasSolver();
 
+    // --- group bodies -------------------------------------------------------
+    auto body_sources = [&]() {
+        changed |= renderSourceCombo( ctx, "##cmp_srca", side_a_ );
+        changed |= renderSourceCombo( ctx, "##cmp_srcb", side_b_ );
+
+        const std::vector<FieldEntry> fields = buildFieldEntries();
+        int cur = 0;
+        for ( int i = 0; i < (int)fields.size(); ++i )
+            if ( fields[i].name == field_ ) { cur = i; break; }
+        if ( !fields.empty() && field_.empty() ) field_ = fields[cur].name;
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted( "Field" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 150.f );
+        if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
+            for ( int i = 0; i < (int)fields.size(); ++i ) {
+                const bool sel = ( i == cur );
+                if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
+                    field_  = fields[i].name;
+                    changed = true;
+                }
+                if ( sel ) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    };
+
+    auto body_display = [&]() {
+        if ( ctx.colormaps.combo( "##cmp_cmap", colormap_idx_ ) ) changed = true;
+        ImGui::SameLine();
+        {
+            ImGui::SetNextItemWidth( 90.f );
+            if ( displayModeCombo( "##cmp_dmode", display_mode_ ) ) changed = true;
+            attachTooltip( "How to visualize the complex field" );
+        }
+        ImGui::SameLine();
+        if ( toggleChip( "Square", square_aspect_, Theme::accent() ) ) changed = true;
+        attachTooltip( "Letterbox so grid pixels stay square (vs. stretching to fill)" );
+
+        ImGui::TextDisabled( "View" );
+        ImGui::SameLine();
+        if ( toggleChip( "Log", log_scale_, Theme::accent() ) ) changed = true;
+        ImGui::SameLine();
+        if ( toggleChip( "FFT shift", fft_shift_, Theme::accent() ) ) changed = true;
+        ImGui::SameLine();
+        if ( toggleChip( "Colorbar", show_colorbar_, Theme::accent() ) ) changed = true;
+        ImGui::SameLine();
+        if ( toggleChip( "Axes", show_axis_ticks_, Theme::accent() ) ) changed = true;
+        ImGui::SameLine();
+        if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
+        ImGui::SameLine();
+        if ( ghostButton( "Refresh sources##cmprefresh" ) ) dirty_ = true;
+        attachTooltip( "Re-sample a Live source under a solver pause. Stored snapshots are static and "
+                       "re-read from RAM on the next rebuild." );
+    };
+
+    auto body_live = [&]() {
         {
             ScopedDisabled lock( !has_solver );
             constexpr float kSpinR = 6.f;
@@ -418,66 +475,9 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         if ( fftCadenceRow( "##cmprefresh_cad", refresh_cadence_ ) ) { /* cadence is pure UI */ }
         attachTooltip( "Refresh cadence for a Live source: every rendered frame, or on an "
                        "interval (seconds)." );
+    };
 
-        if ( live_refresh_ && has_live && has_solver &&
-             fftCadenceDue( refresh_cadence_, refresh_last_, /*force=*/false ) )
-            dirty_ = true;
-    }
-
-    ImGui::Separator();
-    {
-        const std::vector<FieldEntry> fields = buildFieldEntries();
-        int cur = 0;
-        for ( int i = 0; i < (int)fields.size(); ++i )
-            if ( fields[i].name == field_ ) { cur = i; break; }
-        if ( !fields.empty() && field_.empty() ) field_ = fields[cur].name;
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Field" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 150.f );
-        if ( !fields.empty() && ImGui::BeginCombo( "##cmp_field", fields[cur].label.c_str() ) ) {
-            for ( int i = 0; i < (int)fields.size(); ++i ) {
-                const bool sel = ( i == cur );
-                if ( ImGui::Selectable( fields[i].label.c_str(), sel ) ) {
-                    field_  = fields[i].name;
-                    changed = true;
-                }
-                if ( sel ) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-    }
-    ImGui::SameLine();
-    if ( ctx.colormaps.combo( "##cmp_cmap", colormap_idx_ ) ) changed = true;
-    ImGui::SameLine();
-    {
-        ImGui::SetNextItemWidth( 90.f );
-        if ( displayModeCombo( "##cmp_dmode", display_mode_ ) ) changed = true;
-        attachTooltip( "How to visualize the complex field" );
-    }
-    ImGui::SameLine();
-    if ( toggleChip( "Square", square_aspect_, Theme::accent() ) ) changed = true;
-    attachTooltip( "Letterbox so grid pixels stay square (vs. stretching to fill)" );
-
-    ImGui::TextDisabled( "View" );
-    ImGui::SameLine();
-    if ( toggleChip( "Log", log_scale_, Theme::accent() ) ) changed = true;
-    ImGui::SameLine();
-    if ( toggleChip( "FFT shift", fft_shift_, Theme::accent() ) ) changed = true;
-    ImGui::SameLine();
-    if ( toggleChip( "Colorbar", show_colorbar_, Theme::accent() ) ) changed = true;
-    ImGui::SameLine();
-    if ( toggleChip( "Axes", show_axis_ticks_, Theme::accent() ) ) changed = true;
-    ImGui::SameLine();
-    if ( ghostButton( ICON_ROTATE_LEFT "  Reset view##cmprv" ) ) { zoom_ = 1.f; pan_u_ = pan_v_ = 0.f; }
-    ImGui::SameLine();
-    if ( ghostButton( "Refresh sources##cmprefresh" ) ) dirty_ = true;
-    attachTooltip( "Re-sample a Live source under a solver pause. Stored snapshots are static and "
-                   "re-read from RAM on the next rebuild." );
-
-    ImGui::SeparatorText( "Difference" );
-    {
+    auto body_difference = [&]() {
         static const char* delta_names[] = { "A - B", "|A| - |B|", "phaseA - phaseB", "|A|^2 - |B|^2" };
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted( "Delta" );
@@ -494,7 +494,27 @@ void SnapshotCompareWindow::render( GuiContext& ctx ) {
         if ( toggleChip( "Normalize", normalize_, Theme::accent() ) ) changed = true;
         attachTooltip( "Normalize scales the difference by the larger amplitude so it reads as a\n"
                        "relative change (absolute values still label the colorbar)." );
-    }
+    };
+
+    ImGui::SeparatorText( "Sources" );
+    body_sources();
+
+    ImGui::SeparatorText( "Display" );
+    body_display();
+
+    ImGui::SeparatorText( "Live refresh" );
+    body_live();
+
+    ImGui::SeparatorText( "Difference" );
+    body_difference();
+
+    // The cadence gate is a background auto-refresh, independent of the controls
+    // above: the live-refresh toggle in the Live refresh group must keep firing
+    // even when the user is not looking at it. Mirrors the tracked_cuts FFT
+    // pattern (row in the controls, gate in the hot path).
+    if ( live_refresh_ && has_live && has_solver &&
+         fftCadenceDue( refresh_cadence_, refresh_last_, /*force=*/false ) )
+        dirty_ = true;
 
     if ( dirty_ || changed ) {
         rebuild( ctx );

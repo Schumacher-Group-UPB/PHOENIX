@@ -87,8 +87,8 @@ void TopologyWindow::render( GuiContext& ctx ) {
         loaded_selected_ = selected_;
     }
 
-    // --- add / edit controls ---
-    ImGui::TextUnformatted( "Topology track configuration" );
+    // --- group bodies (moved verbatim from the former sections) -------------
+    auto body_source = [&]() {
     if ( ctx.matrices.count() > 0 ) {
         matrix_ = std::clamp( matrix_, 0, ctx.matrices.count() - 1 );
         if ( ImGui::BeginCombo( "Matrix##topo_add", ctx.matrices[matrix_].label.c_str() ) ) {
@@ -100,13 +100,12 @@ void TopologyWindow::render( GuiContext& ctx ) {
             ImGui::EndCombo();
         }
     }
+    };
 
-    ImGui::SeparatorText( "Scope" );
-    {
-        const SegmentItem scope_items[] = { { "Whole matrix", Theme::accent() },
-                                            { "Circle region", Theme::accent() } };
-        (void)segmentedSingle( "##topo_scope", scope_items, 2, scope_ );
-    }
+    auto body_scope = [&]() {
+    const SegmentItem scope_items[] = { { "Whole matrix", Theme::accent() },
+                                        { "Circle region", Theme::accent() } };
+    (void)segmentedSingle( "##topo_scope", scope_items, 2, scope_ );
     attachTooltip( "Whole matrix: detect vortices over the entire matrix (no region).\n"
                    "Circle region: track only inside a circle; total charge is the loop winding around it." );
     if ( scope_ == 1 ) {
@@ -115,8 +114,9 @@ void TopologyWindow::render( GuiContext& ctx ) {
         if ( radius_ < 0.f ) radius_ = 0.f;
         ImGui::TextDisabled( "Tip: the matrix view's Track Topology button can place this circle by dragging." );
     }
+    };
 
-    ImGui::SeparatorText( "Vortex definition" );
+    auto body_vortex = [&]() {
     (void)inlineFloat( "Threshold", "##topo_thr", &threshold_, 140.f, "%.3g" );
     attachTooltip( "A core counts only when its amplitude is below this value." );
     (void)inlineInt( "Min size (cells)", "##topo_min_size", &min_size_, 0, INT_MAX, 140.f );
@@ -142,10 +142,13 @@ void TopologyWindow::render( GuiContext& ctx ) {
         ImGui::SetTooltip( "Component fed to the winding analysis.\n"
                            "'complex' and 'arg' preserve phase winding (vortices);\n"
                            "abs/abs2/re/im are real-valued (node inspection)." );
+    };
 
-    ImGui::SeparatorText( "Label" );
+    auto body_label = [&]() {
     ImGui::InputText( "Tag##topo", tag_, sizeof( tag_ ) );
+    };
 
+    auto body_actions = [&]() {
     const auto makeSpec = [&]( const std::string& tag ) {
         PHOENIX::Analysis::TopologyTrackSpec spec;
         spec.matrix     = ctx.matrices[matrix_].name;
@@ -211,6 +214,18 @@ void TopologyWindow::render( GuiContext& ctx ) {
         }
     }
     if ( !status_.empty() ) ImGui::TextWrapped( "%s", status_.c_str() );
+    };
+
+    ImGui::SeparatorText( "Source" );
+    body_source();
+    ImGui::SeparatorText( "Scope" );
+    body_scope();
+    ImGui::SeparatorText( "Vortex definition" );
+    body_vortex();
+    ImGui::SeparatorText( "Label" );
+    body_label();
+    ImGui::SeparatorText( "Actions" );
+    body_actions();
 
     if ( !eng ) { endWindow(); return; }
     if ( eng->topologyCount() == 0 ) {
@@ -370,6 +385,7 @@ void TopologyWindow::render( GuiContext& ctx ) {
     (void)toggleChip( "Overlay vortices##topo_ovl", ctx.tracked_topologies.show_overlay, Theme::accent() );
 
     // --- Export CSV ---
+    auto body_export = [&]() {
     if ( ghostButton( "Export CSV##topo_exp" ) ) {
         auto&       sys = ctx.system();
         const std::string dir = exportDir( sys, ExportKind::Csv );
@@ -408,6 +424,9 @@ void TopologyWindow::render( GuiContext& ctx ) {
             export_status_ = "Saved " + std::to_string( written ) + " CSV(s) to " + dir;
     }
     exportStatusLine( export_status_, export_status_age_ );
+    };
+    ImGui::SeparatorText( "Export" );
+    body_export();
 
     endWindow();
 }
