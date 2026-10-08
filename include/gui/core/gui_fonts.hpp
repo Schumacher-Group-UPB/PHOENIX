@@ -14,7 +14,7 @@
 #include "imgui-SFML.h"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
-#include "resources/fa_solid_900_ttf.hpp" // embedded FontAwesome solid subset
+#include "resources/fa_solid_900_ttf.hpp" // embedded FontAwesome solid font
 
 namespace PHOENIX::Gui {
 
@@ -71,7 +71,7 @@ inline void loadUiFont() {
         return;
     }
 
-    // Merge the embedded FontAwesome solid subset FIRST, so it owns the whole
+    // Merge the embedded FontAwesome solid font FIRST, so it owns the whole
     // Private-Use-Area range (U+E000..U+F8FF) that the icon macros in
     // gui/core/icons.hpp live in. It must precede the symbol font below: that
     // font also maps parts of the PUA, and MergeMode only fills codepoints still
@@ -87,7 +87,7 @@ inline void loadUiFont() {
         if ( io.Fonts->AddFontFromMemoryTTF(
                  PHOENIX::Misc::Resources::fa_solid_900_ttf.data(),
                  (int)PHOENIX::Misc::Resources::fa_solid_900_ttf.size(), sz, &cfg, icon_ranges ) ) {
-            PHOENIX::print::info( "Merged FontAwesome icon font (solid subset)" );
+            PHOENIX::print::info( "Merged FontAwesome icon font (solid)" );
         } else {
             PHOENIX::print::warn( "Failed to merge FontAwesome icon font" );
         }

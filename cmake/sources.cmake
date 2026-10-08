@@ -11,9 +11,11 @@ include( "${PROJECT_SOURCE_DIR}/cmake/embed_resource.cmake" )
 if( SFML )
     phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/logo.png"
                             "resources/logo_png.hpp" "logo_png" )
-    # FontAwesome 6 solid subset (see include/gui/core/icons.hpp) merged into the
-    # UI font for the toolbar/button icon glyphs.
-    phoenix_embed_resource( "${PROJECT_SOURCE_DIR}/resources/fontawesome/fa-solid-900-subset.ttf"
+    # FontAwesome 6 solid icon font (see include/gui/core/icons.hpp) merged into
+    # the UI font for the toolbar/button icon glyphs. Downloaded at configure
+    # time and embedded, so the repository ships no TTF.
+    include( "${PROJECT_SOURCE_DIR}/cmake/fontawesome.cmake" )
+    phoenix_embed_resource( "${PHOENIX_FA_SOLID_TTF}"
                             "resources/fa_solid_900_ttf.hpp" "fa_solid_900_ttf" )
 endif()
 

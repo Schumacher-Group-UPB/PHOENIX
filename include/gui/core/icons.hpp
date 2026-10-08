@@ -4,17 +4,18 @@
  * @file icons.hpp
  * @brief FontAwesome 6 (solid) glyphs used by the GUI.
  *
- * The subset font (resources/fontawesome/fa-solid-900-subset.ttf) is embedded at
- * configure time and merged into the UI font in gui_fonts.hpp, so every macro
- * below renders as an icon wherever a string is drawn.
+ * The FontAwesome 6 solid font (downloaded at configure time from the pinned
+ * font-awesome release, see cmake/fontawesome.cmake) is embedded at configure
+ * time and merged into the UI font in gui_fonts.hpp, so every macro below
+ * renders as an icon wherever a string is drawn.
  *
  * Each macro is the raw UTF-8 byte sequence of the glyph's Private-Use-Area
  * codepoint (deliberately not a "\uXXXX" escape, which is not portable across
  * MSVC source charsets). The codepoint is noted so new icons can be looked up.
  *
  * To add an icon: find the FA6 name (e.g. "circle-nodes"), read its codepoint
- * from the shipped CSS, add a macro here, and add the codepoint to the
- * --unicodes list that produces the subset (see resources/fontawesome/README.txt).
+ * from the release's CSS, and add a macro here. The whole font is embedded, so
+ * no subsetting step is needed.
  */
 
 // --- toolbar group headers ---

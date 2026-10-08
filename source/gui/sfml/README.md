@@ -108,7 +108,7 @@ Design rules:
 | `widgets/gui_widgets.hpp` | Small shared widgets: tooltips, radio rows, labeled inputs, toggle buttons, history slider, display-mode combo |
 | `widgets/controls.hpp` | Themed control library: themed switch, toggle chips, segmented selectors, compact labelled fields, ghost button, bordered card toolbar |
 | `core/theme_palette.hpp` | Semantic palette read live from the active ImGui style (accent, surfaces, semantic signals) — no widget hardcodes a colour |
-| `core/icons.hpp` | FontAwesome 6 glyph codepoints (embedded solid subset merged into the UI font) |
+| `core/icons.hpp` | FontAwesome 6 glyph codepoints (embedded solid font merged into the UI font) |
 | `widgets/zoom_pan.hpp` | Scroll-zoom/drag-pan interaction + letterbox layout |
 | `widgets/mini_plot.hpp` | Compact polyline mini-plot |
 | `widgets/image_overlays.hpp` | Minimap, colorbar, physical axis ticks |
