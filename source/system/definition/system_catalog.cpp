@@ -15,13 +15,24 @@ std::string pathStem( const std::string& path ) {
     return stem.empty() ? path : stem;
 }
 
-// The label for an entry: the document's declared `-- System --` name when the
-// file carries one, otherwise the file stem. `parseSystemSource` falls back to
-// the source name (the path) when no name is declared, so an explicit name is
-// exactly "the parsed name differs from the selection token".
+// The label for an entry: the document's friendly `title` when it declares one,
+// otherwise the declared `-- System --` name (when it differs from the selection
+// token), otherwise the file stem. `parseSystemSource` falls back to the source
+// name (the path) when no name is declared, so an explicit name is exactly "the
+// parsed name differs from the selection token".
 std::string labelFor( const std::string& selection, const PHOENIX::System::SystemDocument& doc ) {
+    if ( !doc.title.empty() ) return doc.title;
     if ( !doc.name.empty() && doc.name != selection ) return doc.name;
     return pathStem( selection );
+}
+
+// Copy the picker label and the GUI metadata (title / description) off a parsed
+// document. Used by every path that registers an entry, so they cannot drift.
+void fillEntryMetadata( PHOENIX::System::SystemCatalogEntry& e,
+                        const PHOENIX::System::SystemDocument& doc ) {
+    e.label       = labelFor( e.selection, doc );
+    e.title       = doc.title;
+    e.description = doc.description;
 }
 
 std::string readFile( const std::string& path ) {
@@ -52,8 +63,8 @@ void SystemCatalog::reset() {
 
         SystemParseResult r = parseSystemSource( e.text, name );
         if ( r.ok() ) {
-            e.valid    = true;
-            e.label    = labelFor( name, r.document );
+            e.valid = true;
+            fillEntryMetadata( e, r.document );
             e.document = std::move( r.document );
         } else {
             e.valid = false;
@@ -88,7 +99,7 @@ bool SystemCatalog::addFile( const std::string& path, std::string& err ) {
     e.builtin   = false;
     e.valid     = true;
     e.text      = text;
-    e.label     = labelFor( path, r.document );
+    fillEntryMetadata( e, r.document );
     e.document  = std::move( r.document );
 
     const int idx = indexOf( path );
@@ -117,8 +128,8 @@ void SystemCatalog::noteActive( const std::string& selection, const std::string&
 
     SystemParseResult r = parseSystemSource( text, selection );
     if ( r.ok() ) {
-        e.valid    = true;
-        e.label    = labelFor( selection, r.document );
+        e.valid = true;
+        fillEntryMetadata( e, r.document );
         e.document = std::move( r.document );
     } else {
         e.valid = false;

@@ -61,10 +61,16 @@ private:
  */
 [[nodiscard]] bool toggleChip( const char* label, bool& v, const ImVec4& active_color );
 
-/** @brief One entry of a segmented bar. @p label may carry a "##id" suffix. */
+/**
+ * @brief One entry of a segmented bar. @p label may carry a "##id" suffix.
+ * @p tooltip is shown while this segment is hovered (may be null). It is
+ * per-segment on purpose: a plain attachTooltip() after the bar would only ever
+ * see the last segment's InvisibleButton and so showed only for that one.
+ */
 struct SegmentItem {
-    const char* label; ///< display text.
-    ImVec4      color; ///< highlight colour when the segment is active.
+    const char* label;            ///< display text.
+    ImVec4      color;            ///< highlight colour when the segment is active.
+    const char* tooltip = nullptr; ///< hover text for this segment (optional).
 };
 
 /**
@@ -81,6 +87,22 @@ struct SegmentItem {
 
 /** @brief Single-select segmented bar (radio): clicking a segment sets @p idx. */
 [[nodiscard]] bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& idx );
+
+/**
+ * @brief Large single-choice card for the Setup pickers (system / backend).
+ *
+ * Draws a bordered card with @p title on the first line and @p description (word
+ * wrapped to at most three lines) beneath it. @p selected fills the card with
+ * @p color; @p current (the live choice when a different one is staged) tints it
+ * lightly but keeps the colour border, so the three states — active, staged,
+ * idle — are all distinguishable at a glance. Idle cards keep a faint tint of
+ * @p color so e.g. cuda reads green and vulkan red even when not selected.
+ * @p width <= 0 auto-sizes to the title, @p height <= 0 to the content.
+ * @p tooltip shows on hover. Returns true when clicked.
+ */
+[[nodiscard]] bool selectCard( const char* title, const char* description, bool selected,
+                               bool current, const ImVec4& color, const char* tooltip = nullptr,
+                               float width = 0.f, float height = 0.f );
 
 /**
  * @brief Compact labelled numeric field for toolbars/tables: the label, then a

@@ -66,6 +66,22 @@ Info cudaInfo( int index ) {
                    size_t( prop.totalGlobalMem / ( 1024ull * 1024 ) ) );
 
     Info out{ prop.name, buf, {} };
+
+    // Driver / runtime CUDA versions, formatted "major.minor". The driver line
+    // mirrors what the Vulkan backend reports as "Driver Version", so the GUI's
+    // backend card shows one for either API.
+    int driver = 0, runtime = 0;
+    if ( cudaDriverGetVersion( &driver ) == cudaSuccess && driver > 0 ) {
+        char dbuf[32];
+        std::snprintf( dbuf, sizeof( dbuf ), "%d.%d", driver / 1000, ( driver % 1000 ) / 10 );
+        out.details.emplace_back( "Driver Version", dbuf );
+    }
+    if ( cudaRuntimeGetVersion( &runtime ) == cudaSuccess && runtime > 0 ) {
+        char rbuf[32];
+        std::snprintf( rbuf, sizeof( rbuf ), "%d.%d", runtime / 1000, ( runtime % 1000 ) / 10 );
+        out.details.emplace_back( "Runtime Version", rbuf );
+    }
+
     out.details.emplace_back( "Peak Memory Bandwidth (GB/s)", num( peakBandwidthGBs( index, prop ) ) );
     out.details.emplace_back( "Total Global Memory (GB)", num( double( prop.totalGlobalMem ) / 1024.0 / 1024.0 / 1024.0 ) );
     out.details.emplace_back( "Total L2 Memory (MB)", num( double( prop.l2CacheSize ) / 1024.0 / 1024.0 ) );

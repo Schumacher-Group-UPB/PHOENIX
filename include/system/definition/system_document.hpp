@@ -15,8 +15,10 @@
  *
  * ```
  *   -- System --                       (optional metadata)
- *   name    : gpscalar
- *   version : 1
+ *   name        : gpscalar
+ *   version     : 1
+ *   title       : Gross-Pitaevskii scalar
+ *   description : "One complex wavefunction plus a reservoir."
  *
  *   -- Parameters --
  *   gamma_c  : float64 | float32 = 0.15 & range [0, inf) & unit ps^-1 & live
@@ -111,7 +113,8 @@
  *     `--envelope <name> ...` populates it.
  *
  * Other sections:
- *   - `-- System --` lines are `key : value` (name / version / generator).
+ *   - `-- System --` lines are `key : value` (name / version / generator, plus the
+ *     optional GUI metadata title / description).
  *   - Guards are `NAME : <boolean expr>` over declared parameters, matrices and
  *     envelope slots: comparisons (`== != < <= > >=`), presence (`x empty`,
  *     `x not empty`, bare `x`), combined with `and` / `or` / `not` and
@@ -394,9 +397,11 @@ struct ObservableDecl {
 
 /** @brief The parsed system definition: metadata, declarations, kernels and lookups. */
 struct SystemDocument {
-    std::string name;      ///< Declared system name.
-    std::string version;   ///< Declared version.
-    std::string generator; ///< Declared generator.
+    std::string name;        ///< Declared system name (the `--system` token for built-ins).
+    std::string version;     ///< Declared version.
+    std::string generator;   ///< Declared generator.
+    std::string title;       ///< Friendly display name (`title`); empty => use the name/stem.
+    std::string description; ///< Short human-readable summary (`description`).
 
     std::vector<ParameterDecl> params;   ///< Declared parameters.
     std::vector<MatrixDecl> matrices;    ///< Declared matrices.

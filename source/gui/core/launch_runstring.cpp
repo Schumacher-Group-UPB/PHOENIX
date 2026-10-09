@@ -41,7 +41,9 @@ std::string structuralLine( const std::string& key, const std::string& value ) {
 std::string stagedStructuralSeed( const ParameterDescriptor& d, SystemParameters& sys ) {
     const std::string key = d.cli_key ? d.cli_key : "";
     if ( key == "--L" )
-        return std::to_string( (double)sys.p.L_x ) + " " + std::to_string( (double)sys.p.L_y );
+        // The Setup edits the physical size as whole micrometres, so seed it as
+        // integers ("40 40"), not the raw real's "%.6f" text.
+        return std::to_string( (long long)sys.p.L_x ) + " " + std::to_string( (long long)sys.p.L_y );
     if ( d.default_fn ) return d.default_fn( sys );
     return {};
 }

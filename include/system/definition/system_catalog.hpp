@@ -30,7 +30,9 @@ namespace PHOENIX::System {
 /** @brief One selectable system definition. */
 struct SystemCatalogEntry {
     std::string selection;   ///< Token for `--system` (built-in name or file path).
-    std::string label;       ///< Display name for the picker.
+    std::string label;       ///< Display name for the picker (the document's `title` when set).
+    std::string title;       ///< Document's `title`, if any (empty otherwise).
+    std::string description; ///< Document's `description`, if any (empty otherwise).
     std::string path;        ///< External file path; empty for built-ins.
     bool        builtin = false; ///< True for an embedded built-in system.
     bool        valid   = true;  ///< True when the document parsed.

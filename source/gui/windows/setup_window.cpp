@@ -20,6 +20,7 @@
 #include "system/system_parameters.hpp"
 
 #include "gui/core/gui_context.hpp"
+#include "gui/core/icons.hpp"
 #include "gui/core/launch_runstring.hpp"
 #include "gui/core/layout_io.hpp"
 #include "gui/core/parameter_registry.hpp"
@@ -27,6 +28,7 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/plot_controls.hpp" // dragOrEditInt / dragOrEditDouble
 #include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
@@ -47,10 +49,41 @@ void splitPair( const std::string& v, std::string& a, std::string& b ) {
     iss >> a >> b;
 }
 
-// Two integer inputs backing one two-value staged flag (--N).
-// With omit_if_zero, "0 0" clears the staged value so the flag is not emitted.
-bool stagedInt2Row( const char* label, const char* key, const char* hint,
-                    std::map<std::string, std::string>& staged, bool omit_if_zero ) {
+// --- form-row layout --------------------------------------------------------
+// Every Setup form row puts its label at the tab's content-left and its control
+// at column 150. segmentedSingle()/segmentedMulti() finish by placing the cursor
+// at the BAR's own left edge and skip the inter-item gap, so any row drawn after
+// one lands its label at column 150 (covered by that row's control) and stacks
+// without vertical padding. formLabel()/formRowEnd() restore the normal flow.
+
+/** @brief The form's left margin in window-local coordinates. */
+float formLeft() { return ImGui::GetCursorStartPos().x; }
+
+/** @brief Draw a row label at the left margin; the control follows at column 150. */
+void formLabel( const char* label ) {
+    ImGui::SetCursorPosX( formLeft() );
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( label );
+    ImGui::SameLine( 150.f );
+}
+
+/** @brief Call after a row whose last widget was a segmented bar, to restore flow. */
+void formRowEnd() {
+    ImGui::SetCursorPos( ImVec2( formLeft(), ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y ) );
+}
+
+/** @brief A section separator, forced back to the content-left. */
+void sectionHeader( const char* label ) {
+    ImGui::SetCursorPosX( formLeft() );
+    ImGui::SeparatorText( label );
+}
+
+// Two integer inputs backing one two-value staged flag (--N, --L). The X/Y
+// labels disambiguate the columns; `link`, when true, mirrors one axis onto the
+// other so a single edit changes both. `unit` is appended to the label.
+bool stagedInt2Row( const char* label, const char* unit, const char* key, const char* hint,
+                    std::map<std::string, std::string>& staged, bool& link,
+                    bool omit_if_zero ) {
     std::string& value = staged[key];
     std::string a_s, b_s;
     splitPair( value, a_s, b_s );
@@ -59,54 +92,40 @@ bool stagedInt2Row( const char* label, const char* key, const char* hint,
     try { b = std::stoi( b_s ); } catch ( ... ) {}
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( label );
+    if ( unit && unit[0] ) ImGui::Text( "%s (%s)", label, unit );
+    else                   ImGui::TextUnformatted( label );
     ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 100.f );
-    const std::string id_a = std::string( "##setup_" ) + key + "_a";
-    const std::string id_b = std::string( "##setup_" ) + key + "_b";
-    bool changed = false;
-    if ( ImGui::InputInt( id_a.c_str(), &a, 0 ) ) changed = true;
+
+    const std::string base = std::string( "##setup_" ) + key;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "X" );
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputInt( id_b.c_str(), &b, 0 ) ) changed = true;
-    if ( changed ) {
+    ImGui::SetNextItemWidth( 90.f );
+    const bool a_changed = dragOrEditInt( ( base + "_x" ).c_str(), &a, 1.f, 1, 1000000 );
+
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Y" );
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth( 90.f );
+    const bool b_changed = dragOrEditInt( ( base + "_y" ).c_str(), &b, 1.f, 1, 1000000 );
+    if ( hint ) attachTooltip( "%s", hint );
+
+    bool changed = a_changed || b_changed;
+    if ( a_changed || b_changed ) {
+        if ( link && a_changed && !b_changed )      b = a;
+        else if ( link && b_changed && !a_changed ) a = b;
         if ( omit_if_zero && a == 0 && b == 0 )
             value.clear();
         else
             value = std::to_string( a ) + " " + std::to_string( b );
     }
-    if ( hint ) attachTooltip( "%s", hint );
-    return changed;
-}
 
-// Two real inputs backing one two-value staged flag (--L).
-bool stagedReal2Row( const char* label, const char* key, const char* hint,
-                     std::map<std::string, std::string>& staged ) {
-    std::string& value = staged[key];
-    std::string a_s, b_s;
-    splitPair( value, a_s, b_s );
-    double a = 0, b = 0;
-    try { a = std::stod( a_s ); } catch ( ... ) {}
-    try { b = std::stod( b_s ); } catch ( ... ) {}
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 100.f );
-    const std::string id_a = std::string( "##setup_" ) + key + "_a";
-    const std::string id_b = std::string( "##setup_" ) + key + "_b";
-    bool changed = false;
-    if ( ImGui::InputDouble( id_a.c_str(), &a, 0.0, 0.0, "%.6g" ) ) changed = true;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputDouble( id_b.c_str(), &b, 0.0, 0.0, "%.6g" ) ) changed = true;
-    if ( changed ) {
-        char abuf[32], bbuf[32];
-        std::snprintf( abuf, sizeof( abuf ), "%g", a );
-        std::snprintf( bbuf, sizeof( bbuf ), "%g", b );
-        value = std::string( abuf ) + " " + std::string( bbuf );
-    }
-    if ( hint ) attachTooltip( "%s", hint );
+    if ( toggleChip( ( std::string( ICON_LINK ) + base + "_link" ).c_str(), link,
+                     Theme::accent() ) ) {}
+    attachTooltip( "Link X and Y: editing one mirrors the other." );
     return changed;
 }
 
@@ -125,14 +144,23 @@ bool stagedCombo2Row( const char* label, const char* key, const char* hint,
     ImGui::SameLine( 150.f );
     const std::string id_a = std::string( "##setup_" ) + key + "_a";
     const std::string id_b = std::string( "##setup_" ) + key + "_b";
-    const SegmentItem items[] = { { "zero", Theme::accent() }, { "periodic", Theme::accent() } };
+    // Per-option tooltips: the hovered segment's text, not a single row hint
+    // (which would only ever show for the last-drawn segment).
+    (void)hint;
+    const SegmentItem items[] = { { "zero", Theme::accent(), "Zero (fixed) boundary on this axis." },
+                                  { "periodic", Theme::accent(), "Periodic boundary: opposite edges wrap." } };
     bool changed = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "X" );
+    ImGui::SameLine();
     if ( segmentedSingle( id_a.c_str(), items, 2, a ) ) changed = true;
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted( "Y" );
     ImGui::SameLine();
     if ( segmentedSingle( id_b.c_str(), items, 2, b ) ) changed = true;
     if ( changed )
         value = std::string( kNames[a] ) + " " + std::string( kNames[b] );
-    if ( hint ) attachTooltip( "%s", hint );
     return changed;
 }
 
@@ -154,6 +182,8 @@ void stagedFlagRow( const char* label, const char* key, const char* hint,
 // The `--solver` staged value is a single token string (scheme + optional
 // keywords). The Setup window edits it as discrete widgets, so split it into
 // its parts, render, and rebuild when anything changes.
+enum class StagedBatch { Auto, Off, Fixed };
+
 struct StagedSolver {
     std::string scheme;
     std::string mode = "sequential";
@@ -161,6 +191,8 @@ struct StagedSolver {
     int         blocksize = 0; ///< 0 = auto (fit probe / tuner)
     int         sub_c = 0, sub_r = 0;   ///< 0 0 = auto
     int         tile_c = 0, tile_r = 0; ///< 0 0 = auto
+    StagedBatch batch       = StagedBatch::Auto; ///< Auto omits the keyword (engine default)
+    int         batch_steps = 16;                ///< steps per plan when Fixed
 };
 
 StagedSolver parseStagedSolver( const std::string& value ) {
@@ -182,6 +214,13 @@ StagedSolver parseStagedSolver( const std::string& value ) {
         else if ( t == "blocksize" && i + 1 < tok.size() ) s.blocksize = std::atoi( tok[++i].c_str() );
         else if ( t == "subgrid" && i + 2 < tok.size() ) { s.sub_c = std::atoi( tok[++i].c_str() ); s.sub_r = std::atoi( tok[++i].c_str() ); }
         else if ( t == "tile" && i + 2 < tok.size() ) { s.tile_c = std::atoi( tok[++i].c_str() ); s.tile_r = std::atoi( tok[++i].c_str() ); }
+        else if ( t == "nobatch" ) s.batch = StagedBatch::Off;
+        else if ( t == "batch" && i + 1 < tok.size() ) {
+            const std::string arg = tok[++i];
+            if ( arg == "auto" )                 s.batch = StagedBatch::Auto;
+            else if ( arg == "nobatch" || arg == "off" ) s.batch = StagedBatch::Off;
+            else { s.batch = StagedBatch::Fixed; s.batch_steps = std::atoi( arg.c_str() ); }
+        }
     }
     return s;
 }
@@ -193,6 +232,8 @@ std::string buildStagedSolver( const StagedSolver& s ) {
     if ( s.blocksize > 0 ) v += " blocksize " + std::to_string( s.blocksize );
     if ( s.sub_c > 0 && s.sub_r > 0 ) v += " subgrid " + std::to_string( s.sub_c ) + " " + std::to_string( s.sub_r );
     if ( s.tile_c > 0 && s.tile_r > 0 ) v += " tile " + std::to_string( s.tile_c ) + " " + std::to_string( s.tile_r );
+    if ( s.batch == StagedBatch::Off ) v += " batch nobatch";
+    else if ( s.batch == StagedBatch::Fixed && s.batch_steps > 0 ) v += " batch " + std::to_string( s.batch_steps );
     return v;
 }
 
@@ -202,12 +243,34 @@ bool solverIsAdaptive( const std::string& scheme ) {
     return it != solvers.end() && it->second.is_adaptive;
 }
 
-// Solver section: scheme, execution mode, adaptive and the launch shape
-// (blocksize / subgrid / fused tile), all folded into the staged `--solver` line.
+// Solver section: scheme, execution mode, adaptive, the launch shape
+// (blocksize / subgrid / fused tile) and batch, all folded into the staged
+// `--solver` line. Every setting the CLI parses under --solver is editable here.
 void stagedSolverSection( GuiContext& ctx ) {
     std::string& value = ctx.setup.staged["--solver"];
     StagedSolver s     = parseStagedSolver( value );
     bool changed       = false;
+
+    auto& sys = ctx.system();
+
+    // The values "auto" currently resolves to, used to seed the manual fields
+    // when a row is flipped from auto to manual. Block size and the auto subgrid
+    // survive a run (the tuner / calculateAuto write them back); the resolved
+    // fused tile lives on the dispatcher, not SystemParameters, so fall back to
+    // the largest fit-probe candidate clamped to the subgrid.
+    const int auto_block = sys.block_size > 0 ? (int)sys.block_size : 256;
+    int       auto_sub_c = (int)sys.p.subgrids_columns;
+    int       auto_sub_r = (int)sys.p.subgrids_rows;
+    if ( auto_sub_c <= 0 ) auto_sub_c = 1;
+    if ( auto_sub_r <= 0 ) auto_sub_r = 1;
+    const int base_c      = s.sub_c > 0 ? s.sub_c : auto_sub_c;
+    const int base_r      = s.sub_r > 0 ? s.sub_r : auto_sub_r;
+    int       auto_tile_c = std::min( 64, std::max( 1, base_c ) );
+    int       auto_tile_r = std::min( 64, std::max( 1, base_r ) );
+    if ( sys.fused_tile_c > 0 && sys.fused_tile_r > 0 ) {
+        auto_tile_c = (int)sys.fused_tile_c;
+        auto_tile_r = (int)sys.fused_tile_r;
+    }
 
     {
         std::vector<std::string> schemes;
@@ -218,9 +281,7 @@ void stagedSolverSection( GuiContext& ctx ) {
             if ( schemes[i] == s.scheme ) { sel = i; break; }
         std::vector<const char*> items;
         for ( auto& x : schemes ) items.push_back( x.c_str() );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Scheme" );
-        ImGui::SameLine( 150.f );
+        formLabel( "Scheme" );
         ImGui::SetNextItemWidth( -1.f );
         if ( ImGui::Combo( "##setup_solver_scheme", &sel, items.data(), (int)items.size() ) && !schemes.empty() ) {
             s.scheme = schemes[(std::size_t)sel];
@@ -232,25 +293,23 @@ void stagedSolverSection( GuiContext& ctx ) {
     {
         static const char* kModes[] = { "sequential", "fused", "auto" };
         int mode = s.mode == "fused" ? 1 : ( s.mode == "auto" ? 2 : 0 );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Execution" );
-        ImGui::SameLine( 150.f );
-        const SegmentItem items[] = { { kModes[0], Theme::accent() },
-                                      { kModes[1], Theme::accent() },
-                                      { kModes[2], Theme::accent() } };
+        formLabel( "Execution" );
+        const SegmentItem items[] = {
+            { kModes[0], Theme::accent(), "Global-intermediate path: each RK stage writes a global intermediate." },
+            { kModes[1], Theme::accent(), "Fused: dependent RK stages run in one tiled kernel per subgrid." },
+            { kModes[2], Theme::accent(), "Auto: with --autotune, measure fused vs sequential and pick the faster." },
+        };
         if ( segmentedSingle( "##setup_solver_mode", items, 3, mode ) ) {
-            s.mode  = kModes[mode];
+            s.mode = kModes[mode];
+            // The fused tile only exists on the fused path; drop a stale one.
+            if ( s.mode == "sequential" ) { s.tile_c = 0; s.tile_r = 0; }
             changed = true;
         }
-        attachTooltip( "sequential: global-intermediate path.\n"
-                       "fused: dependent RK stages run in one tiled kernel per subgrid.\n"
-                       "auto: with --autotune, measure fused vs sequential and pick the faster." );
+        formRowEnd();
     }
 
     if ( solverIsAdaptive( s.scheme ) ) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Adaptive dt" );
-        ImGui::SameLine( 150.f );
+        formLabel( "Adaptive dt" );
         if ( switchControl( "##setup_solver_adaptive", s.adaptive ) ) changed = true;
         attachTooltip( "Use the embedded error estimate's variable timestep." );
     } else if ( s.adaptive ) {
@@ -259,72 +318,109 @@ void stagedSolverSection( GuiContext& ctx ) {
         changed    = true;
     }
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Block size" );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 140.f );
-    if ( ImGui::InputInt( "##setup_solver_bs", &s.blocksize, 0, 0 ) ) {
-        s.blocksize = std::clamp( s.blocksize, 0, 1024 );
-        changed     = true;
-    }
-    attachTooltip( "Threads per kernel block. 0 = auto (shared-memory fit probe, or --autotune)." );
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "Subgrids" );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputInt( "##setup_solver_sgc", &s.sub_c, 0, 0 ) ) { s.sub_c = std::max( 0, s.sub_c ); changed = true; }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth( 100.f );
-    if ( ImGui::InputInt( "##setup_solver_sgr", &s.sub_r, 0, 0 ) ) { s.sub_r = std::max( 0, s.sub_r ); changed = true; }
-    attachTooltip( "Split the main grid into C x R subgrids (both must divide the grid).\n"
-                   "0 0 = auto. Fused/auto runs default to 1x1 because the fused kernel\n"
-                   "tiles internally already; a split there only adds halo work." );
-
-    const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
+    // Threads per kernel block: auto | manual, with the numeric field only for
+    // manual. Switching to manual seeds the field with the value auto resolves to.
     {
-        ScopedDisabled lock( !fused_mode );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Fused tile" );
-        ImGui::SameLine( 150.f );
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "##setup_solver_tc", &s.tile_c, 0, 0 ) ) { s.tile_c = std::max( 0, s.tile_c ); changed = true; }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 100.f );
-        if ( ImGui::InputInt( "##setup_solver_tr", &s.tile_r, 0, 0 ) ) { s.tile_r = std::max( 0, s.tile_r ); changed = true; }
-        attachTooltip( "Interior tile (cells) of the fused kernel. 0 0 = auto (fit probe / --autotune).\n"
-                       "Only used by fused/auto execution." );
+        formLabel( "Threads per block" );
+        const SegmentItem am_items[] = {
+            { "auto", Theme::accent(), "Auto: pick the block size from a shared-memory fit probe (or --autotune)." },
+            { "manual", Theme::accent(), "Manual: use the block size typed in the field." },
+        };
+        int am = s.blocksize > 0 ? 1 : 0;
+        if ( segmentedSingle( "##setup_solver_bs_am", am_items, 2, am ) ) {
+            s.blocksize = ( am == 1 ) ? auto_block : 0;
+            changed     = true;
+        }
+        if ( am == 1 ) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 120.f );
+            if ( dragOrEditInt( "##setup_solver_bs", &s.blocksize, 1.f, 1, 4096 ) ) changed = true;
+            attachTooltip( "Threads per kernel block." );
+        } else {
+            formRowEnd();
+        }
+    }
+
+    // Subgrids: auto | manual; manual exposes the C x R split.
+    {
+        formLabel( "Subgrids" );
+        const SegmentItem am_items[] = {
+            { "auto", Theme::accent(), "Auto: 1x1 for fused/auto, otherwise the grid's own divisor." },
+            { "manual", Theme::accent(), "Manual: split the main grid into C x R subgrids (both must divide the grid)." },
+        };
+        int am = ( s.sub_c > 0 && s.sub_r > 0 ) ? 1 : 0;
+        if ( segmentedSingle( "##setup_solver_sg_am", am_items, 2, am ) ) {
+            if ( am == 1 ) { s.sub_c = auto_sub_c; s.sub_r = auto_sub_r; }
+            else           { s.sub_c = 0; s.sub_r = 0; }
+            changed = true;
+        }
+        if ( am == 1 ) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            if ( dragOrEditInt( "##setup_solver_sgc", &s.sub_c, 1.f, 1, 1024 ) ) changed = true;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            if ( dragOrEditInt( "##setup_solver_sgr", &s.sub_r, 1.f, 1, 1024 ) ) changed = true;
+            attachTooltip( "Subgrid columns C and rows R." );
+        } else {
+            formRowEnd();
+        }
+    }
+
+    // Fused tile: only meaningful on the fused/auto path, so the whole row is
+    // hidden for sequential execution.
+    const bool fused_mode = ( s.mode == "fused" || s.mode == "auto" );
+    if ( fused_mode ) {
+        formLabel( "Fused tile" );
+        const SegmentItem am_items[] = {
+            { "auto", Theme::accent(), "Auto: fit probe / --autotune picks the interior tile." },
+            { "manual", Theme::accent(), "Manual: interior tile (cells) of the fused kernel." },
+        };
+        int am = ( s.tile_c > 0 && s.tile_r > 0 ) ? 1 : 0;
+        if ( segmentedSingle( "##setup_solver_tile_am", am_items, 2, am ) ) {
+            if ( am == 1 ) { s.tile_c = auto_tile_c; s.tile_r = auto_tile_r; }
+            else           { s.tile_c = 0; s.tile_r = 0; }
+            changed = true;
+        }
+        if ( am == 1 ) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            if ( dragOrEditInt( "##setup_solver_tc", &s.tile_c, 1.f, 1, 1024 ) ) changed = true;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 90.f );
+            if ( dragOrEditInt( "##setup_solver_tr", &s.tile_r, 1.f, 1, 1024 ) ) changed = true;
+            attachTooltip( "Fused tile columns and rows (cells)." );
+        } else {
+            formRowEnd();
+        }
+    }
+
+    // Batch: how many fixed steps fold into one recorded plan.
+    {
+        static const SegmentItem batch_items[] = {
+            { "auto", Theme::accent(),
+              "Auto: largest step count up to the cap that reaches the next output boundary." },
+            { "nobatch", Theme::accent(), "No batching: one kernel submission per step." },
+            { "fixed", Theme::accent(), "Fixed: fold this many steps into one recorded plan (one submission)." },
+        };
+        int sel = s.batch == StagedBatch::Auto ? 0 : ( s.batch == StagedBatch::Off ? 1 : 2 );
+        formLabel( "Batch" );
+        if ( segmentedSingle( "##setup_solver_batch", batch_items, 3, sel ) ) {
+            s.batch = sel == 0 ? StagedBatch::Auto : ( sel == 1 ? StagedBatch::Off : StagedBatch::Fixed );
+            if ( s.batch == StagedBatch::Fixed && s.batch_steps <= 0 ) s.batch_steps = 16;
+            changed = true;
+        }
+        if ( s.batch == StagedBatch::Fixed ) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( 120.f );
+            if ( dragOrEditInt( "##setup_solver_batch_n", &s.batch_steps, 1.f, 1, 1000000 ) ) changed = true;
+            attachTooltip( "Fixed steps folded into one recorded plan." );
+        } else {
+            formRowEnd();
+        }
     }
 
     if ( changed ) value = buildStagedSolver( s );
-}
-
-// Combo over a list of strings, applied through a registry setter.
-void registryStringCombo( const char* label, GuiContext& ctx, const char* cli_key,
-                          const std::vector<std::string>& values,
-                          const std::vector<std::string>& labels,
-                          const std::string&              current ) {
-    const ParameterDescriptor* d = ParameterRegistry::findParameter( cli_key );
-    if ( !d ) return;
-
-    std::vector<const char*> items;
-    for ( const auto& s : labels ) items.push_back( s.c_str() );
-
-    int sel = 0;
-    for ( int i = 0; i < (int)values.size(); ++i )
-        if ( values[i] == current ) { sel = i; break; }
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( label );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( -1.f );
-    const std::string id = std::string( "##setup_" ) + cli_key;
-    if ( ImGui::Combo( id.c_str(), &sel, items.data(), (int)items.size() ) ) {
-        if ( sel >= 0 && sel < (int)values.size() && values[sel] != current )
-            setInSetup( ctx.system(), *d, ParamValue{ values[sel] } );
-    }
-    if ( d->tooltip && ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "%s", d->tooltip );
 }
 
 } // namespace
@@ -346,9 +442,16 @@ void SetupWindow::render( GuiContext& ctx ) {
     ctx.setup.ensureSeeded( sys );
 
     // The menu's "Load Project..." folds into this window: bring the Project tab
-    // up (after a stop if the user was running).
-    const int force_tab        = ctx.goto_setup_project_tab ? 1 : -1;
+    // up (after a stop if the user was running). On the window's first real
+    // (non-screenshot) render force Configure, so a fresh start never lands on
+    // Project; a pending jump still wins. Offscreen screenshot captures force
+    // their own tab, so they must not consume this one-shot.
+    const bool want_project    = ctx.goto_setup_project_tab;
     ctx.goto_setup_project_tab = false;
+    int force_tab              = -1;
+    if ( want_project )                                          force_tab = 1;
+    else if ( !tabs_initialized_ && ctx.screenshot_force_tab < 0 ) force_tab = 0;
+    if ( ctx.screenshot_force_tab < 0 ) tabs_initialized_ = true;
 
     // A finished run's results are still on screen (frozen panels, plots,
     // tracked series). Say so, because the Setup window reappearing otherwise
@@ -381,55 +484,69 @@ std::vector<TabPage> SetupWindow::tabs( GuiContext& ctx ) {
 void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     // --- group bodies (moved verbatim from the former section renderers) ------
     auto body_system = [&]() {
-    System::SystemCatalog& cat     = ctx.catalog;
-    const auto&            entries = cat.entries();
+    System::SystemCatalog& cat    = ctx.catalog;
+    const std::string      active = ctx.system().system_name;
 
-    // Resolve the staged selection to a combo index; fall back to the active
-    // system (which the catalogue always lists), then to the first entry.
-    int sel = cat.indexOf( ctx.setup.selected_system );
-    if ( sel < 0 ) sel = cat.indexOf( ctx.system().system_name );
-    if ( sel < 0 ) sel = 0;
+    formLabel( "System" );
 
-    std::vector<std::string> labels;
-    labels.reserve( entries.size() );
-    for ( const auto& e : entries ) {
-        std::string l = e.label;
-        if ( e.builtin ) l += "  (built-in)";
-        else             l += "  (" + e.path + ")";
-        labels.push_back( std::move( l ) );
-    }
-    std::vector<const char*> items;
-    for ( auto& l : labels ) items.push_back( l.c_str() );
+    // A row of selector cards instead of a dropdown: built-ins are always
+    // present and few, external files append. Each card shows the document's
+    // friendly title and description (from its -- System -- section). Clicking a
+    // card selects it for the NEXT launch; nothing runs until the Launch button
+    // is pressed (a system switch rebuilds the session, so it must not fire from
+    // the picker).
+    constexpr float kCardW = 230.f;
+    const float  spacing   = ImGui::GetStyle().ItemSpacing.x;
+    const float  start_x   = ImGui::GetCursorPosX();
+    const float  right_lim = start_x + ImGui::GetContentRegionAvail().x;
+    const ImVec2 wp        = ImGui::GetWindowPos();
+    float        right_edge = start_x;
+    bool         first      = true;
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted( "System" );
-    ImGui::SameLine( 150.f );
-    ImGui::SetNextItemWidth( -110.f );
-    if ( ImGui::Combo( "##setup_system", &sel, items.data(), (int)items.size() ) ) {
-        if ( sel >= 0 && sel < (int)entries.size() ) {
-            ctx.setup.selected_system = entries[(std::size_t)sel].selection;
+    const auto& entries = cat.entries();
+    for ( std::size_t ei = 0; ei < entries.size(); ++ei ) {
+        const auto& e = entries[ei];
+        if ( !first && right_edge + spacing + kCardW <= right_lim ) ImGui::SameLine();
+
+        const bool is_active   = ( e.selection == active );
+        const bool is_selected = ( e.selection == ctx.setup.selected_system ) && !is_active;
+        // Loaded files are marked with a trailing "*"; built-ins stand alone.
+        const std::string title = e.label + ( e.builtin ? "" : " *" );
+        const std::string id    = title + "##setup_sys_" + std::to_string( ei );
+        const std::string tip   = ( e.builtin ? std::string( "Built-in system" ) : ( "Loaded file: " + e.path ) ) +
+                                  "\nClick to select for the next launch.";
+        if ( selectCard( id.c_str(), e.description.c_str(), is_selected, is_active, Theme::accent(),
+                         tip.c_str(), kCardW ) ) {
+            // Clicking the active card clears any staging; clicking a different
+            // one stages it. Either way the switch itself waits for Launch.
+            ctx.setup.selected_system = is_active ? active : e.selection;
             ctx.setup.system_error.clear();
         }
+        const ImVec2 mx = ImGui::GetItemRectMax();
+        right_edge      = mx.x - wp.x;
+        first           = false;
     }
-    attachTooltip( "The equation system this run solves. Choosing a different system\n"
-                   "stages a relaunch; the new system starts from its declared defaults." );
 
-    ImGui::SameLine();
-    if ( ghostButton( "Load file...##setup_system_load", ImVec2( 100.f, 0.f ) ) ) {
-        const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
-        if ( !picked.empty() ) {
-            std::string err;
-            if ( cat.addFile( picked, err ) ) {
-                ctx.setup.selected_system = picked;
-                ctx.setup.system_error.clear();
-            } else {
-                ctx.setup.system_error = err;
-                ctx.notifications.push( NotificationLevel::Error, "System load failed", err );
+    // "Load file..." rides the same wrapped row.
+    {
+        const float bw = ImGui::CalcTextSize( "Load file..." ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+        if ( !first && right_edge + spacing + bw <= right_lim ) ImGui::SameLine();
+        if ( ghostButton( "Load file...##setup_system_load" ) ) {
+            const std::string picked = pickSystemOpenPath( ctx.system().filehandler.workspacePath );
+            if ( !picked.empty() ) {
+                std::string err;
+                if ( cat.addFile( picked, err ) ) {
+                    ctx.setup.selected_system = picked;
+                    ctx.setup.system_error.clear();
+                } else {
+                    ctx.setup.system_error = err;
+                    ctx.notifications.push( NotificationLevel::Error, "System load failed", err );
+                }
             }
         }
     }
+    attachTooltip( "Load a .system file and add it to the list." );
 
-    const std::string active     = ctx.system().system_name;
     const std::string staged     = ctx.setup.selected_system;
     const int         staged_idx = cat.indexOf( staged );
 
@@ -447,18 +564,13 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         ImGui::PopStyleColor();
     }
 
-    if ( staged_idx >= 0 && !staged.empty() && staged != active ) {
-        ImGui::TextDisabled( "Active: %s", active.c_str() );
-        ImGui::SameLine();
-        if ( accentButton( "Switch system##setup_system_switch", ImVec2( 130.f, 0.f ) ) ) {
-            ctx.pending_launch = composeSystemSwitchRunstring( ctx.system(), staged, ctx.setup.staged );
-            have_report_       = false;
-        }
-        attachTooltip( "Launch the next run with the selected system. System-specific\n"
-                       "parameters and envelopes reset to the new system's defaults." );
-    } else {
+    // Selecting a system never starts a run: the switch is applied by Launch
+    // below (composeSystemSwitchRunstring). Here we only report the staged
+    // choice so the row reads clearly.
+    if ( staged_idx >= 0 && !staged.empty() && staged != active )
+        ImGui::TextDisabled( "Selected: %s - press Launch to switch.", staged.c_str() );
+    else
         ImGui::TextDisabled( "Active system: %s", active.c_str() );
-    }
     };
 
     auto body_workspace = [&]() {
@@ -509,85 +621,117 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     auto& sys    = ctx.system();
     auto& staged = ctx.setup.staged;
 
-    ImGui::TextDisabled( "Fixed for the whole run: every matrix is allocated against these and\n"
-                         "every kernel is code-generated with them baked in." );
+    const float content_right = formLeft() + ImGui::GetContentRegionAvail().x;
 
-    stagedInt2Row( "Grid size", "--N", "Nx Ny, e.g. 400 400.", staged, /*omit_if_zero=*/false );
-    stagedReal2Row( "System size", "--L", "L_x L_y in micrometres, e.g. 40 40.", staged );
+    stagedInt2Row( "Grid size", nullptr, "--N", "Grid points Nx Ny, e.g. 400 400.", staged,
+                   grid_link_, /*omit_if_zero=*/false );
+    stagedInt2Row( "System size", "\xC2\xB5m", "--L", "Physical size Lx Ly in micrometres, e.g. 40 40.",
+                   staged, system_link_, /*omit_if_zero=*/false );
     stagedCombo2Row( "Boundary", "--boundary", "x and y: zero or periodic.", staged );
 
-    if ( ghostButton( "Re-seed from current configuration##setup_reseed" ) )
+    // Reset: right-aligned on the boundary row, next to the settings (not on a
+    // line of its own beneath the fields).
+    const float bw = ImGui::CalcTextSize( ICON_ROTATE_LEFT ).x + 2.f * ImGui::GetStyle().FramePadding.x;
+    ImGui::SameLine();
+    ImGui::SetCursorPosX( std::max( content_right - bw, ImGui::GetCursorPosX() ) );
+    if ( ghostButton( ICON_ROTATE_LEFT "##setup_reseed" ) )
         ctx.setup.seedFrom( sys );
-    attachTooltip( "Discard the staged edits and read these fields back from the loaded configuration." );
+    attachTooltip( "Reset: discard the staged edits and read these fields back from the loaded configuration." );
     };
 
     auto body_device = [&]() {
     auto& sys = ctx.system();
 
+    // Precision: the DRY single-select segmented bar.
     {
-        registryStringCombo( "Precision", ctx, "--precision",
-                             { "fp16", "fp32", "fp64" }, { "fp16", "fp32", "fp64" },
-                             std::string( DSL::precisionCeilingName( sys.precision ) ) );
+        const ParameterDescriptor* d = ParameterRegistry::findParameter( "--precision" );
+        static const char* kPrec[]    = { "fp16", "fp32", "fp64" };
+        // d->tooltip is one string for the whole precision parameter, so repeat it
+        // on every segment: the bar shows the hovered segment's own tooltip.
+        const char*        ptip       = ( d && d->tooltip ) ? d->tooltip : nullptr;
+        const SegmentItem  items[]    = { { kPrec[0], Theme::accent(), ptip },
+                                          { kPrec[1], Theme::accent(), ptip },
+                                          { kPrec[2], Theme::accent(), ptip } };
+        const std::string  cur        = DSL::precisionCeilingName( sys.precision );
+        int                sel        = 1;
+        for ( int i = 0; i < 3; ++i )
+            if ( cur == kPrec[i] ) { sel = i; break; }
+
+        formLabel( "Precision" );
+        if ( segmentedSingle( "##setup_precision", items, 3, sel ) && d )
+            setInSetup( sys, *d, ParamValue{ std::string( kPrec[sel] ) } );
+        formRowEnd();
     }
+
+    // Backend: large colour-coded cards (cuda green, vulkan red), each showing
+    // the vendor driver version the backend can report.
     {
-        std::vector<std::string> values, labels;
+        const ParameterDescriptor* d = ParameterRegistry::findParameter( "--backend" );
+
+        formLabel( "Backend" );
+        constexpr float kCardW = 175.f;
+        const float  spacing    = ImGui::GetStyle().ItemSpacing.x;
+        const float  start_x    = ImGui::GetCursorPosX();
+        const float  right_lim  = start_x + ImGui::GetContentRegionAvail().x;
+        const ImVec2 wp         = ImGui::GetWindowPos();
+        float        right_edge = start_x;
+        bool         first      = true;
         for ( const auto& b : BackendRegistry::all() ) {
-            values.push_back( b.name );
-            labels.push_back( std::string( b.name ) + " (" + BackendRegistry::precisionString( b ) + ")" );
+            const std::string name( b.name );
+            ImVec4            color = Theme::accent();
+            if ( name == "cuda" )        color = Theme::success();
+            else if ( name == "vulkan" ) color = Theme::danger();
+
+            // Driver version inside the card; fall back to the precision set.
+            std::string subtitle;
+            if ( Compute::Device::count( name ) <= 0 ) {
+                subtitle = "no device";
+            } else {
+                const auto info = Compute::Device::info( name, 0 );
+                for ( const auto& dd : info.details )
+                    if ( dd.first == "Driver Version" ) { subtitle = "Driver " + dd.second; break; }
+                if ( subtitle.empty() ) subtitle = BackendRegistry::precisionString( b );
+            }
+
+            if ( !first && right_edge + spacing + kCardW <= right_lim ) ImGui::SameLine();
+
+            const bool sel = ( sys.backend == name );
+            if ( selectCard( ( name + "##setup_backend_" + name ).c_str(), subtitle.c_str(), sel, sel,
+                             color, BackendRegistry::precisionString( b ).c_str(), kCardW ) ) {
+                if ( d && !sel ) setInSetup( sys, *d, ParamValue{ name } );
+            }
+            const ImVec2 mx = ImGui::GetItemRectMax();
+            right_edge      = mx.x - wp.x;
+            first           = false;
         }
-        registryStringCombo( "Backend", ctx, "--backend", values, labels, sys.backend );
     }
+
+    // Device: the SELECTED backend's devices, as the DRY selector.
     {
-        // The SELECTED backend's devices, not CUDA's: under --backend vulkan
-        // this is what the Vulkan loader sees, which may be a different set in a
-        // different order.
         const ParameterDescriptor* d = ParameterRegistry::findParameter( "--gpu" );
         const int                  n = Compute::Device::count( sys.backend );
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted( "Device" );
-        ImGui::SameLine( 150.f );
-        ImGui::SetNextItemWidth( -1.f );
+        formLabel( "Device" );
         if ( n <= 0 ) {
             ImGui::TextColored( Theme::warning(), "No %s devices visible", sys.backend.c_str() );
         } else if ( d ) {
             std::vector<std::string> labels;
-            for ( int i = 0; i < n; ++i )
-                labels.push_back( std::to_string( i ) + " - " + Compute::Device::info( sys.backend, i ).name );
-            std::vector<const char*> items;
-            for ( auto& s : labels ) items.push_back( s.c_str() );
-
+            std::vector<std::string> descs;
+            std::vector<SegmentItem> items;
+            labels.reserve( (std::size_t)n );
+            descs.reserve( (std::size_t)n );
+            items.reserve( (std::size_t)n );
+            for ( int i = 0; i < n; ++i ) {
+                const auto info = Compute::Device::info( sys.backend, i );
+                labels.push_back( std::to_string( i ) + " - " + info.name );
+                // Each device's own description, shown when its segment is hovered.
+                descs.push_back( info.description.empty() ? info.name : info.description );
+                items.push_back( SegmentItem{ labels.back().c_str(), Theme::accent(),
+                                              descs.back().c_str() } );
+            }
             int sel = ( sys.cuda_device >= 0 && sys.cuda_device < n ) ? sys.cuda_device : 0;
-            if ( ImGui::Combo( "##setup_gpu", &sel, items.data(), (int)items.size() ) )
-                if ( sel != sys.cuda_device ) setInSetup( sys, *d, ParamValue{ sel } );
-            if ( sel >= 0 && sel < n && ImGui::IsItemHovered() )
-                ImGui::SetTooltip( "%s", Compute::Device::info( sys.backend, sel ).description.c_str() );
-        }
-    }
-    {
-        // What EVERY compiled backend sees, not just the selected one — the
-        // same report the CLI prints at startup (printBackendDevices), so a
-        // Vulkan-only build shows its Vulkan devices here instead of leaving
-        // the impression that no device exists. Software drivers (llvmpipe
-        // and friends) are enumerated too and ranked lowest by the backends.
-        ImGui::SeparatorText( "Devices per backend" );
-        for ( const auto& b : BackendRegistry::all() ) {
-            const int  n_dev = Compute::Device::count( b.name );
-            const int  sel   = Compute::Device::selected( b.name, sys.cuda_device );
-            if ( n_dev <= 0 ) {
-                ImGui::TextDisabled( "%s: no devices visible", b.display_name );
-                continue;
-            }
-            ImGui::TextUnformatted( b.display_name );
-            ImGui::SameLine();
-            ImGui::TextDisabled( "%d device(s)", n_dev );
-            ImGui::Indent();
-            for ( int i = 0; i < n_dev; ++i ) {
-                const auto info = Compute::Device::info( b.name, i );
-                ImGui::BulletText( "%s%s", info.name.c_str(), ( i == sel ) ? "  [selected]" : "" );
-                if ( ImGui::IsItemHovered() )
-                    ImGui::SetTooltip( "%s", info.description.c_str() );
-            }
-            ImGui::Unindent();
+            if ( segmentedSingle( "##setup_gpu", items.data(), n, sel ) && sel != sys.cuda_device )
+                setInSetup( sys, *d, ParamValue{ sel } );
+            formRowEnd();
         }
     }
     };
@@ -604,15 +748,39 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     // With a staged import the launch config is built on the imported project's
     // base (CLI>project precedence), not the boot system; otherwise it is the
     // live configuration. Either way the staged structural edits are merged in.
+    // A system staged in the picker switches only when this Launch fires (the
+    // picker itself never runs): composeSystemSwitchRunstring keeps the general
+    // settings and drops the system-specific lines the new document may not
+    // declare.
+    const bool switch_system = !ctx.setup.import_staged && !ctx.setup.selected_system.empty()
+                               && ctx.setup.selected_system != sys.system_name;
     const std::string runstring =
         ctx.setup.import_staged ? composeLaunchRunstringFromBase( ctx.setup.import_runstring, ctx.setup.staged )
-                                : composeLaunchRunstring( sys, ctx.setup.staged );
+        : switch_system ? composeSystemSwitchRunstring( sys, ctx.setup.selected_system, ctx.setup.staged )
+                        : composeLaunchRunstring( sys, ctx.setup.staged );
+
+    // Keep the editable buffer in sync with the composed configuration, unless
+    // the user has edited it: edits win until the reset icon re-syncs. The
+    // buffer keeps spare capacity so it can be typed into.
+    const auto syncRunstring = [&]( const std::string& text ) {
+        const std::size_t cap = std::max<std::size_t>( text.size() + 2048, 8192 );
+        runstring_buf_.assign( cap, '\0' );
+        std::copy( text.begin(), text.end(), runstring_buf_.begin() );
+    };
+    if ( runstring != runstring_cache_ ) {
+        runstring_cache_ = runstring;
+        if ( !runstring_dirty_ ) syncRunstring( runstring_cache_ );
+    }
+    // The exact text Launch/Validate/Copy act on: the edited box when dirty,
+    // otherwise the freshly-composed configuration.
+    const std::string effective =
+        runstring_buf_.empty() ? runstring_cache_ : std::string( runstring_buf_.data() );
 
     if ( ghostButton( "Validate", ImVec2( 110.f, 0.f ) ) ) {
         // Host-side only, and it constructs nothing that survives: the candidate
         // SystemParameters prepareLaunch() builds is destroyed when `check` goes
         // out of scope. No device is touched.
-        LaunchCandidate check = prepareLaunch( runstring );
+        LaunchCandidate check = prepareLaunch( effective );
         setLaunchReport( check.ok(), std::move( check.errors ), std::move( check.warnings ) );
     }
     attachTooltip( "Parse and range-check this configuration without starting anything." );
@@ -623,7 +791,7 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
         // therefore the SystemParameters this very render call is reading — from
         // inside the frame that is drawing it. GuiApp consumes it at the same
         // boundary it consumes pending_stop.
-        ctx.pending_launch = runstring;
+        ctx.pending_launch = effective;
         have_report_       = false;
     }
     attachTooltip( "Validate, build a fresh session from this runstring and start it." );
@@ -639,41 +807,51 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     }
 
     ImGui::SeparatorText( "Runstring for this launch" );
-    ImGui::TextDisabled( "%s", "Full configuration; edit physics and output in the Parameters window." );
-    if ( runstring != runstring_cache_ ) {
-        runstring_cache_ = runstring;
-        runstring_buf_.assign( runstring_cache_.begin(), runstring_cache_.end() );
-        runstring_buf_.push_back( '\0' );
-    }
+    if ( runstring_dirty_ )
+        ImGui::TextColored( Theme::warning(), "Edited: this exact text is what Launch will run." );
+    else
+        ImGui::TextDisabled( "Full configuration; edit it below, or use the Parameters window." );
+
     if ( ghostButton( "Copy to Clipboard##setup_copy" ) )
-        ImGui::SetClipboardText( runstring_cache_.c_str() );
+        ImGui::SetClipboardText( effective.c_str() );
     ImGui::SameLine();
     if ( ghostButton( "Save as Config...##setup_save" ) )
-        ctx.windows.projects.openSaveConfig( runstring_cache_ );
+        ctx.windows.projects.openSaveConfig( effective );
+    ImGui::SameLine();
+    if ( ghostButton( "Parameters##setup_params" ) )
+        ctx.windows.parameters.open = true;
+    attachTooltip( "Open the Parameters window to edit physics, time and output." );
+    ImGui::SameLine();
+    if ( ghostButton( ICON_ROTATE_LEFT "##setup_runstring_reset" ) ) {
+        runstring_dirty_ = false;
+        runstring_cache_ = runstring;
+        syncRunstring( runstring );
+    }
+    attachTooltip( "Reset the runstring to the configuration above." );
 
     const float avail_y = ImGui::GetContentRegionAvail().y;
-    ImGui::InputTextMultiline( "##setup_runstring", runstring_buf_.data(), runstring_buf_.size(),
-                               ImVec2( -1.f, avail_y > 80.f ? avail_y : 80.f ),
-                               ImGuiInputTextFlags_ReadOnly );
+    if ( ImGui::InputTextMultiline( "##setup_runstring", runstring_buf_.data(), runstring_buf_.size(),
+                                    ImVec2( -1.f, avail_y > 80.f ? avail_y : 80.f ) ) )
+        runstring_dirty_ = true;
     };
 
     // --- inline sections: each group renders in place, in original order -----
-    ImGui::SeparatorText( "System" );
+    sectionHeader( "System" );
     body_system();
 
-    ImGui::SeparatorText( "Workspace" );
+    sectionHeader( "Workspace" );
     body_workspace();
 
-    ImGui::SeparatorText( "Grid & allocation" );
+    sectionHeader( "Grid & allocation" );
     body_grid();
 
-    ImGui::SeparatorText( "Device & codegen" );
+    // Device, solver and launch shape are one combined block: precision, backend
+    // and device sit directly above the scheme and its launch shape.
+    sectionHeader( "Hardware, solver & launch shape" );
     body_device();
-
-    ImGui::SeparatorText( "Solver & launch shape" );
     body_solver();
 
-    ImGui::SeparatorText( "Launch" );
+    sectionHeader( "Launch" );
     body_launch();
 }
 

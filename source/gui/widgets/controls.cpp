@@ -3,6 +3,7 @@
 #include "gui/widgets/controls.hpp"
 
 #include <algorithm>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,49 @@ ImU32 col( const ImVec4& c ) { return ImGui::GetColorU32( c ); }
 void centeredText( ImDrawList* dl, float x, float w, float y, float h, const ImVec4& c, const char* s ) {
     const ImVec2 ts = ImGui::CalcTextSize( s );
     dl->AddText( ImVec2( x + ( w - ts.x ) * 0.5f, y + ( h - ts.y ) * 0.5f ), col( c ), s );
+}
+
+/**
+ * @brief Greedy word-wrap of @p text to @p max_w pixels, at most @p max_lines lines.
+ * The last line is ellipsised when the text does not fit. Used by selectCard().
+ */
+std::vector<std::string> wrapText( const std::string& text, float max_w, int max_lines ) {
+    std::vector<std::string> lines;
+    if ( max_lines <= 0 || max_w <= 0.f ) return lines;
+
+    std::vector<std::string> words;
+    {
+        std::istringstream iss( text );
+        std::string        w;
+        while ( iss >> w ) words.push_back( w );
+    }
+
+    std::string line;
+    std::size_t i = 0;
+    for ( ; i < words.size(); ++i ) {
+        const std::string cand = line.empty() ? words[i] : line + " " + words[i];
+        if ( line.empty() || ImGui::CalcTextSize( cand.c_str() ).x <= max_w ) {
+            line = cand;
+        } else {
+            lines.push_back( line );
+            line = words[i];
+            if ( (int)lines.size() >= max_lines ) break;
+        }
+    }
+    const bool truncated = ( i + 1 < words.size() ) || ( !line.empty() && (int)lines.size() >= max_lines );
+    if ( (int)lines.size() < max_lines && !line.empty() ) {
+        lines.push_back( line );
+        line.clear();
+    }
+    if ( truncated && !lines.empty() ) {
+        static const char* kEllipsis = "\xE2\x80\xA6"; // …
+        std::string&       last       = lines.back();
+        while ( !last.empty() &&
+                ImGui::CalcTextSize( ( last + kEllipsis ).c_str() ).x > max_w )
+            last.pop_back();
+        last += kEllipsis;
+    }
+    return lines;
 }
 
 } // namespace
@@ -140,6 +184,8 @@ bool segmentedMulti( const char* id, const SegmentItem* items, int count, unsign
         tc.w *= a;
         centeredText( dl, start.x + xoff[i], w[i], start.y, h, tc, disp[i].c_str() );
 
+        if ( hovered && items[i].tooltip ) ImGui::SetTooltip( "%s", items[i].tooltip );
+
         if ( clicked ) { mask ^= ( 1u << i ); changed = true; }
     }
 
@@ -191,12 +237,77 @@ bool segmentedSingle( const char* id, const SegmentItem* items, int count, int& 
         tc.w *= a;
         centeredText( dl, start.x + xoff[i], w[i], start.y, h, tc, disp[i].c_str() );
 
+        if ( hovered && items[i].tooltip ) ImGui::SetTooltip( "%s", items[i].tooltip );
+
         if ( clicked && idx != i ) { idx = i; changed = true; }
     }
 
     ImGui::PopID();
     ImGui::SetCursorScreenPos( ImVec2( start.x, start.y + h ) );
     return changed;
+}
+
+bool selectCard( const char* title, const char* description, bool selected, bool current,
+                 const ImVec4& color, const char* tooltip, float width, float height ) {
+    const std::string t    = stripImGuiId( title ? title : "" );
+    const std::string desc = description ? description : "";
+
+    constexpr float kPadX = 12.f;
+    constexpr float kPadY = 9.f;
+    constexpr float kGap  = 4.f;
+
+    const ImVec2 tsz = ImGui::CalcTextSize( t.c_str() );
+    if ( width <= 0.f ) width = std::max( tsz.x + kPadX * 2.f, 190.f );
+
+    const std::vector<std::string> desc_lines =
+        desc.empty() ? std::vector<std::string>{} : wrapText( desc, width - kPadX * 2.f, 3 );
+    const float line_h = ImGui::GetTextLineHeight();
+    const float text_h = tsz.y + ( desc_lines.empty() ? 0.f : kGap + (float)desc_lines.size() * line_h );
+    if ( height <= 0.f ) height = std::max( kPadY * 2.f + text_h, ImGui::GetFrameHeight() * 1.6f );
+
+    const ImVec2 p    = ImGui::GetCursorScreenPos();
+    const ImVec2 size( width, height );
+
+    const bool clicked = ImGui::InvisibleButton( title ? title : "##selcard", size );
+    const bool hovered = ImGui::IsItemHovered();
+    if ( tooltip && hovered ) ImGui::SetTooltip( "%s", tooltip );
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float a  = Theme::alpha();
+    const float r  = ImGui::GetStyle().FrameRounding + 2.f;
+
+    ImVec4 bg;
+    if ( selected )      bg = color;
+    else if ( current )  bg = Theme::withAlpha( color, 0.22f );
+    else                 bg = Theme::withAlpha( color, 0.12f );
+    if ( hovered ) bg = Theme::shade( bg, 1.12f );
+    bg.w *= a;
+
+    // The live/current choice (when a different one is staged) gets a heavier
+    // colour border so "active" reads apart from "staged" and "idle".
+    const bool  is_current = current && !selected;
+    const float thickness  = is_current ? 2.f : 1.f;
+
+    const ImVec2 e( p.x + size.x, p.y + size.y );
+    dl->AddRectFilled( p, e, col( bg ), r );
+    dl->AddRect( p, e, col( Theme::withAlpha( color, is_current ? a : a * 0.6f ) ), r, 0, thickness );
+
+    // Title.
+    ImVec4 tc = selected ? Theme::contrastOn( color ) : Theme::text();
+    tc.w *= a;
+    dl->AddText( ImVec2( p.x + kPadX, p.y + kPadY ), col( tc ), t.c_str() );
+
+    // Description: dim, secondary to the title.
+    if ( !desc_lines.empty() ) {
+        ImVec4 dc = selected ? Theme::contrastOn( color ) : Theme::textDim();
+        dc.w *= ( selected ? 0.85f : 1.0f ) * a;
+        float y = p.y + kPadY + tsz.y + kGap;
+        for ( const auto& ln : desc_lines ) {
+            dl->AddText( ImVec2( p.x + kPadX, y ), col( dc ), ln.c_str() );
+            y += line_h;
+        }
+    }
+    return clicked;
 }
 
 bool inlineFloat( const char* label, const char* id, float* v, float width, const char* fmt ) {

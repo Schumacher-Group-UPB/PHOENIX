@@ -10,9 +10,11 @@
 // envelope matrices copied in by `& init envelope`.
 
 -- System --
-name      : gpscalar
-version   : 1
-generator : phoenix-c1
+name        : gpscalar
+version     : 1
+generator   : phoenix-c1
+title       : Gross-Pitaevskii scalar
+description : Scalar cavity-polariton condensate: one complex wavefunction plus a reservoir, with pump, potential and pulse envelopes. The default system.
 
 -- Parameters --
 gamma_c  : float64 | float32 = 0.15         & range [0, inf) & unit ps^-1 & live

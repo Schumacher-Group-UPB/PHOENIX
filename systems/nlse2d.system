@@ -14,9 +14,11 @@
 // 0.5 * dx * dy.
 
 -- System --
-name      : nlse2d
-version   : 1
-generator : phoenix-c1
+name        : nlse2d
+version     : 1
+generator   : phoenix-c1
+title       : Nonlinear Schrodinger 2D
+description : Plain 2D nonlinear Schrodinger equation: one complex state, no reservoir, pump or SSFM split.
 
 -- Parameters --
 g : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction strength (units where hbar = 1)."

@@ -973,7 +973,9 @@ void Parser::parseSystemLine( const std::string& code, int line_no ) {
     if ( key == "name" ) doc.name = value;
     else if ( key == "version" ) doc.version = value;
     else if ( key == "generator" ) doc.generator = value;
-    else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/generator)" );
+    else if ( key == "title" ) doc.title = value;
+    else if ( key == "description" ) doc.description = value;
+    else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/title/description/generator)" );
 }
 
 void Parser::parseParameter( const Declaration& decl ) {

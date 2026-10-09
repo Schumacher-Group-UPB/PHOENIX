@@ -87,6 +87,13 @@ class SetupWindow {
     char workspace_buf_[512] = {};
     bool workspace_synced_   = false; ///< whether the buffer was seeded
 
+    /**
+     * @brief X/Y link toggles for the Grid size / System size rows. When on,
+     *        editing one axis mirrors the other.
+     */
+    bool grid_link_   = false;
+    bool system_link_ = false;
+
     /** @brief Edit buffer + sync flag for the export-at-end path (SetupModel::export_path). */
     char export_buf_[512] = {};
     bool export_synced_   = false; ///< whether the buffer was seeded
@@ -110,9 +117,23 @@ class SetupWindow {
     bool                     report_ok_   = false; ///< whether validation passed
     bool                     have_report_ = false; ///< whether a report exists
 
-    /** @brief Backing store for the read-only runstring preview. */
+    /**
+     * @brief Backing store for the editable runstring. It is re-synced from the
+     *        composed configuration whenever that changes and the box is not
+     *        dirty; once the user edits it, the edits win until the reset icon
+     *        clears the dirty flag.
+     */
     std::vector<char> runstring_buf_;
     std::string       runstring_cache_;
+    bool              runstring_dirty_ = false;
+
+    /**
+     * @brief One-shot: the first time the window renders, force the Configure tab
+     *        unless a programmatic jump (menu "Load Project...", boot import) asked
+     *        for Project. Without this, ImGui opens on whichever tab it happened to
+     *        select last.
+     */
+    bool tabs_initialized_ = false;
 
     /** @brief Read the import manifest when the selected file changes. */
     void readImportManifestIfChanged();
