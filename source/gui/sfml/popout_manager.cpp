@@ -48,7 +48,9 @@ void PopoutManager::pumpAll( GuiContext& ctx, const WindowTable& table ) {
             if ( event->getIf<sf::Event::Closed>() )
                 requestDock( p->window_id ); // closing the OS window docks back
             if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
-                if ( !ImGui::GetIO().WantCaptureKeyboard )
+                // See gui_app.cpp: WantCaptureKeyboard stays true under keyboard
+                // nav, so gate on WantTextInput instead.
+                if ( !ImGui::GetIO().WantTextInput )
                     handleShortcut( kp->code, ctx );
             }
         }

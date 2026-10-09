@@ -41,6 +41,11 @@ class ControlWindow {
     std::deque<RateSample> rate_history_;
     static constexpr int kRateHistMax = 100; ///< capacity of rate_history_
 
+    /** @brief Open/closed state of the collapsible section cards. */
+    bool progress_open_ = true; ///< Progress card expanded?
+    bool output_open_   = true; ///< Output card expanded?
+    bool results_open_  = true; ///< Results card expanded?
+
     /**
      * @brief Animation phase for the ImSpinner dot ring at the head of the control row.
      *        ImSpinner's SpinnerDots takes a float* it reads and wraps (negative -> dots);
@@ -64,8 +69,11 @@ class ControlWindow {
     void renderSimulationStats( GuiContext& ctx );
     /** @brief Render the retained result-panel memory readout. */
     void renderRetainedMemory( GuiContext& ctx );
-    /** @brief Render the output/log section. */
-    void renderOutput( GuiContext& ctx );
+    /**
+     * @brief Render the Output card body. @p save_clicked is raised by the card's
+     * header action button ("Save matrices now"); @p open is the section's state.
+     */
+    void renderOutput( GuiContext& ctx, bool save_clicked, bool open );
 };
 
 } // namespace PHOENIX::Gui

@@ -343,6 +343,107 @@ bool ghostButton( const char* label, const ImVec2& size ) {
     return clicked;
 }
 
+// --- section cards + collapsible headers ----------------------------------------
+
+bool sectionCardBegin( const char* id, float pad_x, float pad_y, float height ) {
+    ImGui::PushStyleColor( ImGuiCol_ChildBg, Theme::cardBg() );
+    ImGui::PushStyleColor( ImGuiCol_Border, Theme::border() );
+    ImGui::PushStyleVar( ImGuiStyleVar_ChildRounding, 10.f );
+    ImGui::PushStyleVar( ImGuiStyleVar_ChildBorderSize, 1.f );
+    ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, ImVec2( pad_x, pad_y ) );
+    // A positive height forces a fixed card (paired cards line up); otherwise the
+    // card auto-sizes to its content. Unlike Begin(), BeginChild may report false
+    // when clipped, but EndChild must still be called — callers always pair them.
+    ImGuiChildFlags flags = ImGuiChildFlags_Borders;
+    ImVec2           size( 0.f, 0.f );
+    if ( height > 0.f ) size.y = height;
+    else                flags |= ImGuiChildFlags_AutoResizeY;
+    return ImGui::BeginChild( id, size, flags );
+}
+
+void sectionCardEnd() {
+    ImGui::EndChild();
+    ImGui::PopStyleVar( 3 );
+    ImGui::PopStyleColor( 2 );
+}
+
+SectionHeaderResult collapsibleSection( const char* id, const char* label, bool open,
+                                        const char* action_label, const char* action_tooltip,
+                                        bool action_enabled ) {
+    SectionHeaderResult res;
+    res.open = open;
+
+    ImGui::PushID( id );
+
+    const ImGuiStyle& st    = ImGui::GetStyle();
+    const ImVec2      p     = ImGui::GetCursorScreenPos();
+    const float       avail = ImGui::GetContentRegionAvail().x;
+    const float       h     = ImGui::GetFrameHeight();
+
+    // The optional action button reserves its width on the right; the header's
+    // click/draw area is everything to its left.
+    const std::string action = action_label ? action_label : "";
+    const float       action_w =
+        action.empty() ? 0.f : ImGui::CalcTextSize( action.c_str() ).x + 2.f * st.FramePadding.x;
+    const float action_gap = action.empty() ? 0.f : st.ItemSpacing.x;
+    const float hdr_w      = std::max( 1.f, avail - action_w - action_gap );
+
+    ImGui::InvisibleButton( "##sectionhdr", ImVec2( hdr_w, h ) );
+    const bool hovered = ImGui::IsItemHovered();
+    if ( ImGui::IsItemClicked() ) res.open = !open;
+
+    ImDrawList* dl       = ImGui::GetWindowDrawList();
+    const ImU32 chev_col = ImGui::GetColorU32( hovered ? Theme::text() : Theme::textDim() );
+    const float cy       = p.y + h * 0.5f;
+    const float cx       = p.x + 5.f;
+    if ( res.open ) {
+        dl->AddLine( ImVec2( cx - 4.f, cy - 2.f ), ImVec2( cx, cy + 2.f ), chev_col, 1.6f );
+        dl->AddLine( ImVec2( cx, cy + 2.f ), ImVec2( cx + 4.f, cy - 2.f ), chev_col, 1.6f );
+    } else {
+        dl->AddLine( ImVec2( cx - 2.f, cy - 4.f ), ImVec2( cx + 2.f, cy ), chev_col, 1.6f );
+        dl->AddLine( ImVec2( cx + 2.f, cy ), ImVec2( cx - 2.f, cy + 4.f ), chev_col, 1.6f );
+    }
+
+    const char*  lab     = label ? label : "";
+    const ImVec2 ls      = ImGui::CalcTextSize( lab );
+    const float  lx      = p.x + 16.f;
+    const float  ly      = p.y + ( h - ls.y ) * 0.5f;
+    const ImU32  lab_col = ImGui::GetColorU32( Theme::text() );
+    dl->AddText( ImVec2( lx, ly ), lab_col, lab );
+    dl->AddText( ImVec2( lx + 0.6f, ly ), lab_col, lab ); // fake-bold pass
+
+    // Rule filling the gap between the label and the action button / right edge.
+    const float rule_x0 = lx + ls.x + 10.f;
+    const float rule_x1 = p.x + hdr_w - 2.f;
+    if ( rule_x1 > rule_x0 )
+        dl->AddLine( ImVec2( rule_x0, cy ), ImVec2( rule_x1, cy ),
+                     ImGui::GetColorU32( Theme::withAlpha( Theme::border(), 0.9f ) ), 1.f );
+
+    if ( !action.empty() ) {
+        ImGui::SetCursorScreenPos( ImVec2( p.x + avail - action_w, p.y ) );
+        {
+            ScopedDisabled lock( !action_enabled );
+            res.action_clicked = accentButton( action.c_str(), ImVec2( action_w, h ) );
+        }
+        if ( action_tooltip && ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", action_tooltip );
+    }
+
+    ImGui::SetCursorScreenPos( ImVec2( p.x, p.y + h ) );
+    ImGui::PopID();
+    return res;
+}
+
+bool switchControlTitled( const char* id, bool& v, const char* title, const char* subtitle,
+                          const char* tooltip ) {
+    const bool clicked = switchControl( id, v, nullptr, tooltip );
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::TextUnformatted( title ? title : "" );
+    ImGui::TextDisabled( "%s", subtitle ? subtitle : "" );
+    ImGui::EndGroup();
+    return clicked;
+}
+
 // --- collapsible toolbar (bubbles + cards in one flow) --------------------------
 
 namespace {

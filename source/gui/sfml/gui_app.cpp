@@ -1011,7 +1011,10 @@ class GuiApp {
             if ( event->getIf<sf::Event::Closed>() )
                 surface_.rw.window.close();
             if ( const auto* kp = event->getIf<sf::Event::KeyPressed>() ) {
-                if ( !ImGui::GetIO().WantCaptureKeyboard )
+                // WantCaptureKeyboard is true whenever keyboard nav is enabled
+                // (NavActive), which would swallow every shortcut; the real
+                // "user is typing" signal is WantTextInput.
+                if ( !ImGui::GetIO().WantTextInput )
                     handleShortcut( kp->code, ctx_ );
             }
         }

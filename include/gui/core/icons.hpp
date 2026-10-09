@@ -46,3 +46,5 @@
 #define ICON_LOCATION_DOT  "\xEF\x8F\x85" ///< U+F3C5 location-dot
 #define ICON_XMARK         "\xEF\x80\x8D" ///< U+F00D xmark (close/collapse)
 #define ICON_CHEVRON_DOWN  "\xEF\x81\xB8" ///< U+F078 chevron-down
+#define ICON_PLAY          "\xEF\x81\x8B" ///< U+F04B play (resume)
+#define ICON_PAUSE         "\xEF\x81\x8C" ///< U+F04C pause (park)

@@ -119,6 +119,50 @@ struct SegmentItem {
 /** @brief Quiet, secondary action button (Reset view, etc.), sized to its label. */
 [[nodiscard]] bool ghostButton( const char* label, const ImVec2& size = ImVec2( 0, 0 ) );
 
+// --- section cards + collapsible headers ----------------------------------------
+
+/**
+ * @brief Begin a rounded "section card": a full-width, auto-height child window
+ * filled with Theme::cardBg() and a 1px border, with inner padding. Pair with
+ * sectionCardEnd() unconditionally (as with BeginChild). Cards are the grouping
+ * surface for whole sections of a window. Pass a positive @p height to force a
+ * fixed inner height (used to line up paired cards); 0 leaves it auto-sized.
+ */
+bool sectionCardBegin( const char* id, float pad_x = 14.f, float pad_y = 12.f, float height = 0.f );
+
+/** @brief End the card begun with sectionCardBegin(). */
+void sectionCardEnd();
+
+/**
+ * @brief Result of collapsibleSection(): the section's (new) open state plus
+ * whether its optional right-aligned action button was pressed.
+ */
+struct SectionHeaderResult {
+    bool open           = true;  ///< section body visible?
+    bool action_clicked = false; ///< the trailing action button was pressed
+};
+
+/**
+ * @brief A collapsible section header: a chevron, a (semi-bold) label and a rule
+ * filling the remaining width, plus an optional right-aligned action button (its
+ * label may carry an icon, e.g. ICON_DOWNLOAD " Save"). Clicking anywhere on the
+ * header row except the action toggles the section. Returns the new open state;
+ * the caller renders the body only when @c result.open is true. @p action_enabled
+ * dims and blocks just the action button (the header stays clickable).
+ */
+[[nodiscard]] SectionHeaderResult collapsibleSection( const char* id, const char* label, bool open,
+                                                      const char* action_label     = nullptr,
+                                                      const char* action_tooltip   = nullptr,
+                                                      bool        action_enabled   = true );
+
+/**
+ * @brief Form-row switch with a two-line label: the switch on the left, a bright
+ * title over a dim subtitle to its right. Returns true on switch click; @p v
+ * already reflects the new state.
+ */
+[[nodiscard]] bool switchControlTitled( const char* id, bool& v, const char* title,
+                                        const char* subtitle, const char* tooltip = nullptr );
+
 // --- collapsible toolbar (bubbles + expand) -------------------------------------
 
 /**
