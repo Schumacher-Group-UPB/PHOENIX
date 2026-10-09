@@ -26,6 +26,108 @@ int PHOENIX::CLIO::findInArgv( const std::vector<std::string>& toFind, int argc,
     return -1;
 }
 
+int PHOENIX::CLIO::findInArgvLast( const std::string& toFind, int argc, char** argv ) {
+    for ( int i = argc - 1; i >= 0; --i ) {
+        if ( argv[i] && toFind.compare( argv[i] ) == 0 ) return i;
+    }
+    return -1;
+}
+
+int PHOENIX::CLIO::findInArgvLast( const std::vector<std::string>& toFind, int argc, char** argv, const std::string& prefix ) {
+    for ( int i = argc - 1; i >= 0; --i ) {
+        if ( !argv[i] ) continue;
+        const std::string current = argv[i];
+        for ( auto& tf : toFind )
+            if ( current.compare( prefix + tf ) == 0 ) return i;
+    }
+    return -1;
+}
+
+std::string PHOENIX::CLIO::quoteArg( const std::string& value ) {
+    // A backslash alone does not force quoting (Windows paths stay terse), but
+    // it must be escaped once the token is quoted so the tokenizer cannot treat
+    // `\"` as a closing quote or a trailing `\` as an escape of the delimiter.
+    bool need_quotes = value.empty();
+    for ( const char c : value ) {
+        if ( c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '#' ) {
+            need_quotes = true;
+            break;
+        }
+    }
+    if ( !need_quotes ) return value;
+    std::string out;
+    out.reserve( value.size() + 2 );
+    out.push_back( '"' );
+    for ( std::size_t i = 0; i < value.size(); ++i ) {
+        const char c = value[i];
+        if ( c == '"' ) {
+            out += "\\\"";
+        } else if ( c == '\\' ) {
+            const bool last = ( i + 1 == value.size() );
+            const char next = last ? '\0' : value[i + 1];
+            if ( last || next == '"' || next == '\\' ) out.push_back( '\\' );
+            out.push_back( '\\' );
+        } else {
+            out.push_back( c );
+        }
+    }
+    out.push_back( '"' );
+    return out;
+}
+
+std::vector<std::string> PHOENIX::CLIO::tokenizeConfigLine( const std::string& line ) {
+    std::vector<std::string> out;
+    std::string              cur;
+    bool                     in_quote = false;
+    bool                     has      = false;
+    for ( std::size_t i = 0; i < line.size(); ++i ) {
+        const char c = line[i];
+        if ( in_quote ) {
+            if ( c == '\\' && i + 1 < line.size() ) {
+                const char n = line[++i];
+                if ( n == '"' || n == '\\' ) {
+                    cur.push_back( n );
+                } else {
+                    cur.push_back( '\\' );
+                    cur.push_back( n );
+                }
+            } else if ( c == '"' ) {
+                in_quote = false;
+            } else {
+                cur.push_back( c );
+            }
+            has = true;
+        } else if ( c == '#' ) {
+            break; // comment to end of line
+        } else if ( c == '"' ) {
+            in_quote = true;
+            has      = true;
+        } else if ( c == ' ' || c == '\t' || c == '\r' || c == '\n' ) {
+            if ( has ) {
+                out.push_back( cur );
+                cur.clear();
+                has = false;
+            }
+        } else {
+            cur.push_back( c );
+            has = true;
+        }
+    }
+    if ( has ) out.push_back( cur );
+    return out;
+}
+
+std::vector<std::string> PHOENIX::CLIO::tokenizeRunstring( const std::string& text ) {
+    std::vector<std::string> tokens;
+    std::istringstream       lines( text );
+    std::string              line;
+    while ( std::getline( lines, line ) ) {
+        for ( auto& t : tokenizeConfigLine( line ) ) tokens.push_back( std::move( t ) );
+        tokens.push_back( " " );
+    }
+    return tokens;
+}
+
 bool PHOENIX::CLIO::globMatch( const std::string& pattern, const std::string& text ) {
     const auto lower = []( char c ) { return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; };
     size_t p = 0, t = 0, star = std::string::npos, mark = 0;

@@ -85,7 +85,7 @@ void PHOENIX::parseCliPolicy( int argc, char** argv, CliConfig& cli ) {
     bool progress_explicit = false;
     bool loglevel_explicit = false;
 
-    int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-cli", "--cli" }, argc, argv );
+    int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-cli", "--cli" }, argc, argv );
     if ( flag_idx != -1 ) {
         const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
         bool kw = false;
@@ -340,7 +340,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // `--fft [every <X> [it|ps|s]]`. Bare --fft enables the filter at 1 it.
     // Absent --fft leaves it off (the new default).
     {
-        const int fi = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fft" }, argc, argv, 0, "--" );
+        const int fi = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "fft" }, argc, argv, "--" );
         if ( fi != -1 ) {
             fft_cadence = { 1.0, CadenceUnit::Iterations, true };
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, fi + 1 );
@@ -393,7 +393,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     p.subgrids_columns = 0;
     p.subgrids_rows = 0;
     {
-        const int solver_idx = PHOENIX::CLIO::findInArgv( "--solver", argc, argv );
+        const int solver_idx = PHOENIX::CLIO::findInArgvLast( "--solver", argc, argv );
 
         // A bare " " line separator is not a value; neither is a dash-prefixed flag.
         const auto is_value_token = []( const char* t ) {
@@ -524,7 +524,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // --tstep additionally disables the magic-timestep overwrite in calculateAuto().
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "tstep", "dt" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "tstep", "dt" }, argc, argv, "--" ) ) != -1 ) {
         do_overwrite_dt = false;
         PHOENIX::print::warn( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ) );
     }
@@ -532,12 +532,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( use_adaptive_timestep )
         PHOENIX::print::info( "Adaptive timestep enabled" );
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "L", "gridlength", "xmax" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "L", "gridlength", "xmax" }, argc, argv, "--" ) ) != -1 ) {
         p.L_x = PHOENIX::CLIO::getNextInput( argv, argc, "L", ++index );
         p.L_y = PHOENIX::CLIO::getNextInput( argv, argc, "L", index );
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "N", "gridsize" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "N", "gridsize" }, argc, argv, "--" ) ) != -1 ) {
         p.N_c = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_c", ++index );
         p.N_r = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_r", index );
     }
@@ -550,7 +550,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         disableRender = false;
 #endif
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "dt-adaptive", "tstep-adaptive" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "dt-adaptive", "tstep-adaptive" }, argc, argv, "--" ) ) != -1 ) {
         index++;
         while ( index + 1 < argc && argv[index][0] != '-' ) {
             std::string t_str  = argv[index++];
@@ -562,12 +562,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
         PHOENIX::print::info( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries" );
     }
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--rkvdt", argc, argv ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--rkvdt", argc, argv ) ) != -1 ) {
         dt_min = PHOENIX::CLIO::getNextInput( argv, argc, "dt_min", ++index );
         dt_max = PHOENIX::CLIO::getNextInput( argv, argc, "dt_max", index );
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "initRandom", "iR" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "initRandom", "iR" }, argc, argv, "--" ) ) != -1 ) {
         randomly_initialize_system = true;
         random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", ++index );
         random_seed = std::random_device{}();
@@ -589,12 +589,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // switch, so every existing config keeps working. The GUI checkbox
     // (--imagTimeEnabled, cli_arg=false) toggles use_imaginary_time separately,
     // so turning the checkbox off can leave a non-zero amplitude in place.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "imagTime" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "imagTime" }, argc, argv, "--" ) ) != -1 ) {
         use_imaginary_time = true;
         imag_time_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "imag_time", ++index );
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "fileout-precision", "fileoutPrecision" }, argc, argv, 0, "--" ) ) != -1 )
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "fileout-precision", "fileoutPrecision" }, argc, argv, "--" ) ) != -1 )
         filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
 
     history_matrix_output_increment = 1u;
@@ -618,7 +618,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // channel (`--output history every <X> [it|ps|s]`).
     // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
     // Presence of the flag alone enables history output.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "historyMatrix", "hM", "hm" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "historyMatrix", "hM", "hm" }, argc, argv, "--" ) ) != -1 ) {
         do_output_history_matrix = true;
         if ( ++index < argc ) {
             const std::string first = argv[index];
@@ -662,7 +662,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     p.periodic_boundary_x = false;
     p.periodic_boundary_y = false;
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--boundary", argc, argv ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--boundary", argc, argv ) ) != -1 ) {
         auto boundary_x = PHOENIX::CLIO::getNextStringInput( argv, argc, "boundary_x", ++index );
         auto boundary_y = PHOENIX::CLIO::getNextStringInput( argv, argc, "boundary_y", index );
         if ( boundary_x == "periodic" ) {
@@ -955,7 +955,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // available when the active system declares it (as `-- Observables --`
     // entries). No built-in system does today, so this warns and is a no-op
     // rather than pretending to compute a system-independent energy.
-    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "trackEnergy", "track-energy" }, argc, argv, 0, "--" ) != -1 ) {
+    if ( PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "trackEnergy", "track-energy" }, argc, argv, "--" ) != -1 ) {
         PHOENIX::print::warn( "--trackEnergy is available only when the active system declares an energy functional "
                               "(as `-- Observables --` entries such as kinetic/potential/interaction/total); none is "
                               "declared, so no energy CSV is written." );
@@ -988,7 +988,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // the isolated one — so sharing one vocabulary would make `--benchmark
     // warmup 5` silently mean whichever the reader did not have in mind.
     {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-benchmark", "--benchmark" }, argc, argv );
+        int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-benchmark", "--benchmark" }, argc, argv );
         if ( flag_idx != -1 && flag_idx + 1 < argc && std::string( argv[flag_idx + 1] ) == "kernels" ) {
             auto& kb = benchmark.kernels;
             kb.enabled = true;
@@ -1070,7 +1070,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // The standalone --debug flag was folded into --jit (it inspects the JIT
     // pipeline, so it belongs with the compile policy). Reject it with a
     // migration hint rather than silently ignoring a now-meaningless flag.
-    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-debug", "--debug" }, argc, argv ) != -1 )
+    if ( PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-debug", "--debug" }, argc, argv ) != -1 )
         throw std::runtime_error(
             "Flag '--debug' has moved: use '--jit debug [kernels [<glob>]] [path <dir>] [stdout] [cuda]'." );
 
@@ -1082,7 +1082,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // directly after the `debug`/`kernels` topic, if not itself a keyword, is the
     // name filter, so `--jit debug kernels sum*` reads the way it looks.
     {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-jit", "--jit" }, argc, argv );
+        int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-jit", "--jit" }, argc, argv );
         if ( flag_idx != -1 ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             // Shared sink for the valueless keywords whose effect is applied in
@@ -1217,7 +1217,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // stop at the next dash-prefixed flag. `blocks` consumes every following
     // token until the next flag/keyword.
     {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-autotune", "--autotune" }, argc, argv );
+        int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-autotune", "--autotune" }, argc, argv );
         if ( flag_idx != -1 ) {
             autotune.enabled = true;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
@@ -1307,7 +1307,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // spawned lazily, so these are startup settings; they only matter to the
     // GUI's History viewer. Keyword grammar matches the --benchmark block.
     {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-filehandler", "--filehandler" }, argc, argv );
+        int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-filehandler", "--filehandler" }, argc, argv );
         if ( flag_idx != -1 ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             int threads = -1;              // -1 = not given
@@ -1345,7 +1345,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Informal config-matrix benchmark. Keyword grammar matches the --benchmark
     // block; keywords stop at the next dash-prefixed flag.
     {
-        int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-harness", "--harness" }, argc, argv );
+        int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-harness", "--harness" }, argc, argv );
         if ( flag_idx != -1 ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             int i = flag_idx + 1;
@@ -1375,7 +1375,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Production batch mode: many full runstrings sequentially in one process,
     // sharing the JIT cache. Keyword grammar matches --harness.
     {
-        const int flag_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-runs", "--runs" }, argc, argv );
+        const int flag_idx = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "-runs", "--runs" }, argc, argv );
         if ( flag_idx != -1 ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, flag_idx + 1 );
             int       i = flag_idx + 1;
@@ -1399,10 +1399,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline", argc, argv ) ) != -1 )
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--timeline", argc, argv ) ) != -1 )
         timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--timeline-offset", argc, argv ) ) != -1 )
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--timeline-offset", argc, argv ) ) != -1 )
         timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
 
     // Backend preflight: an auto-selected CUDA backend falls back to Vulkan when
@@ -1597,9 +1597,9 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // relaunch nest another run_NNN inside it. workspacePath is the --path the
     // user actually chose and re-parses to the same workspace every time.
     if ( filehandler.workspacePath != "data/" )
-        ss << "--path " << filehandler.workspacePath << "\n";
+        ss << "--path " << PHOENIX::CLIO::quoteArg( filehandler.workspacePath ) << "\n";
     if ( !filehandler.outputName.empty() )
-        ss << "--name " << filehandler.outputName << "\n";
+        ss << "--name " << PHOENIX::CLIO::quoteArg( filehandler.outputName ) << "\n";
     // FileHandler normalises the alias spellings (phoenix/numpy/text) and falls
     // back to 'txt' when the flag is absent, so 'txt' is the value that needs no
     // flag. MATLAB is not a supported container.
@@ -1720,7 +1720,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     }
     for ( const auto& spec : analysis_mode_tracks ) {
         ss << "--trackMode " << spec.matrix
-           << " reference " << spec.reference_file
+           << " reference " << PHOENIX::CLIO::quoteArg( spec.reference_file )
            << " tagname " << ( spec.tag.empty() ? spec.out_suffix : spec.tag )
            << " comp " << spec.comp
            << " every " << spec.every
@@ -1748,7 +1748,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         if ( jit.always_recompile ) kw << " alwaysrecompile";
         // Both are emitted when both are set: that is the state the parser
         // produces for `cache <dir> nocache` (it warns, but keeps both).
-        if ( !jit.cache_dir.empty() ) kw << " cache " << jit.cache_dir;
+        if ( !jit.cache_dir.empty() ) kw << " cache " << PHOENIX::CLIO::quoteArg( jit.cache_dir );
         if ( jit.no_cache ) kw << " nocache";
         if ( !jit.prewarm ) kw << " noprewarm";
         if ( jit.workers != def.workers ) kw << " workers " << jit.workers;
@@ -1761,7 +1761,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             if ( jit.debug.to_stdout ) kw << " stdout";
             if ( jit.debug.dump_cuda ) kw << " cuda";
             if ( jit.debug.dump_asm ) kw << " asm";
-            if ( !jit.debug.path.empty() ) kw << " path " << jit.debug.path;
+            if ( !jit.debug.path.empty() ) kw << " path " << PHOENIX::CLIO::quoteArg( jit.debug.path );
         }
         if ( !kw.str().empty() )
             ss << "--jit" << kw.str() << "\n";
@@ -1781,7 +1781,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             if ( !autotune.enabled ) kw << " off";
             if ( autotune.warmup != def.warmup ) kw << " warmup " << autotune.warmup;
             if ( autotune.reps != def.reps ) kw << " reps " << autotune.reps;
-            if ( !autotune.path.empty() ) kw << " path " << autotune.path;
+            if ( !autotune.path.empty() ) kw << " path " << PHOENIX::CLIO::quoteArg( autotune.path );
             // `blocks` swallows every following non-flag token, so it goes last.
             if ( autotune.block_sizes != def.block_sizes ) {
                 kw << " blocks";
@@ -1793,7 +1793,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     }
 
     if ( !timeline_filepath.empty() )
-        ss << "--timeline " << timeline_filepath << "\n";
+        ss << "--timeline " << PHOENIX::CLIO::quoteArg( timeline_filepath ) << "\n";
 
     if ( timeline.time_offset != Type::real( 0 ) )
         ss << "--timeline-offset " << timeline.time_offset << "\n";
@@ -1814,19 +1814,7 @@ int PHOENIX::runstringRoundtripTest( const SystemParameters& system ) {
     // dropping it here would test a grammar the real config path never sees.
     std::vector<std::string> tokens;
     tokens.push_back( "phoenix" ); // dummy argv[0]
-    {
-        std::istringstream lines( a );
-        std::string line;
-        while ( std::getline( lines, line ) ) {
-            std::istringstream iss( line );
-            std::string word;
-            while ( iss >> word ) {
-                if ( word[0] == '#' ) break;
-                tokens.push_back( word );
-            }
-            tokens.push_back( " " );
-        }
-    }
+    for ( auto& t : PHOENIX::CLIO::tokenizeRunstring( a ) ) tokens.push_back( std::move( t ) );
     std::vector<char*> argv;
     argv.reserve( tokens.size() );
     for ( auto& t : tokens ) argv.push_back( t.data() );

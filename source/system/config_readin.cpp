@@ -1,43 +1,78 @@
+#include <deque>
 #include <filesystem>
-#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
 #include "system/filehandler.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
 
+// Expand `--config <file>` arguments into argv.
+//
+// The config files supply a BASE configuration: their tokens are placed right
+// after argv[0], before the explicit command-line tokens, so a duplicate-aware
+// (last-match) parser lets an explicit CLI token win over a config file and a
+// config file win over an imported project (which is prepended later by
+// applyProjectDirective). Every `--config <file>` pair is removed from the
+// forwarded argv, so no config token can be misread as a positional value.
+//
+// Multiple `--config` files are read in order (a later file overrides an earlier
+// one); a missing or unreadable file is warned about and skipped without
+// aborting the remaining files.
 std::vector<char*> PHOENIX::readConfigFromFile( int argc, char** argv ) {
-    int index = 0;
-    std::string config = "";
+    std::vector<std::string>     configs;
+    std::vector<const char*>     cli;
+
+    for ( int i = 0; i < argc; ++i ) {
+        const std::string tok = argv[i] ? argv[i] : "";
+        if ( i > 0 && tok == "--config" ) {
+            if ( i + 1 < argc ) {
+                configs.emplace_back( argv[i + 1] ? argv[i + 1] : "" );
+                ++i;
+            } else {
+                PHOENIX::print::warn( "--config given without a file; ignoring.", PHOENIX::print::Style::ColorText );
+            }
+            continue;
+        }
+        cli.push_back( argv[i] );
+    }
+
+    // Synthesized tokens must outlive the returned pointers. A deque keeps its
+    // elements address-stable across push_back, so a later call can reuse it
+    // safely; the buffer is consumed immediately by the caller.
+    static std::deque<std::string> owned;
 
     std::vector<char*> buffer;
-    for ( int i = 0; i < argc; i++ ) {
-        buffer.push_back( argv[i] );
-    }
+    buffer.push_back( const_cast<char*>( cli.empty() || !cli[0] ? "PHOENIX" : cli[0] ) );
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--config", argc, argv ) ) == -1 )
-        return buffer;
-
-    while ( ( config = PHOENIX::CLIO::getNextStringInput( argv, argc, "config", ++index ) ) != "" ) {
+    for ( const std::string& config : configs ) {
         PHOENIX::print::info( "Reading configs from file: '" + config + "'", PHOENIX::print::Style::Secondary );
 
-        if ( not std::filesystem::exists( config ) ) {
+        if ( config.empty() || !std::filesystem::exists( config ) ) {
             PHOENIX::print::warn( "Config file '" + config + "' does not exist. Skipping.", PHOENIX::print::Style::ColorText );
-            return buffer;
+            continue;
+        }
+        std::ifstream file( config );
+        if ( !file.is_open() ) {
+            PHOENIX::print::warn( "Config file '" + config + "' could not be opened. Skipping.", PHOENIX::print::Style::ColorText );
+            continue;
         }
 
-        std::ifstream file( config );
         std::string line;
         while ( std::getline( file, line ) ) {
-            std::istringstream iss( line );
-            std::string word;
-            while ( iss >> word ) {
-                if ( word[0] == '#' )
-                    break;
-                buffer.push_back( strdup( word.c_str() ) );
+            for ( std::string& word : PHOENIX::CLIO::tokenizeConfigLine( line ) ) {
+                owned.push_back( std::move( word ) );
+                buffer.push_back( owned.back().data() );
             }
-            buffer.push_back( strdup( " " ) );
+            owned.emplace_back( " " ); // line separator (keyword blocks rely on it)
+            buffer.push_back( owned.back().data() );
         }
     }
+
+    // Explicit CLI tokens (config pairs already removed), in their original order.
+    for ( std::size_t i = 1; i < cli.size(); ++i )
+        buffer.push_back( const_cast<char*>( cli[i] ) );
 
     return buffer;
 }

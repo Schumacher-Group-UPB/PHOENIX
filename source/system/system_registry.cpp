@@ -116,7 +116,9 @@ namespace PHOENIX {
 
 void SystemParameters::resolveActiveSystem( int argc, char** argv ) {
     std::string selected;
-    const int idx = CLIO::findInArgv( "--system", argc, argv );
+    // Last match: an explicit CLI `--system` overrides the one embedded in an
+    // imported project's prepended runstring.
+    const int idx = CLIO::findInArgvLast( "--system", argc, argv );
     if ( idx != -1 ) {
         if ( idx + 1 >= argc || !argv[idx + 1] || argv[idx + 1][0] == '\0' )
             throw std::runtime_error( "--system requires a system name or path." );
@@ -142,35 +144,49 @@ void SystemParameters::initializeSystemValues() {
 }
 
 void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
-    const int flag = CLIO::findInArgv( "--system", argc, argv );
-    if ( flag == -1 ) return;
-
     const System::SystemDocument& doc = System::activeDocument();
-    for ( int i = flag + 2; i < argc; ) {
-        const std::string key = argv[i] ? argv[i] : "";
-        if ( isSeparator( argv[i] ) ) { ++i; continue; }
-        if ( !key.empty() && key[0] == '-' ) break; // next flag
+    // The `--system <name> <param> <value> ...` blocks are applied in argv order,
+    // so a later block overrides an earlier one. An explicit CLI block therefore
+    // wins over the block embedded in an imported project's prepended runstring.
+    for ( int flag = 0; flag < argc; ++flag ) {
+        if ( !argv[flag] || std::string( argv[flag] ) != "--system" ) continue;
+        int i = flag + 1;
+        if ( i >= argc ) continue;
+        const std::string block_name = argv[i] ? argv[i] : "";
+        ++i;
+        // A block naming a different system cannot contribute to the active
+        // document (its parameters may not exist here); skip it. An empty name
+        // is tolerated and treated as the active system.
+        if ( !block_name.empty() && block_name != system_name &&
+             block_name != system_source && block_name != System::activeSystemSourceName() )
+            continue;
 
-        const int pi = doc.findParameter( key );
-        if ( pi < 0 ) {
-            // Hard error: an unknown inline parameter must not fall back to the
-            // default silently.
-            throw std::runtime_error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
+        for ( ; i < argc; ) {
+            const std::string key = argv[i] ? argv[i] : "";
+            if ( isSeparator( argv[i] ) ) { ++i; continue; }
+            if ( !key.empty() && key[0] == '-' ) break; // next flag
+
+            const int pi = doc.findParameter( key );
+            if ( pi < 0 ) {
+                // Hard error: an unknown inline parameter must not fall back to
+                // the default silently.
+                throw std::runtime_error( "Unknown system parameter '" + key + "' for system '" + doc.name + "'." );
+            }
+            const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
+            if ( decl.derived_formula ) {
+                throw std::runtime_error( "System parameter '" + key + "' is derived and cannot be set." );
+            }
+            if ( i + 1 >= argc ) {
+                throw std::runtime_error( "Missing value for system parameter '" + key + "'." );
+            }
+            const std::string value = argv[i + 1] ? argv[i + 1] : "";
+            const ParamValue parsed = parseDeclValue( decl, value );
+            if ( const std::string err = validateDeclValue( decl, parsed ); !err.empty() ) {
+                throw std::runtime_error( "System parameter '" + key + "': " + err + "." );
+            }
+            setSystemValue( key, parsed );
+            i += 2;
         }
-        const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
-        if ( decl.derived_formula ) {
-            throw std::runtime_error( "System parameter '" + key + "' is derived and cannot be set." );
-        }
-        if ( i + 1 >= argc ) {
-            throw std::runtime_error( "Missing value for system parameter '" + key + "'." );
-        }
-        const std::string value = argv[i + 1] ? argv[i + 1] : "";
-        const ParamValue parsed = parseDeclValue( decl, value );
-        if ( const std::string err = validateDeclValue( decl, parsed ); !err.empty() ) {
-            throw std::runtime_error( "System parameter '" + key + "': " + err + "." );
-        }
-        setSystemValue( key, parsed );
-        i += 2;
     }
 }
 
@@ -301,7 +317,7 @@ const Envelope* SystemParameters::envelopeSlot( const std::string& name ) const 
 std::string SystemParameters::toSystemRunstring() const {
     const System::SystemDocument& doc = System::activeDocument();
     std::ostringstream ss;
-    ss << "--system " << ( system_name.empty() ? doc.name : system_name );
+    ss << "--system " << PHOENIX::CLIO::quoteArg( system_name.empty() ? doc.name : system_name );
     for ( const System::ParameterDecl& d : doc.params ) {
         if ( d.derived_formula ) continue; // recomputed at startup, never emitted
         const auto it = system_values.find( d.name );

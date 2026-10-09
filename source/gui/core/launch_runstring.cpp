@@ -7,6 +7,7 @@
 
 #include "backend/backend.hpp"
 #include "compute/device.hpp"
+#include "misc/commandline_io.hpp"
 #include "solver/solver_factory.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/system_parameters.hpp"
@@ -116,23 +117,12 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
 }
 
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
-    // Mirrors readConfigFromFile (source/system/config_readin.cpp): split on
-    // whitespace, '#' starts a comment, and a bare " " token terminates every
+    // The single quote-aware tokenizer shared with readConfigFromFile and
+    // --project import (source/misc/commandline_io.cpp): whitespace separated,
+    // double-quoted values kept intact, with a bare " " token terminating every
     // line so the keyword blocks (--jit/--autotune/--debug) stop where the line
     // does. system_initialization.cpp's isBlockSeparator() recognises that token.
-    std::vector<std::string> tokens;
-    std::istringstream       lines( runstring );
-    std::string              line;
-    while ( std::getline( lines, line ) ) {
-        std::istringstream iss( line );
-        std::string        word;
-        while ( iss >> word ) {
-            if ( word[0] == '#' ) break;
-            tokens.push_back( word );
-        }
-        tokens.push_back( " " );
-    }
-    return tokens;
+    return PHOENIX::CLIO::tokenizeRunstring( runstring );
 }
 
 std::string composeImportedRunstring( const std::string& project_runstring,

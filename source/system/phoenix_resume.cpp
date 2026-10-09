@@ -29,8 +29,10 @@ void restoreStateMatrix( Solver& solver, const PhoenixMatrix& m ) {
     auto& mc = solver.matrix;
     for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
         if ( slot.output_name != m.name && slot.name != m.name ) continue;
+        if ( slot.role != System::MatrixRole::State ) return; // only physical state is restorable
         MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
-        if ( h.state && h.complex_mat ) h.complex_mat->setFromHost( m.complex_data );
+        if ( m.is_complex && h.complex_mat ) h.complex_mat->setFromHost( m.complex_data );
+        else if ( !m.is_complex && h.real_mat ) h.real_mat->setFromHost( m.real_data );
         return;
     }
 }
@@ -129,7 +131,7 @@ bool applyLoadedProjectData( SimulationSession& session, PhoenixLoadData& projec
 
     if ( !projectExcludes( directive, "matrices" ) ) {
         for ( const auto& m : project.matrices ) {
-            if ( m.is_complex ) restoreStateMatrix( *solver, m );
+            restoreStateMatrix( *solver, m );
         }
         // The recorded execution plan is keyed by geometry; the grid is unchanged
         // after a same-grid resume, so no re-record is needed. (convertMatrices

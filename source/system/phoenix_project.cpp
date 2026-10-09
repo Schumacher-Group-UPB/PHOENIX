@@ -2,7 +2,6 @@
 
 #include "dsl/hash.hpp"
 #include "misc/matrix_io.hpp"
-#include "system/system_parameters.hpp"
 
 #include <nlohmann/json.hpp>
 #include "miniz_zip.h"
@@ -211,11 +210,12 @@ nlohmann::json manifestToJson( const PhoenixManifest& m ) {
     j["matrix_format"]   = m.matrix_format.empty() ? std::string( "npy" ) : m.matrix_format;
     j["members"]         = {
         { "config_runstring", "present" },
-        { "state", ( m.profile == "config-only" ) ? "absent" : "present" },
+        { "state", m.has_state ? "present" : "absent" },
         { "matrices", m.matrices },
         { "provenance", m.has_provenance ? "present" : "absent" },
         { "timeline", m.has_timeline ? "present" : "absent" },
         { "layout", m.has_layout ? "present" : "absent" },
+        { "panels", m.has_panels ? "present" : "absent" },
         { "snapshots", m.snapshots },
         { "system_definition", m.has_system_definition ? "present" : "absent" },
     };
@@ -261,8 +261,10 @@ PhoenixManifest manifestFromJson( const nlohmann::json& j ) {
             m.matrices = mb["matrices"].get<std::vector<std::string>>();
         if ( mb.contains( "snapshots" ) && mb["snapshots"].is_array() )
             m.snapshots = mb["snapshots"].get<std::vector<std::string>>();
+        m.has_state    = mb.value( "state", std::string( "absent" ) ) == "present";
         m.has_timeline = mb.value( "timeline", std::string( "absent" ) ) == "present";
         m.has_layout   = mb.value( "layout", std::string( "absent" ) ) == "present";
+        m.has_panels   = mb.value( "panels", std::string( "absent" ) ) == "present";
         m.has_provenance = mb.value( "provenance", std::string( "absent" ) ) == "present";
         m.has_system_definition = mb.value( "system_definition", std::string( "absent" ) ) == "present";
     }
@@ -451,10 +453,17 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     m.matrix_format  = in.matrix_format.empty() ? std::string( "npy" ) : in.matrix_format;
     m.saved_precision = in.precision;
     m.saved_N         = in.N;
-    for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
-    for ( const auto& snap : in.snapshots ) m.snapshots.push_back( snap.id );
+    // Only list state/matrices/snapshots this profile actually writes, so the
+    // manifest checklist never claims a member the archive does not contain.
+    if ( in.profile != PhoenixProfile::ConfigOnly ) {
+        for ( const auto& mat : in.matrices ) m.matrices.push_back( mat.name );
+        m.has_state = in.has_state;
+    }
+    if ( in.profile == PhoenixProfile::Full )
+        for ( const auto& snap : in.snapshots ) m.snapshots.push_back( snap.id );
     m.has_layout    = !in.layout_ini.empty();
     m.has_timeline  = !in.timeline_json.empty();
+    m.has_panels    = !in.panels_json.empty();
     m.has_provenance = true; // written for every profile below
     m.created       = nowStringIso();
     // The embedded system definition (every profile).
@@ -496,10 +505,11 @@ bool PhoenixProject::save( const std::string& path, const PhoenixSaveData& in, s
     if ( in.profile != PhoenixProfile::ConfigOnly ) {
         if ( in.has_state ) {
             nlohmann::json st;
-            st["t"]         = in.t;
-            st["dt"]        = in.dt;
-            st["iteration"] = in.iteration;
-            st["rng"]       = { { "engine", in.rng_engine }, { "seed", in.rng_seed }, { "step", in.rng_step } };
+            st["t"]            = in.t;
+            st["dt"]           = in.dt;
+            st["iteration"]    = in.iteration;
+            st["rng"]          = { { "engine", in.rng_engine }, { "seed", in.rng_seed }, { "step", in.rng_step } };
+            st["resume_ready"] = true; // clock + RNG position are a resumable state
             if ( !archive.writeMemberString( kState, st.dump( 2 ) ) ) {
                 err = archive.error();
                 return false;
@@ -742,10 +752,6 @@ bool PhoenixProject::convertMatrices( PhoenixLoadData& out, const std::string& w
         m = resizeMatrix( m, target_nr, target_nc );
     }
     return true;
-}
-
-std::string PhoenixProject::buildRunstring( const SystemParameters& sys ) {
-    return sys.toRunstring();
 }
 
 } // namespace PHOENIX

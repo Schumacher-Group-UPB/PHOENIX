@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -37,6 +38,42 @@ int findInArgv( const std::string& toFind, int argc, char** argv, int start = 0 
  * @param prefix Optional prefix stripped from @p argv before comparison.
  */
 int findInArgv( const std::vector<std::string>& toFind, int argc, char** argv, int start = 0, const std::string& prefix = "" );
+
+/**
+ * @brief Finds the LAST argv token equal to @p toFind (or matching any of
+ *        @p toFind), or -1.
+ *
+ * Duplicate-aware resolution: a run's effective value is the one that appears
+ * last, so a base configuration (e.g. an imported `.phoenix` runstring, which is
+ * prepended) is overridden by the explicit CLI tokens that follow it. Accumulating
+ * flags (`--output`, the trackers, `--envelope`) still iterate with the first-match
+ * findInArgv from a moving @c search index and are unaffected.
+ */
+int findInArgvLast( const std::string& toFind, int argc, char** argv );
+/** @brief Vector overload of findInArgvLast; see above. */
+int findInArgvLast( const std::vector<std::string>& toFind, int argc, char** argv, const std::string& prefix = "" );
+
+/**
+ * @brief Quote @p value for a runstring/config line when it would otherwise be
+ * split, commented out or empty. Values without whitespace, `#`, quotes or
+ * backslashes are returned unchanged so ordinary runstrings stay terse.
+ */
+std::string quoteArg( const std::string& value );
+
+/**
+ * @brief Tokenize one config/runstring line: whitespace separated, with
+ * double-quoted segments kept as a single token and `#` (outside quotes)
+ * starting a comment. Backslash escapes `"` and `\` inside a quoted segment.
+ */
+std::vector<std::string> tokenizeConfigLine( const std::string& line );
+
+/**
+ * @brief Flatten a multi-line runstring into argv-style tokens, appending one
+ * bare `" "` line-separator token per line (the keyword blocks `--jit` /
+ * `--autotune` / `--output` rely on it). This is the single tokenizer shared by
+ * `readConfigFromFile`, `--project import` and the GUI launch path.
+ */
+std::vector<std::string> tokenizeRunstring( const std::string& text );
 
 /**
  * @brief Case-insensitive shell-style glob match supporting '*' and '?'.

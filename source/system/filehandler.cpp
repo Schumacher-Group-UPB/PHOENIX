@@ -62,18 +62,20 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     // --workspace is the GUI's spelling for this folder; --path/--outputPath
     // keep working unchanged -- every example, notebook and baseline uses
     // --path.
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "path", "workspace", "outputPath" }, argc, argv, 0, "--" ) ) != -1 )
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "path", "workspace", "outputPath" }, argc, argv, "--" ) ) != -1 )
         outputPath = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
+    if ( outputPath.empty() )
+        outputPath = "data";
     if ( outputPath.back() != '/' )
         outputPath += "/";
     // The workspace is whatever --path resolved to. useRunSubdirectory() may
     // later move outputPath into a subfolder of it; workspacePath never moves.
     workspacePath = outputPath;
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( "--name", argc, argv ) ) != -1 )
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
 
-    if ( ( index = PHOENIX::CLIO::findInArgv( { "of", "outputFileType" }, argc, argv, 0, "--" ) ) != -1 ) {
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "of", "outputFileType" }, argc, argv, "--" ) ) != -1 ) {
         outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
     }
     // Normalise the long spellings to the on-disk extension and reject anything
@@ -558,12 +560,15 @@ void PHOENIX::FileHandler::outputListToFile( const std::string& path, std::vecto
         PHOENIX::print::error( "Unable to open '" + path + "' for purpose '" + name + "' for writing!" );
         return;
     }
-    for ( Type::uint32 i = 0; i < data[0].size(); i++ ) {
-        for ( Type::uint32 j = 0; j < data.size(); j++ ) {
-            if ( j >= data.size() )
+    if ( data.empty() )
+        return;
+    for ( std::size_t i = 0; i < data[0].size(); i++ ) {
+        for ( std::size_t j = 0; j < data.size(); j++ ) {
+            // Ragged columns are padded with NaN so every row has the same arity.
+            if ( i < data[j].size() )
+                fileout << std::setprecision( fileout_precision != -1 ? fileout_precision : 10 ) << data[j][i] << " ";
+            else
                 fileout << "NaN ";
-            continue;
-            fileout << std::setprecision( fileout_precision != -1 ? fileout_precision : 10 ) << data[j][i] << " ";
         }
         fileout << "\n";
     }
@@ -599,7 +604,13 @@ std::string PHOENIX::FileHandler::exportDir( ExportKind kind ) const {
 }
 
 std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
-    if ( files.find( name ) == files.end() ) {
+    // Reuse an already-open stream; a stream that was closed after a write (a
+    // matrix dump calls out.close()) is reopened so a second request for the same
+    // name does not silently write into a dead stream.
+    const auto existing = files.find( name );
+    if ( existing != files.end() && existing->second.is_open() )
+        return existing->second;
+    {
         const std::string path = toPath( name, filetype );
         // Ensure the target directory exists. History output can be enabled at
         // runtime (GUI/config/timeline) after startup, when no subdirectory was

@@ -76,6 +76,8 @@ class PhoenixProjectRoundTripTest(unittest.TestCase):
                                 state=state, profile="config+state")
             proj = load_phoenix(path)
             got = proj.state()
+            # state.json carries a `resume_ready` flag alongside the clock/RNG.
+            self.assertTrue(got.pop("resume_ready"))
             self.assertEqual(got, state)
 
     def test_config_only_has_no_matrices_or_state(self):
@@ -88,8 +90,30 @@ class PhoenixProjectRoundTripTest(unittest.TestCase):
             proj = load_phoenix(path)
             self.assertEqual(proj.profile, "config-only")
             self.assertEqual(proj.members["matrices"], [])
+            self.assertEqual(proj.members["state"], "absent")
             self.assertIsNone(proj.state())
             self.assertEqual(set(proj.matrices()), set())
+
+    def test_execution_mode_and_panels_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "em.phoenix")
+            PhoenixProject.save(
+                path,
+                runstring="--N 8 8",
+                matrices={"psi": np.zeros((8, 8), complex)},
+                state={"t": 1.0},
+                execution_mode="fused",
+                panels_json='{"panel": 1}',
+                profile="config+state",
+            )
+            proj = load_phoenix(path)
+            # execution_mode parity with the C++ writer.
+            self.assertEqual(proj.execution_mode, "fused")
+            self.assertEqual(proj.manifest["execution_mode"], "fused")
+            # config+state does not carry layout/panels, so the checklist is honest.
+            self.assertEqual(proj.manifest["members"]["panels"], "absent")
+            self.assertEqual(proj.manifest["members"]["state"], "present")
+            self.assertEqual(proj.manifest["members"]["matrices"], ["psi"])
 
     def test_full_snapshot_round_trip(self):
         snap = np.arange(12, dtype=np.float64).reshape(3, 4)

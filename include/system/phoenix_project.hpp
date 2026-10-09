@@ -15,8 +15,6 @@
 
 namespace PHOENIX {
 
-class SystemParameters;
-
 /**
  * @brief Save profiles. A higher profile is a strict superset of a lower one:
  * ```
@@ -95,7 +93,10 @@ struct PhoenixManifest {
      * no field and are `.npy`. Reader/writer extensions follow from it.
      */
     std::string               matrix_format = "npy";
-    bool                      has_layout = false, has_timeline = false, has_provenance = false; ///< Optional-member flags.
+    /// @brief Optional-member flags mirroring what save() actually wrote, so the
+    /// manifest checklist never claims a member that is not in the archive.
+    bool                      has_state = false, has_layout = false, has_timeline = false,
+                              has_provenance = false, has_panels = false;
     std::string               saved_precision;    ///< Precision the file was saved at.
     std::vector<int>          saved_N;            ///< Grid the file was saved at.
 
@@ -229,9 +230,6 @@ class PhoenixProject {
      */
     static bool convertMatrices( PhoenixLoadData& out, const std::string& want_precision,
                                  const std::vector<int>& want_N, std::string& err );
-
-    /** @brief Full CLI runstring for a system (convenience; = SystemParameters::toRunstring()). */
-    static std::string buildRunstring( const SystemParameters& sys );
 };
 
 } // namespace PHOENIX

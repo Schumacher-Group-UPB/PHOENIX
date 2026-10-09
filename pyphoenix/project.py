@@ -385,6 +385,11 @@ class PhoenixProject:
         return self._manifest.get("precision", "")
 
     @property
+    def execution_mode(self) -> str:
+        """Recorded execution strategy ("sequential" | "fused")."""
+        return self._manifest.get("execution_mode", "sequential")
+
+    @property
     def matrix_format(self) -> str:
         """Container the matrices/* members use ("npy"|"ash"|"txt")."""
         return self._matrix_format
@@ -456,8 +461,8 @@ class PhoenixProject:
     def save(cls, path, *, runstring="", matrices=None, state=None,
              profile="config+state", version=None, git_commit=None,
              hostname=None, backend=None, device=None, precision=None, grid=None,
-             iterator=None, rng=None, provenance_json=None, timeline_json=None,
-             layout_ini=None, panels_json=None, snapshots=None,
+             iterator=None, execution_mode=None, rng=None, provenance_json=None,
+             timeline_json=None, layout_ini=None, panels_json=None, snapshots=None,
              system_name=None, system_definition=None, system_hash=None,
              matrix_format="npy"):
         """Assemble and write a ``.phoenix`` project archive.
@@ -525,6 +530,7 @@ class PhoenixProject:
             "matrix_format": matrix_format,
             "grid": {"N": N, "L": L, "subgrids": subgrids, "boundary": boundary},
             "iterator": iterator or "",
+            "execution_mode": execution_mode or "sequential",
             "rng": {"engine": rng_engine, "seed": rng_seed, "step": rng_step},
             "members": {
                 "config_runstring": "present",
@@ -533,6 +539,7 @@ class PhoenixProject:
                 "provenance": "present",
                 "timeline": "present" if timeline_json else "absent",
                 "layout": "present" if layout_ini else "absent",
+                "panels": "present" if (panels_json and "panels" in members_allowed) else "absent",
                 "snapshots": [s.get("id", "") for s in snapshots] if "snapshots" in members_allowed else [],
                 "system_definition": "present" if has_system_definition else "absent",
             },
@@ -564,6 +571,7 @@ class PhoenixProject:
                     "dt": state.get("dt", 0.0),
                     "iteration": state.get("iteration", 0),
                     "rng": {"engine": rng_engine, "seed": rng_seed, "step": rng_step},
+                    "resume_ready": True,
                 }, indent=2))
 
             if write_matrices:

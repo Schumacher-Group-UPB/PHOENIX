@@ -772,8 +772,9 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
 
     for ( int i = 0; i < size(); i++ ) {
         if ( load_path[i] != "" ) {
-            // File-loaded spatial component
-            ss << flag << " load " << load_path[i]
+            // File-loaded spatial component (quote the path in the external
+            // `--envelope` grammar, which is re-tokenized quote-aware).
+            ss << flag << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path[i] ) : load_path[i] )
                << " " << amp[i] << " " << s_behavior[i] << " " << s_pol[i];
         } else {
             // Parametric spatial component — named-parameter syntax
@@ -803,7 +804,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             if ( ( j < (int)temporal_term.size() ? temporal_term[(std::size_t)j] : 0 ) != i )
                 continue;
             if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
-                ss << " time load " << load_path_temporal[j];
+                ss << " time load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path_temporal[j] ) : load_path_temporal[j] );
             else
                 ss << " time " << s_temp[j] << " " << t0[j] << " " << sigma[j] << " " << freq[j];
         }

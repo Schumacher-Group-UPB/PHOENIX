@@ -1457,7 +1457,7 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
     // whether they see the requested backend or the default. Applying it twice
     // is harmless — the setter is idempotent — so the loop below need not skip it.
     const auto apply_one = [&]( const ParameterDescriptor& d, const std::string& key ) {
-        const int idx = CLIO::findInArgv( std::vector<std::string>{ key }, argc, argv, 0, "--" );
+        const int idx = CLIO::findInArgvLast( std::vector<std::string>{ key }, argc, argv, "--" );
         if ( idx == -1 || idx + 1 >= argc ) return;
         try {
             d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
@@ -1499,7 +1499,9 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
             }
         }
         const std::string prefix = d.is_flag ? "-" : "--";
-        const int idx = CLIO::findInArgv( keys, argc, argv, 0, prefix );
+        // Last match: an explicit CLI token overrides an earlier one (the
+        // imported `.phoenix` runstring is prepended as the base).
+        const int idx = CLIO::findInArgvLast( keys, argc, argv, prefix );
         if ( idx == -1 ) continue;
 
         if ( d.is_flag ) {

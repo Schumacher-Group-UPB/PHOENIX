@@ -2,6 +2,7 @@
 
 #include "system/definition/active_system.hpp"
 #include "system/phoenix_project.hpp"
+#include "misc/commandline_io.hpp"
 
 #include <sstream>
 
@@ -9,26 +10,19 @@ namespace PHOENIX {
 
 namespace {
 // Tokenize a config.runstring exactly the way readConfigFromFile() flattens a
-// config file: whitespace-split each line, and push one " " line-separator token
-// per line (the keyword blocks --jit/--autotune/--debug rely on it).
+// config file (quote-aware, one " " line-separator token per line). This is the
+// single tokenizer shared with the CLI/config/GUI paths.
 std::vector<std::string> tokenizeRunstring( const std::string& runstring ) {
-    std::vector<std::string> tokens;
-    std::istringstream       lines( runstring );
-    std::string              line;
-    while ( std::getline( lines, line ) ) {
-        std::istringstream iss( line );
-        std::string        word;
-        while ( iss >> word ) {
-            if ( word[0] == '#' ) break;
-            tokens.push_back( word );
-        }
-        tokens.push_back( " " );
-    }
-    return tokens;
+    return PHOENIX::CLIO::tokenizeRunstring( runstring );
 }
 } // namespace
 
 std::string stripRunstringPaths( const std::string& runstring ) {
+    // Drop output-location directives so a ported/cluster run writes where the
+    // importing invocation says, not where the project was created. Both the
+    // canonical spelling and every accepted alias are removed, together with an
+    // absolute `--timeline` (the project's embedded timeline.json is used
+    // instead), and the surviving tokens are re-quoted.
     std::ostringstream out;
     std::istringstream lines( runstring );
     std::string        line;
@@ -37,22 +31,20 @@ std::string stripRunstringPaths( const std::string& runstring ) {
         if ( !first_line ) out << '\n';
         first_line = false;
 
-        std::istringstream iss( line );
-        std::string        word;
         std::vector<std::string> keep;
-        while ( iss >> word ) {
-            if ( word[0] == '#' ) break;
-            if ( word == "--path" ) {
-                std::string val;       // skip the path value
-                if ( iss >> val ) {}
+        std::vector<std::string> toks = PHOENIX::CLIO::tokenizeConfigLine( line );
+        for ( std::size_t i = 0; i < toks.size(); ++i ) {
+            const std::string& word = toks[i];
+            if ( word == "--path" || word == "--workspace" || word == "--outputPath"
+                 || word == "--config" || word == "--timeline" ) {
+                ++i; // skip the directive's value
                 continue;
             }
-            if ( word == "--config" ) continue;
             keep.push_back( word );
         }
         for ( std::size_t k = 0; k < keep.size(); ++k ) {
             if ( k ) out << ' ';
-            out << keep[k];
+            out << PHOENIX::CLIO::quoteArg( keep[k] );
         }
     }
     return out.str();
