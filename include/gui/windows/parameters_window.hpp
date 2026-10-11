@@ -105,10 +105,9 @@ class ParametersWindow {
     /** @brief CUDA device combo populated from Compute::Device (restart-required). */
     void renderDeviceCombo( GuiContext& ctx, const ParameterDescriptor& d );
 
-    /** @brief dt_schedule row editor (add/remove/sort), applied under ScopedSolverPause. */
+    /** @brief dt_schedule summary row (count + sparkline) with a button that opens
+     *         the dedicated dt Schedule window. */
     void renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d );
-    std::vector<std::pair<Type::real, Type::real>> schedule_edit_; ///< dt_schedule edit buffer
-    bool schedule_synced_ = false; ///< whether the edit buffer was seeded
 
     /** @brief Restart-required changes pending user acknowledgement. */
     std::vector<std::string> pending_restart_list_; ///< "name (value)" entries

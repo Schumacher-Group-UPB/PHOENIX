@@ -85,6 +85,12 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     table.push_back( { "Parameters", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); },
                        &w.parameters.open } );
 
+    // dt Schedule is host-side (it edits SystemParameters::dt_schedule directly),
+    // so like Parameters it is listed in BOTH modes.
+    table.push_back( { "dt Schedule##dtsched", "dt Schedule",
+                       []( GuiContext& c ) { c.windows.dt_schedule.render( c ); },
+                       &w.dt_schedule.open } );
+
     // Tier 2. Listed in BOTH modes on purpose: after a Stop the snapshot list
     // (host copies) and the recorded timeline are still worth reading, and the
     // output cadence is worth setting before the next launch. The actions that

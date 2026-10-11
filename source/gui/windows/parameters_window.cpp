@@ -19,7 +19,9 @@
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/mini_plot.hpp"
 #include "gui/widgets/plot_controls.hpp"
+#include "gui/windows/window_registry.hpp"
 
 namespace PHOENIX::Gui {
 namespace {
@@ -227,14 +229,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
     if ( saved_defaults_.empty() )
         captureDefaults( sys );
 
-    const auto* dt_sched_desc = ParameterRegistry::findParameter( "--dt-adaptive" );
-    if ( !schedule_synced_ && dt_sched_desc && dt_sched_desc->get ) {
-        const ParamValue cur = dt_sched_desc->get( sys );
-        if ( auto* s = std::get_if<std::string>( &cur ) )
-            schedule_edit_ = decodeDtSchedule( *s );
-        schedule_synced_ = true;
-    }
-
     // In Setup mode the run does not exist yet, so "can this be applied to a
     // live solver?" is the wrong question — the only one that matters is whether
     // the registry can write it at all. See editableIn() in parameter_registry.hpp.
@@ -395,7 +389,6 @@ void ParametersWindow::render( GuiContext& ctx ) {
             if ( it != saved_defaults_.end() ) d.set( sys, it->second );
         }
         ctx.solver_ctl.markParametersDirty();
-        schedule_synced_ = false; // re-read the schedule on the next frame
         pending_.clear();         // drop anything staged against the old baseline
     }
     sectionCardEnd();
@@ -522,55 +515,50 @@ void ParametersWindow::renderDeviceCombo( GuiContext& ctx, const ParameterDescri
 void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
     auto& sys = ctx.system();
 
-    ImGui::TextDisabled( "trigger time (ps) -> dt (ps)" );
-    ImGui::SameLine();
-    if ( ghostButton( "Load##sched" ) ) {
-        if ( d.get ) {
-            const ParamValue cur = d.get( sys );
-            if ( auto* s = std::get_if<std::string>( &cur ) )
-                schedule_edit_ = decodeDtSchedule( *s );
+    // The dedicated dt Schedule window owns the editing buffer; here we only
+    // summarise the live value and offer a way in. Decode fresh every frame so
+    // the summary tracks edits made in that window.
+    std::vector<std::pair<Type::real, Type::real>> sched;
+    if ( d.get ) {
+        const ParamValue cur = d.get( sys );
+        if ( const auto* s = std::get_if<std::string>( &cur ) )
+            sched = decodeDtSchedule( *s );
+    }
+
+    if ( sched.empty() ) {
+        ImGui::TextDisabled( "no triggers" );
+    } else {
+        Type::real dt_lo = sched.front().second, dt_hi = sched.front().second;
+        for ( const auto& e : sched ) {
+            dt_lo = std::min( dt_lo, e.second );
+            dt_hi = std::max( dt_hi, e.second );
         }
+        ImGui::TextDisabled( "%zu point%s  \xc2\xb7  dt %.4g .. %.4g ps", sched.size(),
+                             sched.size() == 1 ? "" : "s", (double)dt_lo, (double)dt_hi );
     }
+
     ImGui::SameLine();
-    if ( dangerButton( "Clear##sched" ) )
-        schedule_edit_.clear();
+    if ( accentButton( "Edit Schedule...##dtsched_open" ) )
+        ctx.windows.dt_schedule.open = true;
+    if ( ImGui::IsItemHovered() )
+        ImGui::SetTooltip( "Open the dt Schedule window: a timeline of trigger time -> dt,\n"
+                           "with draggable handles. Edits apply from the next trigger time\n"
+                           ">= the current t (the solver cursor is monotonic)." );
 
-    std::vector<size_t> to_erase;
-    bool changed = false;
-    for ( size_t i = 0; i < schedule_edit_.size(); ++i ) {
-        ImGui::PushID( (int)i );
-        double t = (double)schedule_edit_[i].first;
-        double dt = (double)schedule_edit_[i].second;
-        ImGui::SetNextItemWidth( 75.f );
-        const bool t_ch = dragOrEditDouble( "t##sched", &t, 0.f, 0.0, 0.0, "%.5g" );
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth( 75.f );
-        const bool dt_ch = dragOrEditDouble( "dt##sched", &dt, 0.f, 0.0, 0.0, "%.5g" );
-        ImGui::SameLine();
-        if ( dangerButton( ICON_XMARK "##sched" ) ) to_erase.push_back( i );
-        if ( t_ch || dt_ch ) {
-            schedule_edit_[i].first = (Type::real)t;
-            schedule_edit_[i].second = (Type::real)dt;
-            changed = true;
-        }
-        ImGui::PopID();
-    }
-    for ( size_t i = to_erase.size(); i-- > 0; )
-        schedule_edit_.erase( schedule_edit_.begin() + to_erase[i] );
-    if ( !to_erase.empty() ) changed = true;
+    // Compact dt-profile sparkline (in schedule order, x = point index).
+    if ( sched.size() >= 2 ) {
+        std::vector<float> ys;
+        ys.reserve( sched.size() );
+        for ( const auto& e : sched ) ys.push_back( (float)e.second );
 
-    if ( ghostButton( "Add row##sched" ) ) {
-        schedule_edit_.emplace_back( 0.0, 0.0 );
-        changed = true;
-    }
-
-    if ( changed ) {
-        std::sort( schedule_edit_.begin(), schedule_edit_.end(),
-                   []( const auto& a, const auto& b ) { return a.first < b.first; } );
-        // The schedule editor owns its own buffer, so it applies directly rather
-        // than through the staging path (a staged schedule could not be shown or
-        // reset consistently from the row editor).
-        commitParameter( ctx, d, ParamValue{ encodeDtSchedule( schedule_edit_ ) } );
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const float  w  = std::min( ImGui::GetContentRegionAvail().x, 260.f );
+        const float  h  = 22.f;
+        drawMiniHistPlot( ImGui::GetWindowDrawList(), p0, ImVec2( p0.x + w, p0.y + h ),
+                          ys.data(), (int)ys.size(),
+                          ImGui::GetColorU32( Theme::withAlpha( Theme::accent(), 0.9f ) ),
+                          nullptr );
+        ImGui::Dummy( ImVec2( w, h ) );
     }
 }
 

@@ -10,6 +10,7 @@
 #include "gui/windows/benchmark_window.hpp"
 #include "gui/windows/control_window.hpp"
 #include "gui/windows/developer_window.hpp"
+#include "gui/windows/dt_schedule_window.hpp"
 #include "gui/windows/history_matrix_window.hpp"
 #include "gui/windows/menu_bar.hpp"
 #include "gui/windows/mode_window.hpp"
@@ -47,6 +48,7 @@ struct WindowRegistry {
     /** @brief Ordinary closable windows that exist in BOTH modes, unlike Control. */
     SnapshotsWindow     snapshots;
     ParametersWindow    parameters;           ///< Live editing of runtime parameters.
+    DtScheduleWindow    dt_schedule;          ///< Interactive timeline editor for the dt schedule.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
     ObservablesWindow   observables;          ///< User-defined figures of merit.
     TopologyWindow      topology;             ///< Topological-charge / vortex tracker.
