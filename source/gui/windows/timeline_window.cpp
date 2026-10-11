@@ -2,9 +2,12 @@
 
 #include "gui/windows/timeline_window.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include "imgui.h"
+#include "implot.h"
 #include "nfd.h"
 #include "solver/solver.hpp"
 #include "gui/core/gui_context.hpp"
@@ -25,6 +28,26 @@ const char* categoryLabel( EventCategory cat ) {
         case EventCategory::Snapshot:   return "Snapshot";
         case EventCategory::ManualEdit: return "Manual Edit";
         default:                        return "Parameter";
+    }
+}
+
+/** @brief Vertical lane (row) each category is drawn in, top to bottom. */
+int categoryLane( EventCategory cat ) {
+    switch ( cat ) {
+        case EventCategory::Envelope:   return 1;
+        case EventCategory::Snapshot:   return 2;
+        case EventCategory::ManualEdit: return 3;
+        default:                        return 0;
+    }
+}
+
+/** @brief Theme colour per category (also used by the strip's manual legend). */
+ImVec4 categoryColor( EventCategory cat ) {
+    switch ( cat ) {
+        case EventCategory::Envelope:   return Theme::success();
+        case EventCategory::Snapshot:   return Theme::warning();
+        case EventCategory::ManualEdit: return Theme::danger();
+        default:                        return Theme::accent();
     }
 }
 
@@ -151,6 +174,195 @@ void TimelineWindow::render( GuiContext& ctx ) {
     ImGui::SeparatorText( "Timeline I/O" );
     body_io();
 
+    ImGui::SeparatorText( "Event Timeline" );
+    {
+        if ( ghostButton( "Reset replay##tlreset" ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            rec.timeline->resetReplay();
+        }
+        attachTooltip( "Clear every event's applied flag and rewind the replay cursor, so events\n"
+                       "at or before the current time fire again." );
+        ImGui::SameLine();
+        if ( ghostButton( "Reset view##tlfit" ) )
+            fit_next_ = true;
+        attachTooltip( "Re-fit the timeline axes (middle-double-click also fits)." );
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        if ( rec.timeline->time_offset != Type::real( 0 ) )
+            ImGui::TextDisabled( "replay offset %.4g ps", (double)rec.timeline->time_offset );
+        else
+            ImGui::TextDisabled( "%zu events", rec.timeline->eventCount() );
+
+        auto&        events = rec.timeline->events;
+        const double t_now  = (double)sys.p.t;
+        // Events are plotted at their raw sim_time (the table's frame); the
+        // replay head sits at t_now + offset so it aligns with that frame.
+        const double head = t_now + (double)rec.timeline->time_offset;
+
+        double x_hi = std::max<double>( (double)sys.t_max, std::max( t_now, head ) );
+        for ( const auto& e : events ) x_hi = std::max( x_hi, (double)e.sim_time );
+        if ( x_hi <= 0.0 ) x_hi = 1.0;
+        x_hi *= 1.05;
+
+        // Free the left-double-click binding so it can select; middle-double-click
+        // still fits. Restored unconditionally after the plot.
+        ImPlotInputMap&        imap      = ImPlot::GetInputMap();
+        const ImGuiMouseButton saved_fit = imap.Fit;
+        imap.Fit                         = ImGuiMouseButton_Middle;
+
+        const ImPlotCond lim_cond = fit_next_ ? ImPlotCond_Always : ImPlotCond_Once;
+        fit_next_                 = false;
+
+        int  hover_pt = -1;
+        int  ctx_pt   = -1;
+        bool open_ctx = false;
+
+        if ( ImPlot::BeginPlot( "##tltimeline", ImVec2( -1.f, 116.f ),
+                                ImPlotFlags_NoTitle | ImPlotFlags_NoLegend ) ) {
+            ImPlot::SetupAxes( "time (ps)", nullptr );
+            ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, x_hi, lim_cond );
+            ImPlot::SetupAxisLimits( ImAxis_Y1, -0.6, 3.6, lim_cond );
+
+            static const double      lane_y[4]   = { 0.0, 1.0, 2.0, 3.0 };
+            static const char* const lane_lbl[4] = { "Parameter", "Envelope", "Snapshot", "Manual Edit" };
+            ImPlot::SetupAxisTicks( ImAxis_Y1, lane_y, 4, lane_lbl );
+
+            // Grey band = events the replay cursor has already passed; they will
+            // not fire again until Reset replay.
+            if ( head > 0.0 ) {
+                const ImVec2 pos = ImPlot::GetPlotPos();
+                const ImVec2 sz  = ImPlot::GetPlotSize();
+                const float  xn  = ImPlot::PlotToPixels( std::min( head, x_hi ), 0.0 ).x;
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    pos, ImVec2( xn, pos.y + sz.y ), IM_COL32( 150, 150, 150, 30 ) );
+            }
+
+            // Replay head.
+            {
+                double     h = head;
+                ImPlotSpec spec;
+                spec.LineColor  = ImVec4( 1.f, 0.2f, 0.2f, 0.9f );
+                spec.LineWeight = 1.5f;
+                ImPlot::PlotInfLines( "now", &h, 1, spec );
+            }
+
+            // One draggable marker per event, coloured by category. Applied events
+            // and already-passed ones are dimmed.
+            for ( int i = 0; i < (int)events.size(); ++i ) {
+                double px = (double)events[i].sim_time;
+                double py = (double)categoryLane( events[i].category );
+
+                ImVec4 col = categoryColor( events[i].category );
+                if ( events[i].applied || px < head ) col = Theme::withAlpha( col, 0.45f );
+                if ( i == selected_event_ )           col = ImVec4( 1.f, 1.f, 1.f, 1.f );
+
+                if ( ImPlot::DragPoint( i, &px, &py, col, ( i == selected_event_ ) ? 6.f : 4.f,
+                                        ImPlotDragToolFlags_NoCursors ) ) {
+                    const double nx = std::max( 0.0, px );
+                    // Horizontal only: the lane (y) is fixed by category. Write
+                    // under a pause (the solver reads the same timeline). The list
+                    // is re-sorted once, on release, so the drag id stays stable.
+                    if ( nx != (double)events[i].sim_time ) {
+                        ScopedSolverPause pause( ctx.solver_ctl );
+                        events[i].sim_time = (Type::real)nx;
+                    }
+                    if ( selected_event_ != i ) {
+                        selected_event_     = i;
+                        scroll_to_selected_ = true;
+                    }
+                    dragging_event_ = i;
+                }
+            }
+
+            // Hover/click hit test in pixel space.
+            if ( ImPlot::IsPlotHovered() ) {
+                const ImVec2 mouse = ImGui::GetIO().MousePos;
+                float        best  = 10.f * 10.f;
+                for ( int i = 0; i < (int)events.size(); ++i ) {
+                    const ImVec2 sp = ImPlot::PlotToPixels(
+                        (double)events[i].sim_time, (double)categoryLane( events[i].category ) );
+                    const float dd = ( sp.x - mouse.x ) * ( sp.x - mouse.x ) +
+                                     ( sp.y - mouse.y ) * ( sp.y - mouse.y );
+                    if ( dd < best ) {
+                        best     = dd;
+                        hover_pt = i;
+                    }
+                }
+
+                if ( hover_pt >= 0 ) {
+                    const auto& e = events[hover_pt];
+                    ImGui::SetTooltip( "%s  \xc2\xb7  %s\n%s\nt = %.5g ps   %s",
+                                       categoryLabel( e.category ), e.key.c_str(), e.value.c_str(),
+                                       (double)e.sim_time, e.applied ? "applied" : "pending" );
+                }
+
+                if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && hover_pt >= 0 ) {
+                    if ( selected_event_ != hover_pt ) {
+                        selected_event_     = hover_pt;
+                        scroll_to_selected_ = true;
+                    }
+                }
+                if ( ImGui::IsMouseClicked( ImGuiMouseButton_Right ) ) {
+                    ctx_pt   = hover_pt;
+                    open_ctx = true;
+                }
+            }
+
+            ImPlot::EndPlot();
+        }
+        imap.Fit = saved_fit;
+
+        // Sort once the gesture ends (keeps the drag id stable mid-drag), then
+        // re-locate the moved event by content so the selection follows it —
+        // the same re-locate the numeric t edit uses.
+        if ( dragging_event_ >= 0 && ImGui::IsMouseReleased( ImGuiMouseButton_Left ) ) {
+            ScopedSolverPause pause( ctx.solver_ctl );
+            if ( dragging_event_ < (int)events.size() ) {
+                const TimelineEvent moved = events[dragging_event_];
+                rec.timeline->resort();
+                selected_event_ = -1;
+                for ( int i = 0; i < (int)events.size(); ++i ) {
+                    const auto& c = events[i];
+                    if ( c.sim_time == moved.sim_time && c.iteration == moved.iteration &&
+                         c.category == moved.category && c.key == moved.key &&
+                         c.value == moved.value ) {
+                        selected_event_ = i;
+                        break;
+                    }
+                }
+            }
+            dragging_event_ = -1;
+        }
+
+        if ( open_ctx )
+            ImGui::OpenPopup( "##tl_ctx" );
+        if ( ImGui::BeginPopup( "##tl_ctx" ) ) {
+            if ( ctx_pt >= 0 && ctx_pt < (int)events.size() ) {
+                selected_event_     = ctx_pt;
+                scroll_to_selected_ = true;
+                if ( ImGui::MenuItem( "Delete event" ) ) {
+                    ScopedSolverPause pause( ctx.solver_ctl );
+                    events.erase( events.begin() + ctx_pt );
+                    if ( selected_event_ >= (int)events.size() )
+                        selected_event_ = (int)events.size() - 1;
+                }
+            } else {
+                ImGui::TextDisabled( "No event here" );
+            }
+            ImGui::EndPopup();
+        }
+
+        // Manual legend (DragPoint draws its own markers, so ImPlot's legend is
+        // not used).
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled( "lanes:" );
+        for ( int c = 0; c < 4; ++c ) {
+            ImGui::SameLine();
+            ImGui::TextColored( categoryColor( (EventCategory)c ), "\xe2\x96\xa0 %s",
+                                categoryLabel( (EventCategory)c ) );
+        }
+    }
+
     ImGui::Separator();
 
     const float avail_x = ImGui::GetContentRegionAvail().x;
@@ -179,6 +391,10 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 bool is_sel = ( i == selected_event_ );
                 if ( ImGui::Selectable( tbuf, &is_sel, ImGuiSelectableFlags_SpanAllColumns ) )
                     selected_event_ = i;
+                if ( i == selected_event_ && scroll_to_selected_ ) {
+                    ImGui::SetScrollHereY( 0.5f );
+                    scroll_to_selected_ = false;
+                }
                 ImGui::TableSetColumnIndex( 2 );
                 ImGui::TextUnformatted( categoryLabel( e.category ) );
                 ImGui::TableSetColumnIndex( 3 );
