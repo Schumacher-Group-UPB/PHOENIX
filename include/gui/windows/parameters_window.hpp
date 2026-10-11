@@ -7,6 +7,7 @@
 
 #ifdef SFML_RENDER
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -82,6 +83,12 @@ class ParametersWindow {
     std::map<std::string, ParamValue> pending_;
     /** @brief ImSpinner animation phase for the Live Apply indicator. */
     float spinner_nextdot_ = 0.f;
+
+    /**
+     * @brief Per-category section expand/collapse state (indexed by ParamCategory).
+     *        All expanded by default.
+     */
+    std::array<bool, 10> category_open_ = { true, true, true, true, true, true, true, true, true, true };
 
     /** @brief Label column for one parameter row (caller draws the editor in the same row). */
     void renderParamLabel( const ParameterDescriptor& d, float label_col );

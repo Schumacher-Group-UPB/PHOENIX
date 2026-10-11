@@ -100,7 +100,7 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
     const ImVec2    row     = ImGui::GetCursorScreenPos();
     const bool      on      = live_apply_;
 
-    // Spinner slot at the head of the row, positioned explicitly so the toggle
+    // Spinner slot at the head of the row, positioned explicitly so the switch
     // anchors to the row's top-left rather than the spinner's line box.
     spinner_nextdot_ -= on ? 0.07f : 0.010f;
     const ImColor spin_col = on ? ImColor( Theme::success() )
@@ -114,14 +114,18 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
                               : "Live Apply is off: edits are staged" );
     ImGui::SetCursorScreenPos( ImVec2( row.x + 2.f * kSpinR + spacing, row.y ) );
 
-    if ( switchControl( "##live_apply", live_apply_, "Live Apply",
-                        "When on, parameter edits are applied to the running solver immediately.\n"
-                        "When off, edits are staged (soft yellow) until you press Apply Now." ) ) {
-        // Turning Live Apply on flushes anything staged while it was off.
-        if ( live_apply_ ) applyPending( ctx );
-    }
+    // Row 1: the mode switch, with a subtitle explaining what it does now.
+    const bool changed = switchControlTitled(
+        "##live_apply", live_apply_, "Live Apply",
+        on ? "Edits apply to the running solver immediately"
+           : "Edits are staged until you press Apply Now",
+        "When on, parameter edits are applied to the running solver immediately.\n"
+        "When off, edits are staged (soft yellow) until you press Apply Now." );
+    // Turning Live Apply on flushes anything staged while it was off.
+    if ( changed && live_apply_ ) applyPending( ctx );
 
-    ImGui::SameLine();
+    // Row 2: the batch action + how much is staged.
+    ImGui::Spacing();
     const bool has_pending = !pending_.empty();
     {
         ScopedDisabled lock( !has_pending );
@@ -134,8 +138,6 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored( Theme::warning(), "%d staged", (int)pending_.size() );
     }
-
-    ImGui::Separator();
 }
 
 void ParametersWindow::proposeParameter( GuiContext& ctx, const ParameterDescriptor& d,
@@ -216,7 +218,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
     auto& sys = ctx.system();
 
-    ImGui::SetNextWindowSize( ImVec2( 380, 580 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSize( ImVec2( 460, 680 ), ImGuiCond_FirstUseEver );
+    ImGui::SetNextWindowSizeConstraints( ImVec2( 380, 240 ), ImVec2( 10000, 10000 ) );
     beginWindow( ctx, "Parameters", &open );
 
     // "Revert to Default" restores the values captured the first time the window
@@ -237,7 +240,10 @@ void ParametersWindow::render( GuiContext& ctx ) {
     // the registry can write it at all. See editableIn() in parameter_registry.hpp.
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
+    // Editing mode card: Live Apply switch + the batch Apply Now action.
+    sectionCardBegin( "##edit_card" );
     renderLiveApplyHeader( ctx );
+    sectionCardEnd();
 
     // Group the visible rows by category first, so each section's table can size
     // its label column to the rows it will actually draw.
@@ -268,8 +274,17 @@ void ParametersWindow::render( GuiContext& ctx ) {
     const float char_w      = ImGui::CalcTextSize( "M" ).x;
 
     for ( auto& g : groups ) {
-        ImGui::Separator();
-        if ( !ImGui::CollapsingHeader( categoryTitle( g.cat ) ) ) continue;
+        const std::string title = categoryTitle( g.cat );
+        const int         ci    = static_cast<int>( g.cat );
+
+        sectionCardBegin( ( std::string( "##cat_" ) + title ).c_str() );
+        const SectionHeaderResult hdr = collapsibleSection(
+            ( std::string( "cat" ) + title ).c_str(), title.c_str(), category_open_[ci] );
+        category_open_[ci] = hdr.open;
+        if ( !hdr.open ) {
+            sectionCardEnd();
+            continue;
+        }
 
         // Fixed label column: the average label width plus a few characters
         // (your "average length + a few" rule), clamped so one long name cannot
@@ -280,8 +295,10 @@ void ParametersWindow::render( GuiContext& ctx ) {
         const float avg       = g.rows.empty() ? 0.f : sum / (float)g.rows.size();
         const float label_col = std::clamp( avg + 4.f * char_w, 8.f * char_w, 22.f * char_w );
 
-        const std::string     tid    = std::string( "##ptbl_" ) + categoryTitle( g.cat );
-        const ImGuiTableFlags tflags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX;
+        const std::string     tid    = std::string( "##ptbl_" ) + title;
+        const ImGuiTableFlags tflags = ImGuiTableFlags_SizingFixedFit |
+                                       ImGuiTableFlags_NoPadOuterX |
+                                       ImGuiTableFlags_BordersInnerH;
         if ( ImGui::BeginTable( tid.c_str(), 3, tflags ) ) {
             ImGui::TableSetupColumn( "label", ImGuiTableColumnFlags_WidthFixed, label_col );
             ImGui::TableSetupColumn( "editor", ImGuiTableColumnFlags_WidthStretch );
@@ -358,10 +375,11 @@ void ParametersWindow::render( GuiContext& ctx ) {
             }
             ImGui::EndTable();
         }
+        sectionCardEnd();
     }
 
-    ImGui::Separator();
-
+    // Defaults & actions card.
+    sectionCardBegin( "##defaults_card" );
     if ( any_invalid )
         ImGui::TextColored( Theme::danger(),
                             "Invalid value \xe2\x80\x94 correct it to apply." );
@@ -380,6 +398,7 @@ void ParametersWindow::render( GuiContext& ctx ) {
         schedule_synced_ = false; // re-read the schedule on the next frame
         pending_.clear();         // drop anything staged against the old baseline
     }
+    sectionCardEnd();
 
     renderRestartPopup();
 
