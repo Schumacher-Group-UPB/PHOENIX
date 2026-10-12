@@ -36,20 +36,36 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
             }
             ImGui::EndMenu();
         }
-        if ( ImGui::BeginMenu( "Windows" ) ) {
-            // Bound-pointer toggle (checked state = window open).
-            ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
+        // Windows are grouped by function instead of one flat list. Every item
+        // is a bound-pointer toggle (checked state = window open), except the
+        // Envelope Editor, which spawns a new editor instance.
+        if ( ImGui::BeginMenu( "Configure" ) ) {
+            ImGui::MenuItem( "Parameters", nullptr, &w.parameters.open );
             ImGui::MenuItem( "\xCE\x94t Schedule", nullptr, &w.dt_schedule.open );
-            ImGui::MenuItem( "Overview",      nullptr, &w.overview.open );
-            ImGui::MenuItem( "Observables",   nullptr, &w.observables.open );
-            ImGui::MenuItem( "Topology",      nullptr, &w.topology.open );
-            ImGui::MenuItem( "Mode",          nullptr, &w.mode.open );
-            if ( ImGui::MenuItem( "Envelope Editor", "E" ) )
-                ctx.env_editors.add( ctx );
-            ImGui::MenuItem( "Snapshots",     nullptr, &w.snapshots.open );
+            ImGui::EndMenu();
+        }
+        if ( ImGui::BeginMenu( "Analysis" ) ) {
+            ImGui::MenuItem( "Overview",       nullptr, &w.overview.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
             ImGui::MenuItem( "Kymograph",      nullptr, &w.tracked_cuts.open );
-            ImGui::MenuItem( "Benchmarking",   nullptr, &w.benchmark.open );
+            ImGui::MenuItem( "Observables",    nullptr, &w.observables.open );
+            ImGui::MenuItem( "Topology",       nullptr, &w.topology.open );
+            ImGui::MenuItem( "Mode",           nullptr, &w.mode.open );
+            ImGui::EndMenu();
+        }
+        if ( ImGui::BeginMenu( "Envelopes" ) ) {
+            if ( ImGui::MenuItem( "New Envelope Editor", "E" ) )
+                ctx.env_editors.add( ctx );
+            ImGui::EndMenu();
+        }
+        if ( ImGui::BeginMenu( "Data" ) ) {
+            ImGui::MenuItem( "Snapshots", nullptr, &w.snapshots.open );
+            ImGui::MenuItem( "History",   nullptr, &w.history_matrix.open );
+            ImGui::MenuItem( "Timeline",  nullptr, &w.timeline.open );
+            ImGui::EndMenu();
+        }
+        if ( ImGui::BeginMenu( "Diagnostics" ) ) {
+            ImGui::MenuItem( "Benchmarking", nullptr, &w.benchmark.open );
             // Leave the item enabled so the user can open the window and read
             // WHY live benchmarking is unavailable on the active backend.
             {
@@ -58,22 +74,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
                 if ( caps && !caps->supports_live_instrumentation )
                     attachTooltip( "Live benchmarking requires the CUDA backend" );
             }
-            ImGui::MenuItem( "Developer",      nullptr, &w.developer.open );
-            ImGui::MenuItem( "Timeline",       nullptr, &w.timeline.open );
-            ImGui::MenuItem( "History",        nullptr, &w.history_matrix.open );
-            ImGui::Separator();
-            if ( ImGui::BeginMenu( "Pop out" ) ) {
-                for ( const auto& e : table ) {
-                    const bool out = ctx.popouts.isPoppedOut( e.id );
-                    if ( ImGui::MenuItem( e.label.c_str(), nullptr, out ) ) {
-                        if ( out )
-                            ctx.popouts.requestDock( e.id );
-                        else
-                            ctx.popouts.requestPopout( e.id, ImVec2( 80, 80 ), ImVec2( 900, 620 ) );
-                    }
-                }
-                ImGui::EndMenu();
-            }
+            ImGui::MenuItem( "Developer", nullptr, &w.developer.open );
             ImGui::EndMenu();
         }
         if ( ImGui::BeginMenu( "Project" ) ) {
@@ -114,6 +115,21 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
                 ctx.pending_save_layout = out_dir + "default.layout";
             if ( ImGui::MenuItem( "Load Default" ) )
                 ctx.pending_load_layout = out_dir + "default.layout";
+            ImGui::Separator();
+            // Detaching a window into its own OS window is workspace
+            // arrangement, so it lives with the layout actions.
+            if ( ImGui::BeginMenu( "Pop out" ) ) {
+                for ( const auto& e : table ) {
+                    const bool out = ctx.popouts.isPoppedOut( e.id );
+                    if ( ImGui::MenuItem( e.label.c_str(), nullptr, out ) ) {
+                        if ( out )
+                            ctx.popouts.requestDock( e.id );
+                        else
+                            ctx.popouts.requestPopout( e.id, ImVec2( 80, 80 ), ImVec2( 900, 620 ) );
+                    }
+                }
+                ImGui::EndMenu();
+            }
             ImGui::EndMenu();
         }
         ImGui::EndMainMenuBar();

@@ -124,7 +124,7 @@ Design rules:
 | `windows/snapshots_window.hpp` | Snapshot take/rename/delete/restore/reset (`"Snapshots##snap"`) |
 | `windows/recording_window.hpp` | Change-timeline recording toggle + event count (`"Recording##rec"`) |
 | `windows/output_window.hpp` | Manual matrix write + `--output every` cadence (`"Output##out"`) |
-| `windows/menu_bar.hpp` | Windows/Config menus |
+| `windows/menu_bar.hpp` | Top menu bar: Views, grouped window menus (Configure / Analysis / Envelopes / Data / Diagnostics), Project, Layout (+ Pop out) |
 | `windows/parameters_window.hpp` | Live physics/time parameter editing |
 | `windows/overview_window.hpp` | Merged "Overview": envelope temporal histories, per-panel max/min histories, per-matrix max/min/mean stats (`EnvelopeHistorySet`, `MatrixStatsSeries`) |
 | `windows/tracked_points.hpp` | `TrackedPoint` data + per-frame sampling |
