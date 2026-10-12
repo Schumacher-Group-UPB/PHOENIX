@@ -194,7 +194,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
     if ( !( sys->t_max > 0 ) )
         out.errors.push_back( "--tmax must be greater than 0." );
     if ( !( p.dt > 0 ) )
-        out.errors.push_back( "--tstep (dt) must be greater than 0." );
+        out.errors.push_back( "--tstep (\xCE\x94t) must be greater than 0." );
     if ( sys->output_schedule.global.enabled && !( sys->output_schedule.global.value > 0 ) )
         out.errors.push_back( "--output every must be greater than 0." );
     for ( int c = 0; c < PHOENIX::kOutputChannelCount; ++c ) {
@@ -247,7 +247,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         const auto it      = solvers.find( sys->iterator );
         if ( sys->use_adaptive_timestep && it != solvers.end() && !it->second.is_adaptive )
             out.warnings.push_back( "--solver adaptive is on but '" + sys->iterator +
-                                    "' uses a fixed timestep; dt will not adapt." );
+                                    "' uses a fixed timestep; \xCE\x94t will not adapt." );
     }
 
     if ( !out.errors.empty() )

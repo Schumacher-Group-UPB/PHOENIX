@@ -223,9 +223,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "m_e", "me", "electron_mass" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--m_e has been removed. Set the system's effective mass instead, e.g. `--system gpscalar m_eff <value>`." );
 
-    // Parse a `every <X> [it|ps|s]` cadence clause starting at `i`; returns the
-    // index just past the clause. `found` reports whether `every` (or a bare
-    // numeric value) was present. Defaults to the `it` unit.
+    // Parse a `every <X> [it|ps|s] [exactly]` cadence clause starting at `i`;
+    // returns the index just past the clause. `found` reports whether `every`
+    // (or a bare numeric value) was present. Defaults to the `it` unit. The
+    // trailing `exactly` keyword is optional and only affects `ps` cadences.
     const auto parseCadenceClause = [&]( int i, int end, const char* what,
                                          bool& found, PHOENIX::Cadence& out ) {
         found = false;
@@ -259,8 +260,18 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             parseCadenceUnit( argv[i], unit );
             ++i;
         }
+        // Optional trailing `exactly` keyword: only meaningful for a ps cadence
+        // (see Cadence::exact). Consumed here so it is never mistaken for an
+        // output selection token.
+        bool exact = false;
+        while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+        if ( i < end && !isBlockSeparator( argv[i] ) && std::string( argv[i] ) == "exactly" ) {
+            exact = true;
+            ++i;
+        }
         found = true;
         out = { value, unit, true };
+        out.exact = exact;
         return i;
     };
 
@@ -1617,9 +1628,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         const Cadence& g = output_schedule.global;
         const bool cadence_default = g.enabled &&
                                      g.unit == CadenceUnit::Seconds &&
-                                     g.value == 0.5;
+                                     g.value == 0.5 &&
+                                     !g.exact;
         if ( !output_keys.empty() && ( !keys_default || !cadence_default ) ) {
             ss << "--output every " << g.value << " " << cadenceUnitName( g.unit );
+            if ( g.exact )
+                ss << " exactly";
             if ( !keys_default )
                 ss << " " << joinComma( output_keys );
             ss << "\n";
@@ -1629,7 +1643,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             if ( !output_schedule.isOverridden( ch ) ) continue;
             const Cadence& cad = output_schedule.effective( ch );
             ss << "--output " << outputChannelName( ch ) << " every " << cad.value << " "
-               << cadenceUnitName( cad.unit ) << "\n";
+               << cadenceUnitName( cad.unit );
+            if ( cad.exact )
+                ss << " exactly";
+            ss << "\n";
         }
     }
 

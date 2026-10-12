@@ -465,15 +465,15 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                                 is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
-            ImGui::TextUnformatted( "Adaptive dt" );
+            ImGui::TextUnformatted( "Adaptive \xCE\x94t" );
             ImGui::TableSetColumnIndex( 1 );
             static const char* s_ads_names[] = { "none", "auto", "value" };
             ImGui::SetNextItemWidth( 90.f );
             if ( ImGui::Combo( "##ads_mode", &c.ads_idx, s_ads_names, 3 ) ) markDirty();
-            attachTooltip( "Pseudo-adaptive dt:\n"
+            attachTooltip( "Pseudo-adaptive \xCE\x94t:\n"
                            "  none  - no effect\n"
-                           "  auto  - dt = sigma/10 over the pulse window\n"
-                           "  value - use this fixed dt over the pulse window" );
+                           "  auto  - \xCE\x94t = sigma/10 over the pulse window\n"
+                           "  value - use this fixed \xCE\x94t over the pulse window" );
             if ( c.ads_idx == 2 ) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth( 100.f );

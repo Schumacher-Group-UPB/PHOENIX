@@ -18,6 +18,10 @@
  * channel clause (`--output points every 1 ps`) overrides that one channel.
  * `effective()` resolves an unset channel to the global cadence.
  *
+ * A `ps` cadence lands only *around* its interval by default; appending the
+ * `exactly` keyword (`--output every 1 ps exactly`) makes the integrator shorten
+ * one step so the run hits every output time exactly (Cadence::exact).
+ *
  * Host-only and backend-neutral; it must stay free of CUDA and solver types.
  */
 

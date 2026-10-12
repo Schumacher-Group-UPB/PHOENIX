@@ -85,9 +85,9 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
     table.push_back( { "Parameters", "Parameters", []( GuiContext& c ) { c.windows.parameters.render( c ); },
                        &w.parameters.open } );
 
-    // dt Schedule is host-side (it edits SystemParameters::dt_schedule directly),
+    // Δt Schedule is host-side (it edits SystemParameters::dt_schedule directly),
     // so like Parameters it is listed in BOTH modes.
-    table.push_back( { "dt Schedule##dtsched", "dt Schedule",
+    table.push_back( { "\xCE\x94t Schedule##dtsched", "\xCE\x94t Schedule",
                        []( GuiContext& c ) { c.windows.dt_schedule.render( c ); },
                        &w.dt_schedule.open } );
 

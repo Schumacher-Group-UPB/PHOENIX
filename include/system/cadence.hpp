@@ -59,14 +59,23 @@ inline bool isCadenceUnitToken( const std::string& s ) {
 }
 
 /**
- * @brief A cadence: a positive magnitude, a unit, and an on/off switch.
+ * @brief A cadence: a positive magnitude, a unit, an on/off switch, and an
+ *        optional "land exactly" flag.
  *
  * `enabled == false` is the "off" state (used by `--fft` by default).
+ *
+ * `exact` only affects a `ps` cadence: when set (`--output every <X> ps
+ * exactly`) the integrator shortens one step so the state lands exactly on each
+ * output time. Off by default — the output then fires at the first step at or
+ * after the boundary, i.e. "around" the requested interval. `it` cadences are
+ * always landed exactly by construction and `s` cadences are wall-clock bound,
+ * so `exact` is a no-op for both.
  */
 struct Cadence {
     Type::real value = 1.0;                          ///< magnitude in `unit`
     CadenceUnit unit = CadenceUnit::Iterations;      ///< default unit is iterations
     bool enabled = true;                             ///< off when false
+    bool exact = false;                              ///< ps only: snap dt to hit times exactly
 };
 
 /** @brief Human-readable cadence ("0.5 s", "10 ps", "1 it"). */

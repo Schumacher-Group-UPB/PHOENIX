@@ -61,7 +61,7 @@ _KNOWN_FIELDS = {
 
 
 def _cadence_tokens(v):
-    """Render one cadence value as the ``every <X> [unit]`` clause tokens."""
+    """Render one cadence value as the ``every <X> [unit] [exactly]`` clause tokens."""
     if v is None or v is True:
         return []
     if isinstance(v, dict):
@@ -70,6 +70,8 @@ def _cadence_tokens(v):
         toks = ["every", str(v["every"])]
         if v.get("unit") is not None:
             toks.append(str(v["unit"]))
+        if v.get("exact"):
+            toks.append("exactly")
         return toks
     if isinstance(v, (list, tuple)):
         return [str(e) for e in v]
@@ -262,6 +264,8 @@ class RunConfig:
                     tokens += ["every", str(block["every"])]
                     if block.get("unit") is not None:
                         tokens.append(str(block["unit"]))
+                    if block.get("exact"):
+                        tokens.append("exactly")
                 keys = block.get("keys")
                 if keys is not None:
                     tokens += [str(e) for e in (keys if isinstance(keys, (list, tuple)) else [keys])]

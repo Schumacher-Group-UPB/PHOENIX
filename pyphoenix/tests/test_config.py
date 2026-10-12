@@ -202,6 +202,18 @@ class TypedRunConfigTest(unittest.TestCase):
         self.assertIn("not", block)
         self.assertIn("initial", block)
 
+    def test_output_exact_keyword(self):
+        # "exact": True appends the `exactly` keyword to a ps cadence clause, for
+        # the global clause and for per-channel overrides alike.
+        cfg = RunConfig(system="gpscalar",
+                        output={"every": 1, "unit": "ps", "exact": True,
+                                "cuts": {"every": 2, "unit": "ps", "exact": True}})
+        argv = cfg.to_argv("PHOENIX")
+        start = argv.index("--output") + 1
+        self.assertEqual(argv[start:start + 4], ["every", "1", "ps", "exactly"])
+        ci = argv.index("cuts")
+        self.assertEqual(argv[ci:ci + 5], ["cuts", "every", "2", "ps", "exactly"])
+
     def test_normalize_slot(self):
         self.assertEqual(_normalize_envelope_slot("fftMask"), "fft_mask")
         self.assertEqual(_normalize_envelope_slot("fft_mask_minus"), "fft_mask_minus")

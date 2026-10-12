@@ -481,8 +481,12 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
             // Earliest ps/it boundary across every enabled channel, so a batched
             // replay lands exactly on the tightest one. A wall-clock channel
             // cannot be predicted, so it sets no boundary and is checked per
-            // batch (overshooting by at most one batch).
+            // batch (overshooting by at most one batch). A ps boundary is only
+            // landed exactly (one shortened step) when its cadence asked for it
+            // (`--output every <X> ps exactly`); otherwise the run may overshoot
+            // the boundary by up to one step.
             double    next_time = 0.0; bool have_time = false;
+            bool      next_time_exact = false;
             long long next_iter = -1;  bool have_iter = false;
             for ( int ci = 0; ci < PHOENIX::kOutputChannelCount; ++ci ) {
                 const PHOENIX::Cadence& cad =
@@ -490,7 +494,9 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 if ( !cad.enabled ) continue;
                 if ( cad.unit == PHOENIX::CadenceUnit::Picoseconds ) {
                     const double d = clocks[(std::size_t)ci].last_t + cad.value;
-                    if ( !have_time || d < next_time ) { next_time = d; have_time = true; }
+                    if ( !have_time || d < next_time ) {
+                        next_time = d; have_time = true; next_time_exact = cad.exact;
+                    }
                 } else if ( cad.unit == PHOENIX::CadenceUnit::Iterations ) {
                     const long long d = static_cast<long long>( clocks[(std::size_t)ci].last_iter ) +
                                         static_cast<long long>( std::ceil( cad.value ) );
@@ -516,7 +522,10 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 if ( any_due ) break;
 
                 auto dt = system.p.dt;
-                if ( have_time && system.p.t + system.p.dt > next_time ) {
+                // Only land exactly when the boundary's cadence asked for it;
+                // otherwise let the step run its full length and service the
+                // channel at the first step that reaches/passes the boundary.
+                if ( have_time && next_time_exact && system.p.t + system.p.dt > next_time ) {
                     auto next_dt = next_time - system.p.t;
                     if ( next_dt > 0 ) { system.p.dt = next_dt; force_fixed_time_step = true; }
                 }

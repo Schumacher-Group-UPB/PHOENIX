@@ -309,7 +309,7 @@ void stagedSolverSection( GuiContext& ctx ) {
     }
 
     if ( solverIsAdaptive( s.scheme ) ) {
-        formLabel( "Adaptive dt" );
+        formLabel( "Adaptive \xCE\x94t" );
         if ( switchControl( "##setup_solver_adaptive", s.adaptive ) ) changed = true;
         attachTooltip( "Use the embedded error estimate's variable timestep." );
     } else if ( s.adaptive ) {
@@ -919,7 +919,7 @@ void SetupWindow::renderProjectTab( GuiContext& ctx ) {
                 (void)labeledSwitch( "Matrices (wavefunction / reservoir)", import_restore_matrices_,
                                      "##import_matrices" );
             if ( m.profile != "config-only" )
-                (void)labeledSwitch( "Live state (time, iteration, dt, RNG)", import_restore_state_,
+                (void)labeledSwitch( "Live state (time, iteration, \xCE\x94t, RNG)", import_restore_state_,
                                      "##import_state" );
         }
         if ( m.has_layout )

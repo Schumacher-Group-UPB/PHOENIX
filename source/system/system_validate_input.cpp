@@ -32,6 +32,12 @@ void PHOENIX::SystemParameters::validateInputs() {
             fail( what + " every must be greater than 0." );
         else if ( cad.unit == CadenceUnit::Picoseconds && cad.value < 2 * p.dt )
             PHOENIX::print::warn( what + " = " + formatCadence( cad ) + " is very small! This may lead to slower runtimes due to extensive caching." );
+        // A ps cadence lands only *around* the interval unless `exactly` is given.
+        // Tell the user how to opt into landing on it precisely.
+        if ( cad.unit == CadenceUnit::Picoseconds && !cad.exact )
+            PHOENIX::print::warn( what + " every " + formatCadence( cad ) +
+                                  " does not land exactly on the output interval; add the keyword 'exactly' (e.g. " +
+                                  what + " every " + formatCadence( cad ) + " exactly) to hit every output time exactly." );
     };
     check_cadence( output_schedule.global, "--output" );
     for ( int c = 0; c < kOutputChannelCount; ++c ) {

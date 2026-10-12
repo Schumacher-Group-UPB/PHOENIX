@@ -39,7 +39,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         if ( ImGui::BeginMenu( "Windows" ) ) {
             // Bound-pointer toggle (checked state = window open).
             ImGui::MenuItem( "Parameters...", nullptr, &w.parameters.open );
-            ImGui::MenuItem( "dt Schedule",   nullptr, &w.dt_schedule.open );
+            ImGui::MenuItem( "\xCE\x94t Schedule", nullptr, &w.dt_schedule.open );
             ImGui::MenuItem( "Overview",      nullptr, &w.overview.open );
             ImGui::MenuItem( "Observables",   nullptr, &w.observables.open );
             ImGui::MenuItem( "Topology",      nullptr, &w.topology.open );

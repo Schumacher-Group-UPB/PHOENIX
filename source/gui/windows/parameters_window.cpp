@@ -533,7 +533,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
             dt_lo = std::min( dt_lo, e.second );
             dt_hi = std::max( dt_hi, e.second );
         }
-        ImGui::TextDisabled( "%zu point%s  \xc2\xb7  dt %.4g .. %.4g ps", sched.size(),
+        ImGui::TextDisabled( "%zu point%s  \xc2\xb7  \xCE\x94t %.4g .. %.4g ps", sched.size(),
                              sched.size() == 1 ? "" : "s", (double)dt_lo, (double)dt_hi );
     }
 
@@ -541,7 +541,7 @@ void ParametersWindow::renderDtScheduleEditor( GuiContext& ctx, const ParameterD
     if ( accentButton( "Edit Schedule...##dtsched_open" ) )
         ctx.windows.dt_schedule.open = true;
     if ( ImGui::IsItemHovered() )
-        ImGui::SetTooltip( "Open the dt Schedule window: a timeline of trigger time -> dt,\n"
+        ImGui::SetTooltip( "Open the \xCE\x94t Schedule window: a timeline of trigger time -> \xCE\x94t,\n"
                            "with draggable handles. Edits apply from the next trigger time\n"
                            ">= the current t (the solver cursor is monotonic)." );
 

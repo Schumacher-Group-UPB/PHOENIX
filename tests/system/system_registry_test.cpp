@@ -254,6 +254,9 @@ static void testCadence() {
     CHECK( ou && ou->get && ou->set && ou->choices, "--outputCadenceUnit combo" );
     CHECK( fc && fc->get && fc->set, "--fftCadence editable" );
     CHECK( fu && fu->get && fu->set && fu->choices, "--fftCadenceUnit combo" );
+    const auto* oe = find( all, "--outputExact" );
+    CHECK( oe && oe->get && oe->set, "--outputExact editable (GUI-only exact toggle)" );
+    CHECK( Cadence{}.exact == false, "exact landing is opt-in (defaults off)" );
 }
 
 // Exact (bitwise) double comparison; prints both values in %a on mismatch.

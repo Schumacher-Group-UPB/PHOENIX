@@ -565,7 +565,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         // Time Control
         { .cli_key = "--tstep",
-          .display_name = "dt",
+          .display_name = "\xCE\x94t",
           .tooltip = "Fixed timestep [ps]",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
@@ -631,7 +631,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "<it/ps/s>" },
 
         { .cli_key = "--rkvdt",
-          .display_name = "Adaptive dt range",
+          .display_name = "Adaptive \xCE\x94t range",
           .tooltip = "Minimum and maximum timestep for the adaptive schemes",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
@@ -641,7 +641,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .min = Type::real( 0 ),
           .arg_signature = "<double> <double>",
-          .details = "Minimum and maximum timestep for the adaptive schemes. The first value is the floor, the second the ceiling; the integrator picks dt between them from its embedded error estimate.",
+          .details = "Minimum and maximum timestep for the adaptive schemes. The first value is the floor, the second the ceiling; the integrator picks \xCE\x94t between them from its embedded error estimate.",
           .examples = "--rkvdt 0.01 1.0 (minimum timestep 0.01ps, maximum 1.0ps)",
           .default_fn = []( S& s ) { return std::to_string( s.dt_min ) + " : " + std::to_string( s.dt_max ); } },
 
@@ -659,14 +659,30 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .examples = "--tol 0.1 (sets the tolerance to 0.1)" },
 
         { .cli_key = "--dt-adaptive",
-          .display_name = "dt schedule",
-          .tooltip = "Pseudo-adaptive dt schedule (trigger time ps -> dt ps). Edits apply from the next trigger time >= current t.",
+          .display_name = "\xCE\x94t schedule",
+          .tooltip = "Pseudo-adaptive \xCE\x94t schedule (trigger time ps -> \xCE\x94t ps). Edits apply from the next trigger time >= current t.",
           .category = ParamCategory::Time,
           .type = ParamType::String,
           .runtime_updatable = true,
           .get = []( S& s ) { return ParamValue{ encodeDtSchedule( s.dt_schedule ) }; },
           .set = []( S& s, const ParamValue& v ) { s.dt_schedule = decodeDtSchedule( std::get<std::string>( v ) ); },
           .multi_value = true },
+
+        // Land exactly on each ps output boundary (the `exactly` keyword of
+        // `--output every <X> ps exactly`). GUI-only synthetic key: the real CLI
+        // form is the keyword on the --output line, so cli_arg=false keeps this
+        // out of the CLI help and argv parser.
+        { .cli_key = "--outputExact",
+          .display_name = "Output exactly",
+          .tooltip = "Shorten one step to land exactly on each `ps` output time (the `exactly` keyword of `--output every <X> ps exactly`).",
+          .category = ParamCategory::Time,
+          .type = ParamType::Bool,
+          .runtime_updatable = true,
+          .get = []( S& s ) { return ParamValue{ s.output_schedule.global.exact }; },
+          .set = []( S& s, const ParamValue& v ) { s.output_schedule.global.exact = std::get<bool>( v ); },
+          .cli_arg = false,
+          .arg_signature = "no arguments",
+          .details = "When on, the integrator shortens the step that would cross a `ps` output boundary so the run lands exactly on every output time (equivalent to adding the `exactly` keyword: `--output every 1 ps exactly`). When off (default), output fires at the first step at or after the boundary, so ps output is only approximately on the requested interval. No effect on `it` or `s` cadences." },
 
         // Physics parameters are declared by the active system document
         // (systemParameters() below) and set via --system <name> <param> <value>.
@@ -895,9 +911,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .multi_value = true,
           .aliases = "output fileoutput FO",
-           .arg_signature = "[every <X> [it/ps/s]] [<channel> every <X> [it/ps/s]] <token...>",
-          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X> [it/ps/s]` is the global default (units: it = iterations, default; ps = simulation time; s = wall-clock time); default 0.5 s. `--output <channel> every <X> [it/ps/s]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
-          .examples = "--output every 5 ps all (every 5 ps, all matrices + scalar)\n--output every 100 it psi n (every 100 iterations, psi and n)\n--output every 0.5 s all not fft* (every 0.5 wall seconds, everything except FFT buffers)\n--output every 5 ps gui every 0.5 s points every 1 ps cuts every 2 ps stats every 1 it history every 10 ps\n--output points every 1 ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
+           .arg_signature = "[every <X> [it/ps/s] [exactly]] [<channel> every <X> [it/ps/s] [exactly]] <token...>",
+          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X> [it/ps/s]` is the global default (units: it = iterations, default; ps = simulation time; s = wall-clock time); default 0.5 s. A `ps` cadence lands only *around* its interval by default; append the `exactly` keyword (`--output every 1 ps exactly`) to make the integrator shorten one step so the run hits every output time exactly. `--output <channel> every <X> [it/ps/s] [exactly]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
+          .examples = "--output every 5 ps all (every 5 ps, all matrices + scalar)\n--output every 1 ps exactly all (land on every 1 ps output time exactly)\n--output every 100 it psi n (every 100 iterations, psi and n)\n--output every 0.5 s all not fft* (every 0.5 wall seconds, everything except FFT buffers)\n--output every 5 ps gui every 0.5 s points every 1 ps exactly cuts every 2 ps stats every 1 it history every 10 ps\n--output points every 1 ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
 
         { .cli_key = "--outputCadence",
           .display_name = "Output cadence",

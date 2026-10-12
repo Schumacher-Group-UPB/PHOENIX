@@ -89,7 +89,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
 
     ImGui::SetNextWindowSize( ImVec2( 760, 520 ), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowSizeConstraints( ImVec2( 440, 300 ), ImVec2( 10000, 10000 ) );
-    if ( !beginWindow( ctx, "dt Schedule##dtsched", &open ) ) {
+    if ( !beginWindow( ctx, "\xCE\x94t Schedule##dtsched", &open ) ) {
         endWindow();
         return;
     }
@@ -109,7 +109,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
         changed   = true;
     }
     attachTooltip( "Add a trigger at the current simulation time (t = %.5g ps),\n"
-                   "inheriting the dt in force there.", (double)sys.p.t );
+                   "inheriting the \xCE\x94t in force there.", (double)sys.p.t );
 
     ImGui::SameLine();
     if ( ghostButton( "Load current##dtload" ) )
@@ -122,7 +122,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
         selected_ = -1;
         changed   = true;
     }
-    attachTooltip( "Remove every trigger (the solver then keeps its un-scheduled dt)." );
+    attachTooltip( "Remove every trigger (the solver then keeps its un-scheduled \xCE\x94t)." );
 
     ImGui::SameLine();
     if ( ghostButton( "Reset view##dtfit" ) )
@@ -140,7 +140,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             dt_lo = std::min( dt_lo, e.second );
             dt_hi = std::max( dt_hi, e.second );
         }
-        ImGui::TextDisabled( "%zu point%s  \xc2\xb7  dt %.4g .. %.4g ps", edit_.size(),
+        ImGui::TextDisabled( "%zu point%s  \xc2\xb7  \xCE\x94t %.4g .. %.4g ps", edit_.size(),
                              edit_.size() == 1 ? "" : "s", (double)dt_lo, (double)dt_hi );
     }
 
@@ -174,7 +174,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
     bool        add_here   = false;
 
     if ( ImPlot::BeginPlot( "##dtsched_plot", ImVec2( -1.f, plot_h ), ImPlotFlags_NoTitle ) ) {
-        ImPlot::SetupAxes( "time (ps)", "dt (ps)" );
+        ImPlot::SetupAxes( "time (ps)", "\xCE\x94t (ps)" );
         ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, x_hi, lim_cond );
         ImPlot::SetupAxisLimits( ImAxis_Y1, 0.0, y_hi, lim_cond );
 
@@ -219,7 +219,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
             spec.LineColor  = Theme::withAlpha( Theme::textDim(), 0.7f );
             spec.LineWeight = 1.0f;
             spec.Flags      = ImPlotInfLinesFlags_Horizontal;
-            ImPlot::PlotInfLines( "base dt", &base, 1, spec );
+            ImPlot::PlotInfLines( "base \xCE\x94t", &base, 1, spec );
         }
 
         // Current simulation time.
@@ -298,7 +298,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
         ImGui::OpenPopup( "##dtsched_ctx" );
     }
     if ( ImGui::BeginPopup( "##dtsched_ctx" ) ) {
-        ImGui::TextDisabled( "t = %.5g ps   dt = %.5g ps", ctx_x_, ctx_y_ );
+        ImGui::TextDisabled( "t = %.5g ps   \xCE\x94t = %.5g ps", ctx_x_, ctx_y_ );
         ImGui::Separator();
         if ( ImGui::MenuItem( "Add point here" ) ) {
             edit_.emplace_back( (Type::real)std::max( 0.0, ctx_x_ ),
@@ -324,7 +324,7 @@ void DtScheduleWindow::render( GuiContext& ctx ) {
     if ( ImGui::BeginTable( "##dtsched_tbl", 4, tflags, ImVec2( 0, 200 ) ) ) {
         ImGui::TableSetupScrollFreeze( 0, 1 );
         ImGui::TableSetupColumn( "trigger t (ps)", ImGuiTableColumnFlags_WidthStretch );
-        ImGui::TableSetupColumn( "dt (ps)", ImGuiTableColumnFlags_WidthStretch );
+        ImGui::TableSetupColumn( "\xCE\x94t (ps)", ImGuiTableColumnFlags_WidthStretch );
         ImGui::TableSetupColumn( "state", ImGuiTableColumnFlags_WidthFixed, 76.f );
         ImGui::TableSetupColumn( "", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() );
         ImGui::TableHeadersRow();

@@ -598,12 +598,15 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Calculated until t = " << p.t << "ps\n";
     if ( fftScheduled() )
         os << "Applying FFT every " << formatCadence( fft_cadence ) << "\n";
-    os << "Output variables and plots every " << formatCadence( output_schedule.global ) << "\n";
+    os << "Output variables and plots every " << formatCadence( output_schedule.global )
+       << ( output_schedule.global.exact ? " exactly" : "" ) << "\n";
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
         const auto ch = static_cast<OutputChannel>( c );
-        if ( output_schedule.isOverridden( ch ) )
+        if ( output_schedule.isOverridden( ch ) ) {
+            const Cadence& cad = output_schedule.effective( ch );
             os << "  " << outputChannelName( ch ) << " channel every "
-               << formatCadence( output_schedule.effective( ch ) ) << "\n";
+               << formatCadence( cad ) << ( cad.exact ? " exactly" : "" ) << "\n";
+        }
     }
     os << "Total allocated space for Device Matrices: " << DeviceMatrixBase::global_total_device_mb_max << " MB.\n";
     os << "Total allocated space for Host Matrices: " << DeviceMatrixBase::global_total_host_mb_max << " MB.\n";
