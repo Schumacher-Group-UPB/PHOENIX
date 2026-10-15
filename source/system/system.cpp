@@ -43,7 +43,7 @@ PHOENIX::SystemParameters::SystemParameters() {
     tolerance = 1E-1;
     do_overwrite_dt = true;
 
-    // FFT filter off by default; enable with `--fft [every <X> [it|ps|s]]`.
+    // FFT filter off by default; enable with `--fft [every <X[unit]>]`.
     fft_cadence = { 1.0, CadenceUnit::Iterations, false };
 
     block_size = 256;
@@ -175,6 +175,10 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
     // inline values. Defaults to the built-in `gpscalar`.
     resolveActiveSystem( argc, argv );
 
+    // Build the unit table from the active system's `-- Units --` section before
+    // any numeric input is parsed (init() scales suffixed values into base units).
+    buildUnitSystem();
+
     const int help_idx  = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-h", "--help" }, argc, argv );
     const int vhelp_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-hv", "--helpVerbose" }, argc, argv );
     const bool verbose_help = vhelp_idx != -1;
@@ -293,6 +297,7 @@ void PHOENIX::SystemParameters::rebuildEnvelope( const std::string& key, const s
     } else {
         for ( auto& t : tokens ) argv.push_back( t.c_str() );
     }
+    Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
     *target = PHOENIX::Envelope::fromCommandlineArguments(
         (int)argv.size(), const_cast<char**>( argv.data() ), key, true );
 }

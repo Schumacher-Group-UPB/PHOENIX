@@ -14,6 +14,7 @@
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
+#include "system/units.hpp"
 
 namespace PHOENIX {
 
@@ -244,8 +245,17 @@ class Envelope {
 
     /** @brief Build an envelope from the `--<key>` argument block. */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::string& key, const bool time );
-    /** @brief Build an envelope from any of `all_keys` present in argv. */
+    /** @brief Build an envelope from `all_keys` present in argv. */
     static Envelope fromCommandlineArguments( int argc, char** argv, const std::vector<std::string>& all_keys, const bool time );
+
+    /**
+     * @brief Set the unit table used to parse suffixed envelope quantities
+     *        (width/pos/momenta/time). nullptr (the default) parses plain numbers
+     *        only, which is what unit tests and non-unit callers want.
+     */
+    static void setUnitSystem( const Units::UnitSystem* units );
+    /** @brief Read a numeric envelope argument, honouring a unit suffix when a table is set. */
+    static Type::real readQuantity( char** argv, int argc, const std::string& name, int& index, const char* unitExpr );
 
     /** @brief Human-readable dump of the envelope. */
     std::string toString() const;
@@ -259,6 +269,9 @@ class Envelope {
     // Number of layers (buffers). Maintained by addSpacial (one new layer per
     // term until finalizeLayers() merges) and by finalizeLayers.
     int layer_count_ = 0;
+
+    /** @brief Unit table for readQuantity() (nullptr = parse plain numbers). */
+    static const Units::UnitSystem* s_units_;
 };
 
 /** @brief Bitwise OR for the envelope flag enums. */

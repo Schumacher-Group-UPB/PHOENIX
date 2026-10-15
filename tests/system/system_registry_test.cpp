@@ -236,11 +236,12 @@ static void testCadence() {
     CadenceUnit u = CadenceUnit::Iterations;
     CHECK( parseCadenceUnit( "it", u ) && u == CadenceUnit::Iterations, "it parses" );
     CHECK( parseCadenceUnit( "ps", u ) && u == CadenceUnit::Picoseconds, "ps parses" );
-    CHECK( parseCadenceUnit( "s",  u ) && u == CadenceUnit::Seconds, "s parses" );
+    CHECK( parseCadenceUnit( "walltime", u ) && u == CadenceUnit::Seconds, "walltime parses" );
+    CHECK( parseCadenceUnit( "s",  u ) && u == CadenceUnit::Seconds, "s parses (legacy wall alias)" );
     CHECK( !parseCadenceUnit( "fortnight", u ), "unknown unit rejected" );
-    CHECK( std::string( cadenceUnitName( CadenceUnit::Seconds ) ) == "s", "unit name" );
-    CHECK( formatCadence( Cadence{ 0.5, CadenceUnit::Seconds, true } ) == "0.5 s", "formatCadence s" );
-    CHECK( formatCadence( Cadence{ 10.0, CadenceUnit::Iterations, true } ) == "10 it", "formatCadence it" );
+    CHECK( std::string( cadenceUnitName( CadenceUnit::Seconds ) ) == "walltime", "unit name" );
+    CHECK( formatCadence( Cadence{ 0.5, CadenceUnit::Seconds, true } ) == "0.5walltime", "formatCadence walltime" );
+    CHECK( formatCadence( Cadence{ 10.0, CadenceUnit::Iterations, true } ) == "10it", "formatCadence it" );
 
     selectActiveSystem( "gpscalar" );
     const std::vector<ParameterDescriptor>& all = ParameterRegistry::all();

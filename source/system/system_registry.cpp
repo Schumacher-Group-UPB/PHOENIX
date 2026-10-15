@@ -43,23 +43,6 @@ ParamValue parseDeclDefault( const ParameterDecl& d ) {
     }
 }
 
-ParamValue parseDeclValue( const ParameterDecl& d, const std::string& s ) {
-    switch ( d.type.kind ) {
-        case PHOENIX::System::ScalarKind::Bool: {
-            std::string t = s;
-            for ( auto& c : t ) c = (char)std::tolower( (unsigned char)c );
-            if ( t == "true" || t == "1" || t == "yes" || t == "on" )  return ParamValue{ true };
-            if ( t == "false" || t == "0" || t == "no" || t == "off" ) return ParamValue{ false };
-            return ParamValue{ std::strtol( s.c_str(), nullptr, 10 ) != 0 };
-        }
-        case PHOENIX::System::ScalarKind::String:
-            return ParamValue{ s };
-        case PHOENIX::System::ScalarKind::Numeric:
-        default:
-            return ParamValue{ (PHOENIX::Type::real)std::strtod( s.c_str(), nullptr ) };
-    }
-}
-
 std::string formatValue( const ParamValue& v ); // defined below
 
 // The declared range / valid-value set drives CLI validation, matching the GUI
@@ -180,7 +163,7 @@ void SystemParameters::applySystemParameterValues( int argc, char** argv ) {
                 throw std::runtime_error( "Missing value for system parameter '" + key + "'." );
             }
             const std::string value = argv[i + 1] ? argv[i + 1] : "";
-            const ParamValue parsed = parseDeclValue( decl, value );
+            const ParamValue parsed = parseSystemParameterValue( decl, value );
             if ( const std::string err = validateDeclValue( decl, parsed ); !err.empty() ) {
                 throw std::runtime_error( "System parameter '" + key + "': " + err + "." );
             }
@@ -297,6 +280,7 @@ void SystemParameters::parseEnvelopeSlots( int argc, char** argv ) {
         ptrs.reserve( storage.size() );
         for ( std::string& s : storage ) ptrs.push_back( s.data() );
 
+        Envelope::setUnitSystem( unitsReady() ? &units() : nullptr );
         Envelope parsed = Envelope::fromCommandlineArguments( (int)ptrs.size(), ptrs.data(), slot, /*time=*/true );
 
         Envelope* target = envelopeSlot( slot );

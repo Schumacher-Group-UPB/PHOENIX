@@ -189,6 +189,16 @@ void applyTimelineEvent( SystemParameters& sys, const TimelineEvent& e ) {
         return;
     }
 
+    // Snapshot / manual-edit events are not scalar/envelope changes; replaying
+    // them is handled by the snapshot manager (or is a deliberate no-op). Never
+    // treat them as an error — the replay loop has already marked them applied.
+    if ( e.category == EventCategory::Snapshot || e.category == EventCategory::ManualEdit ) {
+        PHOENIX::print::debug( "ChangeTimeline: '" + e.key + "' ("
+                               + ( e.category == EventCategory::Snapshot ? "snapshot" : "manual edit" )
+                               + ") has no scalar replay action." );
+        return;
+    }
+
     PHOENIX::print::error( "ChangeTimeline: unhandled category for key '" + e.key + "'" );
 }
 

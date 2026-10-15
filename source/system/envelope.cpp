@@ -2,6 +2,7 @@
 #include <sstream>
 #include <limits>
 #include <algorithm>
+#include <cstdlib>
 #include <unordered_map>
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
@@ -373,6 +374,30 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
     return fromCommandlineArguments( argc, argv, std::vector<std::string>{ key }, time );
 }
 
+const PHOENIX::Units::UnitSystem* PHOENIX::Envelope::s_units_ = nullptr;
+
+void PHOENIX::Envelope::setUnitSystem( const PHOENIX::Units::UnitSystem* units ) { s_units_ = units; }
+
+PHOENIX::Type::real PHOENIX::Envelope::readQuantity( char** argv, int argc, const std::string& name,
+                                                     int& index, const char* unitExpr ) {
+    const std::string text = PHOENIX::CLIO::getNextStringInput( argv, argc, name, index );
+    if ( !s_units_ ) return (PHOENIX::Type::real)std::strtod( text.c_str(), nullptr );
+    std::string     err;
+    auto            expected = s_units_->parse( unitExpr, err );
+    if ( !expected ) return (PHOENIX::Type::real)std::strtod( text.c_str(), nullptr );
+    double                 out = 0.0;
+    PHOENIX::Units::Conversion conv;
+    if ( !PHOENIX::Units::parseQuantity( *s_units_, text, *expected, out, err, &conv ) ) {
+        PHOENIX::print::error( "Envelope " + name + ": " + err );
+        return (PHOENIX::Type::real)std::strtod( text.c_str(), nullptr );
+    }
+    if ( conv.applied )
+        PHOENIX::print::info( "Unit conversion: " + name + " = " + conv.input + "  ->  "
+                                  + PHOENIX::Units::formatNumber( out ) + " " + expected->toString(),
+                              PHOENIX::print::Style::Secondary );
+    return (PHOENIX::Type::real)out;
+}
+
 PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** argv, const std::vector<std::string>& all_keys, const bool time ) {
     int index = 0;
     PHOENIX::Envelope ret;
@@ -426,11 +451,11 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
 
                 auto process_keyword = [&]( const std::string& kw ) -> bool {
                     if ( kw == "width" ) {
-                        width_x = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_x", index );
-                        width_y = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_y", index );
+                        width_x = readQuantity( argv, argc, key + "_width_x", index, "mum" );
+                        width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
                     } else if ( kw == "pos" ) {
-                        pos_x = PHOENIX::CLIO::getNextInput( argv, argc, key + "_X", index );
-                        pos_y = PHOENIX::CLIO::getNextInput( argv, argc, key + "_Y", index );
+                        pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
+                        pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
                     } else if ( kw == "pol" ) {
                         spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
                     } else if ( kw == "exponent" ) {
@@ -440,8 +465,8 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                     } else if ( kw == "type" ) {
                         stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
                     } else if ( kw == "momenta" ) {
-                        k0_x_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_x", index );
-                        k0_y_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_y", index );
+                        k0_x_val = readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
+                        k0_y_val = readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
                     } else if ( kw == "time" ) {
                         auto t_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_peek", index );
                         TemporalSpec ts;
@@ -450,9 +475,9 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                             PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
                         } else {
                             ts.type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
-                            ts.t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
-                            ts.sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
-                            ts.freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
+                            ts.t0 = readQuantity( argv, argc, key + "_t0", index, "ps" );
+                            ts.sigma = readQuantity( argv, argc, key + "_sigma", index, "ps" );
+                            ts.freq = readQuantity( argv, argc, key + "_freq", index, "1/ps" );
                         }
                         temporals.push_back( std::move( ts ) );
                     } else if ( kw == "ads" ) {
@@ -500,10 +525,10 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             } else {
                 // Positional mode; put back the peeked token and parse in order
                 index--;
-                width_x = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_x", index );
-                width_y = PHOENIX::CLIO::getNextInput( argv, argc, key + "_width_y", index );
-                pos_x = PHOENIX::CLIO::getNextInput( argv, argc, key + "_X", index );
-                pos_y = PHOENIX::CLIO::getNextInput( argv, argc, key + "_Y", index );
+                width_x = readQuantity( argv, argc, key + "_width_x", index, "mum" );
+                width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
+                pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
+                pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
                 spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
                 exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
                 sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
@@ -512,8 +537,8 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 k0_x_val = 0.0; k0_y_val = 0.0;
                 auto momenta_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_momenta_peek", index );
                 if ( momenta_peek == "momenta" ) {
-                    k0_x_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_x", index );
-                    k0_y_val = PHOENIX::CLIO::getNextInput( argv, argc, key + "_k0_y", index );
+                    k0_x_val = readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
+                    k0_y_val = readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
                 } else {
                     index--;
                 }

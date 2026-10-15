@@ -31,6 +31,22 @@ const char* categoryLabel( EventCategory cat ) {
     }
 }
 
+/**
+ * @brief Unit an event's value is expressed in, from the registry descriptor for
+ *        its key (the system's base unit for a dimension, else the declared
+ *        `& unit`). Empty when the key has no unit.
+ */
+std::string unitSuffixFor( const PHOENIX::SystemParameters& sys, const std::string& key ) {
+    for ( const auto& d : PHOENIX::ParameterRegistry::all() ) {
+        if ( !d.cli_key || key != d.cli_key ) continue;
+        if ( d.unit_dim >= 0 && sys.unitsReady() )
+            return sys.units().baseName( (PHOENIX::Units::Dim)d.unit_dim );
+        if ( d.unit && *d.unit ) return d.unit;
+        return {};
+    }
+    return {};
+}
+
 /** @brief Vertical lane (row) each category is drawn in, top to bottom. */
 int categoryLane( EventCategory cat ) {
     switch ( cat ) {
@@ -400,7 +416,11 @@ void TimelineWindow::render( GuiContext& ctx ) {
                 ImGui::TableSetColumnIndex( 3 );
                 ImGui::TextUnformatted( e.key.c_str() );
                 ImGui::TableSetColumnIndex( 4 );
-                ImGui::TextUnformatted( e.value.c_str() );
+                {
+                    const std::string usuf = unitSuffixFor( ctx.system(), e.key );
+                    if ( usuf.empty() ) ImGui::TextUnformatted( e.value.c_str() );
+                    else                ImGui::Text( "%s %s", e.value.c_str(), usuf.c_str() );
+                }
             }
             ImGui::EndTable();
         }
@@ -479,6 +499,8 @@ void TimelineWindow::render( GuiContext& ctx ) {
             if ( accentButton( "Apply to System Now", ImVec2( -1, 0 ) ) ) {
                 ScopedSolverPause pause( ctx.solver_ctl );
                 PHOENIX::applyTimelineEvent( ctx.system(), rec.timeline->events[selected_event_] );
+                // Mark it applied so replay does not fire it a second time.
+                rec.timeline->events[selected_event_].applied = true;
             }
         } else {
             ImGui::TextDisabled( "Select an event to edit" );

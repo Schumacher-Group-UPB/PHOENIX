@@ -686,7 +686,7 @@ std::string takeValueToken( const std::string& s, std::string& rest ) {
     return v;
 }
 
-enum class Section { None, System, Parameters, Matrices, Guards, Observables };
+enum class Section { None, System, Parameters, Matrices, Guards, Observables, Units };
 
 // One `&` attribute segment: its keyword, the raw remainder after it (range/set
 // parse that), the quote-aware remainder tokens, and the physical line it is on.
@@ -749,6 +749,7 @@ class Parser {
 
     // Section line handlers
     void parseSystemLine( const std::string& code, int line_no );
+    void parseUnitLine( const std::string& code, int line_no );
     void parseParameter( const Declaration& decl );
     void parseMatrix( const Declaration& decl );
     void parseGuard( const std::string& code, int line_no );
@@ -976,6 +977,21 @@ void Parser::parseSystemLine( const std::string& code, int line_no ) {
     else if ( key == "title" ) doc.title = value;
     else if ( key == "description" ) doc.description = value;
     else error( line_no, 1, "unknown system key '" + key + "' (expected name/version/title/description/generator)" );
+}
+
+// `-- Units --`: `<dimension> : <unit>` sets the base unit for a dimension;
+// `<name> = <factor> <unit-expr>` defines a custom unit. Stored verbatim (only
+// trimmed) so the unit grammar lives in PHOENIX::Units (system/units.cpp).
+void Parser::parseUnitLine( const std::string& code, int line_no ) {
+    const std::string line = trim( code );
+    if ( line.empty() ) { error( line_no, 1, "empty unit declaration" ); return; }
+    const bool has_colon = line.find( ':' ) != std::string::npos;
+    const bool has_eq    = line.find( '=' ) != std::string::npos;
+    if ( !has_colon && !has_eq ) {
+        error( line_no, 1, "expected '<dimension> : <unit>' or '<name> = <factor> <unit-expr>'" );
+        return;
+    }
+    result_.document.unit_decls.push_back( line );
 }
 
 void Parser::parseParameter( const Declaration& decl ) {
@@ -1755,6 +1771,7 @@ SystemParseResult Parser::run() {
             }
             else if ( sec == "guards" ) section = Section::Guards;
             else if ( sec == "observables" ) section = Section::Observables;
+            else if ( sec == "units" ) section = Section::Units;
             else {
                 error( line_no, 1, "unknown section '-- " + sec + " --'" );
                 section = Section::None;
@@ -1781,6 +1798,7 @@ SystemParseResult Parser::run() {
 
         switch ( section ) {
             case Section::System:      parseSystemLine( code, line_no ); break;
+            case Section::Units:       parseUnitLine( code, line_no ); break;
             case Section::Guards:      parseGuard( code, line_no ); break;
             case Section::Parameters:
             case Section::Matrices:

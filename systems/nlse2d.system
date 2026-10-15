@@ -20,6 +20,10 @@ generator   : phoenix-c1
 title       : Nonlinear Schrodinger 2D
 description : Plain 2D nonlinear Schrodinger equation: one complex state, no reservoir, pump or SSFM split.
 
+-- Units --
+length : mum
+time   : ps
+
 -- Parameters --
 g : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction strength (units where hbar = 1)."
 m : float64 | float32 = 1.0 & live & description "Particle mass (units where hbar = 1)."

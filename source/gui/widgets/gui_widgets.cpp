@@ -160,7 +160,7 @@ CadenceEdit cadenceEditor( const char* id, const PHOENIX::Cadence& cur, bool act
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth( 70.f );
-    static const char* kUnits[] = { "it", "ps", "s" };
+    static const char* kUnits[] = { "it", "ps", "walltime" };
     int u = out.value.unit == PHOENIX::CadenceUnit::Picoseconds ? 1
           : out.value.unit == PHOENIX::CadenceUnit::Seconds     ? 2 : 0;
     if ( ImGui::Combo( ( "##unit" + base ).c_str(), &u, kUnits, 3 ) ) {
@@ -270,8 +270,16 @@ std::string formatScientific( Type::real in ) {
 std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
                                                        PHOENIX::SystemParameters& sys,
                                                        bool& invalid,
-                                                       const PHOENIX::ParamValue* staged ) {
+                                                       const PHOENIX::ParamValue* staged,
+                                                       bool* active,
+                                                       bool* deactivated ) {
+    if ( active ) *active = false;
+    if ( deactivated ) *deactivated = false;
     if ( !d.get ) return std::nullopt;
+
+    // Gesture flags for the widget drawn below (drag/typed fields only).
+    bool item_active = false;
+    bool item_deactivated = false;
 
     // The widget renders WITHOUT a visible label ("##…"); the caller draws the
     // display name first so long labels are never clipped by the editor width.
@@ -301,6 +309,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                                            bounded ? (double)*d.min : 0.0,
                                            bounded ? (double)*d.max : 0.0, "%.6g" );
             }
+            item_active      = ImGui::IsItemActive();
+            item_deactivated = ImGui::IsItemDeactivatedAfterEdit();
 
             if ( was_invalid ) ImGui::PopStyleColor();
             if ( was_invalid && ImGui::IsItemHovered() )
@@ -313,6 +323,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                     invalid = true;
                 } else {
                     g_param_edits.erase( id );
+                    if ( active ) *active = item_active;
+                    if ( deactivated ) *deactivated = item_deactivated;
                     return ParamValue{ nv };
                 }
             }
@@ -345,6 +357,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                                             bounded ? (int)*d.min : 0,
                                             bounded ? (int)*d.max : 0 );
                 }
+                item_active      = ImGui::IsItemActive();
+                item_deactivated = ImGui::IsItemDeactivatedAfterEdit();
             }
 
             if ( was_invalid ) ImGui::PopStyleColor();
@@ -357,6 +371,8 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
                     invalid = true;
                 } else {
                     g_param_edits.erase( id );
+                    if ( active ) *active = item_active;
+                    if ( deactivated ) *deactivated = item_deactivated;
                     return ParamValue{ v };
                 }
             }
@@ -397,6 +413,7 @@ std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterD
             std::strncpy( buf, cur.c_str(), sizeof( buf ) - 1 );
             buf[sizeof( buf ) - 1] = '\0';
             ImGui::SetNextItemWidth( -1.f );
+            item_deactivated = false;
             if ( ImGui::InputText( id.c_str(), buf, sizeof( buf ) ) )
                 return ParamValue{ std::string{ buf } };
             break;

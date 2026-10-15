@@ -65,14 +65,21 @@ class ParametersWindow {
     /**
      * @brief Route a proposed value: apply it live, or stage it (Live Apply off).
      *        Used by the generic editor and by the special combo editors.
+     * @param coalesce true while a continuous edit gesture (drag/typed field) is
+     *        in progress, so the timeline records one event for the whole gesture.
      */
-    void proposeParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v );
+    void proposeParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v,
+                           bool coalesce = false );
 
     /**
      * @brief Apply one value to the live solver (or record that it needs a restart).
      *        Single apply path shared by live edits and Apply Now.
      */
-    void commitParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v );
+    void commitParameter( GuiContext& ctx, const ParameterDescriptor& d, const ParamValue& v,
+                          bool coalesce = false );
+
+    /** @brief Unit-aware sub-editor for a real parameter (value + optional unit suffix). */
+    void renderUnitEditor( GuiContext& ctx, const ParameterDescriptor& d );
 
     /** @brief Commit every staged change and clear the staging buffer. */
     void applyPending( GuiContext& ctx );
@@ -81,6 +88,12 @@ class ParametersWindow {
     bool live_apply_ = false;
     /** @brief Edits staged while Live Apply is off, keyed by keyOf(). */
     std::map<std::string, ParamValue> pending_;
+
+    /** @brief Unit editor state, keyed by keyOf(): the raw text typed and the
+     *         resulting base-unit readout (e.g. "= 1000 mum"). */
+    std::map<std::string, std::string> unit_text_;
+    std::map<std::string, std::string> unit_result_;
+
     /** @brief ImSpinner animation phase for the Live Apply indicator. */
     float spinner_nextdot_ = 0.f;
 

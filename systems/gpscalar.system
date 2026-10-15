@@ -16,6 +16,14 @@ generator   : phoenix-c1
 title       : Gross-Pitaevskii scalar
 description : Scalar cavity-polariton condensate: one complex wavefunction plus a reservoir, with pump, potential and pulse envelopes. The default system.
 
+// Selects the run's internal/base units for this system. The unit grammar and
+// the SI table are hardcoded; this section only chooses which unit is "1"
+// internally (so --L 1mm scales into mum) and may define custom units.
+-- Units --
+length : mum
+time   : ps
+energy : eV
+
 -- Parameters --
 gamma_c  : float64 | float32 = 0.15         & range [0, inf) & unit ps^-1 & live
          & description "Cavity photon loss rate."

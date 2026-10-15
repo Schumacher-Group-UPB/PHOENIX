@@ -19,6 +19,7 @@
 #include "system/cadence.hpp"
 #include "system/output_schedule.hpp"
 #include "system/param_value.hpp"
+#include "system/units.hpp"
 #include "system/filehandler.hpp"
 #include "system/envelope.hpp"
 #include "system/definition/envelope_registry.hpp"
@@ -153,7 +154,7 @@ class SystemParameters {
     Type::real magic_timestep;
 
     /**
-     * @brief FFT-filter cadence (`--fft [every <X> [it|ps|s]]`).
+     * @brief FFT-filter cadence (`--fft [every <X[unit]>]`).
      *
      * Controls how often `applyFFTFilter` runs (and, consequently, whether the
      * FFT scratch/mask is considered scheduled output). OFF by default: the old
@@ -500,6 +501,10 @@ class SystemParameters {
      */
     System::EnvelopeRegistry envelope_registry;
 
+    /** @brief The run's unit table (built by buildUnitSystem() from the active system). */
+    Units::UnitSystem units_;
+    bool             units_ready_ = false; ///< True once buildUnitSystem() ran.
+
     FileHandler filehandler; ///< Output-file handler.
 
     /** @brief Default constructor; initializes all variables to their default values. */
@@ -678,6 +683,38 @@ class SystemParameters {
 
     /** @brief `--system <name> <param> <value> ...` line for toRunstring(). */
     std::string toSystemRunstring() const;
+
+    /**
+     * @brief Build the run's unit table from the active system's `-- Units --`
+     *        section (plus the hardcoded SI table). Safe to call more than once.
+     */
+    void buildUnitSystem();
+
+    /** @brief The run's unit table (valid once buildUnitSystem() has run). */
+    const Units::UnitSystem& units() const { return units_; }
+
+    /** @brief True once buildUnitSystem() has populated the table. */
+    bool unitsReady() const { return units_ready_; }
+
+    /**
+     * @brief Parse a CLI quantity of dimension @p dim using the active system's
+     *        base unit for that dimension, logging any conversion.
+     *
+     * A bare number is read as already being in the base unit; a suffixed number
+     * (e.g. `1mm`, `1ns`) is scaled. Throws std::runtime_error on an unknown or
+     * mismatched unit, so trailing garbage is never silently dropped.
+     */
+    Type::real parseQuantityArg( const std::string& text, Units::Dim dim, const std::string& label );
+
+    /**
+     * @brief Parse a CLI quantity against a declared unit expression (e.g. a
+     *        system parameter's `& unit eV*mum^2`), logging any conversion.
+     */
+    Type::real parseQuantityIn( const std::string& text, const std::string& expectedUnit,
+                                const std::string& label );
+
+    /** @brief Parse a `ParamValue` for a declared system parameter, honouring its `& unit`. */
+    ParamValue parseSystemParameterValue( const System::ParameterDecl& decl, const std::string& text );
 
     /** @brief Print the parameter help (filtered by HelpOptions::filters). */
     void printHelp( const HelpOptions& options );

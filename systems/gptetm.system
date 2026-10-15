@@ -16,6 +16,11 @@ generator   : phoenix-c1
 title       : Gross-Pitaevskii TE/TM
 description : Twin-polarization cavity: separate TE (plus) and TM (minus) wavefunctions with birefringent splitting and cross-saturation.
 
+-- Units --
+length : mum
+time   : ps
+energy : eV
+
 -- Parameters --
 gamma_c  : float64 | float32 = 0.15         & range [0, inf) & unit ps^-1 & live
          & description "Cavity photon loss rate."

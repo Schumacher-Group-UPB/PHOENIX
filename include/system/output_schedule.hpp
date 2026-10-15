@@ -4,7 +4,7 @@
  * @file output_schedule.hpp
  * @brief Per-channel output/measurement cadences.
  *
- * The single `--output every <X> [it|ps|s]` cycle used to drive the GUI matrix
+ * The single `--output every <X[unit]>` cycle used to drive the GUI matrix
  * download, the scalar cache, history matrices and every analysis sample. This
  * splits that one clock into independent channels:
  *

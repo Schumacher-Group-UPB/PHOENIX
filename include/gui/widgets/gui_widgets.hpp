@@ -76,11 +76,18 @@ struct CadenceEdit {
  * When @p staged is non-null the widget shows that value instead of the live one,
  * which lets the Parameters window display edits it has staged (Live Apply off)
  * without writing them to SystemParameters yet.
+ *
+ * @p active / @p deactivated (optional out-params) report the ImGui item gesture
+ * state for the just-drawn widget, so the caller can coalesce a drag into one
+ * timeline event: `active` is true while the field is being held/typed,
+ * `deactivated` is true on the frame the edit is committed (Enter / release).
  */
 std::optional<PHOENIX::ParamValue> editParameterValue( const PHOENIX::ParameterDescriptor& d,
                                                        PHOENIX::SystemParameters& sys,
                                                        bool& invalid,
-                                                       const PHOENIX::ParamValue* staged = nullptr );
+                                                       const PHOENIX::ParamValue* staged = nullptr,
+                                                       bool* active = nullptr,
+                                                       bool* deactivated = nullptr );
 
 /**
  * @brief Small toggle button tinted with base_color while active.

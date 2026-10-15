@@ -44,6 +44,12 @@
  *   -- Observables --                  (optional)
  *   norm : sum cabs2(in(psi_plus)) & unit 1 & key analysis & every 2
  *
+ *   -- Units --                        (optional; SI grammar is hardcoded)
+ *   length : mum                       (internal/base unit for a dimension)
+ *   time   : ps
+ *   energy : eV
+ *   lattice = 2 mum                    (custom unit: name = factor ref)
+ *
  *   -- Kernel --                       (required; the compute kernel)
  *       var wf = in(psi_plus)[i];
  *       ...
@@ -120,7 +126,11 @@
  *     `x not empty`, bare `x`), combined with `and` / `or` / `not` and
  *     parentheses.
  *   - Observables are `<name> : <reducer> <expression>` with `& unit <u>`,
- *     `& every <n>` and `& key scalar|analysis`.
+ *     `& every <n>` and `& key scalar|analysis`. A trailing `//` comment is
+ *     allowed.
+ *   - `-- Units --` lines are `<dimension> : <unit>` (base/internal unit per
+ *     dimension) or `<name> = <factor> <unit-expr>` (custom unit). The SI unit
+ *     grammar is hardcoded; the section only selects/extends it.
  *   - `in(<matrix>)` / `out(<matrix>)` are the only way a kernel body binds a
  *     matrix, and they are legal for `state` matrices only.
  *
@@ -409,6 +419,16 @@ struct SystemDocument {
     std::vector<KernelBlock> kernels; ///< At most one per KernelKind.
     std::optional<SummationHook> summation; ///< The optional summation hook.
     std::vector<ObservableDecl> observables; ///< Declared `-- Observables --` entries.
+
+    /**
+     * @brief Raw lines of the optional `-- Units --` section.
+     *
+     * Each line is either `<dimension> : <unit>` (set the internal/base unit for
+     * a dimension) or `<name> = <factor> <unit-expr>` (define a custom unit).
+     * Kept verbatim (just trimmed) so the unit grammar lives in system/units.cpp;
+     * the run's PHOENIX::Units::UnitSystem is built from this list at startup.
+     */
+    std::vector<std::string> unit_decls;
 
     /** @brief Precomputed lookups (populated by the parser; no hot-loop string hashing). */
     std::unordered_map<std::string, int> param_index;  ///< name -> params index.

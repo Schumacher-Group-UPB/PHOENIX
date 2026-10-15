@@ -143,16 +143,16 @@ void ParametersWindow::renderLiveApplyHeader( GuiContext& ctx ) {
 }
 
 void ParametersWindow::proposeParameter( GuiContext& ctx, const ParameterDescriptor& d,
-                                         const ParamValue& v ) {
+                                         const ParamValue& v, bool coalesce ) {
     if ( live_apply_ ) {
-        commitParameter( ctx, d, v );
+        commitParameter( ctx, d, v, coalesce );
         return;
     }
     pending_[keyOf( d )] = v;
 }
 
 void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescriptor& d,
-                                        const ParamValue& v ) {
+                                        const ParamValue& v, bool coalesce ) {
     auto&                    sys      = ctx.system();
     const ParamEditContext   edit_ctx = ctx.paramEditContext();
 
@@ -183,7 +183,6 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
                                       sys.iteration, sys.p.t );
         return;
     }
-
     const bool noise_was_active = sys.evaluateStochastic();
     if ( d.set ) d.set( sys, v );
     // Debounced: rapid edits / slider drags coalesce into a single re-bake +
@@ -199,8 +198,12 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
     // stays in the matrix a later re-enable would read.
     if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
         ctx.solver().clearRandomNumberBuffer();
-    ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, paramValueToString( v ),
-                                  sys.iteration, sys.p.t );
+    if ( coalesce )
+        ctx.timeline_recorder.beginOrContinueGesture( EventCategory::Parameter, d.cli_key,
+                                                      paramValueToString( v ), sys.iteration, sys.p.t );
+    else
+        ctx.timeline_recorder.record( EventCategory::Parameter, d.cli_key, paramValueToString( v ),
+                                      sys.iteration, sys.p.t );
 }
 
 void ParametersWindow::applyPending( GuiContext& ctx ) {
@@ -213,6 +216,58 @@ void ParametersWindow::applyPending( GuiContext& ctx ) {
         if ( d.set ) commitParameter( ctx, d, it->second );
     }
     pending_.clear();
+}
+
+namespace {
+// The unit a parameter's value is expressed in: the active system's base unit
+// for its dimension (general/CLI keys) or the declared `& unit` (system params).
+std::string unitLabelFor( const ParameterDescriptor& d, const SystemParameters& sys ) {
+    if ( d.unit_dim >= 0 && sys.unitsReady() )
+        return sys.units().baseName( (Units::Dim)d.unit_dim );
+    if ( d.unit && *d.unit ) return d.unit;
+    return {};
+}
+} // namespace
+
+void ParametersWindow::renderUnitEditor( GuiContext& ctx, const ParameterDescriptor& d ) {
+    auto& sys = ctx.system();
+    if ( !sys.unitsReady() || !d.set || !d.get ) return;
+    const std::string label = unitLabelFor( d, sys );
+    if ( label.empty() ) return;
+
+    const ParamValue live = d.get( sys );
+    if ( !std::holds_alternative<Type::real>( live ) ) return;
+
+    const std::string key = keyOf( d );
+    const std::string id  = "##unitedit_" + key;
+
+    std::string text;
+    const auto  it = unit_text_.find( key );
+    if ( it != unit_text_.end() ) text = it->second;
+    else text = formatScientific( (double)std::get<Type::real>( live ) );
+
+    char buf[128];
+    std::strncpy( buf, text.c_str(), sizeof( buf ) - 1 );
+    buf[sizeof( buf ) - 1] = '\0';
+
+    ImGui::PushID( id.c_str() );
+    ImGui::SetNextItemWidth( -1.f );
+    const std::string hint = "type e.g. 1" + label;
+    if ( ImGui::InputTextWithHint( "##unitval", hint.c_str(), buf, sizeof( buf ),
+                                   ImGuiInputTextFlags_EnterReturnsTrue ) ) {
+        unit_text_[key] = buf;
+        try {
+            const Type::real v = sys.parseQuantityIn( buf, label, key );
+            unit_result_[key] = "= " + formatScientific( (double)v ) + " " + label;
+            proposeParameter( ctx, d, ParamValue{ v }, /*coalesce=*/false );
+        } catch ( const std::exception& ex ) {
+            unit_result_[key] = std::string( "invalid: " ) + ex.what();
+        }
+    }
+    const auto rit = unit_result_.find( key );
+    if ( rit != unit_result_.end() ) ImGui::TextDisabled( "%s", rit->second.c_str() );
+    else ImGui::TextDisabled( "in %s", label.c_str() );
+    ImGui::PopID();
 }
 
 void ParametersWindow::render( GuiContext& ctx ) {
@@ -346,15 +401,26 @@ void ParametersWindow::render( GuiContext& ctx ) {
 
                     bool                      invalid = false;
                     std::optional<ParamValue> newval;
+                    bool                      item_active = false;
+                    bool                      item_deact  = false;
                     {
                         ScopedDisabled lock( seed_disabled || corr_disabled || imag_disabled );
                         if ( is_staged ) ImGui::PushStyleColor( ImGuiCol_FrameBg, stagedColor() );
-                        newval = editParameterValue( *d, sys, invalid, staged );
+                        newval = editParameterValue( *d, sys, invalid, staged, &item_active, &item_deact );
                         if ( is_staged ) ImGui::PopStyleColor();
                     }
 
-                    if ( newval ) proposeParameter( ctx, *d, *newval );
+                    if ( newval ) proposeParameter( ctx, *d, *newval, item_active || item_deact );
                     else if ( invalid ) any_invalid = true;
+
+                    // The widget is no longer held → any continuous-edit gesture
+                    // is complete, so the next drag starts a fresh timeline event.
+                    if ( !item_active ) ctx.timeline_recorder.endGesture( key );
+
+                    // Unit-aware sub-editor (value + optional unit suffix) for real
+                    // parameters: lets the user type e.g. `1mm` and see the scaled
+                    // base-unit value. Shown only when the system defines units.
+                    if ( d->type == ParamType::Real ) renderUnitEditor( ctx, *d );
                 }
 
                 // Per-row reset: only while a change is staged.

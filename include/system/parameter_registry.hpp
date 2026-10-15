@@ -28,6 +28,7 @@
 #include <vector>
 #include "system/param_value.hpp"
 #include "system/system_parameters.hpp"
+#include "system/units.hpp"
 #include "system/definition/active_system.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -340,6 +341,17 @@ struct ParameterDescriptor {
 
     const char* unit = nullptr; ///< Physical unit appended to the printed default value, e.g. "ps^-1".
 
+    /**
+     * @brief Physical dimension for unit-aware parsing (-1 = none/dimensionless).
+     *
+     * When >= 0 the CLI value may carry a unit suffix and is scaled into the
+     * active system's base unit for this dimension (`PHOENIX::Units::Dim`).
+     * Used by applyParametersFromArgv and the GUI editor. A parameter with a
+     * compound declared `unit` (a system parameter) instead parses against that
+     * whole unit expression.
+     */
+    int unit_dim = -1;
+
     const char* details = nullptr; ///< Long description for --helpVerbose (newlines start a new row).
 
     const char* examples = nullptr; ///< Newline-separated example invocations.
@@ -577,6 +589,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .kernel_member = &K::dt,
           .arg_signature = "<double>",
           .unit = "ps",
+          .unit_dim = (int)Units::Dim::Time,
           .details = "Timestep. It's advised to leave this parameter at its magic timestep default.",
           .examples = "--tstep 0.1 (sets the timestep to 0.1ps)" },
 
@@ -592,18 +605,19 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .aliases = "tend",
           .arg_signature = "<double>",
           .unit = "ps",
+          .unit_dim = (int)Units::Dim::Time,
           .details = "Simulation time limit.",
           .examples = "--tmax 1000 (sets the simulation time to 1000ps)" },
 
         { .cli_key = "--fft",
           .display_name = "FFT filter",
-          .tooltip = "Schedule the FFT mask filter: --fft [every <X> [it/ps/s]]",
+          .tooltip = "Schedule the FFT mask filter: --fft [every <X[unit]>]",
           .category = ParamCategory::Time,
           .type = ParamType::String,
-          .arg_signature = "[every <X> [it/ps/s]]",
-          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. Units: `it` iterations (default), `ps` simulation time, `s` wall-clock time. Bare `--fft` enables it every iteration. Off by default: a configured `& fft mask <matrix>` filter does nothing unless --fft is given.",
-          .examples = "--fft\n--fft every 10 it\n--fft every 0.5 ps",
-          .sub_rows = "every <X>	Apply the FFT filter every X units\nit/ps/s	Iterations (default) / simulation time / wall-clock time",
+          .arg_signature = "[every <X[unit]>]",
+          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. The magnitude and unit are one token; time units (fs/ps/ns/us/ms/s) mean SIMULATION time (e.g. `10ps`, `0.1ns`, `1s`), `walltime` selects wall-clock (`every 0.5walltime`), and `it` is iterations. `exactly` is accepted for simulation-time cadences. Bare `--fft` enables it every iteration. Off by default: a configured `& fft mask <matrix>` filter does nothing unless --fft is given.",
+          .examples = "--fft\n--fft every 10it\n--fft every 0.5ps\n--fft every 0.1ns\n--fft every 1s walltime",
+          .sub_rows = "every <X[unit]>	Apply the FFT filter every X units\nit	Iterations (default)\nfs/ps/ns/us/ms/s	Simulation time (scaled to ps)\nwalltime	Wall-clock time (magnitude in seconds)",
           .default_fn = []( S& s ) { return s.fftScheduled() ? formatCadence( s.fft_cadence ) : std::string( "off" ); } },
 
         { .cli_key = "--fftCadence",
@@ -626,9 +640,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .runtime_updatable = true,
           .get = []( S& s ) { return ParamValue{ std::string( cadenceUnitName( s.fft_cadence.unit ) ) }; },
           .set = []( S& s, const ParamValue& v ) { CadenceUnit u; if ( parseCadenceUnit( std::get<std::string>( v ), u ) ) s.fft_cadence.unit = u; },
-          .choices = "it ps s",
+          .choices = "it ps walltime",
           .cli_arg = false,
-          .arg_signature = "<it/ps/s>" },
+          .arg_signature = "<it|ps|walltime>" },
 
         { .cli_key = "--rkvdt",
           .display_name = "Adaptive \xCE\x94t range",
@@ -783,7 +797,10 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .runtime_updatable = true,
           .get = getS( &S::noise_correlation_length ),
           .set = setS( &S::noise_correlation_length ),
-          .min = Type::real( 0 ) },
+          .min = Type::real( 0 ),
+          .arg_signature = "<double>",
+          .unit = "mum",
+          .unit_dim = (int)Units::Dim::Length },
 
         { .cli_key = "--threads",
           .display_name = "Host threads",
@@ -903,7 +920,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // Output
         { .cli_key = "--output",
           .display_name = "Output keys + cadence",
-          .tooltip = "--output [every <X> [it/ps/s]] <token...>: output selection and cycle cadence",
+          .tooltip = "--output [every <X[it/ps/s]>] <token...>: output selection and cycle cadence",
           .category = ParamCategory::Output,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -911,9 +928,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .multi_value = true,
           .aliases = "output fileoutput FO",
-           .arg_signature = "[every <X> [it/ps/s] [exactly]] [<channel> every <X> [it/ps/s] [exactly]] <token...>",
-          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X> [it/ps/s]` is the global default (units: it = iterations, default; ps = simulation time; s = wall-clock time); default 0.5 s. A `ps` cadence lands only *around* its interval by default; append the `exactly` keyword (`--output every 1 ps exactly`) to make the integrator shorten one step so the run hits every output time exactly. `--output <channel> every <X> [it/ps/s] [exactly]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
-          .examples = "--output every 5 ps all (every 5 ps, all matrices + scalar)\n--output every 1 ps exactly all (land on every 1 ps output time exactly)\n--output every 100 it psi n (every 100 iterations, psi and n)\n--output every 0.5 s all not fft* (every 0.5 wall seconds, everything except FFT buffers)\n--output every 5 ps gui every 0.5 s points every 1 ps exactly cuts every 2 ps stats every 1 it history every 10 ps\n--output points every 1 ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
+           .arg_signature = "[every <X[unit]> [exactly]] [<channel> every <X[unit]> [exactly]] <token...>",
+          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X[unit]>` is the global default; the magnitude and unit are one token. Time units (fs/ps/ns/us/ms/s) mean SIMULATION time (e.g. `5ps`, `0.1ns`, `1s`), `walltime` selects wall-clock (`every 0.5walltime`), and `100it` is iterations; default 0.5walltime. A simulation-time cadence lands only *around* its interval by default; append the `exactly` keyword (`--output every 1ps exactly`) to make the integrator shorten one step so the run hits every output time exactly. `--output <channel> every <X[unit]> [exactly]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
+          .examples = "--output every 5ps all (every 5 ps of simulation time, all matrices + scalar)\n--output every 1ps exactly all (land on every 1 ps output time exactly)\n--output every 100it psi n (every 100 iterations, psi and n)\n--output every 0.5walltime all not fft* (every 0.5 wall-clock seconds, everything except FFT buffers)\n--output every 0.1ns all (every 0.1 ns = 100 ps of simulation time)\n--output every 5ps gui every 0.5walltime points every 1ps exactly cuts every 2ps stats every 1it history every 10ps\n--output points every 1ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
 
         { .cli_key = "--outputCadence",
           .display_name = "Output cadence",
@@ -935,9 +952,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .runtime_updatable = true,
           .get = []( S& s ) { return ParamValue{ std::string( cadenceUnitName( s.output_schedule.global.unit ) ) }; },
           .set = []( S& s, const ParamValue& v ) { CadenceUnit u; if ( parseCadenceUnit( std::get<std::string>( v ), u ) ) s.output_schedule.global.unit = u; },
-          .choices = "it ps s",
+          .choices = "it ps walltime",
           .cli_arg = false,
-          .arg_signature = "<it/ps/s>" },
+          .arg_signature = "<it|ps|walltime>" },
 
         { .cli_key = "--historyMatrix",
           .display_name = "Output history matrix",
@@ -951,7 +968,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .aliases = "hM hm",
           .use_toggle = true,
           .arg_signature = "[zone <sx> <ex> <sy> <ey>] [interval <incr>] [time <start>] [end <endT>]",
-          .details = "Outputs matrices specified in --output into the 'timeoutput' subfolder. Keywords: zone sx ex sy ey selects the submatrix region; interval n subsamples every n-th grid point (1 = full region); time start starts at the given simulation time; end t stops after t ps (0 = until the end). The write cadence is the `history` output channel: `--output history every <X> [it|ps|s]`. Legacy positional form (sx ex sy ey incr) still parses.",
+          .details = "Outputs matrices specified in --output into the 'timeoutput' subfolder. Keywords: zone sx ex sy ey selects the submatrix region; interval n subsamples every n-th grid point (1 = full region); time start starts at the given simulation time; end t stops after t ps (0 = until the end). The write cadence is the `history` output channel: `--output history every <X[unit]>`. Legacy positional form (sx ex sy ey incr) still parses.",
           .examples = "--historyMatrix zone 0 100 0 100 interval 1 (outputs a 100x100 submatrix)\n--historyMatrix zone 0 100 0 100 interval 5 (outputs a 20x20 submatrix)\n--historyMatrix zone 250 350 250 350 interval 1 time 1000 end 5000\n--output history every 10 ps --historyMatrix zone 0 100 0 100\n--historyMatrix 0 100 0 100 1 (legacy positional form)" },
 
         { .cli_key = "--historyStartTime",
@@ -1476,8 +1493,13 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
         const int idx = CLIO::findInArgvLast( std::vector<std::string>{ key }, argc, argv, "--" );
         if ( idx == -1 || idx + 1 >= argc ) return;
         try {
-            d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
-        } catch ( const std::exception& ) {
+            if ( d.unit_dim >= 0 && d.type == ParamType::Real )
+                d.set( sys, ParamValue{ sys.parseQuantityArg( argv[idx + 1], (Units::Dim)d.unit_dim,
+                                                               d.cli_key ? d.cli_key : key ) } );
+            else
+                d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
+        } catch ( const std::exception& ex ) {
+            if ( d.unit_dim >= 0 ) PHOENIX::print::error( std::string( "Invalid value for --" ) + key + ": " + ex.what() );
         }
     };
     for ( const auto& d : all() )
@@ -1525,8 +1547,16 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
         } else {
             if ( idx + 1 >= argc ) continue;
             try {
-                d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
-            } catch ( const std::exception& ) {
+                if ( d.unit_dim >= 0 && d.type == ParamType::Real )
+                    d.set( sys, ParamValue{ sys.parseQuantityArg( argv[idx + 1], (Units::Dim)d.unit_dim,
+                                                                   d.cli_key ? d.cli_key : "") } );
+                else
+                    d.set( sys, parseParamValue( d.type, argv[idx + 1] ) );
+            } catch ( const std::exception& ex ) {
+                // A unit error is a hard failure: never silently keep the default.
+                if ( d.unit_dim >= 0 )
+                    throw std::runtime_error( std::string( "Invalid value for " )
+                                              + ( d.cli_key ? d.cli_key : std::string( "?" ) ) + ": " + ex.what() );
                 continue; // unparseable value — leave the default in place
             }
         }

@@ -208,9 +208,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Hard-removed cadence flags. Both were replaced by the unit-aware grammar;
     // no compatibility shim (old runstrings are an accepted breaking change).
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "outEvery" }, argc, argv, 0, "--" ) != -1 )
-        throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X> [it|ps|s] <globs>` (e.g. `--output every 5 ps all`)." );
+        throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X[unit]> <globs>` (e.g. `--output every 5ps all`)." );
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fftEvery" }, argc, argv, 0, "--" ) != -1 )
-        throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X> [it|ps|s]` (e.g. `--fft every 10 it`)." );
+        throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X[unit]>` (e.g. `--fft every 10it`)." );
 
     // Hard-removed SI scalings. The SI constants are fixed formula/guard
     // built-ins (`h_bar`, `m_e`, `e_e`; builtin_scalars.hpp), not settable: a
@@ -223,10 +223,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "m_e", "me", "electron_mass" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--m_e has been removed. Set the system's effective mass instead, e.g. `--system gpscalar m_eff <value>`." );
 
-    // Parse a `every <X> [it|ps|s] [exactly]` cadence clause starting at `i`;
-    // returns the index just past the clause. `found` reports whether `every`
-    // (or a bare numeric value) was present. Defaults to the `it` unit. The
-    // trailing `exactly` keyword is optional and only affects `ps` cadences.
+    // Parse an `every <X[unit]> [walltime] [exactly]` cadence clause starting at
+    // `i`; returns the index just past the clause. `found` reports whether `every`
+    // (or a bare numeric value) was present. Time units (fs/ps/ns/us/ms/s) mean
+    // SIMULATION time; `walltime` selects wall-clock. Defaults to the `it` unit.
+    // The trailing `exactly` keyword is optional and only affects simulation-time
+    // cadences.
     const auto parseCadenceClause = [&]( int i, int end, const char* what,
                                          bool& found, PHOENIX::Cadence& out ) {
         found = false;
@@ -245,20 +247,87 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             PHOENIX::print::warn( std::string( what ) + " every needs <X>; ignored." );
             return i;
         }
-        Type::real value = 0.0;
-        try {
-            std::size_t pos = 0;
-            value = std::stod( argv[i], &pos );
-            if ( pos != std::strlen( argv[i] ) ) throw std::invalid_argument( "trailing" );
-        } catch ( ... ) {
-            PHOENIX::print::warn( std::string( what ) + " every: '" + std::string( argv[i] ) + "' is not a number; ignored." );
-            return i + 1;
+        Type::real  value = 0.0;
+        std::string suffix;
+        {
+            const std::string vtok = argv[i];
+            std::size_t       pos  = 0;
+            try {
+                value = std::stod( vtok, &pos );
+            } catch ( ... ) {
+                PHOENIX::print::warn( std::string( what ) + " every: '" + vtok + "' is not a number; ignored." );
+                return i + 1;
+            }
+            suffix = vtok.substr( pos );
         }
         ++i;
+
         CadenceUnit unit = CadenceUnit::Iterations;
-        if ( i < end && !isBlockSeparator( argv[i] ) && isCadenceUnitToken( argv[i] ) ) {
-            parseCadenceUnit( argv[i], unit );
-            ++i;
+        const double value_in = value; ///< the number as written
+        bool         unit_given = false;
+        std::string  unit_text;        ///< the unit token as written
+        // Resolve a unit token for a SIMULATION-time cadence (value scaled to ps)
+        // or the `walltime` wall-clock unit (value in seconds). `it` is iterations.
+        const auto  applyUnit = [&]( const std::string& u ) -> bool {
+            if ( u == "it" || u == "iter" || u == "iters" || u == "iteration" || u == "iterations" ) {
+                unit = CadenceUnit::Iterations;
+                unit_given = true; unit_text = u;
+                return true;
+            }
+            // Simulation-time units: value -> ps.
+            double f_ps = 0.0;
+            if ( u == "fs" )      f_ps = 1e-3;
+            else if ( u == "ps" ) f_ps = 1.0;
+            else if ( u == "ns" ) f_ps = 1e3;
+            else if ( u == "us" ) f_ps = 1e6;
+            else if ( u == "ms" ) f_ps = 1e9;
+            else if ( u == "s" || u == "sec" || u == "second" || u == "seconds" ) f_ps = 1e12;
+            if ( f_ps != 0.0 ) {
+                value *= f_ps;
+                unit = CadenceUnit::Picoseconds;
+                unit_given = true; unit_text = u;
+                return true;
+            }
+            // Wall-clock: the magnitude is seconds.
+            if ( u == "walltime" || u == "wall" || u == "wallclock" ) {
+                unit = CadenceUnit::Seconds;
+                unit_given = true; unit_text = u;
+                return true;
+            }
+            return false;
+        };
+        if ( !suffix.empty() ) {
+            // Canonical form: one token, e.g. `0.1ns` / `100ps` / `10it` / `0.5walltime`.
+            if ( !applyUnit( suffix ) ) {
+                PHOENIX::print::warn( std::string( what ) + " every: unknown unit '" + suffix
+                                      + "' in '" + argv[i - 1] + "'; ignored." );
+                return i;
+            }
+        } else if ( i < end && !isBlockSeparator( argv[i] ) ) {
+            // Lenient: also accept the legacy space-separated `<X> <unit>` form.
+            const std::string utok = argv[i];
+            if ( applyUnit( utok ) ) ++i;
+        }
+        // Optional trailing `walltime` keyword: convert a simulation-time cadence
+        // to wall-clock (`every 1s walltime`, `every 1000ms walltime`). Also
+        // accepted as the unit itself (`1walltime`, `1 walltime`).
+        bool wall_kw = false;
+        if ( i < end && !isBlockSeparator( argv[i] ) ) {
+            const std::string k = argv[i];
+            if ( k == "walltime" || k == "wall" || k == "wallclock" ) {
+                if ( unit == CadenceUnit::Picoseconds ) value /= 1e12; // ps -> s
+                unit = CadenceUnit::Seconds;
+                wall_kw = true;
+                ++i;
+            }
+        }
+        // Report the conversion once, for the FINAL unit (so `1s walltime` reads
+        // as a wall-clock result, not the intermediate ps scaling).
+        if ( unit_given && ( value != value_in || wall_kw || unit == CadenceUnit::Seconds ) ) {
+            PHOENIX::print::info( "Unit conversion: " + std::string( what ) + " cadence = "
+                                      + std::to_string( value_in ) + unit_text + "  ->  "
+                                      + std::to_string( value ) + " " + cadenceUnitName( unit ),
+                                  PHOENIX::print::Style::Secondary );
         }
         // Optional trailing `exactly` keyword: only meaningful for a ps cadence
         // (see Cadence::exact). Consumed here so it is never mistaken for an
@@ -275,8 +344,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         return i;
     };
 
-    // `--output [every <X> [it|ps|s]]` sets the global cadence; any number of
-    // `--output <channel> every <X> [it|ps|s]` clauses override one channel
+    // `--output [every <X[unit]>]` sets the global cadence; any number of
+    // `--output <channel> every <X[unit]>` clauses override one channel
     // (gui|points|cuts|stats|history). Multiple --output flags accumulate:
     // cadence clauses update the schedule, the remaining tokens append to the
     // selection list. A token is only treated as a channel when it is followed
@@ -544,8 +613,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         PHOENIX::print::info( "Adaptive timestep enabled" );
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "L", "gridlength", "xmax" }, argc, argv, "--" ) ) != -1 ) {
-        p.L_x = PHOENIX::CLIO::getNextInput( argv, argc, "L", ++index );
-        p.L_y = PHOENIX::CLIO::getNextInput( argv, argc, "L", index );
+        ++index;
+        if ( index < argc ) p.L_x = parseQuantityArg( argv[index], Units::Dim::Length, "L_x" );
+        ++index;
+        if ( index < argc ) p.L_y = parseQuantityArg( argv[index], Units::Dim::Length, "L_y" );
     }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "N", "gridsize" }, argc, argv, "--" ) ) != -1 ) {
@@ -562,20 +633,21 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 #endif
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "dt-adaptive", "tstep-adaptive" }, argc, argv, "--" ) ) != -1 ) {
-        index++;
+        ++index;
         while ( index + 1 < argc && argv[index][0] != '-' ) {
-            std::string t_str  = argv[index++];
-            std::string dt_str = argv[index++];
-            auto strip_ps = []( std::string& s ) { if ( s.size() >= 2 && s.substr( s.size() - 2 ) == "ps" ) s.erase( s.size() - 2 ); };
-            strip_ps( t_str ); strip_ps( dt_str );
-            dt_schedule.emplace_back( std::stod( t_str ), std::stod( dt_str ) );
+            const Type::real trig = parseQuantityArg( argv[index], Units::Dim::Time, "dt-adaptive trigger" );
+            const Type::real dtv  = parseQuantityArg( argv[index + 1], Units::Dim::Time, "dt-adaptive delta" );
+            dt_schedule.emplace_back( trig, dtv );
+            index += 2;
         }
         std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
         PHOENIX::print::info( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries" );
     }
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--rkvdt", argc, argv ) ) != -1 ) {
-        dt_min = PHOENIX::CLIO::getNextInput( argv, argc, "dt_min", ++index );
-        dt_max = PHOENIX::CLIO::getNextInput( argv, argc, "dt_max", index );
+        ++index;
+        if ( index < argc ) dt_min = parseQuantityArg( argv[index], Units::Dim::Time, "dt_min" );
+        ++index;
+        if ( index < argc ) dt_max = parseQuantityArg( argv[index], Units::Dim::Time, "dt_max" );
     }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "initRandom", "iR" }, argc, argv, "--" ) ) != -1 ) {
@@ -656,14 +728,14 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                         history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
                     } else if ( kw == "time" ) {
                         ++index;
-                        output_history_start_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_time", index );
+                        output_history_start_time = parseQuantityArg( argv[index], Units::Dim::Time, "history start time" );
                     } else if ( kw == "end" ) {
                         ++index;
-                        output_history_end_time = PHOENIX::CLIO::getNextInput( argv, argc, "history_end_time", index );
+                        output_history_end_time = parseQuantityArg( argv[index], Units::Dim::Time, "history end time" );
                     } else if ( isBlockSeparator( argv[index] ) ) {
                         ++index; // config-file line separator token
                     } else {
-                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end); ignored. Use `--output history every <X> [it|ps|s]` to set the cadence." );
+                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end); ignored. Use `--output history every <X[unit]>` to set the cadence." );
                         ++index;
                     }
                 }
@@ -1041,8 +1113,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             std::string max_space_text;
             for ( int i = flag_idx + 1; i < block_end; ) {
                 const int before = i;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "from", benchmark.from, "benchmark" ) ) continue;
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "to", benchmark.to, "benchmark" ) ) continue;
+                std::string from_text, to_text;
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "from", from_text, "benchmark" ) ) {
+                    benchmark.from = parseQuantityArg( from_text, Units::Dim::Time, "benchmark from" );
+                    continue;
+                }
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "to", to_text, "benchmark" ) ) {
+                    benchmark.to = parseQuantityArg( to_text, Units::Dim::Time, "benchmark to" );
+                    continue;
+                }
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "filter", benchmark.filter, "benchmark" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", benchmark.path, "benchmark" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "peak", benchmark.peak_gbs, "benchmark" ) ) continue;
@@ -1100,6 +1179,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             // the branch itself (matchKeyword needs a bool& it can set).
             bool kw = false;
             bool saw_keyword = false;
+            std::string stall_text;
             // Keywords that terminate a `debug`/`kernels` glob filter. Kept in
             // sync with the matchKeyword calls below (and the line separator, so
             // a config-file `--jit debug kernels` line does not swallow it).
@@ -1125,7 +1205,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     saw_keyword = true;
                     continue;
                 }
-                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stallfor", jit.stall_for, "jit" ) ) {
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "stallfor", stall_text, "jit" ) ) {
+                    jit.stall_for = parseQuantityArg( stall_text, Units::Dim::Time, "jit stallfor" );
                     // `stallfor 0` is a stall with extra steps — treat it as one.
                     jit.stall = jit.stall_for > Type::real( 0 ) ? JitConfig::Stall::After : JitConfig::Stall::Always;
                     saw_keyword = true;
@@ -1535,7 +1616,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     if ( !do_overwrite_dt )
         ss << "--tstep " << p.dt << "\n";
     if ( fftScheduled() )
-        ss << "--fft every " << fft_cadence.value << " " << cadenceUnitName( fft_cadence.unit ) << "\n";
+        ss << "--fft every " << fft_cadence.value << cadenceUnitName( fft_cadence.unit ) << "\n";
     if ( use_adaptive_timestep ) {
         ss << "--rkvdt " << dt_min << " " << dt_max << "\n";
         ss << "--tol " << tolerance << "\n";
@@ -1631,7 +1712,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
                                      g.value == 0.5 &&
                                      !g.exact;
         if ( !output_keys.empty() && ( !keys_default || !cadence_default ) ) {
-            ss << "--output every " << g.value << " " << cadenceUnitName( g.unit );
+            ss << "--output every " << g.value << cadenceUnitName( g.unit );
             if ( g.exact )
                 ss << " exactly";
             if ( !keys_default )
@@ -1642,7 +1723,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             const auto ch = static_cast<OutputChannel>( c );
             if ( !output_schedule.isOverridden( ch ) ) continue;
             const Cadence& cad = output_schedule.effective( ch );
-            ss << "--output " << outputChannelName( ch ) << " every " << cad.value << " "
+            ss << "--output " << outputChannelName( ch ) << " every " << cad.value
                << cadenceUnitName( cad.unit );
             if ( cad.exact )
                 ss << " exactly";

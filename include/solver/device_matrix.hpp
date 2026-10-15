@@ -1060,9 +1060,9 @@ class DeviceMatrix : DeviceMatrixBase {
             const std::uint64_t hits = DeviceMatrixBase::host_sync_cache_hits.load( std::memory_order_relaxed );
             const std::uint64_t d0   = DeviceMatrixBase::host_sync_reported_downloads.exchange( downloads, std::memory_order_relaxed );
             const std::uint64_t h0   = DeviceMatrixBase::host_sync_reported_hits.exchange( hits, std::memory_order_relaxed );
-            PHOENIX::print::info( "Host-mirror sync generation " + std::to_string( gen ) + ": "
-                                  + std::to_string( downloads - d0 ) + " download(s), "
-                                  + std::to_string( hits - h0 ) + " cache hit(s)." );
+            PHOENIX::print::debug( "Host-mirror sync generation " + std::to_string( gen ) + ": "
+                                   + std::to_string( downloads - d0 ) + " download(s), "
+                                   + std::to_string( hits - h0 ) + " cache hit(s)." );
         }
         return *this;
     }

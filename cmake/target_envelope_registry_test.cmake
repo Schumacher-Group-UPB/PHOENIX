@@ -7,6 +7,7 @@ add_executable(PHOENIX_envelope_registry_test
     "${PROJECT_SOURCE_DIR}/source/system/definition/builtin_scalars.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/definition/active_system.cpp"
     "${PROJECT_SOURCE_DIR}/source/system/envelope.cpp"
+    "${PROJECT_SOURCE_DIR}/source/system/units.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/commandline_io.cpp"
     "${PROJECT_SOURCE_DIR}/source/misc/print.cpp"
 )
