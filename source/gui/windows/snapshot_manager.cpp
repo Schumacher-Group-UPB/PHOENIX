@@ -351,6 +351,12 @@ void SnapshotManager::restoreSelected( Solver& solver, int reset_flags ) {
         reinitializeEnvelopeMatrices( solver );
     }
 
+    // A restore can flip a presence guard (the snapshot's envelopes/parameters
+    // versus the current run's), materializing a state that was gated off.
+    // Reconcile BEFORE the state restore loop so a newly allocated component is
+    // filled from the snapshot rather than left at its default.
+    solver.refreshGuardsAndReconcile();
+
     // Restore the state into BOTH the current and the step buffer, matched by
     // component name. The buffer copy matters: the next swapBuffers() would
     // otherwise bring stale propagated data back as the active wavefunction.
@@ -393,6 +399,11 @@ void SnapshotManager::restoreInitial( Solver& solver, int reset_flags ) {
     //    follows produces a genuinely fresh start under the current parameters.
     if ( do_envelopes )
         reinitializeEnvelopeMatrices( solver );
+
+    // A reset can flip a guard back to the startup state (parameters and/or
+    // envelopes restored to their launch values), which may allocate or retire
+    // a gated component — reconcile before restoring the state.
+    solver.refreshGuardsAndReconcile();
 
     // 3. Simulation STATE: scratch zeroed, state restored, per declared
     //    component (arbitrary count).

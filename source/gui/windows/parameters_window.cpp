@@ -15,6 +15,8 @@
 #include "gui/core/icons.hpp"
 #include "gui/core/window_frame.hpp"
 #include "gui/core/parameter_registry.hpp"
+#include "gui/core/matrix_registry.hpp"
+#include "gui/envelope/envelope_registry.hpp"
 #include "gui/core/solver_control.hpp"
 #include "gui/core/theme_palette.hpp"
 #include "gui/widgets/controls.hpp"
@@ -198,6 +200,14 @@ void ParametersWindow::commitParameter( GuiContext& ctx, const ParameterDescript
     // stays in the matrix a later re-enable would read.
     if ( noise_was_active && !sys.evaluateStochastic() && ctx.hasSolver() )
         ctx.solver().clearRandomNumberBuffer();
+    // A guard-affecting edit (e.g. raising `stochastic_amplitude`) must
+    // re-evaluate the guard map and materialize any matrix it just activated,
+    // or the kernels keep compiling the feature out. The reconcile may have
+    // reallocated device storage, so rebuild the GUI registries in lockstep.
+    if ( ctx.hasSolver() && ctx.solver().refreshGuardsAndReconcile() ) {
+        ctx.matrices.build( ctx.solver() );
+        ctx.envelopes.build( ctx.solver() );
+    }
     if ( coalesce )
         ctx.timeline_recorder.beginOrContinueGesture( EventCategory::Parameter, d.cli_key,
                                                       paramValueToString( v ), sys.iteration, sys.p.t );
@@ -456,6 +466,12 @@ void ParametersWindow::render( GuiContext& ctx ) {
         }
         ctx.solver_ctl.markParametersDirty();
         pending_.clear();         // drop anything staged against the old baseline
+        // Restoring defaults can flip a guard too (e.g. stochastic amplitude
+        // back to 0, or off a non-zero default) — reconcile like any live edit.
+        if ( ctx.hasSolver() && ctx.solver().refreshGuardsAndReconcile() ) {
+            ctx.matrices.build( ctx.solver() );
+            ctx.envelopes.build( ctx.solver() );
+        }
     }
     sectionCardEnd();
 

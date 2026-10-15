@@ -1104,6 +1104,20 @@ class GuiApp {
 
         renderNotifications( notifications_ );
 
+        // A solver-thread timeline change may have flipped a guard (e.g. a
+        // stochastic_amplitude event). The reconcile reallocates device storage,
+        // so it must run parked on the GUI thread where the panel registries can
+        // be rebuilt in lockstep — never on the solver thread while rendering.
+        if ( session_->hasSolver() && session_->solver()->structural_reconcile_requested.load() ) {
+            ScopedSolverPause pause( solver_ctl_ );
+            Solver& solver = *session_->solver();
+            solver.structural_reconcile_requested.store( false );
+            if ( solver.refreshGuardsAndReconcile() ) {
+                matrices_.build( solver );
+                envelopes_.build( solver );
+            }
+        }
+
         // Fire a settled baked-parameter edit as a single re-bake request
         // (≤1 recompile + graph re-capture after a drag).
         solver_ctl_.pollDebouncedDirty();

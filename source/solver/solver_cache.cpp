@@ -1,19 +1,33 @@
 #include <vector>
 #include <string>
+#include <limits>
 
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 
 void PHOENIX::Solver::cacheValues() {
     cache_map_scalar["t"].emplace_back( system.p.t );
+    const std::size_t ticks = cache_map_scalar["t"].size();
+
+    // A column can first appear mid-run: a live guard flip allocates a state
+    // component (e.g. the reservoir `n` when a pump arrives), so its extrema
+    // column exists only from that tick on. Backfill the ticks it did not exist
+    // for with NaN, so every series stays the same length and the table write
+    // below can never index out of range.
+    auto push = [&]( const std::string& key, Type::real v ) {
+        auto& col = cache_map_scalar[key];
+        if ( col.size() + 1 < ticks )
+            col.resize( ticks - 1, std::numeric_limits<Type::real>::quiet_NaN() );
+        col.push_back( v );
+    };
 
     // Per-state-component extrema, one `<name>_min` / `<name>_max` column pair
     // for every active component (driven by the declared state list; no
     // hardcoded component names).
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
         const auto [lo, hi] = c.current->extrema();
-        cache_map_scalar[c.name + "_min"].emplace_back( Math::abs( lo ) );
-        cache_map_scalar[c.name + "_max"].emplace_back( Math::abs( hi ) );
+        push( c.name + "_min", Math::abs( lo ) );
+        push( c.name + "_max", Math::abs( hi ) );
     }
 
     // Output every declared envelope's non-constant temporal buffers to
@@ -38,8 +52,8 @@ void PHOENIX::Solver::cacheValues() {
             const Type::complex v = ( g < (int)env.temporal_envelope.size() )
                                         ? env.temporal_envelope[(std::size_t)g]
                                         : Type::complex( 0.0, 0.0 );
-            cache_map_scalar[s.name + "_time_" + std::to_string( g ) + "_real"].push_back( PHOENIX::Math::real( v ) );
-            cache_map_scalar[s.name + "_time_" + std::to_string( g ) + "_imag"].push_back( PHOENIX::Math::imag( v ) );
+            push( s.name + "_time_" + std::to_string( g ) + "_real", PHOENIX::Math::real( v ) );
+            push( s.name + "_time_" + std::to_string( g ) + "_imag", PHOENIX::Math::imag( v ) );
         }
     }
 }

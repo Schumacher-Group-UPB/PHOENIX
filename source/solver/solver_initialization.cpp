@@ -364,4 +364,90 @@ bool Solver::ensureMatrix( const std::string& name, int groups ) {
     return true;
 }
 
+bool Solver::refreshGuardsAndReconcile() {
+    // 1. Re-evaluate the guard map from the live parameter/envelope state.
+    const bool guards_changed = system.refreshGuards();
+
+    // 2. Current group count per declared envelope slot (drives which active
+    //    envelope matrices need storage).
+    std::map<std::string, int> envelope_groups;
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        envelope_groups[s.name] = ( s.envelope ? s.envelope->groupSize() : 0 );
+
+    // 3. Remember which state components already existed so a newly
+    //    materialized one can be given its declared initial condition below.
+    std::vector<std::string> states_before;
+    for ( const MatrixContainer::StateComponent& c : matrix.components() )
+        states_before.push_back( c.name );
+    std::vector<std::string> regen_before;
+    for ( const MatrixContainer::RegenField& rf : matrix.regenFields() )
+        regen_before.push_back( rf.name );
+
+    // 4. Rebuild the allocation gate and materialize newly-active slots (a
+    //    guard flip, or an envelope that grew a group count).
+    const bool alloc_changed = matrix.reconcileAllocation( system.guard_defines, envelope_groups );
+
+    if ( !guards_changed && !alloc_changed ) return false;
+
+    // 5. The hot-path envelope bindings may reference storage that only now
+    //    exists (e.g. a pump envelope added mid-run).
+    if ( alloc_changed ) {
+        std::vector<std::string> env_names;
+        for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) env_names.push_back( s.name );
+        matrix.buildEnvelopeBindings( env_names );
+    }
+
+    // 6. Re-evaluate every envelope into its matrix. An envelope's storage can
+    //    pre-exist with zero groups (allocated at startup) and only become
+    //    populated when the feature is switched on, so this must run on a guard
+    //    flip too, not only on a fresh allocation. It is what makes a mid-run
+    //    envelope addition reach the device on the headless timeline path, where
+    //    no GUI editor uploads it explicitly; it also refreshes the
+    //    initial-condition host vectors a newly materialized state reads below.
+    reinitializeEnvelopeMatrices( *this );
+
+    // A state component that only just materialized would start at zero; seed it
+    // from its declared `& init` layers so e.g. the reservoir is filled from
+    // `initial_reservoir` rather than left empty — exactly like startup.
+    bool new_state = false;
+    for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( std::find( states_before.begin(), states_before.end(), c.name ) == states_before.end() ) {
+            new_state = true;
+            break;
+        }
+    }
+    if ( new_state ) {
+        for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+            if ( std::find( states_before.begin(), states_before.end(), c.name ) != states_before.end() ) continue;
+            if ( !c.initial || !c.current ) continue;
+            c.current->setTo( *c.initial );
+            c.current->hostToDeviceSync();
+            if ( c.buffer ) {
+                c.buffer->setTo( *c.initial );
+                c.buffer->hostToDeviceSync();
+            }
+            dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
+        }
+    }
+
+    // 7. A freshly materialized regen field has no generated data yet; zero it
+    //    so a first read before the next regenerate cannot hit uninitialized
+    //    device memory. (Already-active fields keep their current noise.)
+    if ( alloc_changed ) {
+        for ( const MatrixContainer::RegenField& rf : matrix.regenFields() ) {
+            if ( std::find( regen_before.begin(), regen_before.end(), rf.name ) != regen_before.end() ) continue;
+            if ( rf.grid ) rf.grid->zeroDevice();
+            if ( rf.full ) rf.full->zeroDevice();
+        }
+    }
+
+    // 8. Re-emit the kernels with the new guard `#define`s / bindings and
+    //    re-record the plan on the next step.
+    parameters_are_dirty.store( true );
+    PHOENIX::print::info( "Structural change applied: re-emitting kernels"
+                          + std::string( guards_changed ? " (guards changed)" : "" )
+                          + std::string( alloc_changed ? " (matrices allocated)" : "" ) );
+    return true;
+}
+
 } // namespace PHOENIX

@@ -248,6 +248,18 @@ class Solver : public PHOENIX::Bench::Sink {
     std::atomic<bool> parameters_are_dirty { false };
 
     /**
+     * @brief Set by the (solver-thread) timeline replay when a change may have
+     *        flipped a guard, consumed by the GUI thread.
+     *
+     * Materializing a newly-active matrix reallocates device storage, which
+     * would dangle the GUI's cached DeviceMatrix pointers if it ran on the solver
+     * thread while rendering. The GUI frame loop performs
+     * refreshGuardsAndReconcile() under ScopedSolverPause when this is set.
+     * Headless runs reconcile inline and never touch this.
+     */
+    std::atomic<bool> structural_reconcile_requested { false };
+
+    /**
      * @brief Re-initialize the noise RNG state with a new seed.
      *
      * Takes effect on the next iterate() step. Initial-state noise
@@ -469,6 +481,29 @@ class Solver : public PHOENIX::Bench::Sink {
      * @return        true when new storage was allocated.
      */
     bool ensureMatrix( const std::string& name, int groups = 0 );
+
+    /**
+     * @brief Re-evaluate the system guards and materialize any matrix a flip
+     *        just activated.
+     *
+     * The guard map (`SystemParameters::guard_defines`) is normally frozen at
+     * startup, but a live edit of a parameter or envelope a guard reads can flip
+     * it — raising `stochastic_amplitude` enables `PHOENIX_USE_STOCHASTIC`,
+     * adding a pump enables `PHOENIX_USE_PUMP`. Without this the kernel `#if`
+     * blocks, the summation-hook inputs and the `only_when` matrices all stay at
+     * their startup state, so the feature never actually turns on.
+     *
+     * Runs the guard refresh, reallocates newly-active slots on demand, rebuilds
+     * the hot-path envelope bindings, seeds any newly materialized state from its
+     * declared initial condition, and marks the plan dirty so the next step
+     * re-emits the kernels with the new `#define`s and bindings.
+     *
+     * Must be called with the solver parked (it allocates device storage). A
+     * no-op when nothing changed.
+     *
+     * @return true when any guard value or matrix allocation changed.
+     */
+    bool refreshGuardsAndReconcile();
 
     /** @brief Builds the halo map that the cross-subgrid exchange kernels index through. */
     void initializeHaloMap();

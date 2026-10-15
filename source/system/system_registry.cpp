@@ -207,6 +207,24 @@ void SystemParameters::evaluateSystemGuards() {
     print::debug( "Guards: " + std::to_string( guard_defines.size() ) + " evaluated" );
 }
 
+bool SystemParameters::refreshGuards() {
+    // Snapshot BEFORE re-evaluating: evaluateSystemGuards() overwrites the map in
+    // place, so the caller (and this comparison) needs the previous values.
+    const std::map<std::string, int> previous = guard_defines;
+    evaluateSystemGuards();
+
+    if ( previous == guard_defines ) return false;
+
+    // Report only the names that flipped (turning the log into a useful trace of
+    // exactly which feature toggles a live edit activated).
+    for ( const auto& [name, value] : guard_defines ) {
+        const auto it = previous.find( name );
+        if ( it == previous.end() || it->second != value )
+            print::info( "Guard '" + name + "' -> " + std::to_string( value ) );
+    }
+    return true;
+}
+
 void SystemParameters::buildEnvelopeRegistry( int, char** ) {
     const System::SystemDocument& doc = System::activeDocument();
     // One slot per `& envelope` matrix, each owning an empty Envelope that

@@ -289,6 +289,17 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         desc.source_env->temporal_envelope.assign( ng > 0 ? ng : 1, Type::complex{ 1.0, 0.0 } );
     }
 
+    // Adding (or clearing) an envelope can flip a presence guard — pump / pulse
+    // / potential / reservoir — so re-evaluate the guard map and materialize
+    // whatever it now activates (this is how the reservoir state `n` gets
+    // allocated when a pump arrives mid-run). Rebuilding the GUI registries
+    // afterwards is required because device storage may have moved.
+    if ( Solver* solver = ctx.solverOrNull() ) {
+        if ( solver->refreshGuardsAndReconcile() ) {
+            ctx.matrices.build( *solver );
+            ctx.envelopes.build( *solver );
+        }
+    }
     ctx.solver_ctl.markParametersDirty();
 
     p.last_apply_status = "Applied at t=" + formatScientific( sys.p.t ) + " ps";

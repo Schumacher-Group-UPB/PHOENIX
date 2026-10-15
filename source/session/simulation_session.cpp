@@ -546,6 +546,16 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         if ( !ev->applied ) {
                             PHOENIX::applyTimelineEvent( system, *ev );
                             tl.markCurrentApplied();
+                            // A timeline change can flip a guard (e.g. a
+                            // stochastic_amplitude / envelope event). Headless:
+                            // reconcile inline. Rendering: defer to the GUI
+                            // thread, which reallocates under a solver pause so
+                            // the panels' cached device pointers stay valid.
+                            if ( system.disableRender ) {
+                                solver.refreshGuardsAndReconcile();
+                            } else {
+                                solver.structural_reconcile_requested.store( true );
+                            }
                             solver.parameters_are_dirty.store( true );
                         }
                         tl.advanceEvent();

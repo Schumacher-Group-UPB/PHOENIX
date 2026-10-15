@@ -253,9 +253,10 @@ const char* haloElemTypes( KernelRuntime::Elem elem ) {
 }
 
 // Bake the active system's evaluated guard map into every physics/SSFM variant
-// as `#define <guard> 0|1`. Names already supplied live from the Key by
-// physicsFlags() are not overwritten, so arbitrary guard names become available
-// to the DSL bodies without disturbing the built-in ones.
+// as `#define <guard> 0|1`. The map is refreshed on every live edit that can
+// flip a guard (see SystemParameters::refreshGuards /
+// Solver::refreshGuardsAndReconcile), so a live feature toggle re-emits the
+// kernel with the new defines.
 void mergeGuardDefines( std::map<std::string, std::string>& defines,
                         const std::map<std::string, int>& guards ) {
     for ( const auto& [name, value] : guards )
@@ -314,12 +315,11 @@ std::string KernelRuntime::Key::cacheKey() const {
     s += "|ch" + std::to_string( ch );
     s += "|w" + literal( w );
     // NOTE: the six legacy feature booleans (tetm/reservoir/pulse/pump/potential/
-    // stochastic) are deliberately NOT part of this key any more. Since C1 the
+    // stochastic) are deliberately NOT part of this key. Since C1 the
     // authoritative feature selection is the system document's evaluated guard
     // map, which emitKernel() bakes into the emitted source and folds into the
-    // variant group as a define-map hash (the `|fh` field below). Keeping the
-    // booleans here duplicated that identity and tied the cache key to a legacy
-    // spelling. They remain Key fields because physicsFlags() still injects them.
+    // variant group as a define-map hash (the `|fh` field below). The map is
+    // refreshed on live edits, so a mid-run toggle yields a new variant here.
     s += "|c" + std::string( flagText( complex_dt ) );
     s += "|rst" + std::string( flagText( reset ) );
     // The declared state component count is part of the codegen identity (the
@@ -576,11 +576,10 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             opts.reset = key.reset;
             opts.elements_per_thread = DSL::kSummationElementsPerThread;
             opts.buffer_types = { DSL::VectorType::Complex32, DSL::VectorType::Complex64 };
-            // Gate the hook's inputs on the SAME flags the body's `#if` blocks
-            // resolve against (physicsFlags(key)), not the startup guard
-            // snapshot: a live stochastic/reservoir toggle updates the key
-            // without re-evaluating the guards, and a mismatch would emit a
-            // reference to an undeclared matrix.
+            // Gate the hook's inputs on the same evaluated guard map the body's
+            // `#if` blocks resolve against, so the two can never disagree: a live
+            // stochastic/reservoir toggle flips the map (and this re-emit) in one
+            // step, and a mismatch would emit a reference to an undeclared matrix.
             std::map<std::string, int> hook_guards = system.guard_defines;
             System::applySummationHook( System::activeDocument(), System::solverScalarCatalog(),
                                         hook_guards, key.hook_target, opts );

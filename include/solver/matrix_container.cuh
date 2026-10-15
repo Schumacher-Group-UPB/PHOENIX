@@ -340,6 +340,62 @@ struct MatrixContainer {
         return grew;
     }
 
+    /**
+     * @brief Recompute the allocation gate from a refreshed guard map and
+     *        materialize every slot that just became active.
+     *
+     * The guard map is normally frozen at startup, but a live edit of a parameter
+     * or envelope that a guard reads can flip it (raising `stochastic_amplitude`
+     * turns on `PHOENIX_USE_STOCHASTIC`; adding a pump turns on
+     * `PHOENIX_USE_PUMP`). This rebuilds the descriptor registry so
+     * `MatrixSlot::active` (and the GUI's `available`) tracks the new map and the
+     * current envelope group counts, then allocates every now-active slot that
+     * has no storage yet. Existing storage is never touched, and the allocation
+     * path is identical to constructAll() — `ensureSlot(slot, slot.group_count)`.
+     *
+     * @param guards           the freshly evaluated guard map (`name -> 0|1`).
+     * @param envelope_groups  current group count per declared envelope slot.
+     * @return true when any new storage was allocated.
+     */
+    bool reconcileAllocation( const std::map<std::string, int>& guards,
+                              const std::map<std::string, int>& envelope_groups ) {
+        // Capture the previous gate/group state so only slots that genuinely
+        // changed are touched. This matters: `ensureSlot` for an `fft_scratch`
+        // slot force-enables `use_fft_`, so blindly walking every active slot
+        // would allocate FFT buffers for a run that never scheduled FFT.
+        std::map<std::string, bool> was_active;
+        std::map<std::string, int>  was_groups;
+        for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
+            was_active[slot.name] = slot.active;
+            was_groups[slot.name] = slot.group_count;
+        }
+
+        PHOENIX::System::MatrixBuildOptions build;
+        build.N_c = (Type::uint32)N_c_;
+        build.N_r = (Type::uint32)N_r_;
+        build.ceiling = precision_;
+        build.envelope_groups = envelope_groups;
+        build.guards = guards;
+        // Descriptors only: rebuilding the registry neither creates nor destroys
+        // device storage. `state_components_` keep their slot indices (same
+        // document, same declaration order).
+        registry_.build( PHOENIX::System::activeDocument(), build );
+
+        bool allocated = false;
+        for ( const PHOENIX::System::MatrixSlot& slot : registry_.slots() ) {
+            if ( !slot.active ) continue;
+            const auto prev_active = was_active.find( slot.name );
+            const auto prev_groups = was_groups.find( slot.name );
+            const bool changed = prev_active == was_active.end() || !prev_active->second ||
+                                 prev_groups == was_groups.end() || prev_groups->second != slot.group_count;
+            if ( !changed ) continue; // already had storage; never touch it
+            if ( ensureSlot( slot, slot.group_count ) ) allocated = true;
+        }
+
+        if ( allocated ) attachFftToComponents();
+        return allocated;
+    }
+
     /** @brief The active backend's dispatcher, cached for on-demand allocation. */
     Dispatcher* dispatcher_ = nullptr;
     /** @brief The runtime device-precision ceiling, cached for on-demand allocation. */

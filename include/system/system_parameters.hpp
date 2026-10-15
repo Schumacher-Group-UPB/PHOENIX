@@ -642,6 +642,20 @@ class SystemParameters {
     void evaluateSystemGuards();
 
     /**
+     * @brief Re-evaluate `-- Guards --` against the current parameter/envelope
+     *        state and report whether the map changed.
+     *
+     * The guard map is the gate every live feature toggle goes through
+     * (`only_when` allocation, baked `#if PHOENIX_USE_*`, summation-hook inputs,
+     * `regen`), so a live edit that may flip a guard must refresh it before the
+     * next plan re-record. Cheap (a handful of comparisons over the declared
+     * guards); called only on live mutations, never per step.
+     *
+     * @return true when any guard value changed.
+     */
+    bool refreshGuards();
+
+    /**
      * @brief Declared envelope slots.
      *
      * buildEnvelopeRegistry() builds the EnvelopeRegistry from the active
