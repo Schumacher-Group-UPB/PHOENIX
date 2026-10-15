@@ -42,6 +42,17 @@ class EnvelopeEditorManager {
      */
     void renderPanel( GuiContext& ctx, EnvelopeEditorPanel& p );
 
+    /**
+     * @brief Host-evaluate an envelope slot at time @p t and upload it to its
+     *        device matrix (visualization only; no write-back to the source).
+     *
+     * Used by the matrix panel's opt-in Envelope card for slots whose envelope
+     * is computed inside the physics kernel. @p status receives a short message.
+     * @return true when a matrix was written.
+     */
+    bool recomputeEnvelopeToMatrix( GuiContext& ctx, const std::string& matrix_name,
+                                    Type::real t, std::string& status );
+
    private:
     int next_id_ = 1; ///< next panel id to hand out.
 

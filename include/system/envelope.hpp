@@ -151,13 +151,21 @@ class Envelope {
         Orbit = 2,     ///< p1=radius (mum), p2=omega (1/ps).
         Oscillate = 3, ///< p1=ax, p2=ay (mum), p3=omega (1/ps).
         Rotate = 4,    ///< p1=omega (1/ps).
+        Custom = 5,    ///< piecewise-linear (t,x,y) point list.
     };
     static inline std::map<std::string, Move> MoveFromString = { ///< Keyword -> Move.
         { "none", Move::None }, { "linear", Move::Linear }, { "orbit", Move::Orbit },
-        { "oscillate", Move::Oscillate }, { "rotate", Move::Rotate },
+        { "oscillate", Move::Oscillate }, { "rotate", Move::Rotate }, { "custom", Move::Custom },
     };
     std::vector<Move>       move_kind;                    ///< Per-term movement kind.
     std::vector<Type::real> move_p1, move_p2, move_p3, move_p4; ///< Per-term movement parameters.
+    /**
+     * @brief Per-term `custom` move points, flat triples `t,x,y` (piecewise-linear).
+     * Empty for every non-custom term. Populated from the CLI string or, when
+     * `move_custom_path` is set, from a 3-column file in prepareCache().
+     */
+    std::vector<std::vector<Type::real>> move_points;
+    std::vector<std::string> move_custom_path; ///< Per-term custom-move file (empty = inline).
 
     /**
      * @brief How the slot's spatial envelope is materialized on the device.
@@ -206,7 +214,8 @@ class Envelope {
     /** @brief Number of components in layer `g`. */
     int sizeOfGroup( int g ) const;
     /** @brief Attach a movement kind (+ its parameters) to the most recent spatial term. */
-    void addMove( Move kind, Type::real p1 = 0, Type::real p2 = 0, Type::real p3 = 0, Type::real p4 = 0 );
+    void addMove( Move kind, Type::real p1 = 0, Type::real p2 = 0, Type::real p3 = 0, Type::real p4 = 0,
+                  std::vector<Type::real> points = {}, const std::string& path = std::string() );
     /** @brief True when any spatial term declares a non-`None` movement. */
     bool hasMove() const;
     /** @brief The effective compute mode (`Auto` resolves to `Device` iff a term moves). */
@@ -265,6 +274,24 @@ class Envelope {
             if ( temporal_time_points[c].size() != 3 ) {
                 PHOENIX::print::error( "Error: Temporal envelope must have 3 columns: time, real, imag. PHOENIX_ will most likely crash!", PHOENIX::print::Style::ColorText );
             }
+        }
+        // Custom-move files: 3 columns (time, x, y), flattened into move_points.
+        for ( std::size_t c = 0; c < move_custom_path.size(); c++ ) {
+            if ( move_custom_path[c].empty() || c >= move_points.size() ) continue;
+            const auto cols = filehandler.loadListFromFile( move_custom_path[c], "custom_move" );
+            if ( cols.size() != 3 ) {
+                PHOENIX::print::error( "Error: Custom move file '" + move_custom_path[c]
+                                       + "' must have 3 columns: time, x, y.", PHOENIX::print::Style::ColorText );
+                continue;
+            }
+            std::vector<PHOENIX::Type::real> pts;
+            pts.reserve( cols[0].size() * 3 );
+            for ( std::size_t k = 0; k < cols[0].size(); k++ ) {
+                pts.push_back( cols[0][k] );
+                pts.push_back( cols[1][k] );
+                pts.push_back( cols[2][k] );
+            }
+            move_points[c] = std::move( pts );
         }
         if ( cache.size() > 0 )
             return;
@@ -399,8 +426,46 @@ static inline int envelopeMoveArity( Envelope::Move kind ) {
         case Envelope::Move::Orbit: return 2;
         case Envelope::Move::Oscillate: return 3;
         case Envelope::Move::Rotate: return 1;
+        case Envelope::Move::Custom:
         case Envelope::Move::None:
         default: return 0;
+    }
+}
+
+/**
+ * @brief Linear interpolation of a custom move's flat `t,x,y` triples at time `t`.
+ *
+ * Clamps to the first point before the first time and to the last point after
+ * the last time (so the envelope is static outside the defined range). An empty
+ * or malformed list yields no offset. Mirrored exactly by the emitted Slang.
+ */
+static inline void evaluateCustomMove( const std::vector<Type::real>& pts, Type::real t,
+                                       Type::real& out_x, Type::real& out_y ) {
+    out_x = 0.0;
+    out_y = 0.0;
+    const std::size_t n = pts.size() / 3;
+    if ( n == 0 ) return;
+    auto px = [&]( std::size_t i ) { return pts[i * 3 + 1]; };
+    auto py = [&]( std::size_t i ) { return pts[i * 3 + 2]; };
+    auto pt = [&]( std::size_t i ) { return pts[i * 3 + 0]; };
+    if ( t <= pt( 0 ) ) {
+        out_x = px( 0 );
+        out_y = py( 0 );
+        return;
+    }
+    if ( t >= pt( n - 1 ) ) {
+        out_x = px( n - 1 );
+        out_y = py( n - 1 );
+        return;
+    }
+    for ( std::size_t i = 0; i + 1 < n; ++i ) {
+        const Type::real t0 = pt( i ), t1 = pt( i + 1 );
+        if ( t >= t0 && t <= t1 ) {
+            const Type::real a = ( t1 > t0 ) ? ( t - t0 ) / ( t1 - t0 ) : 0.0;
+            out_x = px( i ) + a * ( px( i + 1 ) - px( i ) );
+            out_y = py( i ) + a * ( py( i + 1 ) - py( i ) );
+            return;
+        }
     }
 }
 

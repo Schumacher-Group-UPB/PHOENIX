@@ -12,6 +12,7 @@
 #include "gui/envelope/envelope_registry.hpp"
 #include "gui/render/value_transform.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "misc/print.hpp"
 
 namespace PHOENIX::Gui {
 
@@ -153,6 +154,13 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     // slots the target needs.
     Envelope tmp = buildEnvelopeFromPanel( p );
 
+    // Remember the mode before the write-back so a cached<->device switch (which
+    // re-emits the physics kernel) is visible in the log.
+    const Envelope::ComputeMode mode_before =
+        ctx.envelopes.validIndex( p.selected_target ) && ctx.envelopes[p.selected_target].source_env
+            ? ctx.envelopes[p.selected_target].source_env->resolvedComputeMode()
+            : Envelope::ComputeMode::Cached;
+
     // Allocate any missing storage on demand — a slot never populated at startup,
     // or a temporal-group count that grew since launch. A no-op when the target
     // already has enough slots. Done under the ScopedSolverPause taken above.
@@ -227,6 +235,12 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         Gui::applyAllNoise( p.components, ptr, W, H, sys.p.dx, sys.p.dy );
     };
 
+    // A device-computed slot is inlined by the physics kernel, so its matrix is
+    // never read by the solver. Writing it here would be a second, redundant
+    // evaluation on every live-apply; the matrix panel's opt-in Envelope card is
+    // the explicit path to recompute it for visualization.
+    const bool device_slot = ( tmp.resolvedComputeMode() == Envelope::ComputeMode::Device );
+
     if ( desc.host_target ) {
         // Initial-state target: write into host_vector, then seed wavefunction from it.
         if ( tmp.amp.size() > 0 )
@@ -237,7 +251,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     } else if ( desc.real_target ) {
         // Write each temporal group to its own slot (or AllGroups to slot 0 when collapsing).
         const int ng_write = use_per_group ? ng_proposed : 1;
-        for ( int g = 0; g < ng_write; g++ ) {
+        for ( int g = 0; g < ng_write && !device_slot; g++ ) {
             auto* ptr = desc.real_target->getHostPtr( g );
             if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
             if ( tmp.amp.size() > 0 )
@@ -247,7 +261,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         }
     } else if ( desc.cmplx_target ) {
         const int ng_write = use_per_group ? ng_proposed : 1;
-        for ( int g = 0; g < ng_write; g++ ) {
+        for ( int g = 0; g < ng_write && !device_slot; g++ ) {
             auto* ptr = desc.cmplx_target->getHostPtr( g );
             if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
             if ( tmp.amp.size() > 0 )
@@ -287,6 +301,11 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         // kernel (device-inline vs cached) on the next step.
         desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
             std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
+        if ( desc.source_env->resolvedComputeMode() != mode_before ) {
+            const bool dev = desc.source_env->resolvedComputeMode() == Envelope::ComputeMode::Device;
+            PHOENIX::print::info( "Envelope '" + desc.label + "': compute mode -> "
+                                  + ( dev ? std::string( "device (inline)" ) : std::string( "cached matrix" ) ) );
+        }
         // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
         // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.
         const int ng = desc.source_env->groupSize();
@@ -309,9 +328,49 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     p.last_apply_status = "Applied at t=" + formatScientific( sys.p.t ) + " ps";
 }
 
+bool EnvelopeEditorManager::recomputeEnvelopeToMatrix( GuiContext& ctx, const std::string& matrix_name,
+                                                       Type::real t, std::string& status ) {
+    int idx = -1;
+    for ( int i = 0; i < ctx.envelopes.count(); i++ )
+        if ( ctx.envelopes[i].label == matrix_name ) { idx = i; break; }
+    if ( idx < 0 ) { status = "not an envelope slot"; return false; }
+    auto& desc = ctx.envelopes[idx];
+    if ( !desc.source_env || desc.source_env->size() == 0 ) { status = "envelope is empty"; return false; }
+    if ( !desc.real_target && !desc.cmplx_target ) { status = "no device matrix to fill"; return false; }
+
+    ScopedSolverPause pause( ctx.solver_ctl );
+    auto& sys = ctx.system();
+    Envelope::Dimensions dim{
+        (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
+        sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
+    };
+    const int ng = std::max( 1, desc.source_env->groupSize() );
+    bool wrote = false;
+    if ( desc.real_target ) {
+        const int slots = std::max( 1, (int)desc.real_target->matrixCount() );
+        for ( int g = 0; g < ng && g < slots; g++ ) {
+            auto* ptr = desc.real_target->getHostPtr( g );
+            if ( !ptr ) continue;
+            desc.source_env->calculate( sys.filehandler, ptr, g, desc.polarization, dim, 0.0, true, t );
+            desc.real_target->hostToDeviceSync( g );
+            wrote = true;
+        }
+    } else if ( desc.cmplx_target ) {
+        const int slots = std::max( 1, (int)desc.cmplx_target->matrixCount() );
+        for ( int g = 0; g < ng && g < slots; g++ ) {
+            auto* ptr = desc.cmplx_target->getHostPtr( g );
+            if ( !ptr ) continue;
+            desc.source_env->calculate( sys.filehandler, ptr, g, desc.polarization, dim, 0.0, true, t );
+            desc.cmplx_target->hostToDeviceSync( g );
+            wrote = true;
+        }
+    }
+    status = wrote ? ( "recomputed at t=" + formatScientific( (double)t ) + " ps" ) : "no writable matrix slot";
+    return wrote;
+}
+
 bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEditorPanel& p,
-                                                  PHOENIX::Output::MatrixData& out ) {
-    out = {};
+                                                  PHOENIX::Output::MatrixData& out ) {    out = {};
     auto& sys = ctx.system();
     const int N_c = (int)sys.p.N_c, N_r = (int)sys.p.N_r;
     const int N = N_c * N_r;

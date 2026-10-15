@@ -35,25 +35,50 @@ bool containsIdent( const std::string& hay, const std::string& needle ) {
 
 // The centre-offset x/y and rotation angle a movement produces at `t`. Mirrors
 // Envelope::evaluateEnvelopeMove exactly (single source of truth for the math).
-std::string moveOffsetX( const EnvMoveSpec& m, const std::string& t ) {
+std::string lit( const std::string& R, double v ) { return R + "(" + num( v ) + ")"; }
+
+std::string moveOffsetX( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     switch ( m.kind ) {
-        case 1: return num( m.p1 ) + " * " + t;
-        case 2: return num( m.p1 ) + " * (cos(" + num( m.p2 ) + " * " + t + ") - 1.0)";
-        case 3: return num( m.p1 ) + " * sin(" + num( m.p3 ) + " * " + t + ")";
-        default: return "0.0";
+        case 1: return lit( R, m.p1 ) + " * " + t;
+        case 2: return lit( R, m.p1 ) + " * (cos(" + lit( R, m.p2 ) + " * " + t + ") - " + lit( R, 1.0 ) + ")";
+        case 3: return lit( R, m.p1 ) + " * sin(" + lit( R, m.p3 ) + " * " + t + ")";
+        default: return lit( R, 0.0 );
     }
 }
-std::string moveOffsetY( const EnvMoveSpec& m, const std::string& t ) {
+std::string moveOffsetY( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
     switch ( m.kind ) {
-        case 1: return num( m.p2 ) + " * " + t;
-        case 2: return num( m.p1 ) + " * sin(" + num( m.p2 ) + " * " + t + ")";
-        case 3: return num( m.p2 ) + " * sin(" + num( m.p3 ) + " * " + t + ")";
-        default: return "0.0";
+        case 1: return lit( R, m.p2 ) + " * " + t;
+        case 2: return lit( R, m.p1 ) + " * sin(" + lit( R, m.p2 ) + " * " + t + ")";
+        case 3: return lit( R, m.p2 ) + " * sin(" + lit( R, m.p3 ) + " * " + t + ")";
+        default: return lit( R, 0.0 );
     }
 }
-std::string moveAngle( const EnvMoveSpec& m, const std::string& t ) {
-    if ( m.kind == 4 ) return num( m.p1 ) + " * " + t;
-    return "0.0";
+std::string moveAngle( const EnvMoveSpec& m, const std::string& R, const std::string& t ) {
+    if ( m.kind == 4 ) return lit( R, m.p1 ) + " * " + t;
+    return lit( R, 0.0 );
+}
+
+// A custom move (kind 5): emit `R mox; R moy;` and a piecewise-linear if/else
+// chain over the baked t,x,y triples, clamped outside the range. Mirrors
+// Envelope::evaluateCustomMove exactly.
+std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
+    std::ostringstream o;
+    const std::size_t n = m.points.size() / 3;
+    o << "            " << R << " mox = " << lit( R, 0.0 ) << ";\n";
+    o << "            " << R << " moy = " << lit( R, 0.0 ) << ";\n";
+    if ( n == 0 ) return o.str();
+    auto pt = [&]( std::size_t i ) { return lit( R, m.points[i * 3 + 0] ); };
+    auto px = [&]( std::size_t i ) { return lit( R, m.points[i * 3 + 1] ); };
+    auto py = [&]( std::size_t i ) { return lit( R, m.points[i * 3 + 2] ); };
+    o << "            if (t <= " << pt( 0 ) << ") { mox = " << px( 0 ) << "; moy = " << py( 0 ) << "; }\n";
+    o << "            else if (t >= " << pt( n - 1 ) << ") { mox = " << px( n - 1 ) << "; moy = " << py( n - 1 ) << "; }\n";
+    for ( std::size_t i = 0; i + 1 < n; ++i ) {
+        o << "            else if (t <= " << pt( i + 1 ) << ") { const " << R << " a = (t - " << pt( i ) << ") / ("
+          << pt( i + 1 ) << " - " << pt( i ) << "); mox = " << px( i ) << " + a * (" << px( i + 1 ) << " - " << px( i )
+          << "); moy = " << py( i ) << " + a * (" << py( i + 1 ) << " - " << py( i ) << "); }\n";
+    }
+    o << "            else { mox = " << px( n - 1 ) << "; moy = " << py( n - 1 ) << "; }\n";
+    return o.str();
 }
 
 // One layer: the terms are combined per `calculate`'s behaviour rules.
@@ -67,16 +92,20 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         const std::string cy = term.local
             ? R + "(-1.0) + " + R + "(2.0) * row / (" + R + "(" + num( geo.N_r ) + ") - " + R + "(1.0))"
             : R + "(" + num( -geo.L_y / 2.0 ) + ") + " + R + "(" + num( geo.dy ) + ") * row";
-        const std::string ox = moveOffsetX( term.move, "t" );
-        const std::string oy = moveOffsetY( term.move, "t" );
-        const std::string ang = moveAngle( term.move, "t" );
+        const std::string ang = moveAngle( term.move, R, "t" );
 
         o << "        {\n";
         o << "            const " << R << " cx = " << cx << ";\n";
         o << "            const " << R << " cy = " << cy << ";\n";
-        o << "            " << R << " rx = cx - " << R << "(" << num( term.x ) << ") - " << R << "(" << ox << ");\n";
-        o << "            " << R << " ry = cy - " << R << "(" << num( term.y ) << ") - " << R << "(" << oy << ");\n";
-        if ( ang != "0.0" ) {
+        if ( term.move.kind == 5 ) {
+            o << emitCustomMove( term.move, R );
+        } else {
+            o << "            const " << R << " mox = " << moveOffsetX( term.move, R, "t" ) << ";\n";
+            o << "            const " << R << " moy = " << moveOffsetY( term.move, R, "t" ) << ";\n";
+        }
+        o << "            " << R << " rx = cx - " << R << "(" << num( term.x ) << ") - mox;\n";
+        o << "            " << R << " ry = cy - " << R << "(" << num( term.y ) << ") - moy;\n";
+        if ( term.move.kind == 4 ) {
             o << "            { const " << R << " ca = cos(" << R << "(" << ang << ")); const " << R
               << " sa = sin(" << R << "(" << ang << "));\n";
             o << "              const " << R << " tx = rx * ca - ry * sa; ry = rx * sa + ry * ca; rx = tx; }\n";

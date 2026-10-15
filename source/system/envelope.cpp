@@ -11,9 +11,28 @@
 #include "system/envelope.hpp"
 #include "system/filehandler.hpp"
 
+// Parse a custom-move spec string ("t1,x1,y1,t2,x2,y2,...") into flat triples.
+// Values may be separated by commas and/or whitespace.
+static std::vector<PHOENIX::Type::real> parseMovePoints( const std::string& spec ) {
+    std::vector<PHOENIX::Type::real> out;
+    std::string cur;
+    auto flush = [&]() {
+        if ( cur.empty() ) return;
+        out.push_back( (PHOENIX::Type::real)std::strtod( cur.c_str(), nullptr ) );
+        cur.clear();
+    };
+    for ( char ch : spec ) {
+        if ( ch == ',' || ch == ' ' || ch == '\t' || ch == ';' )
+            flush();
+        else
+            cur.push_back( ch );
+    }
+    flush();
+    return out;
+}
+
 template <class eval_enum>
-eval_enum _cast_string_list_to_enum( const std::string& input, std::string split_at, std::map<std::string, eval_enum> eval ) {
-    eval_enum ret = static_cast<eval_enum>( 0 );
+eval_enum _cast_string_list_to_enum( const std::string& input, std::string split_at, std::map<std::string, eval_enum> eval ) {    eval_enum ret = static_cast<eval_enum>( 0 );
     std::string::size_type pos = 0;
     std::string::size_type prev = 0;
     while ( ( pos = input.find( split_at, prev ) ) != std::string::npos ) {
@@ -60,6 +79,8 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->move_p2.push_back( 0.0 );
     this->move_p3.push_back( 0.0 );
     this->move_p4.push_back( 0.0 );
+    this->move_points.emplace_back();
+    this->move_custom_path.emplace_back();
     // Every addSpacial opens a new term/layer. finalizeLayers() may later
     // collapse it with an identical spatial profile.
     this->group_identifier.push_back( this->layer_count_ );
@@ -92,6 +113,8 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     this->move_p2.push_back( 0.0 );
     this->move_p3.push_back( 0.0 );
     this->move_p4.push_back( 0.0 );
+    this->move_points.emplace_back();
+    this->move_custom_path.emplace_back();
     // A file-loaded spatial component opens a new term/layer.
     this->group_identifier.push_back( this->layer_count_ );
     this->layer_count_++;
@@ -154,7 +177,8 @@ int PHOENIX::Envelope::moveArity( Move kind ) {
 }
 
 void PHOENIX::Envelope::addMove( Move kind, PHOENIX::Type::real p1, PHOENIX::Type::real p2,
-                                 PHOENIX::Type::real p3, PHOENIX::Type::real p4 ) {
+                                 PHOENIX::Type::real p3, PHOENIX::Type::real p4,
+                                 std::vector<PHOENIX::Type::real> points, const std::string& path ) {
     // Movement attaches to the most recent spatial term, like `addTemporal`.
     if ( amp.empty() ) return;
     const std::size_t i = amp.size() - 1;
@@ -164,6 +188,8 @@ void PHOENIX::Envelope::addMove( Move kind, PHOENIX::Type::real p1, PHOENIX::Typ
     move_p2[i] = p2;
     move_p3[i] = p3;
     move_p4[i] = p4;
+    if ( i < move_points.size() ) move_points[i] = std::move( points );
+    if ( i < move_custom_path.size() ) move_custom_path[i] = path;
 }
 
 bool PHOENIX::Envelope::hasMove() const {
@@ -207,6 +233,11 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
           << '|' << exponent[i] << '|' << k0_x[i] << '|' << k0_y[i] << '|' << m[i] << '|' << s_type[i] << '|'
           << s_pol[i] << '|' << s_behavior[i] << '|' << load_path[i] << '|' << (int)ads_mode[i] << '|' << ads_value[i]
           << '|' << (int)move_kind[i] << '|' << move_p1[i] << '|' << move_p2[i] << '|' << move_p3[i] << '|' << move_p4[i];
+        if ( i < (int)move_points.size() ) {
+            o << "|mp";
+            for ( const auto v : move_points[i] ) o << ',' << v;
+        }
+        if ( i < (int)move_custom_path.size() ) o << "|mfp" << move_custom_path[i];
         return o.str();
     };
     auto temporal_sig = [&]( int j ) {
@@ -330,6 +361,8 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     std::vector<PHOENIX::Type::real> n_ads_value;
     std::vector<Move> n_move_kind;
     std::vector<PHOENIX::Type::real> n_move_p1, n_move_p2, n_move_p3, n_move_p4;
+    std::vector<std::vector<PHOENIX::Type::real>> n_move_points;
+    std::vector<std::string> n_move_custom_path;
     for ( int t : kept ) {
         n_amp.push_back( amp[t] );
         n_wx.push_back( width_x[t] );
@@ -351,6 +384,8 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
         n_move_p2.push_back( move_p2[t] );
         n_move_p3.push_back( move_p3[t] );
         n_move_p4.push_back( move_p4[t] );
+        n_move_points.push_back( t < (int)move_points.size() ? move_points[t] : std::vector<PHOENIX::Type::real>{} );
+        n_move_custom_path.push_back( t < (int)move_custom_path.size() ? move_custom_path[t] : std::string() );
         n_gid.push_back( term_layer[(size_t)t] );
     }
     amp.swap( n_amp );
@@ -373,6 +408,8 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     move_p2.swap( n_move_p2 );
     move_p3.swap( n_move_p3 );
     move_p4.swap( n_move_p4 );
+    move_points.swap( n_move_points );
+    move_custom_path.swap( n_move_custom_path );
     group_identifier.swap( n_gid );
     // `type`, `pol` and `behavior` bitmasks follow the same keep order.
     {
@@ -505,6 +542,8 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 PHOENIX::Type::real t_ads_value = 0.0;
                 Move pending_move = Move::None;
                 PHOENIX::Type::real pending_move_p[4] = { 0.0, 0.0, 0.0, 0.0 };
+                std::vector<PHOENIX::Type::real> pending_move_points;
+                std::string pending_move_path;
 
                 auto process_keyword = [&]( const std::string& kw ) -> bool {
                     if ( kw == "width" ) {
@@ -567,6 +606,17 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                             const int arity = envelopeMoveArity( pending_move );
                             for ( int a = 0; a < arity; ++a )
                                 pending_move_p[a] = readQuantity( argv, argc, key + "_move_p" + std::to_string( a ), index, units[a] );
+                            if ( pending_move == Move::Custom ) {
+                                const std::string spec = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom", index );
+                                if ( spec == "load" ) {
+                                    pending_move_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_move_custom_path", index );
+                                } else {
+                                    pending_move_points = parseMovePoints( spec );
+                                    if ( pending_move_points.empty() || pending_move_points.size() % 3 != 0 )
+                                        PHOENIX::print::error( "Envelope " + key
+                                            + ": custom move needs a comma-separated list of t,x,y triples" );
+                                }
+                            }
                         }
                     } else if ( kw == "compute" ) {
                         const std::string mode_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_compute", index );
@@ -592,8 +642,12 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 }
 
                 ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
-                if ( pending_move != Move::None )
-                    ret.addMove( pending_move, pending_move_p[0], pending_move_p[1], pending_move_p[2], pending_move_p[3] );
+                if ( pending_move != Move::None ) {
+                    ret.addMove( pending_move, pending_move_p[0], pending_move_p[1], pending_move_p[2], pending_move_p[3],
+                                 std::move( pending_move_points ), pending_move_path );
+                    pending_move_points.clear();
+                    pending_move_path.clear();
+                }
                 PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
 
                 if ( temporals.empty() ) {
@@ -722,17 +776,25 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 // Movement: offset the centre and (for `rotate`) rotate the
                 // relative field. Static terms reduce to rx = cx - x, ry = cy - y.
                 const Move mk = c < (int)move_kind.size() ? move_kind[c] : Move::None;
-                const EnvelopeMoveState mv = evaluateEnvelopeMove(
-                    mk,
-                    c < (int)move_p1.size() ? move_p1[c] : 0.0,
-                    c < (int)move_p2.size() ? move_p2[c] : 0.0,
-                    c < (int)move_p3.size() ? move_p3[c] : 0.0,
-                    c < (int)move_p4.size() ? move_p4[c] : 0.0, t );
-                PHOENIX::Type::real rx = cx - x[c] - mv.offset_x;
-                PHOENIX::Type::real ry = cy - y[c] - mv.offset_y;
-                if ( mv.angle != 0.0 ) {
-                    const PHOENIX::Type::real ca = std::cos( mv.angle );
-                    const PHOENIX::Type::real sa = std::sin( mv.angle );
+                PHOENIX::Type::real mox = 0.0, moy = 0.0, mang = 0.0;
+                if ( mk == Move::Custom ) {
+                    if ( c < (int)move_points.size() ) evaluateCustomMove( move_points[c], t, mox, moy );
+                } else {
+                    const EnvelopeMoveState mv = evaluateEnvelopeMove(
+                        mk,
+                        c < (int)move_p1.size() ? move_p1[c] : 0.0,
+                        c < (int)move_p2.size() ? move_p2[c] : 0.0,
+                        c < (int)move_p3.size() ? move_p3[c] : 0.0,
+                        c < (int)move_p4.size() ? move_p4[c] : 0.0, t );
+                    mox = mv.offset_x;
+                    moy = mv.offset_y;
+                    mang = mv.angle;
+                }
+                PHOENIX::Type::real rx = cx - x[c] - mox;
+                PHOENIX::Type::real ry = cy - y[c] - moy;
+                if ( mang != 0.0 ) {
+                    const PHOENIX::Type::real ca = std::cos( mang );
+                    const PHOENIX::Type::real sa = std::sin( mang );
                     const PHOENIX::Type::real nx = rx * ca - ry * sa;
                     const PHOENIX::Type::real ny = rx * sa + ry * ca;
                     rx = nx;
@@ -840,7 +902,7 @@ std::string PHOENIX::Envelope::toString() const {
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Polarization: ", s_pol[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Behavior: ", s_behavior[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
                 if ( i < (int)move_kind.size() && move_kind[i] != Move::None ) {
-                    static const char* kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate" };
+                    static const char* kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate", "custom" };
                     os << b << "    " << EscapeSequence::GRAY
                        << PHOENIX::print::unifyLength( "Move: ", kMoveNames[(int)move_kind[i]], "", 25, 25, 25, " " )
                        << EscapeSequence::RESET << std::endl;
@@ -941,12 +1003,27 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             }
             // Movement (per term). The kind name is the CLI keyword.
             if ( i < (int)move_kind.size() && move_kind[i] != Move::None ) {
-                static const char* kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate" };
+                static const char* kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate", "custom" };
                 ss << " move " << kMoveNames[(int)move_kind[i]];
-                const int arity = envelopeMoveArity( move_kind[i] );
-                const Type::real pv[4] = { move_p1[i], move_p2[i], move_p3[i], move_p4[i] };
-                for ( int a = 0; a < arity; ++a )
-                    ss << " " << pv[a];
+                if ( move_kind[i] == Move::Custom ) {
+                    const bool from_file = i < (int)move_custom_path.size() && !move_custom_path[i].empty();
+                    if ( from_file ) {
+                        ss << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( move_custom_path[i] ) : move_custom_path[i] );
+                    } else if ( i < (int)move_points.size() ) {
+                        // `t1,x1,y1,t2,x2,y2,...` as one quoted token.
+                        std::ostringstream pts;
+                        for ( std::size_t k = 0; k < move_points[i].size(); ++k ) {
+                            if ( k ) pts << ",";
+                            pts << move_points[i][k];
+                        }
+                        ss << " " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( pts.str() ) : pts.str() );
+                    }
+                } else {
+                    const int arity = envelopeMoveArity( move_kind[i] );
+                    const Type::real pv[4] = { move_p1[i], move_p2[i], move_p3[i], move_p4[i] };
+                    for ( int a = 0; a < arity; ++a )
+                        ss << " " << pv[a];
+                }
             }
             // Slot-level compute mode (once per slot, on the first parametric term).
             if ( !compute_emitted && compute_mode != ComputeMode::Auto ) {

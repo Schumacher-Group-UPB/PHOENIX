@@ -66,6 +66,9 @@ struct SpatialComponentEdit {
      */
     int   move_idx = 0;               ///< movement kind index.
     float move_p1 = 0.f, move_p2 = 0.f, move_p3 = 0.f, move_p4 = 0.f; ///< movement parameters.
+    /** Custom move (kind 5): flat `t,x,y` points (inline) and/or a file path. */
+    std::vector<float> move_points;
+    std::string        move_path;     ///< custom move file ("" = inline points).
     /**
      * @brief Per-component temporal components (summed on the host into the layer amp).
      * Always at least one entry; a layer with several `time` clauses keeps them
@@ -123,6 +126,7 @@ struct EnvelopeEditorPanel {
      */
     bool sec_shape = true, sec_place = true, sec_phase = false,
          sec_behavior = false, sec_temporal = false, sec_movement = false;
+    bool move_plot_open = false; ///< Movement section: trajectory plot expanded.
 
     PixelImage preview;                  ///< CPU-computed via Envelope::calculate
     bool       preview_dirty = true;     ///< whether the preview must be rebuilt.

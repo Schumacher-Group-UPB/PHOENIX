@@ -48,6 +48,10 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
     if ( comp.move_idx > 0 && comp.move_idx < 5 )
         env.addMove( static_cast<Envelope::Move>( comp.move_idx ),
                      comp.move_p1, comp.move_p2, comp.move_p3, comp.move_p4 );
+    else if ( comp.move_idx == 5 ) {
+        std::vector<Type::real> pts( comp.move_points.begin(), comp.move_points.end() );
+        env.addMove( Envelope::Move::Custom, 0, 0, 0, 0, std::move( pts ), comp.move_path );
+    }
     // Each layer carries a list of temporal components; they are summed on the
     // host. An empty list means a constant layer.
     if ( temporals.empty() ) {
@@ -128,6 +132,11 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
             c.move_p2 = i < (int)env->move_p2.size() ? (float)env->move_p2[i] : 0.f;
             c.move_p3 = i < (int)env->move_p3.size() ? (float)env->move_p3[i] : 0.f;
             c.move_p4 = i < (int)env->move_p4.size() ? (float)env->move_p4[i] : 0.f;
+            if ( i < (int)env->move_points.size() ) {
+                c.move_points.clear();
+                for ( const auto v : env->move_points[i] ) c.move_points.push_back( (float)v );
+            }
+            if ( i < (int)env->move_custom_path.size() ) c.move_path = env->move_custom_path[i];
         }
         // Every temporal component attached to this term (spatial i).
         for ( int j = 0; j < (int)env->temporal.size(); j++ ) {

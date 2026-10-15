@@ -311,8 +311,10 @@ inline std::map<std::string, std::string> targetFlagDefines( DslTarget t ) {
 
 /** @brief One movement of an envelope term over time. */
 struct EnvMoveSpec {
-    int kind = 0;                 ///< 0 none, 1 linear, 2 orbit, 3 oscillate, 4 rotate.
+    int kind = 0;                 ///< 0 none, 1 linear, 2 orbit, 3 oscillate, 4 rotate, 5 custom.
     double p1 = 0, p2 = 0, p3 = 0, p4 = 0; ///< kind-dependent parameters.
+    /** Custom move: flat `t,x,y` triples (piecewise-linear). Empty otherwise. */
+    std::vector<double> points;
 };
 
 /** @brief One spatial envelope term (mirrors the host `Envelope` term). */

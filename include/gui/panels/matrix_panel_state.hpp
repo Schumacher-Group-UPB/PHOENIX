@@ -258,6 +258,23 @@ struct MatrixPanel {
      */
     bool card_source = false, card_scale = false, card_view = false, card_interaction = false,
          card_history = false, card_track = false, card_export = false;
+
+    /**
+     * @brief Opt-in recompute of a DEVICE-computed envelope matrix.
+     *
+     * A slot whose envelope is computed inside the physics kernel is not
+     * materialized on the host/device matrix (that would be a second, redundant
+     * evaluation), so the panel shows a zeroed matrix until the user enables
+     * this. When enabled, the matrix is host-evaluated at `env_time` (or the live
+     * sim time) and uploaded, on demand — never automatically.
+     */
+    bool        card_envelope = false; ///< toolbar: the Envelope card is expanded.
+    bool        env_enabled   = false; ///< recompute this device envelope for display.
+    bool        env_follow_sim = true; ///< evaluate at the live simulation time.
+    float       env_time       = 0.f;  ///< evaluation time when not following the sim.
+    bool        env_dirty      = false;///< force a recompute on the next frame.
+    float       env_last_time  = -1e30f; ///< last time recomputed (change gate).
+    std::string env_status;            ///< last recompute status message.
 };
 
 } // namespace PHOENIX::Gui

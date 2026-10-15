@@ -155,11 +155,88 @@ static void testLinearMoveShift() {
         CHECK_NEAR( std::abs( c[i] ), std::abs( a[i] ), 1e-12, "movement at t=0 is the identity" );
 }
 
+static void testCustomMove() {
+    std::printf( "-- unit: custom move --\n" );
+    Envelope e = reparse( "pump", { "1", "add", "width", "2", "2", "move", "custom", "0,0,0,1,2,1" } );
+    CHECK( e.move_kind.size() == 1 && e.move_kind[0] == Envelope::Move::Custom, "custom move parsed" );
+    CHECK( e.move_points.size() == 1 && e.move_points[0].size() == 6, "six values = two t,x,y triples" );
+    CHECK_NEAR( e.move_points[0][3], 1.0, 1e-12, "second point time" );
+    CHECK_NEAR( e.move_points[0][4], 2.0, 1e-12, "second point x" );
+
+    // Piecewise-linear interpolation + clamping.
+    const auto& pts = e.move_points[0];
+    Type::real ox = 0, oy = 0;
+    evaluateCustomMove( pts, 0.0, ox, oy );
+    CHECK_NEAR( ox, 0.0, 1e-12, "custom t=0 -> first point" );
+    CHECK_NEAR( oy, 0.0, 1e-12, "custom t=0 -> first point y" );
+    evaluateCustomMove( pts, 0.5, ox, oy );
+    CHECK_NEAR( ox, 1.0, 1e-12, "custom midpoint x (linear)" );
+    CHECK_NEAR( oy, 0.5, 1e-12, "custom midpoint y (linear)" );
+    evaluateCustomMove( pts, 1.0, ox, oy );
+    CHECK_NEAR( ox, 2.0, 1e-12, "custom t=1 -> last point" );
+    evaluateCustomMove( pts, 9.0, ox, oy );
+    CHECK_NEAR( ox, 2.0, 1e-12, "custom clamps after the last point" );
+    evaluateCustomMove( pts, -3.0, ox, oy );
+    CHECK_NEAR( ox, 0.0, 1e-12, "custom clamps before the first point" );
+    CHECK( e.resolvedComputeMode() == Envelope::ComputeMode::Device, "custom move -> device" );
+
+    // File form stores the path (points load later).
+    Envelope f = reparse( "pump", { "1", "add", "width", "2", "2", "move", "custom", "load", "traj.txt" } );
+    CHECK( f.move_kind[0] == Envelope::Move::Custom, "custom-load parsed" );
+    CHECK( f.move_custom_path.size() == 1 && f.move_custom_path[0] == "traj.txt", "custom file path stored" );
+
+    // Runstring round-trip.
+    const std::string r1 = e.toRunstring( "pump", /*envelope_grammar=*/true );
+    std::vector<std::string> toks;
+    {
+        std::string cur;
+        for ( char c : r1 ) {
+            if ( c == ' ' || c == '\n' ) { if ( !cur.empty() ) toks.push_back( cur ); cur.clear(); }
+            else cur.push_back( c );
+        }
+        if ( !cur.empty() ) toks.push_back( cur );
+    }
+    Envelope b = reparse( "pump", std::vector<std::string>( toks.begin() + 2, toks.end() ) );
+    CHECK( b.move_kind.size() == 1 && b.move_kind[0] == Envelope::Move::Custom, "custom survives round-trip" );
+    CHECK( b.move_points.size() == 1 && b.move_points[0].size() == 6, "custom points survive round-trip" );
+}
+
+// A custom move must shift the field like a hand-computed translation.
+static void testCustomMoveShift() {
+    std::printf( "-- unit: custom move shifts the field --\n" );
+    const int N = 9;
+    const Envelope::Dimensions dim( N, N, 8.0, 8.0, 1.0, 1.0 );
+
+    Envelope stat;
+    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    stat.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    stat.finalizeLayers();
+    stat.cache.resize( stat.size() );
+
+    Envelope mov;
+    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    // points: t=0 -> (0,0); t=1 -> (2,0). At t=0.5 -> offset (1,0) = +1 cell.
+    mov.addMove( Envelope::Move::Custom, 0, 0, 0, 0, { 0.0, 0.0, 0.0, 1.0, 2.0, 0.0 } );
+    mov.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    mov.finalizeLayers();
+    mov.cache.resize( mov.size() );
+
+    std::vector<Type::complex> a( N * N ), b( N * N );
+    stat.calculate( a.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
+    mov.calculate( b.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.5 );
+    for ( int row = 0; row < N; ++row )
+        for ( int col = 1; col < N; ++col )
+            CHECK_NEAR( std::abs( b[row * N + col] ), std::abs( a[row * N + col - 1] ), 1e-12,
+                        "custom-moved value equals the shifted static value" );
+}
+
 int main() {
     testParseMoveAndCompute();
     testAutoResolution();
     testRunstringRoundtrip();
     testLinearMoveShift();
+    testCustomMove();
+    testCustomMoveShift();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL ENVELOPE MOVE CHECKS PASSED\n" );

@@ -296,6 +296,7 @@ std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
                 s += 'b'; s += std::to_string( t.behavior );
                 s += 'v'; s += std::to_string( t.move.kind );
                 n( t.move.p1 ); n( t.move.p2 ); n( t.move.p3 ); n( t.move.p4 );
+                for ( const double p : t.move.points ) n( p );
                 s += ',';
             }
             s += ']';

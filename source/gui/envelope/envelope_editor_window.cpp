@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include "imgui.h"
+#include "implot.h"
 #include "solver/solver.hpp"
 #include "gui/core/dock_layout.hpp"
 #include "gui/core/gui_context.hpp"
@@ -24,6 +25,19 @@
 namespace PHOENIX::Gui {
 
 namespace {
+// The centre offset a component's movement produces at time `t`, for the
+// trajectory plot. Mirrors Envelope::evaluateEnvelopeMove / evaluateCustomMove.
+void moveOffsetAt( const SpatialComponentEdit& c, Type::real t, Type::real& ox, Type::real& oy ) {
+    if ( c.move_idx == 5 ) {
+        const std::vector<Type::real> pts( c.move_points.begin(), c.move_points.end() );
+        evaluateCustomMove( pts, t, ox, oy );
+        return;
+    }
+    const EnvelopeMoveState mv = evaluateEnvelopeMove(
+        static_cast<Envelope::Move>( c.move_idx ), c.move_p1, c.move_p2, c.move_p3, c.move_p4, t );
+    ox = mv.offset_x;
+    oy = mv.offset_y;
+}
 
 // Widget set for editing a NoiseState. Used from exactly one place: the noise
 // parameters of a noise-layer component (regular layers cannot carry noise, so
@@ -482,6 +496,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                            "  orbit     - radius omega (circular)\n"
                            "  oscillate - ax ay omega\n"
                            "  rotate    - omega (spin the profile)\n"
+                           "  custom    - piecewise-linear (t,x,y) points (string or file)\n"
                            "A moving component makes the slot compute on the device." );
             const int arity = moveArity( c.move_idx );
             static const char* s_labels[4][3] = {
@@ -501,6 +516,95 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
                 ImGui::PopID();
             }
             ImGui::EndTable();
+        }
+
+        // Custom path: an editable list of (t, x, y) points (or a file).
+        if ( c.move_idx == 5 ) {
+            ImGui::SeparatorText( "Custom path (t, x, y)" );
+            if ( !c.move_path.empty() )
+                ImGui::TextDisabled( "from file: %s", c.move_path.c_str() );
+            int remove_idx = -1;
+            const int npts = (int)c.move_points.size() / 3;
+            for ( int pi = 0; pi < npts; ++pi ) {
+                ImGui::PushID( pi );
+                float pv[3] = { c.move_points[pi * 3 + 0], c.move_points[pi * 3 + 1], c.move_points[pi * 3 + 2] };
+                bool  changed = false;
+                static const char* cell_ids[3] = { "##pt_t", "##pt_x", "##pt_y" };
+                for ( int k = 0; k < 3; ++k ) {
+                    ImGui::SetNextItemWidth( 68.f );
+                    changed |= dragOrEditFloat( cell_ids[k], &pv[k], 0.1f, 0.f, 0.f, "%.3f" );
+                    if ( k < 2 ) ImGui::SameLine();
+                }
+                if ( npts > 1 ) {
+                    // Only emit the delete button AND its SameLine when it is
+                    // actually drawn: a pending SameLine with no widget would
+                    // pull the next point's first cell onto this row.
+                    ImGui::SameLine();
+                    if ( dangerButton( ICON_XMARK "##ptdel" ) ) remove_idx = pi;
+                }
+                if ( changed ) {
+                    for ( int k = 0; k < 3; ++k ) c.move_points[pi * 3 + k] = pv[k];
+                    markDirty();
+                }
+                ImGui::PopID();
+            }
+            if ( remove_idx >= 0 ) {
+                c.move_points.erase( c.move_points.begin() + remove_idx * 3,
+                                     c.move_points.begin() + remove_idx * 3 + 3 );
+                markDirty();
+            }
+            if ( ghostButton( "+ point##mvaddpt" ) ) {
+                const float tmax = (float)( ctx.system().t_max > 0.0 ? ctx.system().t_max : 1.0 );
+                const float lt = npts ? c.move_points[( npts - 1 ) * 3 + 0] : 0.f;
+                const float lx = npts ? c.move_points[( npts - 1 ) * 3 + 1] : c.x;
+                const float ly = npts ? c.move_points[( npts - 1 ) * 3 + 2] : c.y;
+                c.move_points.push_back( std::min( tmax, lt + 1.f ) );
+                c.move_points.push_back( lx );
+                c.move_points.push_back( ly );
+                markDirty();
+            }
+        }
+
+        // Trajectory: x(t), y(t) over [0, t_max], plus a Convert-to-custom button.
+        if ( c.move_idx != 0 ) {
+            ImGui::Checkbox( "Trajectory##mvtog", &p.move_plot_open );
+            if ( p.move_plot_open ) {
+                const float tmax = (float)( ctx.system().t_max > 0.0 ? ctx.system().t_max : 1.0 );
+                const int   NP   = 128;
+                std::vector<float> ts( NP ), xs( NP ), ys( NP );
+                for ( int k = 0; k < NP; ++k ) {
+                    const Type::real tk = tmax * k / float( NP - 1 );
+                    Type::real ox = 0, oy = 0;
+                    moveOffsetAt( c, tk, ox, oy );
+                    ts[k] = (float)tk;
+                    xs[k] = (float)( c.x + ox );
+                    ys[k] = (float)( c.y + oy );
+                }
+                if ( ImPlot::BeginPlot( "##mvtplot", ImVec2( -1, 150 ) ) ) {
+                    ImPlot::SetupAxes( "t [ps]", "centre [mum]" );
+                    ImPlot::SetupAxisLimits( ImAxis_X1, 0.0, (double)tmax, ImGuiCond_Always );
+                    ImPlotSpec sx; sx.LineColor = ImVec4( 0.35f, 0.7f, 1.0f, 1.0f );
+                    ImPlot::PlotLine( "x(t)", ts.data(), xs.data(), NP, sx );
+                    ImPlotSpec sy; sy.LineColor = ImVec4( 1.0f, 0.7f, 0.35f, 1.0f );
+                    ImPlot::PlotLine( "y(t)", ts.data(), ys.data(), NP, sy );
+                    ImPlot::EndPlot();
+                }
+                if ( c.move_idx != 5 && ghostButton( "Convert to custom##mvconv" ) ) {
+                    const int NS = 6;
+                    c.move_points.clear();
+                    for ( int k = 0; k < NS; ++k ) {
+                        const Type::real tk = tmax * k / float( NS - 1 );
+                        Type::real ox = 0, oy = 0;
+                        moveOffsetAt( c, tk, ox, oy );
+                        c.move_points.push_back( (float)tk );
+                        c.move_points.push_back( (float)ox );
+                        c.move_points.push_back( (float)oy );
+                    }
+                    c.move_idx = 5;
+                    c.move_path.clear();
+                    markDirty();
+                }
+            }
         }
     };
 

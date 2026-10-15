@@ -3,6 +3,7 @@
 #include "gui/panels/matrix_panel_window.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
@@ -12,6 +13,8 @@
 #include "gui/core/window_frame.hpp"
 #include "gui/core/matrix_registry.hpp"
 #include "gui/core/render_window.hpp"
+#include "gui/envelope/envelope_editor_window.hpp"
+#include "gui/envelope/envelope_registry.hpp"
 #include "gui/panels/panel_manager.hpp"
 #include "gui/render/panel_export.hpp"
 #include "gui/widgets/controls.hpp"
@@ -93,6 +96,22 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                     : ( ctx.matrices.validIndex( p.selected ) && ctx.matrices[p.selected].isComplex() );
     const bool has_result_data = p.result_N_c > 0 && p.result_N_r > 0;
 
+    // Is the selected matrix an envelope slot computed INSIDE the physics kernel
+    // (any component device-computed)? Then the matrix is not maintained by the
+    // solver and the Envelope card offers an opt-in recompute for display.
+    bool is_device_envelope = false;
+    if ( !p.is_result && ctx.matrices.validIndex( p.selected ) ) {
+        const std::string& nm = ctx.matrices[p.selected].name;
+        for ( int i = 0; i < ctx.envelopes.count(); i++ ) {
+            const auto& d = ctx.envelopes[i];
+            if ( d.label == nm && d.source_env
+                 && d.source_env->resolvedComputeMode() == Envelope::ComputeMode::Device ) {
+                is_device_envelope = true;
+                break;
+            }
+        }
+    }
+
     const ImVec4 accent = Theme::accent();
 
     // Toolbars use the original-card inline mode: a clicked bubble expands into
@@ -114,9 +133,9 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     const bool track_active = p.topology_tool || p.line_tool || p.point_tool;
 
     ImVec2 pos_src( 0, 0 ), pos_scale( 0, 0 ), pos_view( 0, 0 ), pos_inter( 0, 0 ),
-           pos_hist( 0, 0 ), pos_track( 0, 0 ), pos_export( 0, 0 );
+           pos_hist( 0, 0 ), pos_track( 0, 0 ), pos_export( 0, 0 ), pos_env( 0, 0 );
     bool just_src = false, just_scale = false, just_view = false, just_inter = false,
-         just_hist = false, just_track = false, just_export = false;
+         just_hist = false, just_track = false, just_export = false, just_env = false;
 
     // Opens one group's detached panel (floating-panel mode).
     auto panel_open = [&]( const char* name, bool* open, bool just, const ImVec2& pos ) -> bool {
@@ -356,8 +375,46 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                        "click to start tracking it (same as right-click on the image)." );
     };
 
-    auto body_export = [&]() {
-        if ( accentButton( ICON_FLOPPY "  Save" ) ) {
+    auto body_envelope = [&]() {
+        const float tmax = ( sys.t_max > 0.0 ) ? (float)sys.t_max : 1.f;
+        (void)toggleChip( "Enable##envrec_en", p.env_enabled, accent );
+        attachTooltip( "Evaluate this device-computed envelope on the host and upload it\n"
+                       "so the panel can show it. Off by default: the solver computes the\n"
+                       "envelope inside its kernel and never reads this matrix, so maintaining\n"
+                       "it would be a redundant second evaluation." );
+
+        // One row, like every other card body, so expanding the group does not
+        // change the toolbar height.
+        if ( !p.env_enabled ) {
+            ImGui::SameLine();
+            ImGui::TextDisabled( "device-computed" );
+            attachTooltip( "Enable to compute this envelope here for visualization." );
+            return;
+        }
+
+        ImGui::SameLine();
+        (void)toggleChip( "Follow sim t##envrec_follow", p.env_follow_sim, accent );
+        attachTooltip( "Re-evaluate at the live simulation time as the run advances." );
+
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( 130.f );
+        float t = p.env_follow_sim ? (float)sys.p.t : p.env_time;
+        if ( ImGui::SliderFloat( "##envrec_t", &t, 0.f, tmax, "%.4g" ) ) {
+            p.env_time       = t;
+            p.env_follow_sim = false;
+            p.env_dirty      = true;
+        }
+        attachTooltip( "Evaluation time (0 .. t_max). Drag to scrub the moving envelope." );
+
+        ImGui::SameLine();
+        if ( accentButton( "Recompute##envrec_go" ) ) p.env_dirty = true;
+        if ( ImGui::IsItemHovered() )
+            ImGui::SetTooltip( "%s", p.env_status.empty()
+                                        ? "Host-evaluate the envelope at the chosen time and upload it."
+                                        : p.env_status.c_str() );
+    };
+
+    auto body_export = [&]() {        if ( accentButton( ICON_FLOPPY "  Save" ) ) {
             // Matrix label for the filename: from the registry for live panels,
             // from the retained result metadata for frozen ones.
             std::string matrix_label;
@@ -417,6 +474,10 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     };
 
     item( "Source", &p.card_source, just_src, pos_src, ICON_LAYER_GROUP, "Source##bb_src", false, body_source );
+    if ( is_device_envelope ) {
+        item( "Envelope", &p.card_envelope, just_env, pos_env, ICON_LOCATION_DOT, "Envelope##bb_env",
+              p.env_enabled, body_envelope );
+    }
     item( "Scale", &p.card_scale, just_scale, pos_scale, ICON_CHART_SIMPLE, "Scale##bb_scale", scale_active, body_scale );
     item( "View", &p.card_view, just_view, pos_view, ICON_EYE, "View##bb_view", view_active, body_view );
     item( "Interaction", &p.card_interaction, just_inter, pos_inter, ICON_SLIDERS, "Interaction##bb_inter",
@@ -433,6 +494,9 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
     if ( !inline_mode ) {
         if ( p.card_source && panel_open( "Source", &p.card_source, just_src, pos_src ) ) {
             body_source(); endToolbarPanel();
+        }
+        if ( is_device_envelope && p.card_envelope && panel_open( "Envelope", &p.card_envelope, just_env, pos_env ) ) {
+            body_envelope(); endToolbarPanel();
         }
         if ( p.card_scale && panel_open( "Scale", &p.card_scale, just_scale, pos_scale ) ) {
             body_scale(); endToolbarPanel();
@@ -453,6 +517,20 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         }
         if ( p.card_export && panel_open( "Export", &p.card_export, just_export, pos_export ) ) {
             body_export(); endToolbarPanel();
+        }
+    }
+
+    // Opt-in recompute of a device-computed envelope. Explicit (dirty) or, when
+    // following the sim, on a coarse cadence — never once per frame.
+    if ( is_device_envelope && p.env_enabled ) {
+        const Type::real want = p.env_follow_sim ? (Type::real)sys.p.t : (Type::real)p.env_time;
+        const Type::real tmax = ( sys.t_max > 0.0 ) ? (Type::real)sys.t_max : (Type::real)1.0;
+        const Type::real gate = std::max( (Type::real)1e-6, (Type::real)0.01 * tmax );
+        if ( p.env_dirty || std::fabs( (double)want - (double)p.env_last_time ) >= (double)gate ) {
+            ctx.env_editors.recomputeEnvelopeToMatrix( ctx, ctx.matrices[p.selected].name, want, p.env_status );
+            p.env_last_time = (float)want;
+            p.env_dirty     = false;
+            p.needs_redraw  = true;
         }
     }
 

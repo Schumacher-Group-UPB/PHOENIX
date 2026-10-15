@@ -74,13 +74,24 @@ void EnvelopeEditorManager::renderPreviewColumn( GuiContext& ctx, EnvelopeEditor
                 ImGui::SameLine();
                 if ( inlineDouble( "max", "##envpmax", &p.manual_max, 70.f, "%.2e" ) ) p.preview_dirty = true;
             }
-            if ( p.preview_time_mode ) {
-                if ( toggleChip( "Follow t##envptfollow", p.preview_follow_sim, Theme::accent() ) ) p.preview_dirty = true;
-                attachTooltip( "Use the current simulation time for the temporal weighting." );
-                if ( !p.preview_follow_sim ) {
-                    ImGui::SameLine();
-                    if ( inlineFloat( "t", "##envpt", &p.preview_time, 80.f, "%.2f" ) ) p.preview_dirty = true;
+            // Preview time over [0, t_max]: drives the temporal weighting (when
+            // `Time` is on) AND any spatial movement.
+            {
+                const float tmax = (float)( sys.t_max > 0.0 ? sys.t_max : 1.0 );
+                if ( p.preview_follow_sim ) p.preview_time = (float)sys.p.t;
+                p.preview_time = std::clamp( p.preview_time, 0.f, tmax );
+                ImGui::SetNextItemWidth( 180.f );
+                if ( ImGui::SliderFloat( "##envpt", &p.preview_time, 0.f, tmax,
+                                         p.preview_follow_sim ? "t=%.4g (sim)" : "t=%.4g ps" ) ) {
+                    p.preview_follow_sim = false;
+                    p.preview_dirty      = true;
                 }
+                attachTooltip( "Preview time from 0 to t_max. With a movement this is the\n"
+                               "envelope's position at that time." );
+                ImGui::SameLine();
+                if ( toggleChip( "Follow t##envptfollow", p.preview_follow_sim, Theme::accent() ) )
+                    p.preview_dirty = true;
+                attachTooltip( "Track the live simulation time." );
             }
         }
 

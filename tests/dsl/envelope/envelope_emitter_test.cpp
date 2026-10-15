@@ -163,8 +163,25 @@ static void testEmitKernelInlineAndCached() {
     CHECK( inline_k.source == again.source, "inline emission is deterministic" );
 }
 
+static void testCustomMoveHelper() {
+    std::printf( "-- unit: custom-move helper --\n" );
+    EnvSlotSpec s = makeSpec();
+    s.layers[0].terms[0].move = EnvMoveSpec{};
+    s.layers[0].terms[0].move.kind = 5;
+    s.layers[0].terms[0].move.points = { 0.0, 0.0, 0.0, 1.0, 2.0, 3.0 };
+    const std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "double mox = double(0)" ), "custom move declares mox" );
+    CHECK( has( fn, "double moy = double(0)" ), "custom move declares moy" );
+    CHECK( has( fn, "if (t <= double(0))" ), "first-point clamp" );
+    CHECK( has( fn, "else if (t >= double(1))" ), "last-point clamp" );
+    CHECK( has( fn, "mox = double(0) + a * (double(2) - double(0))" ), "linear segment for x" );
+    CHECK( has( fn, "moy = double(0) + a * (double(3) - double(0))" ), "linear segment for y" );
+    CHECK( has( fn, "rx = cx - double(1) - mox" ), "relative x uses the moved offset" );
+}
+
 int main() {
     testHelperText();
+    testCustomMoveHelper();
     testInjection();
     testEmitKernelInlineAndCached();
 

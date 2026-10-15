@@ -273,6 +273,12 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
 
     const Envelope::Dimensions dim{ system.p.N_c, system.p.N_r, system.p.L_x, system.p.L_y, system.p.dx, system.p.dy };
 
+    // Load every file-backed cache (temporal lists, spatial matrices, custom-move
+    // point files) up front, regardless of the compute mode: the emitted envelope
+    // helper needs the custom-move points even when the matrix itself is not
+    // materialized on this path.
+    env->prepareCache( system.filehandler, dim );
+
     // Shift a freshly uploaded FFT filter into place (DSL fft_shift kernel).
     const LaunchShape shift_shape = solver.getLaunchParameters( system.p.N_c, system.p.N_r );
     auto shift = [&]( const char* name, void* data ) {
@@ -370,6 +376,19 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     // Cached matrix: compute it on the device from the SAME generated helper the
     // inline path uses (single source of truth). Falls back to the host
     // evaluator below when the slot is not expressible (file-loaded terms).
+    // A DEVICE-computed slot is deliberately NOT materialized here: its kernel
+    // inlines the envelope, so filling the matrix would be a second, redundant
+    // evaluation. The matrix stays a display target only, and the GUI's matrix
+    // panel offers an explicit opt-in recompute for visualization.
+    if ( env->resolvedComputeMode() == Envelope::ComputeMode::Device ) {
+        const System::MatrixDecl* md = System::activeDocument().matrix( slot.name );
+        DSL::EnvSlotSpec probe;
+        if ( md && System::envelopeComputeSpec( *env, slot.name, md->types, system.precision, probe ) ) {
+            if ( h.real_mat ) h.real_mat->zeroDevice();
+            else if ( h.complex_mat ) h.complex_mat->zeroDevice();
+            return;
+        }
+    }
     if ( fillEnvelopeOnDevice( solver, slot ) ) return;
 
     const bool clear = cleared.insert( n ).second;

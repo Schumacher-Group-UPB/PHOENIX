@@ -58,6 +58,8 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
             t.move.p2 = env.move_p2[std::size_t( i )];
             t.move.p3 = env.move_p3[std::size_t( i )];
             t.move.p4 = env.move_p4[std::size_t( i )];
+            if ( i < int( env.move_points.size() ) )
+                t.move.points = env.move_points[std::size_t( i )];
         }
         out.layers[std::size_t( g )].terms.push_back( std::move( t ) );
     }
