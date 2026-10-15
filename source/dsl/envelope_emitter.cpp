@@ -1,0 +1,270 @@
+#include "dsl/envelope_emitter.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <stdexcept>
+
+namespace PHOENIX::DSL {
+
+namespace {
+
+bool isIdentStart( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
+bool isIdentChar( unsigned char c ) { return std::isalnum( c ) || c == '_'; }
+
+// A round-trippable numeric literal for Slang; wrapped in the element type by
+// the call sites so the precision choice is explicit.
+std::string num( double v ) {
+    char buf[48];
+    std::snprintf( buf, sizeof( buf ), "%.17g", v );
+    return std::string( buf );
+}
+
+// Whole-identifier presence (so `pump` does not match `pump_amp`).
+bool containsIdent( const std::string& hay, const std::string& needle ) {
+    if ( needle.empty() ) return false;
+    for ( std::size_t at = hay.find( needle ); at != std::string::npos; at = hay.find( needle, at + 1 ) ) {
+        const bool left = at > 0 && isIdentChar( (unsigned char)hay[at - 1] );
+        const bool right = at + needle.size() < hay.size() && isIdentChar( (unsigned char)hay[at + needle.size()] );
+        if ( !left && !right ) return true;
+    }
+    return false;
+}
+
+// The centre-offset x/y and rotation angle a movement produces at `t`. Mirrors
+// Envelope::evaluateEnvelopeMove exactly (single source of truth for the math).
+std::string moveOffsetX( const EnvMoveSpec& m, const std::string& t ) {
+    switch ( m.kind ) {
+        case 1: return num( m.p1 ) + " * " + t;
+        case 2: return num( m.p1 ) + " * (cos(" + num( m.p2 ) + " * " + t + ") - 1.0)";
+        case 3: return num( m.p1 ) + " * sin(" + num( m.p3 ) + " * " + t + ")";
+        default: return "0.0";
+    }
+}
+std::string moveOffsetY( const EnvMoveSpec& m, const std::string& t ) {
+    switch ( m.kind ) {
+        case 1: return num( m.p2 ) + " * " + t;
+        case 2: return num( m.p1 ) + " * sin(" + num( m.p2 ) + " * " + t + ")";
+        case 3: return num( m.p2 ) + " * sin(" + num( m.p3 ) + " * " + t + ")";
+        default: return "0.0";
+    }
+}
+std::string moveAngle( const EnvMoveSpec& m, const std::string& t ) {
+    if ( m.kind == 4 ) return num( m.p1 ) + " * " + t;
+    return "0.0";
+}
+
+// One layer: the terms are combined per `calculate`'s behaviour rules.
+std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
+                           const std::string& R, const std::string& C ) {
+    std::ostringstream o;
+    for ( const EnvTermSpec& term : layer.terms ) {
+        const std::string cx = term.local
+            ? R + "(-1.0) + " + R + "(2.0) * col / (" + R + "(" + num( geo.N_c ) + ") - " + R + "(1.0))"
+            : R + "(" + num( -geo.L_x / 2.0 ) + ") + " + R + "(" + num( geo.dx ) + ") * col";
+        const std::string cy = term.local
+            ? R + "(-1.0) + " + R + "(2.0) * row / (" + R + "(" + num( geo.N_r ) + ") - " + R + "(1.0))"
+            : R + "(" + num( -geo.L_y / 2.0 ) + ") + " + R + "(" + num( geo.dy ) + ") * row";
+        const std::string ox = moveOffsetX( term.move, "t" );
+        const std::string oy = moveOffsetY( term.move, "t" );
+        const std::string ang = moveAngle( term.move, "t" );
+
+        o << "        {\n";
+        o << "            const " << R << " cx = " << cx << ";\n";
+        o << "            const " << R << " cy = " << cy << ";\n";
+        o << "            " << R << " rx = cx - " << R << "(" << num( term.x ) << ") - " << R << "(" << ox << ");\n";
+        o << "            " << R << " ry = cy - " << R << "(" << num( term.y ) << ") - " << R << "(" << oy << ");\n";
+        if ( ang != "0.0" ) {
+            o << "            { const " << R << " ca = cos(" << R << "(" << ang << ")); const " << R
+              << " sa = sin(" << R << "(" << ang << "));\n";
+            o << "              const " << R << " tx = rx * ca - ry * sa; ry = rx * sa + ry * ca; rx = tx; }\n";
+        }
+        o << "            const " << R << " wxi = " << R << "(" << num( term.width_x ) << ");\n";
+        o << "            const " << R << " wyi = " << R << "(" << num( term.width_y ) << ");\n";
+        o << "            const " << R << " ef = " << R << "(0.5) * ((rx / wxi) * (rx / wxi) + (ry / wyi) * (ry / wyi));\n";
+        if ( term.outer_exponent )
+            o << "            const " << R << " exf = pow(exp(-ef), " << R << "(" << num( term.exponent ) << "));\n";
+        else
+            o << "            const " << R << " exf = exp(-pow(ef, " << R << "(" << num( term.exponent ) << ")));\n";
+        o << "            const " << R << " pf = " << ( term.ring ? std::string( "ef" ) : ( R + "(1.0)" ) ) << ";\n";
+        o << "            " << C << " ampl = " << C << "(" << R << "(" << num( term.amp ) << "));\n";
+        if ( !term.no_divide ) {
+            const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );
+            o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
+        }
+        if ( term.behavior & 8 )  // Adaptive: amplitude scaled by the running layer value.
+            o << "            ampl = cmul_scalar(v, " << R << "(" << num( term.amp ) << "));\n";
+        if ( term.behavior & 16 ) // Complex: multiply by i.
+            o << "            ampl = " << C << "(" << R << "(0.0), creal(ampl));\n";
+        if ( term.m != 0 )
+            o << "            const " << C << " ch = cexp(" << C << "(" << R << "(0.0), " << R << "(" << term.m
+              << ") * atan2(rx, ry)));\n";
+        else
+            o << "            const " << C << " ch = " << C << "(" << R << "(1.0));\n";
+        if ( term.k0_x != 0.0 || term.k0_y != 0.0 )
+            o << "            const " << C << " mo = cexp(" << C << "(" << R << "(0.0), " << R << "(" << num( term.k0_x )
+              << ") * rx + " << R << "(" << num( term.k0_y ) << ") * ry));\n";
+        else
+            o << "            const " << C << " mo = " << C << "(" << R << "(1.0));\n";
+        o << "            const " << C << " ct = cmul(cmul(cmul_scalar(cmul_scalar(ampl, pf), exf), ch), mo);\n";
+        if ( term.behavior & 1 )
+            o << "            v = cadd(v, ct);\n";
+        else if ( term.behavior == 2 )
+            o << "            v = cmul(v, ct);\n";
+        else if ( term.behavior == 4 )
+            o << "            v = ct;\n";
+        o << "        }\n";
+    }
+    return o.str();
+}
+
+// Rewrite `slot[expr]` -> `phx_env_<slot>(expr, origin[0], origin[1], t)`.
+std::string rewriteSlotReads( const std::string& body, const std::string& slot ) {
+    std::string out;
+    out.reserve( body.size() + 32 );
+    const std::size_t n = body.size();
+    std::size_t p = 0;
+    char prev = '\0';
+    while ( p < n ) {
+        const char c = body[p];
+        if ( c == '/' && p + 1 < n && body[p + 1] == '/' ) {
+            const std::size_t nl = body.find( '\n', p );
+            const std::size_t end = nl == std::string::npos ? n : nl;
+            out.append( body, p, end - p );
+            p = end;
+            prev = '\n';
+            continue;
+        }
+        if ( c == '/' && p + 1 < n && body[p + 1] == '*' ) {
+            const std::size_t close = body.find( "*/", p + 2 );
+            const std::size_t end = close == std::string::npos ? n : close + 2;
+            out.append( body, p, end - p );
+            p = end;
+            prev = '/';
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) {
+            const std::size_t close = body.find( c, p + 1 );
+            const std::size_t end = close == std::string::npos ? n : close + 1;
+            out.append( body, p, end - p );
+            p = end;
+            prev = c;
+            continue;
+        }
+        if ( isIdentStart( (unsigned char)c ) ) {
+            std::size_t e = p + 1;
+            while ( e < n && isIdentChar( (unsigned char)body[e] ) ) ++e;
+            const std::string id = body.substr( p, e - p );
+            // A member access (`.slot`) is not a matrix read.
+            if ( id == slot && prev != '.' ) {
+                std::size_t k = e;
+                while ( k < n && std::isspace( (unsigned char)body[k] ) ) ++k;
+                if ( k < n && body[k] == '[' ) {
+                    int depth = 0;
+                    std::size_t close = std::string::npos;
+                    for ( std::size_t q = k; q < n; ++q ) {
+                        if ( body[q] == '[' ) ++depth;
+                        else if ( body[q] == ']' && --depth == 0 ) { close = q; break; }
+                    }
+                    if ( close != std::string::npos ) {
+                        const std::string expr = body.substr( k + 1, close - k - 1 );
+                        out += envelopeCallExpression( slot, expr );
+                        p = close + 1;
+                        prev = ')';
+                        continue;
+                    }
+                }
+            }
+            out.append( body, p, e - p );
+            p = e;
+            prev = body[e - 1];
+            continue;
+        }
+        out.push_back( c );
+        prev = c;
+        ++p;
+    }
+    return out;
+}
+
+} // namespace
+
+std::string envelopeRealType( VectorType elem ) {
+    switch ( elem ) {
+        case VectorType::Float16: return "float";
+        case VectorType::Float32: return "float";
+        case VectorType::Float64: return "double";
+        case VectorType::Complex32: return "float";
+        case VectorType::Complex64: return "double";
+        default: return "double";
+    }
+}
+
+std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr ) {
+    return "phx_env_" + slot + "(" + index_expr + ", " + kEnvelopeOriginBinding + "[0], "
+           + kEnvelopeOriginBinding + "[1], t)";
+}
+
+std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem ) {
+    if ( slot.layers.empty() ) return {};
+    const std::string R = envelopeRealType( elem );
+    const bool cplx = elem == VectorType::Complex32 || elem == VectorType::Complex64;
+    const std::string C = "complex<" + R + ">";
+
+    std::ostringstream o;
+    o << "// envelope '" << slot.slot << "' -- generated from the parsed system + --envelope\n";
+    o << ( cplx ? C : R ) << " phx_env_" << slot.slot << "(int idx, int ox, int oy, " << R << " t)\n{\n";
+    o << "    const int k = idx / " << geo.stage_stride << ";\n";
+    o << "    const int cell = idx - k * " << geo.stage_stride << ";\n";
+    o << "    const int pr = cell / " << geo.row_offset << ";\n";
+    o << "    const int pc = cell - pr * " << geo.row_offset << ";\n";
+    o << "    const int gxi = ox + pc - " << geo.halo << ";\n";
+    o << "    const int gyi = oy + pr - " << geo.halo << ";\n";
+    o << "    const " << R << " col = " << R << "(gxi);\n";
+    o << "    const " << R << " row = " << R << "(gyi);\n";
+    o << "    " << C << " v = " << C << "(" << R << "(0.0));\n";
+    for ( int g = 0; g < (int)slot.layers.size(); ++g ) {
+        o << "    if (k == " << g << ")\n    {\n";
+        o << emitLayerBody( slot.layers[g], geo, R, C );
+        o << "    }\n";
+    }
+    o << "    return " << ( cplx ? "v" : "creal(v)" ) << ";\n";
+    o << "}\n";
+    return o.str();
+}
+
+std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
+    if ( cfg.env_slots.empty() ) return {};
+
+    std::string prelude;
+    bool rewrote = false;
+    for ( const EnvSlotSpec& spec : cfg.env_slots ) {
+        prelude += emitEnvelopeFunction( spec, cfg.env_geometry, spec.elem );
+        prelude += "\n";
+
+        const auto is_slot = [&]( const DeclaredMatrix& m ) { return m.name == spec.slot; };
+        const bool is_input = std::any_of( src.inputs.begin(), src.inputs.end(), is_slot );
+        if ( !is_input ) continue; // fill-kernel source: body already calls the helper.
+
+        src.body = rewriteSlotReads( src.body, spec.slot );
+        if ( containsIdent( src.body, spec.slot ) )
+            throw std::runtime_error( "envelope '" + spec.slot
+                                      + "': device compute requires every read to use '" + spec.slot
+                                      + "[...]' (a bare or member reference is not supported)" );
+        src.inputs.erase( std::remove_if( src.inputs.begin(), src.inputs.end(), is_slot ), src.inputs.end() );
+        rewrote = true;
+    }
+    if ( rewrote ) {
+        const auto has_origin = []( const DeclaredMatrix& m ) { return m.name == kEnvelopeOriginBinding; };
+        if ( !std::any_of( src.inputs.begin(), src.inputs.end(), has_origin ) )
+            src.inputs.push_back( { kEnvelopeOriginBinding, { VectorType::Int32 }, false } );
+        const auto has_t = []( const DeclaredScalar& s ) { return s.name == "t"; };
+        if ( !std::any_of( src.scalars.begin(), src.scalars.end(), has_t ) )
+            src.scalars.insert( src.scalars.begin(), { "t", { VectorType::Float64, VectorType::Float32 } } );
+    }
+    return prelude;
+}
+
+} // namespace PHOENIX::DSL

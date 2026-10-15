@@ -1,0 +1,174 @@
+// envelope_emitter_test.cpp — host-only unit tests for the DSL envelope
+// emitter (dsl/envelope_emitter.hpp): the generated helper, the body rewrite,
+// the input/scalar surgery, and that an EMPTY env_slots leaves the emitted
+// source untouched (the pure-cached path).
+//
+// No CUDA, no Vulkan, no device.
+
+#include <cstdio>
+#include <string>
+
+#include "dsl/emitter.hpp"
+#include "dsl/envelope_emitter.hpp"
+
+using namespace PHOENIX::DSL;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK( cond, msg )                                              \
+    do {                                                                \
+        ++g_checks;                                                     \
+        if ( !( cond ) ) {                                              \
+            ++g_failures;                                               \
+            std::printf( "FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg ); \
+        }                                                               \
+    } while ( 0 )
+
+static bool has( const std::string& hay, const std::string& needle ) {
+    return hay.find( needle ) != std::string::npos;
+}
+
+// One gaussian layer, a ring + charge + momentum to exercise the math.
+static EnvSlotSpec makeSpec() {
+    EnvSlotSpec s;
+    s.slot = "pump";
+    s.complex_family = false;
+    s.elem = VectorType::Float64;
+    EnvLayerSpec layer;
+    EnvTermSpec t;
+    t.amp = 100;
+    t.width_x = 4;
+    t.width_y = 5;
+    t.x = 1;
+    t.y = -2;
+    t.exponent = 1;
+    t.no_divide = true;
+    t.ring = true;
+    t.m = 2;
+    t.k0_x = 0.3;
+    t.k0_y = -0.1;
+    t.behavior = 1; // add
+    t.move.kind = 1; // linear
+    t.move.p1 = 1.5;
+    t.move.p2 = -0.25;
+    layer.terms.push_back( t );
+    s.layers.push_back( layer );
+    return s;
+}
+
+static EnvGeometry makeGeo() {
+    EnvGeometry g;
+    g.L_x = 20;
+    g.L_y = 20;
+    g.dx = 0.5;
+    g.dy = 0.5;
+    g.N_c = 40;
+    g.N_r = 40;
+    g.halo = 1;
+    g.row_offset = 42;
+    g.stage_stride = 42 * 42;
+    return g;
+}
+
+static DslSource makeSource() {
+    DslSource src;
+    src.inputs.push_back( { "pump", { VectorType::Float64, VectorType::Float32 }, false } );
+    src.inputs.push_back( { "pump_amp", { VectorType::Complex64, VectorType::Complex32 }, false } );
+    src.outputs.push_back( { "out_psi", { VectorType::Complex64, VectorType::Complex32 }, false } );
+    src.scalars.push_back( { "w", { VectorType::Float64, VectorType::Float32 } } );
+    src.body = "    out_psi[i] = cmul_scalar(pump[i + k * stage_stride], pump_amp[k]);\n";
+    return src;
+}
+
+static void testHelperText() {
+    std::printf( "-- unit: generated helper --\n" );
+    const std::string fn = emitEnvelopeFunction( makeSpec(), makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "double phx_env_pump(int idx, int ox, int oy, double t)" ), "helper signature (real slot)" );
+    CHECK( has( fn, "const int k = idx / 1764" ), "layer decoded from the linear index" );
+    CHECK( has( fn, "const int pr = cell / 42" ), "padded row decoded" );
+    CHECK( has( fn, "const int gxi = ox + pc - 1" ), "halo-corrected global column" );
+    CHECK( has( fn, "atan2(rx, ry)" ), "charge phase" );
+    CHECK( has( fn, "cexp(" ), "complex exponential used" );
+    CHECK( has( fn, "return creal(v)" ), "real slot returns the real part" );
+    CHECK( !has( fn, "phx_env_origin" ), "the helper takes the origin as scalars, not the buffer" );
+
+    // A complex slot returns the complex value directly and uses the complex type.
+    EnvSlotSpec cs = makeSpec();
+    cs.elem = VectorType::Complex64;
+    const std::string cf = emitEnvelopeFunction( cs, makeGeo(), VectorType::Complex64 );
+    CHECK( has( cf, "complex<double> phx_env_pump(" ), "helper signature (complex slot)" );
+    CHECK( has( cf, "return v;" ), "complex slot returns the value" );
+}
+
+static void testInjection() {
+    std::printf( "-- unit: body rewrite + input surgery --\n" );
+    DslSource src = makeSource();
+    EmitConfig cfg;
+    cfg.ceiling = PrecisionCeiling::FP64;
+    cfg.env_slots = { makeSpec() };
+    cfg.env_geometry = makeGeo();
+
+    const std::string prelude = injectEnvelopeCompute( src, cfg );
+    CHECK( has( prelude, "phx_env_pump" ), "prelude carries the helper" );
+    CHECK( has( src.body, "phx_env_pump(i + k * stage_stride, phx_env_origin[0], phx_env_origin[1], t)" ),
+           "read rewritten to the helper call" );
+    CHECK( !has( src.body, "pump[" ), "no matrix read remains" );
+
+    bool has_pump = false, has_amp = false, has_origin = false, has_t = false;
+    for ( const auto& m : src.inputs ) {
+        if ( m.name == "pump" ) has_pump = true;
+        if ( m.name == "pump_amp" ) has_amp = true;
+        if ( m.name == kEnvelopeOriginBinding ) has_origin = true;
+    }
+    for ( const auto& s : src.scalars )
+        if ( s.name == "t" ) has_t = true;
+    CHECK( !has_pump, "the slot matrix input is dropped" );
+    CHECK( has_amp, "the temporal amplitude input is kept" );
+    CHECK( has_origin, "the origin input is declared" );
+    CHECK( has_t, "the time scalar is declared" );
+}
+
+static void testEmitKernelInlineAndCached() {
+    std::printf( "-- unit: emitKernel inline vs cached --\n" );
+    const DslSource src = makeSource();
+
+    // Inline: helper + origin param present.
+    EmitConfig cfg;
+    cfg.kernel_name = "k_inline";
+    cfg.ceiling = PrecisionCeiling::FP64;
+    cfg.geometry = { 40, 40, 1, 0, 42 };
+    cfg.env_slots = { makeSpec() };
+    cfg.env_geometry = makeGeo();
+    const DslKernel inline_k = emitKernel( src, cfg );
+    CHECK( has( inline_k.source, "phx_env_pump(" ), "inline kernel carries the helper" );
+    CHECK( has( inline_k.source, "phx_env_origin" ), "inline kernel declares the origin param" );
+    CHECK( !has( inline_k.source, "pump[i + k * stage_stride]" ), "inline kernel has no cached read" );
+    bool origin_param = false;
+    for ( const ParamSpec& p : inline_k.params )
+        if ( p.name == kEnvelopeOriginBinding ) origin_param = true;
+    CHECK( origin_param, "origin is a kernel parameter" );
+
+    // Cached: byte-identical to the same emission without env_slots, no helper.
+    EmitConfig cached = cfg;
+    cached.kernel_name = "k_cached";
+    cached.env_slots.clear();
+    cached.env_geometry = {};
+    const DslKernel cached_k = emitKernel( src, cached );
+    CHECK( !has( cached_k.source, "phx_env_" ), "cached kernel has no generated helper" );
+    CHECK( has( cached_k.source, "pump[i + k * stage_stride]" ), "cached kernel keeps the matrix read" );
+
+    // Determinism: the same inline config emits the same source.
+    const DslKernel again = emitKernel( src, cfg );
+    CHECK( inline_k.source == again.source, "inline emission is deterministic" );
+}
+
+int main() {
+    testHelperText();
+    testInjection();
+    testEmitKernelInlineAndCached();
+
+    std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
+    if ( g_failures == 0 ) std::printf( "ALL ENVELOPE EMITTER CHECKS PASSED\n" );
+    return g_failures == 0 ? 0 : 1;
+}

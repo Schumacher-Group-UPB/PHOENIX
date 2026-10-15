@@ -8,6 +8,7 @@
 #include <cstddef>
 
 #include "dsl/parser.hpp"
+#include "dsl/envelope_emitter.hpp"
 
 namespace PHOENIX::DSL {
 
@@ -183,18 +184,27 @@ DslKernel emitKernel( const DslSource& src, const EmitConfig& cfg, SkeletonBacke
     if ( cfg.kernel_name.empty() )
         throw std::runtime_error( "emitKernel: EmitConfig.kernel_name is empty" );
 
-    ResolvedBindings b = resolveBindings( src, cfg );
-    const std::string body = substituteBody( src.body, b );
+    // Envelope injection: rewrite `<slot>[...]` reads into generated helper
+    // calls and emit the helpers (single source of truth for the envelope math,
+    // shared with the device fill kernel). Empty env_slots leaves everything
+    // byte-identical to the cached path.
+    EmitConfig effective = cfg;
+    DslSource  injected_src = src;
+    if ( !effective.env_slots.empty() )
+        effective.env_prelude = injectEnvelopeCompute( injected_src, effective );
+
+    ResolvedBindings b = resolveBindings( injected_src, effective );
+    const std::string body = substituteBody( injected_src.body, b );
     // Usage analysis must see the same branch the compiler will: merge the
     // backend target defines (emitted by the skeleton) with the feature flags.
-    std::map<std::string, std::string> flags = cfg.flag_defines;
-    for ( const auto& [name, value] : targetFlagDefines( cfg.target ) ) flags[name] = value;
+    std::map<std::string, std::string> flags = effective.flag_defines;
+    for ( const auto& [name, value] : targetFlagDefines( effective.target ) ) flags[name] = value;
     markUsedBindings( body, flags, b );
-    SkeletonOutput so = emitSkeleton( backend, cfg.kernel_name, b, cfg, body );
+    SkeletonOutput so = emitSkeleton( backend, effective.kernel_name, b, effective, body );
 
     DslKernel k;
-    k.entry_name = cfg.kernel_name;
-    k.precision = cfg.ceiling;
+    k.entry_name = effective.kernel_name;
+    k.precision = effective.ceiling;
     k.source = std::move( so.source );
     k.params = std::move( so.params );
     k.used_vectors = b.used_vectors;

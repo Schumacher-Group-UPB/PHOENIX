@@ -228,6 +228,18 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
     ImGui::Separator();
 
     {
+        ImGui::TextUnformatted( "Compute:" );
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth( -1.f );
+        if ( ImGui::Combo( "##env_compute", &p.compute_mode_idx, kComputeModeNames, 3 ) )
+            p.preview_dirty = true;
+        attachTooltip( "How the spatial envelope is evaluated:\n"
+                       "  auto   - cached matrix, or device-inline when a component moves\n"
+                       "  cached - fill the matrix once (host/device), load it each step\n"
+                       "  device - recompute the envelope inside the physics kernel every step" );
+    }
+
+    {
         ImGui::TextUnformatted( "Spatial components:" );
         // Bordered fixed-height child so a run with many components does not
         // push the component editor off-screen; add/remove/disable are compact
@@ -456,6 +468,42 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
         }
     };
 
+    auto body_movement = [&]() {
+        if ( beginComponentTable( "##env_move" ) ) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex( 0 );
+            ImGui::TextUnformatted( "Move" );
+            ImGui::TableSetColumnIndex( 1 );
+            ImGui::SetNextItemWidth( 130.f );
+            if ( ImGui::Combo( "##move_kind", &c.move_idx, kMoveNames, 5 ) ) markDirty();
+            attachTooltip( "Spatial movement over time (x,y):\n"
+                           "  none      - static\n"
+                           "  linear    - vx vy (drift)\n"
+                           "  orbit     - radius omega (circular)\n"
+                           "  oscillate - ax ay omega\n"
+                           "  rotate    - omega (spin the profile)\n"
+                           "A moving component makes the slot compute on the device." );
+            const int arity = moveArity( c.move_idx );
+            static const char* s_labels[4][3] = {
+                { "", "", "" },
+                { "vx", "vy", "" },
+                { "radius", "omega", "" },
+                { "ax", "ay", "omega" },
+            };
+            float* vals[4] = { &c.move_p1, &c.move_p2, &c.move_p3, &c.move_p4 };
+            for ( int a = 0; a < arity; ++a ) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex( 0 );
+                ImGui::Text( "%s", c.move_idx == 4 ? "omega" : s_labels[c.move_idx][a] );
+                ImGui::TableSetColumnIndex( 1 );
+                ImGui::PushID( a );
+                if ( dragOrEditFloat( "##move_p", vals[a], 0.1f, 0.f, 0.f, "%.4f" ) ) markDirty();
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    };
+
     auto body_behavior = [&]() {
         if ( beginComponentTable( "##env_behavior" ) ) {
             if ( tableRadioRow( "Polarization", "##envpol", kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
@@ -537,6 +585,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
     if ( !c.is_noise_layer ) {
         guiSection( "Shape", p.sec_shape, body_shape );
         guiSection( "Placement", p.sec_place, body_place );
+        guiSection( "Movement", p.sec_movement, body_movement );
         guiSection( "Phase & momentum", p.sec_phase, body_phase );
     } else {
         ImGui::Spacing();

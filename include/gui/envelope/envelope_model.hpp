@@ -21,6 +21,11 @@ namespace PHOENIX::Gui {
 extern const char* const kPolarizationNames[3]; ///< plus, minus, both
 extern const char* const kBehaviorNames[5];     ///< add, multiply, replace, adaptive, complex
 extern const char* const kTemporalNames[4];     ///< constant, gauss, iexp, cos
+extern const char* const kMoveNames[5];         ///< none, linear, orbit, oscillate, rotate
+extern const char* const kComputeModeNames[3];  ///< auto, cached, device
+
+/** @brief Parameter arity of a movement kind index (0=none .. 4=rotate). */
+int moveArity( int move_idx );
 
 /** @brief "gauss+ring+..." string from the component's type flags. */
 std::string envTypeString( const SpatialComponentEdit& c );

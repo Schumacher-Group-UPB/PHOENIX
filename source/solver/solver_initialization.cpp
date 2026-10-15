@@ -1,5 +1,6 @@
 #include <memory>
 #include <algorithm>
+#include <cstdint>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -7,7 +8,10 @@
 #include "core/types.hpp"
 #include "solver/solver.hpp"
 #include "backend/dispatcher_steps.hpp"
+#include "dsl/envelope_emitter.hpp"
 #include "solver/subgrid_geometry.hpp"
+#include "system/definition/active_system.hpp"
+#include "system/definition/envelope_compute.hpp"
 #include "backend/autotuner.hpp"
 #include "backend/bandwidth_probe.hpp"
 #include "misc/kernel_cost.hpp"
@@ -93,6 +97,7 @@ void Solver::initialize() {
     }
 
     deriveSubgridGeometry( system.p );
+    initializeEnvelopeOrigins();
 
     // Fused execution tuning (D1 subplan 09): after the geometry is final, time
     // the fitting fused tiles and (in `auto` mode) compare against the
@@ -121,6 +126,77 @@ void Solver::initialize() {
         dispatcher().jit().prewarm();
 
     PHOENIX::print::trace( "Solver::initialize complete" );
+}
+
+namespace {
+
+// Fill one expressible envelope slot's MATRIX on the device, using the SAME
+// generated helper the inline path uses (single source of truth). Returns false
+// when the slot is not expressible (file-loaded term) or writes a non-grid / fft
+// / state-init target, so the caller falls back to the host evaluator.
+bool fillEnvelopeOnDevice( Solver& solver, const System::EnvelopeSlot& slot ) {
+    auto& system = solver.system;
+    auto& matrix = solver.matrix;
+    Envelope* env = slot.envelope;
+    if ( !env || env->groupSize() <= 0 ) return false;
+
+    const System::MatrixDecl* m = System::activeDocument().matrix( slot.name );
+    if ( !m ) return false;
+    DSL::EnvSlotSpec spec;
+    if ( !System::envelopeComputeSpec( *env, slot.name, m->types, system.precision, spec ) ) return false;
+
+    MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
+    if ( h.tagged ) return false; // fft mask: host + shift path
+    DeviceMatrix<Type::complex>* cm = h.complex_mat;
+    DeviceMatrix<Type::real>* rm = h.real_mat;
+    if ( !cm && !rm ) return false;
+
+    const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
+    const size_t stride = system.p.subgrid_N2_with_halo;
+    const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r );
+    for ( Type::uint32 sg = 0; sg < S; ++sg ) {
+        KernelRuntime::Key key;
+        key.family = KernelRuntime::Family::EnvelopeFill;
+        key.env_fill_slot = slot.name;
+        KernelRuntime::MatrixBindings bm;
+        if ( rm )
+            bm.emplace( "env", rm->binding( rm->getDevicePtr( sg ), size_t( rm->matrixCount() ) * stride ) );
+        else
+            bm.emplace( "env", cm->binding( cm->getDevicePtr( sg ), size_t( cm->matrixCount() ) * stride ) );
+        bm.emplace( DSL::kEnvelopeOriginBinding,
+                    DSL::SlangBuffer{ solver.env_origin.devicePtr( size_t( sg ) * 2 ), 2,
+                                      DSL::vectorTypeSize( DSL::VectorType::Int32 ) } );
+        solver.dispatcher().jit().launch( key, bm, sg, shape, "EnvelopeFill", 0, 0 );
+    }
+    // Cross-subgrid halo exchange so neighbour reads see the freshly filled
+    // interior (the host path did the same after hostToDeviceSync).
+    if ( rm ) {
+        for ( Type::uint32 g = 0; g < rm->matrixCount(); ++g )
+            solver.dispatcher().synchronizeHalos( 0, rm->getSubgridDevicePtrs( g ), rm->deviceElemType() );
+    } else {
+        for ( Type::uint32 g = 0; g < cm->matrixCount(); ++g )
+            solver.dispatcher().synchronizeHalos( 0, cm->getSubgridDevicePtrs( g ), cm->deviceElemType() );
+    }
+    return true;
+}
+
+} // namespace
+
+void Solver::initializeEnvelopeOrigins() {
+    // Two int32 per subgrid: {origin_row, origin_col}. The generated envelope
+    // helpers subtract the halo to recover the global coordinate, so one
+    // compiled kernel serves every subgrid and graph replay stays correct.
+    const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
+    std::vector<std::int32_t> origins( std::size_t( S ) * 2, 0 );
+    for ( Type::uint32 s = 0; s < S; ++s ) {
+        const Type::uint32 gr = s / system.p.subgrids_columns;
+        const Type::uint32 gc = s % system.p.subgrids_columns;
+        origins[std::size_t( s ) * 2 + 0] = std::int32_t( gr * system.p.subgrid_N_r );
+        origins[std::size_t( s ) * 2 + 1] = std::int32_t( gc * system.p.subgrid_N_c );
+    }
+    env_origin.construct( dispatcher(), DSL::VectorType::Int32, origins.size(), "env_origin",
+                          BufferPersistence::PersistentDevice );
+    env_origin.fromHost( origins.data(), origins.size() * sizeof( std::int32_t ) );
 }
 
 void Solver::initializeMatricesFromSystem() {
@@ -291,6 +367,11 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         return;
     }
 
+    // Cached matrix: compute it on the device from the SAME generated helper the
+    // inline path uses (single source of truth). Falls back to the host
+    // evaluator below when the slot is not expressible (file-loaded terms).
+    if ( fillEnvelopeOnDevice( solver, slot ) ) return;
+
     const bool clear = cleared.insert( n ).second;
     auto uploadReal = [&]( DeviceMatrix<Type::real>& m ) {
         const Type::uint32 groups = m.matrixCount();
@@ -331,6 +412,16 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
                 if ( ms.fft_mask && *ms.fft_mask == slot.name )
                     PHOENIX::print::debug( "No fft mask provided for '" + slot.name + "' — filter skipped.", PHOENIX::print::Style::Secondary );
             continue;
+        }
+        // A slot asked to compute on the device but carrying a file-loaded term
+        // cannot be expressed by the generator; fall back to the cached path and
+        // say so (rather than silently ignoring the request).
+        if ( slot.envelope->resolvedComputeMode() == Envelope::ComputeMode::Device ) {
+            const System::MatrixDecl* m = System::activeDocument().matrix( slot.name );
+            DSL::EnvSlotSpec probe;
+            if ( !m || !System::envelopeComputeSpec( *slot.envelope, slot.name, m->types, system.precision, probe ) )
+                PHOENIX::print::warn( "Envelope '" + slot.name
+                                      + "' requested device compute but uses a file-loaded term; keeping the cached path." );
         }
         uploadEnvelopeSlot( solver, slot, cleared );
     }

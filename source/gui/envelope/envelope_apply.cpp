@@ -100,7 +100,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, desc.polarization, dim );
+                tmp.calculate( slot.data(), g, desc.polarization, dim, 0.0, true, preview_t );
                 const Type::complex w = groupWeight( g );
                 for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
             }
@@ -120,7 +120,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, desc.polarization, dim );
+                tmp.calculate( slot.data(), g, desc.polarization, dim, 0.0, true, preview_t );
                 // Real targets use Re(temporal_envelope[g]), mirroring
                 // solver_cache's pump/potential caching.
                 const Type::real w = Math::real( groupWeight( g ) );
@@ -283,6 +283,10 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         }
         // Recompute the minimal buffer set on the written-back envelope.
         desc.source_env->finalizeLayers( std::string(), /*log=*/false );
+        // Carry the slot-level compute strategy back so the emitter re-emits the
+        // kernel (device-inline vs cached) on the next step.
+        desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
+            std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
         // temporal_envelope must have exactly groupSize() entries; updateTemporal() accesses [g] directly.
         // groupSize() is now guaranteed <= num_slots, preventing out-of-bounds GPU kernel reads.
         const int ng = desc.source_env->groupSize();
@@ -352,7 +356,7 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, pol, dim );
+                tmp.calculate( slot.data(), g, pol, dim, 0.0, true, preview_t );
                 const Type::complex w = groupWeight( g );
                 for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
             }
@@ -368,7 +372,7 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, pol, dim );
+                tmp.calculate( slot.data(), g, pol, dim, 0.0, true, preview_t );
                 const Type::real w = Math::real( groupWeight( g ) );
                 for ( int i = 0; i < N; i++ ) buf[i] += Math::real( slot[i] ) * w;
             }

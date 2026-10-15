@@ -22,6 +22,7 @@
 #include "backend/kernel_runtime.hpp"
 #include "backend/state_bindings.hpp"
 #include "core/types.hpp"
+#include "dsl/envelope_emitter.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "misc/print.hpp"
 #include "solver/solver.hpp"
@@ -72,6 +73,14 @@ inline void bindEnvelopeInputs( KernelRuntime::MatrixBindings& m, Solver& solver
                    DSL::SlangBuffer{ ta.amp.devicePtr( off ), ta.group_count, ta.amp.elemSize() } );
         m.emplace( ta.slot + "_amp_next",
                    DSL::SlangBuffer{ ta.amp_next.devicePtr( off ), ta.group_count, ta.amp_next.elemSize() } );
+    }
+    // The per-subgrid padded-cell origin the generated `phx_env_<slot>` helpers
+    // decode into. Inert (ignored) for kernels that do not declare it; the
+    // element size is checked only when a binding is actually resolved.
+    if ( solver.env_origin.count() > 0 ) {
+        m.emplace( DSL::kEnvelopeOriginBinding,
+                   DSL::SlangBuffer{ solver.env_origin.devicePtr( size_t( subgrid ) * 2 ), 2,
+                                     DSL::vectorTypeSize( DSL::VectorType::Int32 ) } );
     }
     // Regen noise fields are referenced by their declared name (the GP bodies
     // call the field `dW`). Bind every DECLARED regen slot: an inactive field

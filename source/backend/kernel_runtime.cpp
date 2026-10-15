@@ -34,6 +34,7 @@
 #include "backend/dispatcher.hpp"
 #include "backend/reduce_types.hpp"
 #include "dsl/emitter.hpp"
+#include "dsl/envelope_emitter.hpp"
 #include "dsl/fused_emitter.hpp"
 #include "dsl/hash.hpp"
 #include "dsl/parser.hpp"
@@ -45,6 +46,7 @@
 #include "solver/subgrid_geometry.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/definition/builtin_scalars.hpp"
+#include "system/definition/envelope_compute.hpp"
 #include "system/definition/kernel_binding.hpp"
 #include "kernels_gen.hpp"
 
@@ -207,6 +209,7 @@ const char* familyName( KernelRuntime::Family f ) {
         case KernelRuntime::Family::BandwidthProbe: return "bandwidth_probe";
         case KernelRuntime::Family::FusedRK: return "fused_rk";
         case KernelRuntime::Family::Gather: return "gather";
+        case KernelRuntime::Family::EnvelopeFill: return "envelope_fill";
     }
     return "kernel";
 }
@@ -262,6 +265,44 @@ void mergeGuardDefines( std::map<std::string, std::string>& defines,
     for ( const auto& [name, value] : guards )
         if ( defines.find( name ) == defines.end() )
             defines[name] = std::to_string( value );
+}
+
+// Canonical, deterministic serialization of the device-inline envelope specs:
+// the codegen identity of a variant that carries inlined envelopes. Used both
+// as the memo fingerprint component and the variant-group digest, so a
+// cached<->device toggle or a parameter edit can never be served a stale
+// inline kernel as its async fallback.
+std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
+    std::string s;
+    char buf[48];
+    const auto n = [&]( double v ) {
+        std::snprintf( buf, sizeof( buf ), ";%.17g", v );
+        s += buf;
+    };
+    for ( const DSL::EnvSlotSpec& slot : slots ) {
+        s += slot.slot;
+        s += '#';
+        s += std::to_string( int( slot.elem ) );
+        for ( const DSL::EnvLayerSpec& layer : slot.layers ) {
+            s += '[';
+            for ( const DSL::EnvTermSpec& t : layer.terms ) {
+                n( t.amp ); n( t.width_x ); n( t.width_y ); n( t.x ); n( t.y );
+                n( t.exponent ); n( t.k0_x ); n( t.k0_y );
+                s += 'm'; s += std::to_string( t.m );
+                s += t.ring ? '1' : '0';
+                s += t.no_divide ? '1' : '0';
+                s += t.outer_exponent ? '1' : '0';
+                s += t.local ? '1' : '0';
+                s += 'b'; s += std::to_string( t.behavior );
+                s += 'v'; s += std::to_string( t.move.kind );
+                n( t.move.p1 ); n( t.move.p2 ); n( t.move.p3 ); n( t.move.p4 );
+                s += ',';
+            }
+            s += ']';
+        }
+        s += ';';
+    }
+    return s;
 }
 
 void packScalar( DSL::VectorType t, std::uint8_t* out, const KernelRuntime::ScalarValue& v ) {
@@ -348,6 +389,8 @@ std::string KernelRuntime::Key::cacheKey() const {
     // The summation hook is selected per state component, so the component is
     // part of the codegen identity (empty for every other family).
     if ( !hook_target.empty() ) s += "|h:" + hook_target;
+    // EnvelopeFill: one kernel per slot (the body and generated helper differ).
+    if ( !env_fill_slot.empty() ) s += "|ef:" + env_fill_slot;
     // FusedRK: the inlined fixed-step plan and the tile shape are baked into the
     // emitted source, so both belong to the codegen identity. Serialize the
     // generated action list compactly (verb/index/abscissa/role/weights).
@@ -543,6 +586,25 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     cfg.block_size = int( system.block_size );
     cfg.target = target();
 
+    // Envelope inline specs + geometry: the same slots feed every system-derived
+    // family (physics / SSFM / fused). No device slots -> the emitted source is
+    // byte-identical to the cached path.
+    const auto applyEnvelopes = [&]() {
+        cfg.env_slots = System::inlineEnvelopeSpecs( system );
+        if ( cfg.env_slots.empty() ) return;
+        DSL::EnvGeometry eg;
+        eg.L_x = system.p.L_x;
+        eg.L_y = system.p.L_y;
+        eg.dx = system.p.dx;
+        eg.dy = system.p.dy;
+        eg.N_c = int( system.p.N_c );
+        eg.N_r = int( system.p.N_r );
+        eg.halo = cfg.geometry.halo;
+        eg.row_offset = cfg.geometry.row_offset;
+        eg.stage_stride = cfg.geometry.row_offset * ( cfg.geometry.N_r + 2 * cfg.geometry.halo );
+        cfg.env_geometry = eg;
+    };
+
     DSL::DslKernel meta;
     switch ( key.family ) {
         case Family::Physics: {
@@ -550,6 +612,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.halo_size ), key.ch,
                              int( system.p.subgrid_row_offset ) };
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
+            applyEnvelopes();
             cfg.bake_set["w"] = literal( key.w );
             const DSL::DslSource src = documentSource( System::KernelKind::Compute, "compute" );
             bakeScalars( src, cfg );
@@ -629,6 +692,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                 fo.components.push_back( std::move( comp ) );
             }
             const DSL::FusedSpec fused = DSL::emitFusedSource( fo );
+            applyEnvelopes();
             // The all-stages-in-shared storage is budgeted; a variant over the
             // static groupshared limit must never reach the compiler. The host
             // probes chooseFusedTile() before it asks for a launch, so this is
@@ -663,6 +727,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmNonlinear, "SSFM nonlinear" );
+            applyEnvelopes();
             bakeScalars( src, cfg );
             meta = DSL::emitKernel( src, cfg );
             break;
@@ -673,6 +738,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmIndependent, "SSFM independent" );
+            applyEnvelopes();
             bakeScalars( src, cfg );
             meta = DSL::emitKernel( src, cfg );
             break;
@@ -827,6 +893,44 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             meta = DSL::emitKernel( src, cfg.kernel_name, cfg );
             break;
         }
+        case Family::EnvelopeFill: {
+            // Device-side envelope fill: materialize the whole cached matrix from
+            // the SAME generated helper the inline path uses (single source of
+            // truth). Full-grid interior per subgrid; halos are synced after.
+            const System::SystemDocument& doc = System::activeDocument();
+            const System::MatrixDecl* m = doc.matrix( key.env_fill_slot );
+            const Envelope* env = system.envelopeSlot( key.env_fill_slot );
+            DSL::EnvSlotSpec spec;
+            if ( !m || !env
+                 || !System::envelopeComputeSpec( *env, key.env_fill_slot, m->types, ceiling(), spec ) )
+                throw std::runtime_error( "EnvelopeFill: slot '" + key.env_fill_slot + "' is not expressible" );
+
+            cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
+                             int( system.p.halo_size ), 0, int( system.p.subgrid_row_offset ) };
+            cfg.env_slots = { spec };
+            DSL::EnvGeometry eg;
+            eg.L_x = system.p.L_x;
+            eg.L_y = system.p.L_y;
+            eg.dx = system.p.dx;
+            eg.dy = system.p.dy;
+            eg.N_c = int( system.p.N_c );
+            eg.N_r = int( system.p.N_r );
+            eg.halo = cfg.geometry.halo;
+            eg.row_offset = cfg.geometry.row_offset;
+            eg.stage_stride = cfg.geometry.row_offset * ( cfg.geometry.N_r + 2 * cfg.geometry.halo );
+            cfg.env_geometry = eg;
+
+            DSL::DslSource src;
+            src.inputs.push_back( { DSL::kEnvelopeOriginBinding, { DSL::VectorType::Int32 }, false } );
+            src.scalars.push_back( { "t", { DSL::VectorType::Float64, DSL::VectorType::Float32 } } );
+            src.outputs.push_back( { "env", m->types, false } );
+            const std::string idx = "i + k * stage_stride";
+            std::string body = "for (int k = 0; k < " + std::to_string( spec.layers.size() ) + "; ++k)\n";
+            body += "    env[" + idx + "] = " + DSL::envelopeCallExpression( key.env_fill_slot, idx ) + ";\n";
+            src.body = std::move( body );
+            meta = DSL::emitKernel( src, cfg );
+            break;
+        }
     }
 
     // Geometry is part of the compiled kernel's identity (baked into source).
@@ -867,6 +971,13 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         }
         geo += "|fh" + DSL::hex64( DSL::fnv1a64( defs ) );
     }
+
+    // Device-inline envelopes are part of the variant GROUP: a kernel with
+    // `pump` inlined and one that loads the cached `pump` matrix emit different
+    // code and must never serve as each other's async fallback. The signature is
+    // deterministic, so equal configs group and differing ones do not.
+    if ( !cfg.env_slots.empty() )
+        geo += "|env" + DSL::hex64( DSL::fnv1a64( envSpecSignature( cfg.env_slots ) ) );
 
     // The variant group ("family_geo") is the FULL codegen identity minus the
     // baked immediates: kstr (every codegen selector — family, stage, w, elem,
@@ -916,6 +1027,9 @@ std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
     fp += flagText( p.periodic_boundary_x );
     fp += flagText( p.periodic_boundary_y );
     fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
+    // Device-inline envelopes: a live parameter edit or a cached<->device toggle
+    // changes the emitted helper, so the memoized emission must be discarded.
+    fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system ) );
     return fp;
 }
 
@@ -1432,7 +1546,11 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
         return;
     }
 
-    const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage ) + "_" + meta.entry_name;
+    // The stem keys on the codegen identity AND the emitted-source hash: a
+    // cached and a device-inline variant of the same slot share a cache key but
+    // emit different source, and both must be dumped without overwriting.
+    const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage )
+                             + "_" + meta.entry_name + "_" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     const std::string file = dir + stem + ".slang";
     { // exact source, no added header — this file is byte-identical to slangc's input
         std::ofstream out( file, std::ios::binary );
@@ -1460,7 +1578,10 @@ void KernelRuntime::dumpKernelSource( const Key& key, const std::string& key_str
 void KernelRuntime::dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, const std::string& aux_source ) const {
     if ( aux_source.empty() || !debugSelects( key, meta ) ) return;
     const std::string dir = debugDumpDir();
-    const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage ) + "_" + meta.entry_name;
+    // Same stem as dumpKernelSource (identity + source hash) so the .cu sits
+    // beside the .slang it was translated from.
+    const std::string stem = std::string( familyName( key.family ) ) + "_s" + std::to_string( key.stage )
+                             + "_" + meta.entry_name + "_" + DSL::hex64( DSL::fnv1a64( meta.source ) );
     std::ofstream out( dir + stem + ".cu", std::ios::binary );
     if ( out ) out << aux_source;
 }

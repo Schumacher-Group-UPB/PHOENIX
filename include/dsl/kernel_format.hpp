@@ -309,6 +309,47 @@ inline std::map<std::string, std::string> targetFlagDefines( DslTarget t ) {
              { "PHOENIX_TARGET_VULKAN", t == DslTarget::Vulkan ? "1" : "0" } };
 }
 
+/** @brief One movement of an envelope term over time. */
+struct EnvMoveSpec {
+    int kind = 0;                 ///< 0 none, 1 linear, 2 orbit, 3 oscillate, 4 rotate.
+    double p1 = 0, p2 = 0, p3 = 0, p4 = 0; ///< kind-dependent parameters.
+};
+
+/** @brief One spatial envelope term (mirrors the host `Envelope` term). */
+struct EnvTermSpec {
+    double amp = 0, width_x = 0, width_y = 0, x = 0, y = 0, exponent = 1, k0_x = 0, k0_y = 0;
+    int m = 0;                                  ///< topological charge.
+    bool ring = false, no_divide = false, outer_exponent = false, local = false;
+    int behavior = 1;                           ///< bitmask: Add=1,Multiply=2,Replace=4,Adaptive=8,Complex=16.
+    EnvMoveSpec move;                           ///< movement over time.
+};
+
+/** @brief One spatial buffer (layer): its terms are summed per `calculate`. */
+struct EnvLayerSpec {
+    std::vector<EnvTermSpec> terms;
+};
+
+/**
+ * @brief One envelope slot emitted inline / as a fill kernel.
+ *
+ * The DSL function `phx_env_<slot>(idx, ox, oy, t)` is generated ONCE from this
+ * spec and used by BOTH the device fill kernel (which materializes the whole
+ * cached matrix) and the physics-body inline rewrite. Single source of truth.
+ */
+struct EnvSlotSpec {
+    std::string slot;             ///< matrix name == kernel binding name.
+    bool complex_family = true;   ///< target matrix element family.
+    VectorType elem = VectorType::Complex64; ///< resolved device element type.
+    std::vector<EnvLayerSpec> layers; ///< one entry per buffer/group.
+};
+
+/** @brief Grid geometry the generated envelope function decodes into. */
+struct EnvGeometry {
+    double L_x = 0, L_y = 0, dx = 0, dy = 0;
+    int N_c = 0, N_r = 0;                  ///< FULL grid.
+    int halo = 0, row_offset = 1, stage_stride = 1;
+};
+
 /** @brief Emit configuration. */
 struct EmitConfig {
     std::string kernel_name;   ///< entry-point name.
@@ -362,6 +403,23 @@ struct EmitConfig {
      *  so the body can select a backend-specialized section. Defaults to CUDA so
      *  existing call sites keep their emitted source semantics. */
     DslTarget target = DslTarget::CUDA;
+
+    /**
+     * @brief Envelope slots to compute on the device (inline / fill kernel).
+     *
+     * Empty (the default) leaves the emitted source byte-identical to the
+     * cached path. When non-empty, `emitKernel` injects a generated
+     * `phx_env_<slot>` helper per slot and rewrites the body's `slot[...]`
+     * reads to calls into it. `env_geometry` must be set alongside.
+     */
+    std::vector<EnvSlotSpec> env_slots;
+    EnvGeometry env_geometry; ///< geometry for the generated envelope helpers.
+    /**
+     * @brief Extra file-scope Slang emitted after the baked defines (the
+     * generated envelope helpers). Filled by emitKernel(); an explicit value is
+     * preserved.
+     */
+    std::string env_prelude;
 };
 
 // Result model (what the JIT pipeline and DeviceArguments consume)

@@ -137,6 +137,43 @@ class Envelope {
     std::vector<AdsMode>    ads_mode;   ///< Adaptive mode per spatial component.
     std::vector<Type::real> ads_value;  ///< Value per spatial component; used when mode == Value.
 
+    /**
+     * @brief Spatial movement kind applied to a term over time.
+     *
+     * The move offsets the term's centre and (for `Rotate`) rotates the
+     * relative coordinate field around it. `linear` / `orbit` / `oscillate`
+     * translate; `rotate` spins the profile in place. Each kind has a fixed
+     * parameter arity (see `moveArity`), so the CLI grammar is unambiguous.
+     */
+    enum class Move : Type::uint32 {
+        None = 0,      ///< no movement (static).
+        Linear = 1,    ///< p1=vx, p2=vy (mum/ps).
+        Orbit = 2,     ///< p1=radius (mum), p2=omega (1/ps).
+        Oscillate = 3, ///< p1=ax, p2=ay (mum), p3=omega (1/ps).
+        Rotate = 4,    ///< p1=omega (1/ps).
+    };
+    static inline std::map<std::string, Move> MoveFromString = { ///< Keyword -> Move.
+        { "none", Move::None }, { "linear", Move::Linear }, { "orbit", Move::Orbit },
+        { "oscillate", Move::Oscillate }, { "rotate", Move::Rotate },
+    };
+    std::vector<Move>       move_kind;                    ///< Per-term movement kind.
+    std::vector<Type::real> move_p1, move_p2, move_p3, move_p4; ///< Per-term movement parameters.
+
+    /**
+     * @brief How the slot's spatial envelope is materialized on the device.
+     *
+     * `Auto` (the default) resolves to `Device` when any term moves over time
+     * (a moving envelope cannot be cached) and to `Cached` otherwise. `Cached`
+     * fills the device matrix once (host or device fill kernel) and the physics
+     * kernel loads it; `Device` inlines the envelope computation into the
+     * physics kernel every step. Explicit `Cached`/`Device` override `Auto`.
+     */
+    enum class ComputeMode : Type::uint32 { Auto = 0, Cached = 1, Device = 2 };
+    static inline std::map<std::string, ComputeMode> ComputeModeFromString = { ///< Keyword -> ComputeMode.
+        { "auto", ComputeMode::Auto }, { "cached", ComputeMode::Cached }, { "device", ComputeMode::Device },
+    };
+    ComputeMode compute_mode = ComputeMode::Auto; ///< Slot-level compute strategy.
+
     static inline std::map<std::string, Behavior> BehaviorFromString = { ///< Keyword -> Behavior.
         { "add", Behavior::Add }, { "multiply", Behavior::Multiply }, { "replace", Behavior::Replace }, { "adaptive", Behavior::Adaptive }, { "complex", Behavior::Complex },
     };
@@ -168,6 +205,14 @@ class Envelope {
     int groupSize() const;
     /** @brief Number of components in layer `g`. */
     int sizeOfGroup( int g ) const;
+    /** @brief Attach a movement kind (+ its parameters) to the most recent spatial term. */
+    void addMove( Move kind, Type::real p1 = 0, Type::real p2 = 0, Type::real p3 = 0, Type::real p4 = 0 );
+    /** @brief True when any spatial term declares a non-`None` movement. */
+    bool hasMove() const;
+    /** @brief The effective compute mode (`Auto` resolves to `Device` iff a term moves). */
+    ComputeMode resolvedComputeMode() const;
+    /** @brief Fixed parameter arity of a movement kind. */
+    static int moveArity( Move kind );
 
     // Compute the minimal layer (buffer) assignment from the added terms and
     // log every collapse:
@@ -198,9 +243,9 @@ class Envelope {
      * component matches; subsequent slots accumulate onto the existing contents
      * and never write the default. A single evaluate keeps clear = true.
      */
-    void calculate( PHOENIX::Type::real* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true );
+    void calculate( PHOENIX::Type::real* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
     /** @brief Complex-buffer overload of `calculate`. */
-    void calculate( PHOENIX::Type::complex* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true );
+    void calculate( PHOENIX::Type::complex* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
 
     /** @brief Evaluates all the current temporal envelopes and stores them in the temporal_envelope vector. */
     void updateTemporal( const PHOENIX::Type::real t );
@@ -233,9 +278,9 @@ class Envelope {
     }
     /** @brief Load caches through `filehandler`, then evaluate into `buffer`. */
     template <class FH, typename T>
-    void calculate( FH& filehandler, T* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true ) {
+    void calculate( FH& filehandler, T* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
         prepareCache( filehandler, dim );
-        calculate( buffer, group, polarization, dim, default_value_if_no_mask, clear );
+        calculate( buffer, group, polarization, dim, default_value_if_no_mask, clear, t );
     }
 
     /** @brief True when `key` names a known temporal profile. */
@@ -304,6 +349,59 @@ static inline Type::real gaussian_oscillator( Type::real t, Type::real t0, Type:
 static inline Type::real gaussian_envelope( Type::real t, Type::real t0, Type::real sigma, Type::real power ) {
     const auto p = ( t - t0 ) / sigma;
     return std::exp( -0.5 * std::pow( p * p, power ) );
+}
+
+/**
+ * @brief The centre offset and rotation angle a movement kind produces at time `t`.
+ *
+ * Shared by the host `Envelope::calculate` and mirrored EXACTLY by the emitted
+ * Slang envelope helper (`dsl/envelope_emitter`), so the cached matrix and the
+ * device-inlined computation can never disagree. `offset_*` is added to the
+ * term centre; `angle` rotates the relative coordinate field around it.
+ */
+struct EnvelopeMoveState {
+    Type::real offset_x = 0.0; ///< centre x offset.
+    Type::real offset_y = 0.0; ///< centre y offset.
+    Type::real angle = 0.0;    ///< rotation of the relative field (radians).
+};
+
+/** @brief Evaluate a movement kind (+ parameters) at time `t`. */
+static inline EnvelopeMoveState evaluateEnvelopeMove( Envelope::Move kind, Type::real p1, Type::real p2,
+                                                      Type::real p3, Type::real /*p4*/, Type::real t ) {
+    EnvelopeMoveState s;
+    switch ( kind ) {
+        case Envelope::Move::Linear:
+            s.offset_x = p1 * t;
+            s.offset_y = p2 * t;
+            break;
+        case Envelope::Move::Orbit:
+            s.offset_x = p1 * ( std::cos( p2 * t ) - 1.0 );
+            s.offset_y = p1 * std::sin( p2 * t );
+            break;
+        case Envelope::Move::Oscillate:
+            s.offset_x = p1 * std::sin( p3 * t );
+            s.offset_y = p2 * std::sin( p3 * t );
+            break;
+        case Envelope::Move::Rotate:
+            s.angle = p1 * t;
+            break;
+        case Envelope::Move::None:
+        default:
+            break;
+    }
+    return s;
+}
+
+/** @brief Number of parameters a movement kind takes on the CLI. */
+static inline int envelopeMoveArity( Envelope::Move kind ) {
+    switch ( kind ) {
+        case Envelope::Move::Linear: return 2;
+        case Envelope::Move::Orbit: return 2;
+        case Envelope::Move::Oscillate: return 3;
+        case Envelope::Move::Rotate: return 1;
+        case Envelope::Move::None:
+        default: return 0;
+    }
 }
 
 } // namespace PHOENIX

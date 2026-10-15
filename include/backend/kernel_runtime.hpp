@@ -145,6 +145,7 @@ class KernelRuntime {
         BandwidthProbe, ///< STREAM-style copy; measures achievable bandwidth
         FusedRK,        ///< whole fixed-step stage sequence in one tiled kernel
         Gather,         ///< full grid -> compact region/point/line gather
+        EnvelopeFill,   ///< device-side envelope fill: matrix = phx_env_<slot>(...)
     };
 
     /**
@@ -223,6 +224,12 @@ class KernelRuntime {
         StepPlan fused_plan;
         int fused_tile_c = 0;
         int fused_tile_r = 0;
+
+        /**
+         * @brief EnvelopeFill: the slot to materialize. Part of the codegen
+         * identity (the emitted helper and body are slot-specific).
+         */
+        std::string env_fill_slot;
 
         /**
          * @brief Deterministic codegen-selector key (family + stage + ch + w +

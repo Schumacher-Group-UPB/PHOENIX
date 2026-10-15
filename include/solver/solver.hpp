@@ -110,6 +110,19 @@ class Solver : public PHOENIX::Bench::Sink {
     std::vector<TemporalAmplitude> dev_temporal_amplitudes; ///< one entry per declared temporal slot
 
     /**
+     * @brief Per-subgrid padded-cell origin for the generated envelope helpers.
+     *
+     * Two int32 per subgrid: `{origin_row, origin_col}` = the subgrid's
+     * top-left interior cell in full-grid coordinates. Bound as
+     * `phx_env_origin` (2 elements, this subgrid's slice) so one compiled
+     * envelope kernel serves every subgrid and graph replay stays correct.
+     */
+    PHOENIX::TaggedDeviceBuffer env_origin;
+
+    /** @brief Build env_origin from the final subgrid geometry (once, in initialize). */
+    void initializeEnvelopeOrigins();
+
+    /**
      * @brief Build dev_temporal_amplitudes from the system's declared temporal
      *        slots.
      *

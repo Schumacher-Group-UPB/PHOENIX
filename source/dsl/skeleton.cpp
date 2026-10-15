@@ -226,6 +226,14 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
             src += '\n';
         }
 
+    // Generated envelope helpers (`EmitConfig::env_prelude`): the single source
+    // of truth for the spatial envelope math, shared by the inline physics body
+    // and the device fill kernel. Empty on the pure-cached path.
+    if ( !cfg.env_prelude.empty() ) {
+        src += "\n";
+        src += cfg.env_prelude;
+    }
+
     // Per-kernel Arguments struct: only the vectors the kernel references, in
     // canonical order (keeps descriptors/params lean). Omitted entirely when
     // every scalar is baked (nothing reads it).

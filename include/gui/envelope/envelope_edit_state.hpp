@@ -60,6 +60,13 @@ struct SpatialComponentEdit {
     int   ads_idx   = 0;      ///< pseudo-adaptive timestep: 0=none, 1=auto, 2=value
     float ads_value = 0.0f;   ///< pseudo-adaptive timestep value when ads_idx==2.
     /**
+     * @brief Per-term spatial movement over time (the `move` keyword).
+     * move_idx: 0=none, 1=linear, 2=orbit, 3=oscillate, 4=rotate. The arity and
+     * meaning of move_p1..p4 depend on the kind (see Gui::kMoveArity).
+     */
+    int   move_idx = 0;               ///< movement kind index.
+    float move_p1 = 0.f, move_p2 = 0.f, move_p3 = 0.f, move_p4 = 0.f; ///< movement parameters.
+    /**
      * @brief Per-component temporal components (summed on the host into the layer amp).
      * Always at least one entry; a layer with several `time` clauses keeps them
      * all here.
@@ -99,6 +106,13 @@ struct EnvelopeEditorPanel {
 
     int selected_target = 0; ///< index into the envelope registry
 
+    /**
+     * @brief Slot-level compute strategy: 0=auto, 1=cached, 2=device.
+     * Auto resolves to device when any component moves; the explicit override
+     * rides on Envelope::compute_mode.
+     */
+    int compute_mode_idx = 0;
+
     std::vector<SpatialComponentEdit> components; ///< the panel's spatial components.
     int selected_component = -1;                  ///< index of the selected component, or -1.
 
@@ -108,7 +122,7 @@ struct EnvelopeEditorPanel {
      * switches (driven with ImGui::SetNextItemOpen + write-back).
      */
     bool sec_shape = true, sec_place = true, sec_phase = false,
-         sec_behavior = false, sec_temporal = false;
+         sec_behavior = false, sec_temporal = false, sec_movement = false;
 
     PixelImage preview;                  ///< CPU-computed via Envelope::calculate
     bool       preview_dirty = true;     ///< whether the preview must be rebuilt.
