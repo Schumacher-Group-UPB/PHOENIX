@@ -13,7 +13,9 @@
  */
 
 #include <cstddef>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "system/system_parameters.hpp"
 
@@ -48,5 +50,9 @@ void solverMarkParametersDirty( Solver& solver );
 /** @brief Clear the flag after a successful plan re-record — the mirror of
  *         solverMarkParametersDirty(), needed by every backend's endPlanRecord(). */
 void solverMarkParametersClean( Solver& solver );
+
+/** @return the per-slot/per-layer "force cached" flags the adaptive envelope
+ *          detector maintains; empty when no layer has been cached. */
+const std::map<std::string, std::vector<bool>>& solverForcedCachedLayers( const Solver& solver );
 
 } // namespace PHOENIX

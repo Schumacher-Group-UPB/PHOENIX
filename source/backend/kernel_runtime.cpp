@@ -591,7 +591,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
     // family (physics / SSFM / fused). No device slots -> the emitted source is
     // byte-identical to the cached path.
     const auto applyEnvelopes = [&]() {
-        cfg.env_slots = System::inlineEnvelopeSpecs( system );
+        cfg.env_slots = System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) );
         if ( cfg.env_slots.empty() ) return;
         DSL::EnvGeometry eg;
         eg.L_x = system.p.L_x;
@@ -905,10 +905,18 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             if ( !m || !env
                  || !System::envelopeComputeSpec( *env, key.env_fill_slot, m->types, ceiling(), spec ) )
                 throw std::runtime_error( "EnvelopeFill: slot '" + key.env_fill_slot + "' is not expressible" );
+            // Honor the adaptive detector: the layers it has switched to cached
+            // must be filled (the inline ones are computed in the physics kernel).
+            {
+                const auto& forced = solverForcedCachedLayers( solver_ );
+                const auto  it     = forced.find( key.env_fill_slot );
+                if ( it != forced.end() )
+                    for ( std::size_t g = 0; g < spec.layers.size() && g < it->second.size(); ++g )
+                        if ( it->second[g] ) spec.layers[g].inline_layer = false;
+            }
 
             cfg.geometry = { int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.halo_size ), 0, int( system.p.subgrid_row_offset ) };
-            cfg.env_slots = { spec };
             DSL::EnvGeometry eg;
             eg.L_x = system.p.L_x;
             eg.L_y = system.p.L_y;
@@ -920,6 +928,13 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             eg.row_offset = cfg.geometry.row_offset;
             eg.stage_stride = cfg.geometry.row_offset * ( cfg.geometry.N_r + 2 * cfg.geometry.halo );
             cfg.env_geometry = eg;
+            // The fill computes only the layers that are read from the matrix
+            // (the cached/static ones); inline layers are computed in the physics
+            // kernel and their fill entry is unused. The helper is emitted here
+            // (filter = CachedOnly, no cache param) rather than through the
+            // generic injection, so env_slots stays empty.
+            cfg.env_prelude = DSL::emitEnvelopeFunction( spec, eg, spec.elem, /*with_cache=*/false,
+                                                         DSL::EnvLayerFilter::CachedOnly );
 
             DSL::DslSource src;
             src.inputs.push_back( { DSL::kEnvelopeOriginBinding, { DSL::VectorType::Int32 }, false } );
@@ -1030,7 +1045,7 @@ std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
     fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
     // Device-inline envelopes: a live parameter edit or a cached<->device toggle
     // changes the emitted helper, so the memoized emission must be discarded.
-    fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system ) );
+    fp += "|env" + envSpecSignature( System::inlineEnvelopeSpecs( system, &solverForcedCachedLayers( solver_ ) ) );
     return fp;
 }
 

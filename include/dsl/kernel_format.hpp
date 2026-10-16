@@ -329,6 +329,12 @@ struct EnvTermSpec {
 /** @brief One spatial buffer (layer): its terms are summed per `calculate`. */
 struct EnvLayerSpec {
     std::vector<EnvTermSpec> terms;
+    /**
+     * @brief True when this layer is computed inside the kernel, false when it
+     * is read from the (cached) matrix. A slot may mix both (per-layer hybrid):
+     * static layers are read, moving layers are computed inline.
+     */
+    bool inline_layer = false;
 };
 
 /**

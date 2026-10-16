@@ -6,6 +6,7 @@
 // No CUDA, no Vulkan, no device.
 
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 
 #include "dsl/emitter.hpp"
@@ -53,6 +54,7 @@ static EnvSlotSpec makeSpec() {
     t.move.p1 = 1.5;
     t.move.p2 = -0.25;
     layer.terms.push_back( t );
+    layer.inline_layer = true; // device-computed slot
     s.layers.push_back( layer );
     return s;
 }
@@ -179,11 +181,55 @@ static void testCustomMoveHelper() {
     CHECK( has( fn, "rx = cx - double(1) - mox" ), "relative x uses the moved offset" );
 }
 
+static void testHybrid() {
+    std::printf( "-- unit: hybrid slot --\n" );
+    EnvSlotSpec s = makeSpec();               // layer 0: moving, inline
+    EnvLayerSpec stat = s.layers[0];
+    stat.terms[0].move = EnvMoveSpec{};       // static
+    stat.inline_layer = false;
+    s.layers[0].inline_layer = true;
+    s.layers.insert( s.layers.begin(), stat ); // layer 0 = static, layer 1 = moving
+
+    const std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, /*with_cache=*/true,
+                                                 EnvLayerFilter::All );
+    CHECK( has( fn, "StructuredBuffer<double> pump" ), "hybrid helper takes the cache buffer" );
+    CHECK( has( fn, "if (k == 0) return pump[idx];" ), "cached layer reads the matrix" );
+    CHECK( has( fn, "if (k == 1)" ), "moving layer is computed inline" );
+
+    // The fill helper emits only the cached layer, with no cache parameter.
+    const std::string fill = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64, /*with_cache=*/false,
+                                                   EnvLayerFilter::CachedOnly );
+    CHECK( !has( fill, "StructuredBuffer" ), "fill helper has no cache parameter" );
+    CHECK( !has( fill, "t * " ) && has( fill, "if (k == 0)" ), "fill helper emits the cached layer only" );
+
+    DslSource src = makeSource();
+    EmitConfig cfg;
+    cfg.kernel_name = "k_hybrid";
+    cfg.ceiling = PrecisionCeiling::FP64;
+    cfg.geometry = { 40, 40, 1, 0, 42 };
+    cfg.env_slots = { s };
+    cfg.env_geometry = makeGeo();
+    const DslKernel k = emitKernel( src, cfg );
+    CHECK( has( k.source, "phx_env_pump(" ) && has( k.source, ", pump)" ),
+           "call site passes the matrix for a hybrid slot" );
+    bool pump_param = false;
+    for ( const ParamSpec& p : k.params )
+        if ( p.name == "pump" ) pump_param = true;
+    CHECK( pump_param, "hybrid keeps the matrix as a kernel parameter" );
+}
+
 int main() {
-    testHelperText();
-    testCustomMoveHelper();
-    testInjection();
-    testEmitKernelInlineAndCached();
+    std::setvbuf( stdout, nullptr, _IONBF, 0 );
+    try {
+        testHelperText();
+        testCustomMoveHelper();
+        testHybrid();
+        testInjection();
+        testEmitKernelInlineAndCached();
+    } catch ( const std::exception& e ) {
+        ++g_failures;
+        std::printf( "FAIL: uncaught exception: %s\n", e.what() );
+    }
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL ENVELOPE EMITTER CHECKS PASSED\n" );

@@ -63,10 +63,23 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
         }
         out.layers[std::size_t( g )].terms.push_back( std::move( t ) );
     }
+
+    // Per-layer inline decision. Explicit `device` inlines everything; explicit
+    // `cached` reads everything (a moving layer is then frozen at t=0); `auto`
+    // inlines exactly the moving layers and caches the static ones — the hybrid.
+    const Envelope::ComputeMode cm = env.compute_mode;
+    for ( DSL::EnvLayerSpec& layer : out.layers ) {
+        bool moving = false;
+        for ( const DSL::EnvTermSpec& t : layer.terms )
+            if ( t.move.kind != 0 ) { moving = true; break; }
+        layer.inline_layer = ( cm == Envelope::ComputeMode::Device )
+                             || ( cm == Envelope::ComputeMode::Auto && moving );
+    }
     return true;
 }
 
-std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys ) {
+std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys,
+                                                   const std::map<std::string, std::vector<bool>>* forced ) {
     std::vector<DSL::EnvSlotSpec> specs;
     const SystemDocument& doc = activeDocument();
     for ( const EnvelopeSlot& s : sys.envelope_registry.slots() ) {
@@ -75,8 +88,20 @@ std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys )
         const MatrixDecl* m = doc.matrix( s.name );
         if ( !m ) continue;
         DSL::EnvSlotSpec spec;
-        if ( envelopeComputeSpec( *s.envelope, s.name, m->types, sys.precision, spec ) )
-            specs.push_back( std::move( spec ) );
+        if ( !envelopeComputeSpec( *s.envelope, s.name, m->types, sys.precision, spec ) ) continue;
+        // Adaptive override: layers the detector has found stationary are read
+        // from the (filled) matrix instead of being recomputed inline.
+        if ( forced ) {
+            const auto it = forced->find( s.name );
+            if ( it != forced->end() )
+                for ( std::size_t g = 0; g < spec.layers.size() && g < it->second.size(); ++g )
+                    if ( it->second[g] ) spec.layers[g].inline_layer = false;
+        }
+        bool any_inline = false;
+        for ( const DSL::EnvLayerSpec& l : spec.layers )
+            if ( l.inline_layer ) any_inline = true;
+        if ( !any_inline ) continue; // fully cached now: not an inline slot at all
+        specs.push_back( std::move( spec ) );
     }
     return specs;
 }

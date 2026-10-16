@@ -246,6 +246,20 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
           << load_path_temporal[j];
         return o.str();
     };
+    // The motion of a term. Pass 2 must NOT merge layers whose motion differs:
+    // a merged buffer is written ONCE and then translated by a single move, so a
+    // static and a moving layer (or two layers moving differently) can never
+    // share one buffer.
+    auto move_sig = [&]( int i ) {
+        std::ostringstream o;
+        o << std::setprecision( prec ) << (int)move_kind[i] << ',' << move_p1[i] << ',' << move_p2[i] << ','
+          << move_p3[i] << ',' << move_p4[i];
+        if ( i < (int)move_points.size() ) {
+            o << "|";
+            for ( const auto pv : move_points[i] ) o << pv << ',';
+        }
+        return o.str();
+    };
     auto is_pure_add = [&]( int i ) { return behavior[i] == Behavior::Add; };
 
     struct Layer {
@@ -314,6 +328,12 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
         std::string key;
         for ( const auto& k : keys ) {
             key += k;
+            key.push_back( '\x1f' );
+        }
+        // Motion: layers that move differently (or one moving, one static) must
+        // not collapse into one buffer.
+        for ( int t : L.terms ) {
+            key += move_sig( t );
             key.push_back( '\x1f' );
         }
         auto it = key_to_layer.find( key );
@@ -514,7 +534,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             const bool named_mode = ( syntax_peek == "width" || syntax_peek == "pos" || syntax_peek == "pol" ||
                                       syntax_peek == "exponent" || syntax_peek == "charge" || syntax_peek == "type" ||
                                       syntax_peek == "momenta" || syntax_peek == "time" || syntax_peek == "ads" ||
-                                      syntax_peek == "move" || syntax_peek == "compute" );
+                                      syntax_peek == "move" || syntax_peek == "compute" || syntax_peek == "cache_after" );
 
             PHOENIX::Type::real width_x, width_y, pos_x, pos_y, exponent, k0_x_val, k0_y_val;
             std::string spol, sm, stype;
@@ -626,6 +646,9 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                                                    "' (auto|cached|device)" );
                         else
                             ret.compute_mode = mode_it->second;
+                    } else if ( kw == "cache_after" ) {
+                        const std::string n = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_cache_after", index );
+                        ret.cache_after_steps = std::max( 0, std::atoi( n.c_str() ) );
                     } else {
                         return false; // Unknown token; end of named params
                     }
@@ -1025,9 +1048,12 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
                         ss << " " << pv[a];
                 }
             }
-            // Slot-level compute mode (once per slot, on the first parametric term).
-            if ( !compute_emitted && compute_mode != ComputeMode::Auto ) {
-                ss << " compute " << ( compute_mode == ComputeMode::Device ? "device" : "cached" );
+            // Slot-level compute keywords (once per slot, on the first parametric term).
+            if ( !compute_emitted ) {
+                if ( compute_mode != ComputeMode::Auto )
+                    ss << " compute " << ( compute_mode == ComputeMode::Device ? "device" : "cached" );
+                if ( cache_after_steps != 10 )
+                    ss << " cache_after " << cache_after_steps;
                 compute_emitted = true;
             }
         }

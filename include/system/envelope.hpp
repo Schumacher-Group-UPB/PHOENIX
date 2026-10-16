@@ -181,6 +181,14 @@ class Envelope {
         { "auto", ComputeMode::Auto }, { "cached", ComputeMode::Cached }, { "device", ComputeMode::Device },
     };
     ComputeMode compute_mode = ComputeMode::Auto; ///< Slot-level compute strategy.
+    /**
+     * @brief Adaptive-caching threshold (Auto slots only).
+     *
+     * After this many consecutive steps in which every moving layer's spatial
+     * profile is unchanged, those layers are filled once and switched to cached
+     * reads. 0 disables the adaptive caching. Default 10.
+     */
+    int cache_after_steps = 10;
 
     static inline std::map<std::string, Behavior> BehaviorFromString = { ///< Keyword -> Behavior.
         { "add", Behavior::Add }, { "multiply", Behavior::Multiply }, { "replace", Behavior::Replace }, { "adaptive", Behavior::Adaptive }, { "complex", Behavior::Complex },

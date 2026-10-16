@@ -144,6 +144,15 @@ bool fillEnvelopeOnDevice( Solver& solver, const System::EnvelopeSlot& slot ) {
     if ( !m ) return false;
     DSL::EnvSlotSpec spec;
     if ( !System::envelopeComputeSpec( *env, slot.name, m->types, system.precision, spec ) ) return false;
+    // Apply the adaptive override: a layer the detector found stationary is a
+    // cached layer now, and must be filled.
+    {
+        const auto& forced = solver.forcedCachedLayers();
+        const auto  it     = forced.find( slot.name );
+        if ( it != forced.end() )
+            for ( std::size_t g = 0; g < spec.layers.size() && g < it->second.size(); ++g )
+                if ( it->second[g] ) spec.layers[g].inline_layer = false;
+    }
 
     MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
     if ( h.tagged ) return false; // fft mask: host + shift path
@@ -197,6 +206,13 @@ void Solver::initializeEnvelopeOrigins() {
     env_origin.construct( dispatcher(), DSL::VectorType::Int32, origins.size(), "env_origin",
                           BufferPersistence::PersistentDevice );
     env_origin.fromHost( origins.data(), origins.size() * sizeof( std::int32_t ) );
+}
+
+bool Solver::materializeEnvelopeMatrix( const std::string& slot_name ) {
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        if ( s.name == slot_name )
+            return fillEnvelopeOnDevice( *this, s );
+    return false;
 }
 
 void Solver::initializeMatricesFromSystem() {
@@ -384,9 +400,17 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         const System::MatrixDecl* md = System::activeDocument().matrix( slot.name );
         DSL::EnvSlotSpec probe;
         if ( md && System::envelopeComputeSpec( *env, slot.name, md->types, system.precision, probe ) ) {
-            if ( h.real_mat ) h.real_mat->zeroDevice();
-            else if ( h.complex_mat ) h.complex_mat->zeroDevice();
-            return;
+            bool any_cached = false;
+            for ( const DSL::EnvLayerSpec& l : probe.layers )
+                if ( !l.inline_layer ) any_cached = true;
+            if ( !any_cached ) {
+                // Fully inline: the matrix is never read. Zero it for display.
+                if ( h.real_mat ) h.real_mat->zeroDevice();
+                else if ( h.complex_mat ) h.complex_mat->zeroDevice();
+                return;
+            }
+            // Hybrid: fall through to fill the CACHED layers (the inline ones
+            // are computed in the kernel and their matrix entry is unused).
         }
     }
     if ( fillEnvelopeOnDevice( solver, slot ) ) return;

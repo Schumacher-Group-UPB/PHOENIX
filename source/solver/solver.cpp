@@ -2,6 +2,8 @@
 #include <limits>
 #include <cmath>
 #include <algorithm>
+#include <iomanip>
+#include <sstream>
 
 #include "core/types.hpp"
 #include "system/system_parameters.hpp"
@@ -45,6 +47,9 @@ void solverMarkParametersDirty( Solver& solver ) {
 }
 void solverMarkParametersClean( Solver& solver ) {
     solver.parameters_are_dirty.store( false );
+}
+const std::map<std::string, std::vector<bool>>& solverForcedCachedLayers( const Solver& solver ) {
+    return solver.env_forced_cache_;
 }
 
 Solver::Solver( SystemParameters& system )
@@ -113,6 +118,99 @@ std::size_t Solver::temporalAmplitudeCount( const std::string& slot ) const {
     for ( const auto& ta : dev_temporal_amplitudes )
         if ( ta.slot == slot ) return ta.group_count;
     return 0;
+}
+
+void Solver::updateEnvelopeMotion() {
+    const int B = std::max( 1, batch_steps_ );
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
+        if ( !s.envelope ) continue;
+        Envelope& env = *s.envelope;
+        // Auto slots only, and only while something actually moves.
+        if ( env.compute_mode != Envelope::ComputeMode::Auto ) continue;
+        if ( !env.hasMove() || env.cache_after_steps <= 0 ) continue;
+
+        const int ng = env.groupSize();
+        auto& mo = env_motion_[s.name];
+        mo.cache_after = env.cache_after_steps;
+        if ( (int)mo.layers.size() != ng ) mo.layers.assign( (std::size_t)ng, EnvelopeMotionLayer{} );
+
+        auto& forced = env_forced_cache_[s.name];
+        forced.assign( (std::size_t)ng, false );
+
+        bool changed = false;
+        // Motion signature of a layer's moving terms at time `tb`.
+        auto layer_sig = [&]( const std::vector<int>& moves, Type::real tb ) -> std::string {
+            std::ostringstream sig;
+            sig << std::setprecision( 17 );
+            for ( int c : moves ) {
+                const Envelope::Move mk = env.move_kind[(std::size_t)c];
+                Type::real ox = 0, oy = 0, ang = 0;
+                if ( mk == Envelope::Move::Custom ) {
+                    if ( c < (int)env.move_points.size() )
+                        evaluateCustomMove( env.move_points[(std::size_t)c], tb, ox, oy );
+                } else {
+                    const EnvelopeMoveState mv = evaluateEnvelopeMove(
+                        mk, env.move_p1[(std::size_t)c], env.move_p2[(std::size_t)c],
+                        env.move_p3[(std::size_t)c], env.move_p4[(std::size_t)c], tb );
+                    ox = mv.offset_x;
+                    oy = mv.offset_y;
+                    ang = mv.angle;
+                }
+                sig << ox << ',' << oy << ',' << ang << ';';
+            }
+            return sig.str();
+        };
+
+        for ( int g = 0; g < ng; ++g ) {
+            // The MOVING terms of this layer.
+            std::vector<int> moves;
+            for ( int c = 0; c < env.size(); ++c ) {
+                if ( c >= (int)env.group_identifier.size() || env.group_identifier[(std::size_t)c] != g ) continue;
+                const Envelope::Move mk = c < (int)env.move_kind.size() ? env.move_kind[(std::size_t)c] : Envelope::Move::None;
+                if ( mk != Envelope::Move::None ) moves.push_back( c );
+            }
+            if ( moves.empty() ) continue; // static layer: already on the cached path
+
+            EnvelopeMotionLayer& L = mo.layers[(std::size_t)g];
+            // A layer may be cached only when its spatial profile is constant
+            // across the WHOLE recorded batch: the fill uses the batch-start
+            // time, and the batch executes every step in between.
+            const std::string sig0 = layer_sig( moves, system.p.t );
+            bool batch_constant = true;
+            for ( int b = 1; b < B; ++b ) {
+                if ( layer_sig( moves, system.p.t + Type::real( b ) * system.p.dt ) != sig0 ) {
+                    batch_constant = false;
+                    break;
+                }
+            }
+
+            if ( batch_constant && sig0 == L.last_sig ) {
+                L.stable_steps = std::min( 1000000000, L.stable_steps + B );
+            } else {
+                L.stable_steps = 0;
+                if ( L.forced_cached ) { L.forced_cached = false; changed = true; }
+            }
+            L.last_sig = sig0;
+            if ( !L.forced_cached && batch_constant && L.stable_steps >= mo.cache_after ) {
+                L.forced_cached = true;
+                changed = true;
+            }
+            forced[(std::size_t)g] = L.forced_cached;
+        }
+
+        if ( changed ) {
+            // Fill the now-cached layers before the kernel switches to reading
+            // them, then re-record (the emitted kernel changes).
+            materializeEnvelopeMatrix( s.name );
+            parameters_are_dirty.store( true );
+            bool any_inline_left = false;
+            for ( const auto& L : mo.layers )
+                if ( !L.last_sig.empty() && !L.forced_cached ) any_inline_left = true;
+            PHOENIX::print::info( "Envelope '" + s.name + "': stationary -> "
+                                  + ( any_inline_left ? std::string( "partly cached" )
+                                                      : std::string( "cached reads" ) ) );
+        }
+    }
 }
 
 void Solver::benchStart( const std::string& name ) {
@@ -224,8 +322,29 @@ bool documentReferencesTime() {
 }
 } // namespace
 
-int Solver::computeBatchSteps( bool force_fixed_time_step ) {
-    // --solver batch nobatch / batch 0.
+bool Solver::anyEnvelopeInline() const {
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
+        if ( !s.envelope ) continue;
+        if ( s.envelope->resolvedComputeMode() != Envelope::ComputeMode::Device ) continue;
+        const auto it = env_forced_cache_.find( s.name );
+        const Envelope& env = *s.envelope;
+        for ( int g = 0; g < env.groupSize(); ++g ) {
+            bool moving = false;
+            for ( int c = 0; c < env.size(); ++c )
+                if ( env.group_identifier[(std::size_t)c] == g
+                     && c < (int)env.move_kind.size() && env.move_kind[(std::size_t)c] != Envelope::Move::None ) {
+                    moving = true;
+                    break;
+                }
+            if ( !moving ) continue;
+            const bool forced = it != env_forced_cache_.end() && g < (int)it->second.size() && it->second[(std::size_t)g];
+            if ( !forced ) return true;
+        }
+    }
+    return false;
+}
+
+int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver batch nobatch / batch 0.
     if ( system.batch_mode == BatchMode::Off ) return 1;
     // Anything with a per-step host action or a variable dt stays un-batched.
     if ( is_adaptive_ || force_fixed_time_step ) return 1;
@@ -239,6 +358,9 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {
     if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return 1;
     if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return 1;
     if ( documentReferencesTime() ) return 1;
+    // An inline (moving) envelope uses the batch-start `t` for its movement, so
+    // only single steps keep the spatial movement exact. Resumes once cached.
+    if ( anyEnvelopeInline() ) return 1;
 
     // Nearest boundary, in STEPS from the current state, across both time-valued
     // and iteration-valued boundaries. A time boundary may be landed (floor:
@@ -371,6 +493,7 @@ bool Solver::iterate( bool force_fixed_time_step ) {
     }
 
     updateKernelTime();
+    updateEnvelopeMotion();
 
     system.p.t = system.p.t + system.p.dt * Type::real( batch_steps_ );
 

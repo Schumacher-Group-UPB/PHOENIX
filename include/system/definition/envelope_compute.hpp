@@ -11,6 +11,7 @@
  * (add/multiply/replace/adaptive/complex) are reproduced by the generator.
  */
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,9 +45,13 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
 
 /**
  * @brief Every slot whose resolved compute mode is `Device` (inline).
- * @param sys  the live system (envelope registry + geometry + precision).
- * @return     the inline specs; empty when no slot is device-computed.
+ * @param sys     the live system (envelope registry + geometry + precision).
+ * @param forced  optional per-slot/per-layer "force cached" flags (the adaptive
+ *                detector): a true entry flips that layer from inline to cached,
+ *                and a slot left with no inline layer is dropped entirely.
+ * @return        the inline specs; empty when no slot is device-computed.
  */
-std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys );
+std::vector<DSL::EnvSlotSpec> inlineEnvelopeSpecs( const SystemParameters& sys,
+                                                   const std::map<std::string, std::vector<bool>>* forced = nullptr );
 
 } // namespace PHOENIX::System

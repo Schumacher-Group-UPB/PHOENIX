@@ -32,25 +32,39 @@ namespace PHOENIX::DSL {
 /** @brief Kernel binding name of the per-subgrid padded-cell origin (2x int32). */
 inline constexpr const char* kEnvelopeOriginBinding = "phx_env_origin";
 
+/** @brief Which layers a generated envelope helper emits. */
+enum class EnvLayerFilter {
+    All,      ///< every layer (an inline layer computes, a cached layer returns `cache[idx]`).
+    CachedOnly ///< only the non-inline layers (the device fill kernel's helper).
+};
+
 /** @brief The real type name the helper computes in for an element type. */
 std::string envelopeRealType( VectorType elem );
 
 /**
  * @brief Emit the file-scope helper for one envelope slot.
- * @param slot  the slot's layers/terms (already collapsed by finalizeLayers).
- * @param geo   the grid geometry the helper decodes into.
- * @param elem  the resolved device element type of the target matrix.
- * @return      the Slang source of `phx_env_<slot>(...)`, or empty when the
- *              slot has no layers.
+ * @param slot       the slot's layers/terms (already collapsed by finalizeLayers).
+ * @param geo        the grid geometry the helper decodes into.
+ * @param elem       the resolved device element type of the target matrix.
+ * @param with_cache when true the helper takes the (cached) matrix as a
+ *                   `StructuredBuffer` parameter and returns `cache[idx]` for
+ *                   the cached layers (the per-layer hybrid).
+ * @param filter     which layers to emit (All vs the fill kernel's CachedOnly).
+ * @return           the Slang source of `phx_env_<slot>(...)`, or empty when
+ *                   the slot has no layers.
  */
-std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem );
+std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem,
+                                  bool with_cache = false,
+                                  EnvLayerFilter filter = EnvLayerFilter::All );
 
 /**
  * @brief The inline call expression for a slot read: `phx_env_<slot>(expr, ...)`.
  * @param slot        the slot name.
  * @param index_expr  the original linear index expression (`i + k*stage_stride`).
+ * @param with_cache  append the matrix argument (hybrid slots).
  */
-std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr );
+std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr,
+                                    bool with_cache = false );
 
 /**
  * @brief Rewrite a kernel body's `<slot>[expr]` reads into helper calls and

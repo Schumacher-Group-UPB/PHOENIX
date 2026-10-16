@@ -123,6 +123,48 @@ class Solver : public PHOENIX::Bench::Sink {
     void initializeEnvelopeOrigins();
 
     /**
+     * @brief Adaptive-caching detector state (Auto slots only).
+     *
+     * Every device-computed (moving) layer is tracked. When its spatial motion
+     * signature (offset/angle at the current `t`) is unchanged for
+     * `Envelope::cache_after_steps` consecutive steps, the layer is marked
+     * `forced_cached` and switched to a cached matrix read: the matrix is filled
+     * once and the physics kernel is re-emitted without the inline compute.
+     */
+    struct EnvelopeMotionLayer {
+        std::string last_sig;              ///< motion signature at the previous step
+        int         stable_steps = 0;      ///< consecutive steps with an unchanged signature
+        bool        forced_cached = false; ///< switched to the cached read
+    };
+    struct EnvelopeMotion {
+        std::vector<EnvelopeMotionLayer> layers; ///< parallel to the envelope's layers
+        int cache_after = 10;                    ///< threshold (from the envelope)
+    };
+    std::map<std::string, EnvelopeMotion> env_motion_;          ///< per declared slot
+    std::map<std::string, std::vector<bool>> env_forced_cache_; ///< per slot/layer override
+
+    /** @brief Run the per-step stationary-envelope detector (called from iterate). */
+    void updateEnvelopeMotion();
+
+    /** @brief Per-slot/per-layer forced-cached flags (empty when none). */
+    const std::map<std::string, std::vector<bool>>& forcedCachedLayers() const { return env_forced_cache_; }
+
+    /**
+     * @brief True while any envelope still has an inline (moving) layer.
+     *
+     * The inline helper uses the batch-start `t`, so a batched plan steps the
+     * spatial movement at batch granularity; batching falls back to one step
+     * while this holds (and resumes once every layer is cached).
+     */
+    bool anyEnvelopeInline() const;
+
+    /**
+     * @brief Fill a slot's CACHED layers into its device matrix on demand (the
+     * adaptive switch and manual recompute). Honors forcedCachedLayers().
+     */
+    bool materializeEnvelopeMatrix( const std::string& slot_name );
+
+    /**
      * @brief Build dev_temporal_amplitudes from the system's declared temporal
      *        slots.
      *

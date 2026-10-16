@@ -149,8 +149,8 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
     return o.str();
 }
 
-// Rewrite `slot[expr]` -> `phx_env_<slot>(expr, origin[0], origin[1], t)`.
-std::string rewriteSlotReads( const std::string& body, const std::string& slot ) {
+// Rewrite `slot[expr]` -> `phx_env_<slot>(expr, origin[0], origin[1], t[, slot])`.
+std::string rewriteSlotReads( const std::string& body, const std::string& slot, bool with_cache ) {
     std::string out;
     out.reserve( body.size() + 32 );
     const std::size_t n = body.size();
@@ -199,7 +199,7 @@ std::string rewriteSlotReads( const std::string& body, const std::string& slot )
                     }
                     if ( close != std::string::npos ) {
                         const std::string expr = body.substr( k + 1, close - k - 1 );
-                        out += envelopeCallExpression( slot, expr );
+                        out += envelopeCallExpression( slot, expr, with_cache );
                         p = close + 1;
                         prev = ')';
                         continue;
@@ -231,12 +231,24 @@ std::string envelopeRealType( VectorType elem ) {
     }
 }
 
-std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr ) {
-    return "phx_env_" + slot + "(" + index_expr + ", " + kEnvelopeOriginBinding + "[0], "
-           + kEnvelopeOriginBinding + "[1], t)";
+std::string envelopeCallExpression( const std::string& slot, const std::string& index_expr, bool with_cache ) {
+    std::string s = "phx_env_" + slot + "(" + index_expr + ", " + kEnvelopeOriginBinding + "[0], "
+                    + kEnvelopeOriginBinding + "[1], t";
+    if ( with_cache ) s += ", " + slot;
+    return s + ")";
 }
 
-std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem ) {
+// A slot is "hybrid" when at least one of its layers is read from the cache
+// while another is computed inline — then the helper takes the matrix and
+// returns `cache[idx]` for the cached layers.
+bool slotIsHybrid( const EnvSlotSpec& slot ) {
+    for ( const EnvLayerSpec& l : slot.layers )
+        if ( !l.inline_layer ) return true;
+    return false;
+}
+
+std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& geo, VectorType elem,
+                                  bool with_cache, EnvLayerFilter filter ) {
     if ( slot.layers.empty() ) return {};
     const std::string R = envelopeRealType( elem );
     const bool cplx = elem == VectorType::Complex32 || elem == VectorType::Complex64;
@@ -244,7 +256,9 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
 
     std::ostringstream o;
     o << "// envelope '" << slot.slot << "' -- generated from the parsed system + --envelope\n";
-    o << ( cplx ? C : R ) << " phx_env_" << slot.slot << "(int idx, int ox, int oy, " << R << " t)\n{\n";
+    o << ( cplx ? C : R ) << " phx_env_" << slot.slot << "(int idx, int ox, int oy, " << R << " t";
+    if ( with_cache ) o << ", StructuredBuffer<" << slangElementType( elem ) << "> " << slot.slot;
+    o << ")\n{\n";
     o << "    const int k = idx / " << geo.stage_stride << ";\n";
     o << "    const int cell = idx - k * " << geo.stage_stride << ";\n";
     o << "    const int pr = cell / " << geo.row_offset << ";\n";
@@ -253,8 +267,19 @@ std::string emitEnvelopeFunction( const EnvSlotSpec& slot, const EnvGeometry& ge
     o << "    const int gyi = oy + pr - " << geo.halo << ";\n";
     o << "    const " << R << " col = " << R << "(gxi);\n";
     o << "    const " << R << " row = " << R << "(gyi);\n";
+
+    // Cached layers read the matrix (hybrid only; the fill kernel has no cache).
+    if ( with_cache ) {
+        for ( int g = 0; g < (int)slot.layers.size(); ++g )
+            if ( !slot.layers[g].inline_layer )
+                o << "    if (k == " << g << ") return " << slot.slot << "[idx];\n";
+    }
+
     o << "    " << C << " v = " << C << "(" << R << "(0.0));\n";
     for ( int g = 0; g < (int)slot.layers.size(); ++g ) {
+        const bool want = ( filter == EnvLayerFilter::All ) ? slot.layers[g].inline_layer
+                                                            : !slot.layers[g].inline_layer;
+        if ( !want ) continue;
         o << "    if (k == " << g << ")\n    {\n";
         o << emitLayerBody( slot.layers[g], geo, R, C );
         o << "    }\n";
@@ -270,19 +295,25 @@ std::string injectEnvelopeCompute( DslSource& src, const EmitConfig& cfg ) {
     std::string prelude;
     bool rewrote = false;
     for ( const EnvSlotSpec& spec : cfg.env_slots ) {
-        prelude += emitEnvelopeFunction( spec, cfg.env_geometry, spec.elem );
+        const bool hybrid = slotIsHybrid( spec );
+        prelude += emitEnvelopeFunction( spec, cfg.env_geometry, spec.elem, hybrid, EnvLayerFilter::All );
         prelude += "\n";
 
         const auto is_slot = [&]( const DeclaredMatrix& m ) { return m.name == spec.slot; };
         const bool is_input = std::any_of( src.inputs.begin(), src.inputs.end(), is_slot );
         if ( !is_input ) continue; // fill-kernel source: body already calls the helper.
 
-        src.body = rewriteSlotReads( src.body, spec.slot );
-        if ( containsIdent( src.body, spec.slot ) )
+        src.body = rewriteSlotReads( src.body, spec.slot, hybrid );
+        // A fully-inline slot must have no leftover reference to the matrix; a
+        // hybrid slot keeps it on purpose (it is the cache argument).
+        if ( !hybrid && containsIdent( src.body, spec.slot ) )
             throw std::runtime_error( "envelope '" + spec.slot
                                       + "': device compute requires every read to use '" + spec.slot
                                       + "[...]' (a bare or member reference is not supported)" );
-        src.inputs.erase( std::remove_if( src.inputs.begin(), src.inputs.end(), is_slot ), src.inputs.end() );
+        // A hybrid slot still reads its cached layers from the matrix, so the
+        // input stays bound; a fully-inline slot drops the matrix entirely.
+        if ( !hybrid )
+            src.inputs.erase( std::remove_if( src.inputs.begin(), src.inputs.end(), is_slot ), src.inputs.end() );
         rewrote = true;
     }
     if ( rewrote ) {

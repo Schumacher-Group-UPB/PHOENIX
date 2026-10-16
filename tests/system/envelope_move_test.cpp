@@ -230,6 +230,41 @@ static void testCustomMoveShift() {
                         "custom-moved value equals the shifted static value" );
 }
 
+// A static and a moving term sharing a temporal profile must stay in SEPARATE
+// buffers (they cannot share one move), so the static one can be cached and the
+// moving one computed inline (the per-layer hybrid).
+static void testStaticMovingSplit() {
+    std::printf( "-- unit: static/moving layers do not merge --\n" );
+    Envelope e;
+    e.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    e.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    e.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    e.addMove( Envelope::Move::Linear, 0.5, 0.0 );
+    e.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    e.finalizeLayers( std::string(), /*log=*/false );
+    CHECK( e.groupSize() == 2, "a static and a moving term do not collapse into one buffer" );
+
+    // Two static terms with the same temporal DO merge (unchanged behaviour).
+    Envelope s2;
+    s2.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    s2.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
+    s2.finalizeLayers( std::string(), /*log=*/false );
+    CHECK( s2.groupSize() == 1, "two static terms still merge" );
+}
+
+static void testCacheAfterKeyword() {
+    std::printf( "-- unit: cache_after keyword --\n" );
+    Envelope e = reparse( "pump", { "1", "add", "width", "2", "2", "move", "linear", "1", "0", "cache_after", "5" } );
+    CHECK( e.cache_after_steps == 5, "cache_after parsed" );
+    const std::string r = e.toRunstring( "pump", /*envelope_grammar=*/true );
+    CHECK( r.find( "cache_after 5" ) != std::string::npos, "cache_after serialized" );
+    Envelope d = reparse( "pump", { "1", "add", "width", "2", "2" } );
+    CHECK( d.cache_after_steps == 10, "cache_after defaults to 10" );
+    CHECK( d.toRunstring( "pump", true ).find( "cache_after" ) == std::string::npos, "default cache_after not serialized" );
+}
+
 int main() {
     testParseMoveAndCompute();
     testAutoResolution();
@@ -237,6 +272,8 @@ int main() {
     testLinearMoveShift();
     testCustomMove();
     testCustomMoveShift();
+    testStaticMovingSplit();
+    testCacheAfterKeyword();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     if ( g_failures == 0 ) std::printf( "ALL ENVELOPE MOVE CHECKS PASSED\n" );
