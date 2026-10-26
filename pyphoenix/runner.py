@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -345,6 +346,7 @@ def run(
     check: bool = True,
     env: Optional[dict] = None,
     record: bool = True,
+    clean: bool = False,
 ) -> Run:
     """Launch PHOENIX with a regular command-line argument list.
 
@@ -355,11 +357,19 @@ def run(
     ``<output>/pyphoenix.json`` before the process starts and updated when it
     exits, so :func:`pyphoenix.results` can find the run after a restart.
     Reading data is not part of the returned :class:`Run`.
+
+    ``clean=True`` removes the output directory before launching.  Use it when
+    re-running a configuration whose grid, time window or output selection has
+    changed: PHOENIX overwrites the files it writes but leaves files from the
+    previous configuration behind (notably stale history frames).
     """
     executable = _resolve_binary(binary, directory)
     prepared = _prepare_args(args, path)
     output_path = _path_from_args(prepared, cwd)
     command = [executable, *prepared]
+
+    if clean:
+        shutil.rmtree(output_path, ignore_errors=True)
 
     sidecar = None
     started = 0.0
@@ -410,6 +420,7 @@ def run_batch(
     name: str = "run",
     continue_on_error: bool = False,
     skip_existing: bool = False,
+    clean: bool = False,
     cwd: Optional[Union[str, os.PathLike]] = None,
     quiet: bool = False,
     progress: bool = True,
@@ -428,6 +439,12 @@ def run_batch(
     a finished run.  Indices stay aligned with *runs*: skipped entries are
     marked ``Run.skipped`` and PHOENIX is told to skip them, so the remaining
     runs keep their original directory names.
+
+    ``clean=True`` removes each *executed* run directory before launching it,
+    so files from an earlier configuration (a different grid, time window or
+    output selection) cannot mix with the new outputs.  Skipped runs are left
+    untouched.  This matters most for history frames, which PHOENIX never
+    deletes.
 
     ``progress=True`` (the default) prints a ``pyphoenix: [k/N] ...`` line as
     PHOENIX starts each run, with elapsed time and a rough ETA, plus a summary
@@ -472,6 +489,12 @@ def run_batch(
                 skip_indices.add(index)
 
     spec_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    if clean:
+        for index in range(len(lines)):
+            if index in skip_indices:
+                continue
+            shutil.rmtree(root_path / ("%s_%03d" % (name, index)), ignore_errors=True)
 
     command = [
         executable,

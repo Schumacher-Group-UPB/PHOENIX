@@ -352,3 +352,66 @@ def test_run_batch_reports_when_everything_is_skipped(tmp_path, monkeypatch, cap
         progress=True,
     )
     assert "nothing to run" in capsys.readouterr().out
+
+
+def test_run_clean_removes_previous_output(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    out = tmp_path / "results"
+    out.mkdir()
+    (out / "stale.npy").write_bytes(b"stale")
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
+
+    runner.run(["--system", "gpscalar"], binary=binary, cwd=tmp_path, path="results",
+               clean=True)
+
+    assert not (out / "stale.npy").exists()
+    assert (out / runner.SIDECAR_NAME).is_file()
+
+
+def test_run_batch_clean_removes_stale_outputs(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    run_dir = root / "scan_000"
+    run_dir.mkdir(parents=True)
+    (run_dir / "stale.npy").write_bytes(b"stale")
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
+
+    runner.run_batch(
+        [["--system", "gpscalar"]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        clean=True,
+    )
+
+    assert not (run_dir / "stale.npy").exists()
+    assert (run_dir / runner.SIDECAR_NAME).is_file()
+
+
+def test_run_batch_clean_leaves_skipped_runs_untouched(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    lines = ["--system gpscalar --tmax 1 --outputFileType npy"]
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
+    run_dir = _completed_run(root, "scan", 0, lines[0])
+    (run_dir / "stale.npy").write_bytes(b"keep")
+
+    def should_not_launch(*a, **k):  # pragma: no cover - must not run
+        raise AssertionError("skipped run was launched")
+
+    monkeypatch.setattr(runner, "_launch", should_not_launch)
+    runner.run_batch(
+        [["--system", "gpscalar", "--tmax", 1]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        skip_existing=True,
+        clean=True,
+        progress=False,
+    )
+
+    assert (run_dir / "stale.npy").is_file()
+    assert (run_dir / "psi.npy").is_file()

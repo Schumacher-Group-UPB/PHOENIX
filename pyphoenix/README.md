@@ -191,6 +191,13 @@ Indices stay aligned with the input list (PHOENIX is told to skip them), so a
 resumed batch keeps the same directory names; `batch[0].skipped` says which
 entries were reused.
 
+Re-running into an existing directory overwrites the files PHOENIX writes, but
+files from an older configuration (a different grid, time window or output
+selection) can remain — history frames in particular are never deleted by the
+solver. Pass `clean=True` to remove each *executed* run directory before
+launching it; runs skipped by `skip_existing` are left untouched. The same
+option exists on `run(..., clean=True)` for a single run.
+
 ## Matrices in and out
 
 PHOENIX reads and writes row-major `float64` / `complex128` NumPy arrays with

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyphoenix"
-version = "0.8.0"
+version = "0.8.1"
 description = "Thin Python wrapper for launching PHOENIX and reading its results"
 authors = [
     {name = "Workgroup Stefan Schumacher"}
