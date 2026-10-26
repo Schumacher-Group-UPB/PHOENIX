@@ -172,6 +172,19 @@ file is kept as `runs/scan.spec.txt`; PHOENIX writes a batch index
 PHOENIX tokenises each spec line on whitespace, so batch arguments must not
 contain spaces.
 
+`run_batch` prints a progress line as PHOENIX starts each run, even with
+`quiet=True` (which only silences PHOENIX's own output), followed by a summary:
+
+```
+pyphoenix: batch scan - 75 run(s) -> D:\...\runs
+pyphoenix: [ 1/75] mc_000
+pyphoenix: [ 2/75] mc_001  elapsed 31s, eta 38m14s
+...
+pyphoenix: batch finished in 39m02s - 73 executed, 2 skipped, exit 0
+```
+
+Pass `progress=False` to switch it off.
+
 With `skip_existing=True` a line is not executed when the previous spec line at
 the same index is identical and its directory already holds a finished run.
 Indices stay aligned with the input list (PHOENIX is told to skip them), so a

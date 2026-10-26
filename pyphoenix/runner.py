@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Optional, Sequence, Union
+from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
 from pyphoenix._version import __version__
 from pyphoenix.binary import find_binary
@@ -38,6 +39,11 @@ PathLike = Union[str, os.PathLike]
 
 #: Per-run launch sidecar written next to PHOENIX's own ``manifest.json``.
 SIDECAR_NAME = "pyphoenix.json"
+
+#: PHOENIX's per-run banner: ``[3/75] <run-dir>`` (possibly ANSI-prefixed and
+#: with a ``(skipped)`` marker).
+_BATCH_LINE = re.compile(r"\[\s*(\d+)\s*/\s*(\d+)\s*\](.*)$")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 _PATH_FLAGS = ("--path", "--workspace", "--outputPath")
 _FORMAT_FLAGS = ("--outputFileType", "--of")
@@ -148,6 +154,34 @@ def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _duration(seconds: Optional[float]) -> str:
+    if seconds is None:
+        return "?"
+    total = max(0, int(round(seconds)))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return "%dh%02dm%02ds" % (hours, minutes, secs)
+    if minutes:
+        return "%dm%02ds" % (minutes, secs)
+    return "%ds" % secs
+
+
+def _batch_line(line: str) -> Optional[tuple[int, int, str, bool]]:
+    """Parse PHOENIX's ``[k/N] <dir>`` batch banner, if *line* is one."""
+    clean = _ANSI.sub("", line)
+    match = _BATCH_LINE.search(clean)
+    if match is None:
+        return None
+    index, total = int(match.group(1)), int(match.group(2))
+    rest = match.group(3).strip()
+    skipped = rest.endswith("(skipped)")
+    if skipped:
+        rest = rest[: -len("(skipped)")].strip()
+    name = os.path.basename(rest.rstrip("/\\")) or rest
+    return index, total, name, skipped
+
+
 def _write_sidecar(directory: PathLike, payload: dict) -> None:
     """Write ``<directory>/pyphoenix.json``; never fail a launch over it."""
     target = Path(directory) / SIDECAR_NAME
@@ -185,6 +219,7 @@ def _launch(
     cwd: Optional[PathLike],
     quiet: bool,
     env: Optional[dict],
+    on_line: Optional[Callable[[str], None]] = None,
 ) -> tuple[int, str]:
     process = subprocess.Popen(
         command,
@@ -201,6 +236,8 @@ def _launch(
     lines: list[str] = []
     for line in process.stdout:
         lines.append(line)
+        if on_line is not None:
+            on_line(line)
         if not quiet:
             _console(line)
     process.stdout.close()
@@ -375,6 +412,7 @@ def run_batch(
     skip_existing: bool = False,
     cwd: Optional[Union[str, os.PathLike]] = None,
     quiet: bool = False,
+    progress: bool = True,
     check: bool = True,
     env: Optional[dict] = None,
     record: bool = True,
@@ -390,6 +428,11 @@ def run_batch(
     a finished run.  Indices stay aligned with *runs*: skipped entries are
     marked ``Run.skipped`` and PHOENIX is told to skip them, so the remaining
     runs keep their original directory names.
+
+    ``progress=True`` (the default) prints a ``pyphoenix: [k/N] ...`` line as
+    PHOENIX starts each run, with elapsed time and a rough ETA, plus a summary
+    when the batch finishes.  It works with ``quiet=True`` (which only silences
+    PHOENIX's own output) and can be switched off with ``progress=False``.
     """
     executable = _resolve_binary(binary, directory)
     prepared_runs = [_prepare_args(args, path=None) for args in runs]
@@ -457,11 +500,35 @@ def run_batch(
             sidecars.append(sidecar)
             _write_sidecar(run_path, sidecar)
 
+    batch_started = time.monotonic()
+
+    def report(line: str) -> None:
+        if not progress:
+            return
+        parsed = _batch_line(line)
+        if parsed is None:
+            return
+        index, total, name, skipped = parsed
+        elapsed = time.monotonic() - batch_started
+        done = index - 1
+        eta = (elapsed / done * (total - done)) if done > 0 else None
+        suffix = "  (skipped)" if skipped else ""
+        eta_text = "  elapsed %s, eta %s" % (_duration(elapsed), _duration(eta)) if eta else ""
+        _console("pyphoenix: [%d/%d] %s%s%s\n" % (index, total, name, suffix, eta_text))
+
+    if progress:
+        _console(
+            "pyphoenix: batch %s - %d run(s) -> %s\n"
+            % (name, len(lines), root_path)
+        )
+
     if len(skip_indices) == len(lines):
         returncode, output = 0, ""
     else:
         try:
-            returncode, output = _launch(command, cwd=cwd, quiet=quiet, env=env)
+            returncode, output = _launch(
+                command, cwd=cwd, quiet=quiet, env=env, on_line=report
+            )
         except BaseException as exc:
             if sidecars is not None:
                 for run_path, sidecar in zip(run_paths, sidecars):
@@ -472,6 +539,23 @@ def run_batch(
                     )
                     _write_sidecar(run_path, sidecar)
             raise
+
+    if progress:
+        if len(skip_indices) == len(lines):
+            _console(
+                "pyphoenix: nothing to run - all %d run(s) are already complete\n"
+                % len(lines)
+            )
+        else:
+            _console(
+                "pyphoenix: batch finished in %s - %d executed, %d skipped, exit %s\n"
+                % (
+                    _duration(time.monotonic() - batch_started),
+                    len(lines) - len(skip_indices),
+                    len(skip_indices),
+                    returncode,
+                )
+            )
 
     if sidecars is not None:
         finished = _now_iso()

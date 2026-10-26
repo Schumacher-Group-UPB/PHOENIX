@@ -29,7 +29,7 @@ def test_run_builds_command_and_output_path(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     captured = {}
 
-    def fake_launch(command, *, cwd, quiet, env):
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
         captured.update(command=command, cwd=cwd, quiet=quiet, env=env)
         return 0, "ok\n"
 
@@ -109,7 +109,7 @@ def test_run_batch_writes_spec_and_returns_runs(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     captured = {}
 
-    def fake_launch(command, *, cwd, quiet, env):
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
         captured.update(command=command, cwd=cwd)
         return 0, ""
 
@@ -180,7 +180,7 @@ def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
 
     captured = {}
 
-    def fake_launch(command, *, cwd, quiet, env):
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
         captured.update(command=command)
         return 0, ""
 
@@ -262,7 +262,7 @@ def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
 
     captured = {}
 
-    def fake_launch(command, *, cwd, quiet, env):
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
         captured.update(command=command)
         return 0, ""
 
@@ -277,3 +277,78 @@ def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
     )
     assert "skip" not in captured["command"]
     assert batch.skipped == 0
+
+
+def test_batch_line_parser():
+    parsed = runner._batch_line("?  | [ 3/75] C:\\tmp\\runs\\scan_002/  (skipped)\n")
+    assert parsed == (3, 75, "scan_002", True)
+    assert runner._batch_line("no banner here") is None
+    plain = runner._batch_line("\x1b[90m|\x1b[0m [1/2] /tmp/runs/scan_000/")
+    assert plain is not None and plain[:3] == (1, 2, "scan_000")
+
+
+def test_run_batch_prints_progress(tmp_path, monkeypatch, capsys):
+    binary = _binary(tmp_path)
+
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
+        on_line("[1/2] %s\n" % (tmp_path / "runs" / "scan_000"))
+        on_line("[2/2] %s\n" % (tmp_path / "runs" / "scan_001"))
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    runner.run_batch(
+        [["--system", "gpscalar", "--tmax", 1], ["--system", "gpscalar", "--tmax", 2]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        quiet=True,
+        progress=True,
+    )
+
+    output = capsys.readouterr().out
+    assert "pyphoenix: batch scan - 2 run(s)" in output
+    assert "[1/2] scan_000" in output
+    assert "[2/2] scan_001" in output
+    assert "pyphoenix: batch finished" in output
+
+
+def test_run_batch_progress_can_be_disabled(tmp_path, monkeypatch, capsys):
+    binary = _binary(tmp_path)
+
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
+        on_line("[1/1] %s\n" % (tmp_path / "runs" / "scan_000"))
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    runner.run_batch(
+        [["--system", "gpscalar"]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        quiet=True,
+        progress=False,
+    )
+    assert "pyphoenix:" not in capsys.readouterr().out
+
+
+def test_run_batch_reports_when_everything_is_skipped(tmp_path, monkeypatch, capsys):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    lines = ["--system gpscalar --tmax 1 --outputFileType npy"]
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
+    _completed_run(root, "scan", 0, lines[0])
+
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+    runner.run_batch(
+        [["--system", "gpscalar", "--tmax", 1]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        skip_existing=True,
+        progress=True,
+    )
+    assert "nothing to run" in capsys.readouterr().out

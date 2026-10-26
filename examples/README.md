@@ -46,7 +46,7 @@ reimplementing it in NumPy:
 | 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--historyMatrix` |
 | 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
-| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--runs` batch campaign |
+| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--historyMatrix`, `--runs` batch campaign |
 | 5 — linear response | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
 
 1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  
