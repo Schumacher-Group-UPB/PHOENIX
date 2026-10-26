@@ -1477,6 +1477,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", runs.path, "runs" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "name", runs.name, "runs" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "continue-on-error", runs.continue_on_error ) ) continue;
+                if ( std::string( argv[i] ) == "skip" ) {
+                    ++i;
+                    while ( i < block_end ) {
+                        char* end = nullptr;
+                        const long value = std::strtol( argv[i], &end, 10 );
+                        if ( !end || *end != '\0' ) break;
+                        runs.skip.push_back( (int)value );
+                        ++i;
+                    }
+                    continue;
+                }
                 if ( i == before ) {
                     PHOENIX::print::warn( "Unknown --runs keyword '" + std::string( argv[i] ) + "' ignored" );
                     i++;

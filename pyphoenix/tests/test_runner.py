@@ -1,152 +1,279 @@
-"""Tests for Simulation / RunHandle / RunResult.
+"""Tests for argv preparation, launching, sidecars and batch-mode plumbing."""
 
-A fake PHOENIX executable (a Windows ``.cmd`` or a POSIX script) prints progress
-and writes a matrix so the full launch path can be exercised without a GPU.
-"""
+from __future__ import annotations
 
+import json
 import os
-import subprocess
-import tempfile
-import unittest
 
-from _helpers import make_fake_phoenix
-from pyphoenix.config import RunConfig
-from pyphoenix.runner import RunHandle, Simulation
+import pytest
 
-_FAKE_PY = '''\
-import os
-import sys
+from pyphoenix import runner
 
 
-def main(argv):
-    if "--help" in argv:
-        print("Compiled into this binary: cuda, vulkan.")
-        return 0
-    path = "."
-    for i, arg in enumerate(argv):
-        if arg == "--path" and i + 1 < len(argv):
-            path = argv[i + 1]
-    os.makedirs(path, exist_ok=True)
-    print("Current System: gpscalar")
-    print("T = 0.5")
-    with open(os.path.join(path, "scalar.txt"), "w", encoding="utf-8") as fh:
-        fh.write("index t\\n0 0\\n1 0.5\\n")
-    with open(os.path.join(path, "wavefunction_plus.txt"), "w", encoding="utf-8") as fh:
-        fh.write("# SIZE 2 2 LX 1 LY 1 DX 1 DY 1 TIME 0.5 :: PHOENIX_ MATRIX\\n1 0\\n0 1\\n")
-    print("Time per ps: 0.01")
-    print("Runtime: 0.5")
-    if "--fail" in argv:
-        return 2
-    return 0
+def _binary(tmp_path):
+    path = tmp_path / "PHOENIX"
+    path.write_text("", encoding="utf-8")
+    return path
 
 
-sys.exit(main(sys.argv[1:]))
-'''
+def test_prepare_args_forces_npy_and_replaces_format(tmp_path):
+    prepared = runner._prepare_args(
+        ["--system", "gpscalar", "--outputFileType", "txt", "--tmax", 1],
+        path=tmp_path / "out",
+    )
+    assert prepared[-4:] == ["--path", str(tmp_path / "out"), "--outputFileType", "npy"]
+    assert "txt" not in prepared
 
 
-def _make_fake(tmpdir):
-    return make_fake_phoenix(tmpdir, _FAKE_PY)
+def test_run_builds_command_and_output_path(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env):
+        captured.update(command=command, cwd=cwd, quiet=quiet, env=env)
+        return 0, "ok\n"
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    result = runner.run(
+        ["--system", "gpscalar", "--N", 8, 8],
+        binary=binary,
+        cwd=tmp_path,
+        path="results",
+        quiet=True,
+    )
+
+    assert captured["command"][0] == str(binary)
+    assert captured["command"][-2:] == ["--outputFileType", "npy"]
+    assert ("--path", "results") == tuple(captured["command"][-4:-2])
+    assert result.path == str((tmp_path / "results").resolve())
+    assert result.returncode == 0
+    assert result.ok
+    assert not hasattr(result, "load")
 
 
-class _FakePopen:
-    """A minimal Popen double for RunHandle lifecycle tests."""
+def test_run_writes_a_launch_sidecar(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
 
-    def __init__(self, lines, rc=0, hang=False):
-        self.stdout = iter(lines)
-        self.stderr = iter([])
-        self._rc = rc
-        self._hang = hang
-        self.terminated = False
+    result = runner.run(["--system", "gpscalar"], binary=binary, cwd=tmp_path, path="results")
 
-    def poll(self):
-        return None if self._hang else self._rc
-
-    def wait(self, timeout=None):
-        if self._hang:
-            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 0)
-        return self._rc
-
-    def terminate(self):
-        self.terminated = True
-        self._hang = False
-
-    def kill(self):
-        self.terminated = True
-        self._hang = False
+    sidecar = json.loads((tmp_path / "results" / runner.SIDECAR_NAME).read_text(encoding="utf-8"))
+    assert sidecar["schema"] == 1
+    assert sidecar["args"] == result.args
+    assert sidecar["path"] == result.path
+    assert sidecar["command"][0] == str(binary)
+    assert sidecar["returncode"] == 0
+    assert sidecar["started"] and sidecar["finished"]
 
 
-class RunHandleTest(unittest.TestCase):
-    def _handle(self, tmpdir, lines, rc=0, hang=False, record=False):
-        cfg = RunConfig(system="gpscalar", N=[4, 4], workspace=tmpdir)
-        return RunHandle(_FakePopen(lines, rc=rc, hang=hang), cfg,
-                         ["PHOENIX", "--system", "gpscalar"], tmpdir, binary=None,
-                         doprint=False, record=record)
-
-    def test_wait_builds_result_and_parses_progress(self):
-        with tempfile.TemporaryDirectory() as d:
-            handle = self._handle(d, ["Current System: gpscalar\n", "T = 0.5\n",
-                                      "Time per ps: 0.01\n"])
-            result = handle.wait()
-            self.assertTrue(result.ok)
-            self.assertEqual(result.returncode, 0)
-            self.assertIn("Current System", result.stdout)
-            self.assertEqual(handle.progress.get("t"), 0.5)
-
-    def test_nonzero_rc_raises_for_status(self):
-        with tempfile.TemporaryDirectory() as d:
-            result = self._handle(d, ["boom\n"], rc=2).wait()
-            self.assertFalse(result.ok)
-            with self.assertRaises(RuntimeError):
-                result.raise_for_status()
-
-    def test_cancel_terminates(self):
-        with tempfile.TemporaryDirectory() as d:
-            handle = self._handle(d, [], hang=True)
-            self.assertIsNone(handle.poll())
-            handle.cancel(grace=0.1)
-            self.assertTrue(handle._process.terminated)
+def test_run_can_skip_recording(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
+    runner.run(
+        ["--system", "gpscalar"], binary=binary, cwd=tmp_path, path="results", record=False
+    )
+    assert not (tmp_path / "results" / runner.SIDECAR_NAME).exists()
 
 
-class SimulationTest(unittest.TestCase):
-    def test_blocking_run_writes_files(self):
-        with tempfile.TemporaryDirectory() as d:
-            binary = _make_fake(d)
-            sim = Simulation(binary=binary, workspace=os.path.join(d, "out"), debug=False)
-            result = sim.run({"system": "gpscalar", "N": [4, 4]}, check=True, doprint=False)
-            self.assertTrue(result.ok, result.stderr)
-            self.assertTrue(os.path.isfile(os.path.join(result.path, "wavefunction_plus.txt")))
-            self.assertEqual(result.load("wavefunction").shape, (2, 2))
-            self.assertIn("scalar.txt", os.listdir(result.path))
+def test_run_sidecar_records_a_launch_failure(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
 
-    def test_start_wait_and_progress_callback(self):
-        with tempfile.TemporaryDirectory() as d:
-            binary = _make_fake(d)
-            sim = Simulation(binary=binary, workspace=os.path.join(d, "out"))
-            samples = []
-            handle = sim.start({"system": "gpscalar", "N": [4, 4]}, check=True,
-                               doprint=False, progress=samples.append)
-            result = handle.wait()
-            self.assertTrue(result.ok)
-            self.assertTrue(samples)
+    def boom(*a, **k):
+        raise OSError("cannot start")
 
-    def test_failing_run(self):
-        with tempfile.TemporaryDirectory() as d:
-            binary = _make_fake(d)
-            sim = Simulation(binary=binary, workspace=os.path.join(d, "out"))
-            cfg = RunConfig(system="gpscalar", N=[4, 4], extra=["--fail"])
-            result = sim.run(cfg, check=False, doprint=False)
-            self.assertEqual(result.returncode, 2)
-            with self.assertRaises(RuntimeError):
-                result.raise_for_status()
+    monkeypatch.setattr(runner, "_launch", boom)
+    with pytest.raises(OSError):
+        runner.run(["--system", "gpscalar"], binary=binary, cwd=tmp_path, path="results")
 
-    def test_default_no_project_token(self):
-        with tempfile.TemporaryDirectory() as d:
-            binary = _make_fake(d)
-            sim = Simulation(binary=binary, workspace=os.path.join(d, "out"))
-            cfg = sim._build_config({"system": "gpscalar", "N": [4, 4]})
-            argv = cfg.to_argv(sim.binary(), default_project_none=(cfg.project is None))
-            self.assertNotIn("--project", argv)
+    sidecar = json.loads((tmp_path / "results" / runner.SIDECAR_NAME).read_text(encoding="utf-8"))
+    assert "cannot start" in sidecar["error"]
+    assert "returncode" not in sidecar
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_run_without_path_uses_solver_default(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
+    result = runner.run(["--system", "gpscalar"], binary=binary, cwd=tmp_path)
+    assert result.path == str((tmp_path / "data").resolve())
+
+
+def test_run_check_raises(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (2, "boom"))
+    with pytest.raises(runner.PhoenixError) as excinfo:
+        runner.run(["--system", "gpscalar"], binary=binary, cwd=tmp_path)
+    assert "boom" in str(excinfo.value)
+
+
+def test_run_batch_writes_spec_and_returns_runs(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env):
+        captured.update(command=command, cwd=cwd)
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    batch = runner.run_batch(
+        [
+            ["--system", "gpscalar", "--tmax", 1],
+            ["--system", "gpscalar", "--tmax", 2],
+        ],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        quiet=True,
+    )
+
+    spec = tmp_path / "runs" / "scan.spec.txt"
+    assert spec.is_file()
+    lines = spec.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert all(line.endswith("--outputFileType npy") for line in lines)
+    assert captured["command"][1:3] == ["--runs", str(spec)]
+    assert captured["command"][3:7] == ["path", str(tmp_path / "runs"), "name", "scan"]
+    assert "skip" not in captured["command"]
+    assert [os.path.basename(run.path) for run in batch] == ["scan_000", "scan_001"]
+    assert batch.root == str(tmp_path / "runs")
+    assert batch.name == "scan"
+    assert batch.executed == 2 and batch.skipped == 0
+    for run in batch:
+        assert (tmp_path / "runs" / os.path.basename(run.path) / runner.SIDECAR_NAME).is_file()
+
+
+def test_run_batch_rejects_whitespace_arguments(tmp_path):
+    binary = _binary(tmp_path)
+    with pytest.raises(ValueError):
+        runner.run_batch(
+            [["--system", "gpscalar", "--path", "has space"]],
+            binary=binary,
+            cwd=tmp_path,
+        )
+
+
+def _completed_run(root, name, index, line):
+    """Create the minimum a finished run leaves behind (for resume tests)."""
+    from pyphoenix.results import MANIFEST_NAME
+
+    run_dir = root / ("%s_%03d" % (name, index))
+    run_dir.mkdir(parents=True)
+    (run_dir / MANIFEST_NAME).write_text(
+        json.dumps({"schema": 1, "grid": {"N": [8, 8]}, "system": {"name": "gpscalar"},
+                    "outputs": {"matrices": ["psi"]}}),
+        encoding="utf-8",
+    )
+    (run_dir / "psi.npy").write_bytes(b"")
+    return run_dir
+
+
+def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    lines = [
+        "--system gpscalar --tmax 1 --outputFileType npy",
+        "--system gpscalar --tmax 2 --outputFileType npy",
+    ]
+    root.mkdir()
+    (root / "scan.spec.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _completed_run(root, "scan", 0, lines[0])
+
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env):
+        captured.update(command=command)
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    batch = runner.run_batch(
+        [
+            ["--system", "gpscalar", "--tmax", 1],
+            ["--system", "gpscalar", "--tmax", 2],
+        ],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        skip_existing=True,
+        quiet=True,
+    )
+
+    assert captured["command"][-2:] == ["skip", "0"]
+    assert batch.skipped == 1 and batch.executed == 1
+    assert batch[0].skipped and not batch[1].skipped
+    sidecar = json.loads(
+        (root / "scan_000" / runner.SIDECAR_NAME).read_text(encoding="utf-8")
+    )
+    assert sidecar["skipped"] is True
+
+
+def test_run_batch_skip_existing_launches_nothing_when_all_done(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    lines = ["--system gpscalar --tmax 1 --outputFileType npy"]
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
+    _completed_run(root, "scan", 0, lines[0])
+
+    def should_not_launch(*a, **k):  # pragma: no cover - must not run
+        raise AssertionError("PHOENIX was launched although every run was complete")
+
+    monkeypatch.setattr(runner, "_launch", should_not_launch)
+    batch = runner.run_batch(
+        [["--system", "gpscalar", "--tmax", 1]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        skip_existing=True,
+    )
+
+    assert batch.returncode == 0
+    assert batch.skipped == 1 and batch.executed == 0
+    assert batch[0].skipped
+
+
+def test_run_batch_records_a_launch_failure(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+
+    def boom(*a, **k):
+        raise OSError("cannot start")
+
+    monkeypatch.setattr(runner, "_launch", boom)
+    with pytest.raises(OSError):
+        runner.run_batch(
+            [["--system", "gpscalar"]], binary=binary, cwd=tmp_path, root="runs", name="scan"
+        )
+
+    sidecar = json.loads(
+        (tmp_path / "runs" / "scan_000" / runner.SIDECAR_NAME).read_text(encoding="utf-8")
+    )
+    assert "cannot start" in sidecar["error"]
+
+
+def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
+    binary = _binary(tmp_path)
+    root = tmp_path / "runs"
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(
+        "--system gpscalar --tmax 1 --outputFileType npy\n", encoding="utf-8"
+    )
+    _completed_run(root, "scan", 0, "old")
+
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env):
+        captured.update(command=command)
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    batch = runner.run_batch(
+        [["--system", "gpscalar", "--tmax", 2]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        skip_existing=True,
+    )
+    assert "skip" not in captured["command"]
+    assert batch.skipped == 0

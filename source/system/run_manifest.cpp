@@ -74,6 +74,11 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
         doc["execution_mode"] = executionModeName( system.execution_mode );
         doc["rng"] = { { "engine", system.rng_engine }, { "seed", system.random_seed } };
 
+        // Full canonical runstring (non-default-only, multi-line). Consumers such
+        // as pyphoenix use it to match a finished run against the configuration
+        // it was launched with, without reverse-parsing the argv themselves.
+        doc["runstring"] = system.toRunstring();
+
         const std::string sys_name =
             system.system_name.empty() ? System::activeSystemSourceName() : system.system_name;
         doc["system"] = { { "name", sys_name },

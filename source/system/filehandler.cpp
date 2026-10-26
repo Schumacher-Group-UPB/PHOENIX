@@ -153,7 +153,9 @@ std::string PHOENIX::FileHandler::useRunSubdirectory() {
 void PHOENIX::FileHandler::waitForCompletion() {
     std::unique_lock<std::mutex> lock( queueMutex );
     PHOENIX::print::info( "Waiting for FileHandler to finish, " + std::to_string( matrixQueue.size() ) + " items left in queue..." );
-    completionCondition.wait( lock, [this] { return matrixQueue.empty(); } );
+    // An empty queue only means every item was handed to a worker; files are
+    // finished when nothing is in flight either.
+    completionCondition.wait( lock, [this] { return matrixQueue.empty() && inflight == 0; } );
 }
 
 void PHOENIX::FileHandler::queueComplexMatrix( Type::host_vector<Type::complex> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
@@ -202,6 +204,7 @@ void PHOENIX::FileHandler::processQueue() {
                 itemBytes = realItem.matrix.size() * sizeof( Type::real );
             }
             matrixQueue.pop();
+            ++inflight;
         }
 
         if ( isComplex ) {
@@ -213,8 +216,9 @@ void PHOENIX::FileHandler::processQueue() {
         {
             std::lock_guard<std::mutex> lock( queueMutex );
             pendingBytes -= itemBytes;
+            --inflight;
             queueSpaceCondition.notify_all();
-            if ( matrixQueue.empty() ) {
+            if ( matrixQueue.empty() && inflight == 0 ) {
                 completionCondition.notify_all();
             }
         }
@@ -428,7 +432,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
     if ( !out.is_open() ) {
-        PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
+        recordFailure( name, "is not open" );
         return;
     }
     (void)N_r;
@@ -461,16 +465,29 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
         bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( format ) );
     }
     out.write( bytes.data(), (std::streamsize)bytes.size() );
+    if ( !out ) {
+        recordFailure( name, "write failed" );
+        out.clear();
+    }
     out.close();
+    if ( out.fail() ) recordFailure( name, "close failed" );
 }
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
-    auto& file = getFile( out, outputFiletype );
-    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, file, out );
+    // Hold the per-name lock across the whole write: this call closes the
+    // stream, so a second writer with the same name must wait for it. The
+    // reopen happens under the same lock, otherwise it would see the stream
+    // open and hand the writer a closed stream moments later.
+    auto&                       entry = entryFor( out );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
+    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out ) {
-    auto& file = getFile( out, outputFiletype );
-    outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, file, out );
+    auto&                       entry = entryFor( out );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
+    outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, entry.stream, out );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, std::ofstream& out, const std::string& name ) {
     outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, out, name );
@@ -478,7 +495,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, cons
 
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
     if ( !out.is_open() ) {
-        PHOENIX::print::error( "File '" + name + "' is not open! Cannot output matrix to file!" );
+        recordFailure( name, "is not open" );
         return;
     }
     (void)N_r;
@@ -511,15 +528,24 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
         bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( format ) );
     }
     out.write( bytes.data(), (std::streamsize)bytes.size() );
+    if ( !out ) {
+        recordFailure( name, "write failed" );
+        out.clear();
+    }
     out.close();
+    if ( out.fail() ) recordFailure( name, "close failed" );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
-    auto& file = getFile( out, outputFiletype );
-    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, file, out );
+    auto&                       entry = entryFor( out );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
+    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out ) {
-    auto& file = getFile( out, outputFiletype );
-    outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, file, out );
+    auto&                       entry = entryFor( out );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
+    outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, entry.stream, out );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, std::ofstream& out, const std::string& name ) {
     outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, out, name );
@@ -603,30 +629,63 @@ std::string PHOENIX::FileHandler::exportDir( ExportKind kind ) const {
     return dir;
 }
 
-std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
-    // Reuse an already-open stream; a stream that was closed after a write (a
-    // matrix dump calls out.close()) is reopened so a second request for the same
-    // name does not silently write into a dead stream.
-    const auto existing = files.find( name );
-    if ( existing != files.end() && existing->second.is_open() )
-        return existing->second;
+std::string PHOENIX::FileHandler::firstWriteError() const {
+    std::lock_guard<std::mutex> lock( failureMutex );
+    return firstWriteError_;
+}
+
+void PHOENIX::FileHandler::recordFailure( const std::string& name, const std::string& reason ) {
+    bool newlyFailed = false;
     {
-        const std::string path = toPath( name, filetype );
-        // Ensure the target directory exists. History output can be enabled at
-        // runtime (GUI/config/timeline) after startup, when no subdirectory was
-        // created yet — without this the open fails ("File is not open").
-        const std::filesystem::path parent = std::filesystem::path( path ).parent_path();
-        if ( !parent.empty() ) {
-            try {
-                std::filesystem::create_directories( parent );
-            } catch ( const std::filesystem::filesystem_error& ) {
-                // fall through — the open below will fail loudly if it's really broken
-            }
-        }
-        if ( filetype == "npy" || filetype == "ash" )
-            files[name] = std::ofstream( path, std::ios::binary );
-        else
-            files[name] = std::ofstream( path );
+        std::lock_guard<std::mutex> lock( failureMutex );
+        newlyFailed = reportedWriteFailures.insert( name ).second;
+        if ( firstWriteError_.empty() ) firstWriteError_ = name + ": " + reason;
     }
-    return files[name];
+    writeFailed_.store( true, std::memory_order_relaxed );
+    // One line per file: a failed open is followed by the writer's own
+    // "is not open" check, which must not log the same file twice.
+    if ( newlyFailed )
+        PHOENIX::print::error( "Cannot write matrix file '" + name + "': " + reason,
+                               PHOENIX::print::Style::ColorText );
+}
+
+PHOENIX::FileHandler::OutputFile& PHOENIX::FileHandler::entryFor( const std::string& name ) {
+    // ONE guarded lookup for the whole call. The map is shared by the write
+    // workers and the main thread (scalar/times tables); the previous version
+    // did two unguarded lookups, so a lost insert handed back a
+    // default-constructed, unopened stream -- the 0-byte .npy files. Map nodes
+    // are stable, so the returned reference survives later insertions.
+    std::lock_guard<std::mutex> lock( filesMutex );
+    const auto                  existing = files.find( name );
+    if ( existing != files.end() ) return *existing->second;
+    return *files.emplace( name, std::make_unique<OutputFile>() ).first->second;
+}
+
+void PHOENIX::FileHandler::openEntry( OutputFile& entry, const std::string& name, const std::string& filetype ) {
+    const std::string           path   = toPath( name, filetype );
+    const std::filesystem::path parent = std::filesystem::path( path ).parent_path();
+    if ( !parent.empty() ) {
+        try {
+            std::filesystem::create_directories( parent );
+        } catch ( const std::filesystem::filesystem_error& ) {
+            // fall through -- the open below reports a real failure
+        }
+    }
+    std::ios::openmode mode = std::ios::out | std::ios::trunc;
+    if ( filetype == "npy" || filetype == "ash" ) mode |= std::ios::binary;
+    entry.stream.clear();
+    entry.stream.open( path, mode );
+    if ( !entry.stream.is_open() )
+        recordFailure( name, "could not open '" + path + "'" );
+}
+
+PHOENIX::FileHandler::OutputFile& PHOENIX::FileHandler::outputFile( const std::string& name, const std::string& filetype ) {
+    OutputFile&                 entry = entryFor( name );
+    std::lock_guard<std::mutex> lock( entry.mutex );
+    if ( !entry.stream.is_open() ) openEntry( entry, name, filetype );
+    return entry;
+}
+
+std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
+    return outputFile( name, filetype ).stream;
 }

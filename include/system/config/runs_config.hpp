@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace PHOENIX {
 
@@ -22,6 +23,14 @@ struct RunsConfig {
     std::string path;              ///< Root for the per-run subdirectories (empty = the global --path).
     bool        continue_on_error = false; ///< Keep going after a failed runstring (default: stop).
     std::string name = "run";      ///< Prefix for each per-run subdirectory.
+    /**
+     * @brief Spec-line indices to reserve but not execute (`skip <n...>`).
+     *
+     * The line still consumes its `<name>_NNN` directory, so a resumed batch
+     * keeps every run at the original index; the batch manifest records the
+     * entry with status "skipped". pyphoenix uses this for `skip_existing=True`.
+     */
+    std::vector<int> skip;
 };
 
 } // namespace PHOENIX

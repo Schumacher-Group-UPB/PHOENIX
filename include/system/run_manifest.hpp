@@ -12,8 +12,9 @@
  * backend/device/precision/grid/iterator/system and the outputs actually written
  * WITHOUT opening the archive or reverse-parsing the runstring.
  *
- * Written once at solver init (identity: backend/device/precision/grid/system)
- * and refreshed once at finish (outputs: matrices/scalars/analysis/history).
+ * Written once at solver init (identity: backend/device/precision/grid/system,
+ * plus the canonical `runstring`) and refreshed once at finish (outputs:
+ * matrices/scalars/analysis/history).
  *
  * Host-only and backend-neutral. `nlohmann::json` is kept out of this header so
  * that includers (the session) do not pull it in.

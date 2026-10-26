@@ -7,24 +7,47 @@ This folder contains examples demonstrating the capabilities of PHOENIX for mode
 
 ## Running the notebooks
 
-The notebooks drive PHOENIX through **`pyphoenix`** (`pip install .` from the
-repository root) and use the solver's native instrumentation
-(`--trackPoint`/`--trackCut`/`--matrixStats`/`--fft`/`--historyMatrix`) instead of
-re-implementing the analysis in NumPy.
+The notebooks drive PHOENIX through **`pyphoenix`**, which is only a thin
+launcher around the solver:
 
-* They need a built `PHOENIX` / `PHOENIX_GUI` executable. `pyphoenix` finds it
-  automatically; set the `PHOENIX_PATH` environment variable if your binary lives
-  elsewhere.
-* Run the notebooks from inside their own directory (`examples/example_N/`), or
-  from any directory inside the repository — the shared preamble walks up to find
-  the repository root.
+```python
+import pyphoenix as px
+
+px.run([
+    "--system", "gpscalar", ...,
+    "--trackPoint", "psi", 100, 50, "tagname", "corner", "fft",
+], path="results")
+
+runs = px.results("results")     # scan the output directory, no re-run
+runs.summary()
+psi = runs.latest().load("psi")
+```
+
+* Install the wrapper from the repository root with `pip install .`.  The
+  examples also add the repository root to `sys.path`, so they work from a
+  checkout without installing.
+* A built `PHOENIX` / `PHOENIX_GUI` executable is required.  The notebooks call
+  `px.find_binary(directory="<repo>/bin")`; set `PHOENIX_PATH` if your binary
+  lives elsewhere.
+* Run a notebook from its own directory (`examples/example_N/`) or from the
+  repository root.
 * Each run writes under `<example>/results*/` or `<example>/runs/` (git-ignored).
-  Shared helpers live in [`utils.py`](utils.py) (plot-only) and
-  [`example_configs.py`](example_configs.py) (the runstrings, also asserted by
-  `pyphoenix/tests/test_examples_runstrings.py`).
-* The scans use `WORKERS = 1` by default so they run safely inside Jupyter
-  (Windows `multiprocessing` uses `spawn`). Raise it from a `.py` script guarded
-  by `if __name__ == "__main__":` for parallel execution.
+  Launching and reading are separate calls, so after a kernel restart the
+  analysis cells load the existing results instead of simulating again.
+* pyphoenix always requests NumPy output (`--outputFileType npy`), so matrices
+  are loaded with `result.load("psi")` and generated input matrices are written
+  with `px.save_matrix(array, "potential.npy")`.
+
+The examples deliberately use PHOENIX's native instrumentation instead of
+reimplementing it in NumPy:
+
+| Example | Native features |
+|---|---|
+| 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--historyMatrix` |
+| 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
+| 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
+| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--runs` batch campaign |
+| 5 — linear response | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
 
 1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  
    Explore the stability of topological corner states in large AAH-SSH potential lattices using efficient time-domain simulations.
@@ -42,6 +65,5 @@ re-implementing the analysis in NumPy.
    
 1. [Exceptional rings in nonlinear non-Hermitian planar optical microcavities](example_5/README.md) [![arXiv](https://img.shields.io/badge/arXiv-2507.07099-b31b1b.svg)](https://arxiv.org/abs/2507.07099)  
    Analyzes linear response of spin-orbit coupled microresonators with circular dichroism.
-   The Python port is [`example_5/example.ipynb`](example_5/example.ipynb); the original
+   The Python notebook is [`example_5/example.ipynb`](example_5/example.ipynb); the original
    MATLAB script is kept alongside it as `example_5/example.m`.
-

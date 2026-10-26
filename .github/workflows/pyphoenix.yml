@@ -65,8 +65,8 @@ jobs:
       - name: Build
         run: python -m build
 
-      - name: Check the wheel ships the analysis subpackage
-        run: python -c "import glob, zipfile; w = glob.glob('dist/*.whl')[0]; names = zipfile.ZipFile(w).namelist(); assert any(n.startswith('pyphoenix/analysis/') for n in names), names; print(w)"
+      - name: Check the wheel ships the thin wrapper modules
+        run: python -c "import glob, zipfile; w = glob.glob('dist/*.whl')[0]; names = zipfile.ZipFile(w).namelist(); required = {'pyphoenix/binary.py', 'pyphoenix/runner.py', 'pyphoenix/results.py', 'pyphoenix/io.py'}; missing = required.difference(names); assert not missing, (missing, names); print(w)"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

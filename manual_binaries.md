@@ -82,43 +82,61 @@ describes the source/Python workflow.
     * Headless GPU build (CUDA backend): `cmake -B build_gpu -S . -DBUILD_ARCH=gpu -DSFML=OFF -DARCH=all && cmake --build build_gpu -j8 --config Release`
     * With the SFML GUI (needs the SFML dependencies): `cmake -B build_gui -S . -DBUILD_ARCH=gpu -DSFML=ON -DARCH=all && cmake --build build_gui -j8 --config Release`
     * Without an NVIDIA toolkit, add `-DPHOENIX_BACKEND_CUDA=OFF -DPHOENIX_BACKEND_VULKAN=ON` to build the Vulkan backend.
-    * Then choose `--precision fp16|fp32|fp64`, `--backend cuda|vulkan` and `--gpu <n>` per run (or the matching `pyphoenix(...)` arguments).
+    * Then choose `--precision fp16|fp32|fp64`, `--backend cuda|vulkan` and `--gpu <n>` per run (or pass the same flags through `pyphoenix.run([...])`).
   4. Start Jupyter Notebook server
     * `source venv/bin/activate`
     * `jupyter notebook`
     * a web browser window should open. If this is not the case, manually copy the url shown in the terminal into a web browser and navigate to `PHOENIX-latest/examples`
     * in the subdirectories, e.g., `example_1` you can find jupyter notebooks to try out PHOENIX
 
-### Reading results from Python (`pyphoenix`)
+### Running and reading results from Python (`pyphoenix`)
 
-A run writes its matrices and time series into its `--path` (from `result_path=`, default
-`phoenix_tmp/<n>/`). A headless run (`headless=True`, the default) writes into that folder
-directly; a GUI run (`headless=False`) nests each launch in `<--path>/run_NNN/`. The result helpers
-resolve that difference for you:
+`pyphoenix` is a thin launcher: pass the same argument list you would type in a terminal.
 
 ```python
-ph = pyphoenix(backend="vulkan", precision="fp64")   # headless=True by default
-ph.run(config)
+import pyphoenix as px
 
-ph.get_result_path()          # effective output dir (newest run_NNN/, else the workspace)
-ph.get_workspace_path()       # the raw --path
-ph.print_results()            # pretty-print every available file/folder
-ph.list_results()             # [(relative_path, size_bytes, mtime), ...]
-ph.latest()                   # path of the newest file
-ph.latest("wavefunction")     # newest file matching that name
-
-# Best-effort loading: exact -> "psi*" -> "*psi*"
-psi    = ph.load("psi")                  # (N, N) complex array (txt/npy/ash all handled)
-scalar = ph.load("scalar")               # {column_name: ndarray}
-plus   = ph.load("psi_plus")             # an exact component (gptetm)
-both   = ph.load_all("psi")              # {"psi_plus": ..., "psi_minus": ...} on gptetm
-init   = ph.load("initial_psi")          # initial-state dump
-proj   = ph.load("run.phoenix")          # a .phoenix archive -> PhoenixProject
+binary = px.find_binary(directory="D:/PHOENIX/bin")
+run = px.run([
+    "-headless", "--precision", "fp64",
+    "--system", "gpscalar", "gamma_c", 0.15,
+    "--N", 256, 256, "--L", 20, 20,
+    "--tmax", 500, "--tstep", 0.01,
+    "--output", "every", 5, "ps", "psi", "scalar",
+], binary=binary, path="results")
 ```
 
-`load`/`find` raise a `FileNotFoundError` that lists the patterns it tried and the files that are
-available when nothing matches. Matrix `.txt` files are returned as reconstructed complex (or
-real) arrays; `.npy`/`.ash` are read directly; headerful tables return `{column: ndarray}`.
+The wrapper appends `--outputFileType npy`, so every matrix is a plain NumPy file.
+`path="results"` injects `--path`; without it the solver's own default applies.
+
+Reading is a separate step, so it also works after a kernel restart:
+
+```python
+runs = px.results("results")              # scan the run directory, no re-run
+result = runs.latest()
+psi    = result.load("psi")               # (N_r, N_c) complex array
+scalar = result.load_table("scalar.txt")  # {column_name: ndarray}
+stats  = result.load_analysis("psi_norm_stats.csv")
+frames = result.history()                 # matrices written by --historyMatrix
+```
+
+Batches use PHOENIX's own `--runs` mode, one process for all configurations:
+
+```python
+batch = px.run_batch([args_a, args_b, args_c], root="runs", name="scan",
+                     skip_existing=True)
+for result in px.results(batch.root):
+    psi = result.load("psi")
+```
+
+`px.results(path)` can be filtered by position (`runs.get(3)`), name/regex
+(`runs.get(r"scan_0\d+")`), configuration (`runs.get(["g_c", "1.0"])`,
+`runs.get(g_c=1.0, precision="fp32")`) or predicate, and `runs.summary()` prints
+the matching runs.
+
+Generated input matrices are written with `px.save_matrix(array, "potential.npy")`.
+`px.load_matrix(path)` reads `.npy`, `.ash`, and legacy `.txt` files.
 
 > Output names are the declared matrix names: `gpscalar` writes `psi` / `n`; `gptetm` writes
-> `psi_plus` / `psi_minus` / `n_plus` / `n_minus`, so use `load_all("psi")` there.
+> `psi_plus` / `psi_minus` / `n_plus` / `n_minus`.  The solver's FFT child slots are
+> `psi_fft` (gpscalar) and `psi_plus_fft` / `psi_minus_fft` (gptetm).

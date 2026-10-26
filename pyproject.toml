@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyphoenix"
-version = "0.6.0"
-description = "Python toolkit for driving and evaluating the PHOENIX solver"
+version = "0.8.0"
+description = "Thin Python wrapper for launching PHOENIX and reading its results"
 authors = [
     {name = "Workgroup Stefan Schumacher"}
 ]
@@ -13,12 +13,6 @@ readme = "pyphoenix/README.md"
 requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.23",
-    "scipy>=1.9",
-    "matplotlib>=3.6",
-    "pandas>=1.5",
-    "xarray>=2023.1",
-    "tqdm>=4.64",
-    "rich>=13",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -30,9 +24,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dask = ["dask[array]>=2023.1"]
+examples = ["matplotlib>=3.6", "scipy>=1.9"]
 dev = ["pytest>=7", "pytest-cov", "ruff", "build", "twine"]
-notebook = ["jupyterlab", "ipykernel"]
+notebook = ["jupyterlab", "ipykernel", "matplotlib>=3.6", "scipy>=1.9"]
 
 [project.urls]
 "Homepage" = "https://github.com/Schumacher-Group-UPB/PHOENIX"

@@ -7,6 +7,8 @@
 
 #include <map>
 #include <iomanip>
+#include <atomic>
+#include <set>
 #include <filesystem>
 #include <vector>
 #include <string>
@@ -44,7 +46,24 @@ enum class ExportKind { Screenshot, Plot, Csv };
  */
 class FileHandler {
    public:
-    std::map<std::string, std::ofstream> files; ///< Open output streams by name.
+    /**
+     * @brief One output stream plus the lock that serialises writes to it.
+     *
+     * Two queued writes can carry the same name (a history frame and the final
+     * dump, or a repeated `--output`); each write truncates the file, so they
+     * must not interleave. The lock is per name, so writes to different files
+     * still overlap across the workers.
+     *
+     * The entry is heap-allocated because std::mutex is immovable while the
+     * map must keep handing out stable references (see outputFile()).
+     */
+    struct OutputFile {
+        std::ofstream stream; ///< Open stream for the file.
+        std::mutex    mutex;  ///< Serialises writes/close for this name.
+    };
+
+    /// Open output streams by name. Guarded by filesMutex.
+    std::map<std::string, std::unique_ptr<OutputFile>> files;
 
     /**
      * @brief Output locations.
@@ -132,8 +151,30 @@ class FileHandler {
      */
     std::string exportDir( ExportKind kind ) const;
 
-    /** @brief Open (creating if needed) the output stream for `name` + `filetype`. */
+    /** @brief Open (creating if needed) the output stream for `name` + `filetype`.
+     *
+     * Single-threaded callers (the `scalar` / `times` tables) use this; the
+     * asynchronous matrix writers go through outputFile() so they can hold the
+     * per-name lock across their own write. */
     std::ofstream& getFile( const std::string& name, const std::string& filetype = "txt" );
+
+    /**
+     * @brief Open (creating if needed) the entry for `name` + `filetype`.
+     *
+     * Safe to call from any thread: the map is mutex-guarded and the returned
+     * reference stays valid (map nodes are stable). Callers that write must
+     * hold `entry.mutex` for the whole write, because the write closes the
+     * stream and a concurrent writer with the same name would see it closed.
+     */
+    OutputFile& outputFile( const std::string& name, const std::string& filetype = "txt" );
+
+    /** @brief True when any matrix/table write failed (open, write or close). */
+    bool hadWriteError() const {
+        return writeFailed_.load( std::memory_order_relaxed );
+    }
+
+    /** @brief Copy of the first write failure's message, or an empty string. */
+    std::string firstWriteError() const;
 
     /** @brief Load a complex matrix from `filepath` into `buffer`. */
     bool loadMatrixFromFile( const std::string& filepath, Type::complex* buffer ) const;
@@ -254,9 +295,28 @@ class FileHandler {
      */
     static constexpr std::size_t kMaxPendingBytes = 1ull << 30; // 1 GiB
 
+    /**
+     * @brief Guards `files`. Every lookup/insertion goes through it, so the
+     * write workers can add their own stream while another thread (including
+     * the solver's main thread) opens `scalar` / `times`.
+     */
+    mutable std::mutex filesMutex;
+    /** @brief First failed write, for the run-level error report. Guarded by failureMutex. */
+    mutable std::mutex failureMutex;
+    mutable std::string firstWriteError_;
+    mutable std::set<std::string> reportedWriteFailures; ///< Log each failing file once.
+    std::atomic<bool>  writeFailed_{ false }; ///< Set by recordFailure(); read lock-free.
+
     std::queue<std::variant<QueueItem<Type::complex>, QueueItem<Type::real>>> matrixQueue; ///< Pending writes.
     std::size_t pendingBytes = 0;             ///< Approximate bytes held by matrixQueue.
-    std::mutex queueMutex;                    ///< Guards matrixQueue/pendingBytes.
+    /**
+     * @brief Items popped by a worker but not yet written.
+     *
+     * waitForCompletion() must wait for these too: an empty queue only means
+     * everything was handed to a worker, not that the files are on disk.
+     */
+    std::size_t inflight = 0;
+    std::mutex queueMutex;                    ///< Guards matrixQueue/pendingBytes/inflight.
     std::condition_variable queueCondition;   ///< Signals new work to the writers.
     std::condition_variable queueSpaceCondition; ///< Signals drained space to blocked producers.
     std::condition_variable completionCondition; ///< Signals queue drain.
@@ -299,6 +359,21 @@ class FileHandler {
 
     /** @brief Body of a read worker. */
     void readWorkerLoop() const;
+    /**
+     * @brief Map lookup/insert for `name`, creating an unopened entry if needed.
+     * Holds filesMutex internally; takes no per-name lock and opens nothing.
+     */
+    OutputFile& entryFor( const std::string& name );
+    /**
+     * @brief Open (truncating) a closed entry. The caller must hold entry.mutex
+     * so two writers with the same name cannot both decide to reopen it.
+     */
+    void openEntry( OutputFile& entry, const std::string& name, const std::string& filetype );
+    /**
+     * @brief Record a failed write: logs it once, remembers the first reason and
+     * marks the run as failed so the process exits non-zero.
+     */
+    void recordFailure( const std::string& name, const std::string& reason );
     /** @brief Start the read pool on first use. */
     void ensureReadThreads() const;
     /** @brief Mark `path` most-recently-used (caller holds readMutex). */

@@ -1,553 +1,510 @@
-"""Run PHOENIX: :class:`Simulation`, :class:`RunHandle`, :class:`RunResult`.
+"""Launch PHOENIX from a plain argument list.
 
-``Simulation`` owns the machine-level defaults (system, precision, backend,
-device, workspace, JIT cache) and builds/launches runs. A run can be blocking
-(:meth:`Simulation.run`) or non-blocking (:meth:`Simulation.start` returning a
-:class:`RunHandle` with progress/cancel). Both produce a :class:`RunResult`.
+There is intentionally no configuration model here.  A run is exactly what you
+would type in a terminal, split into a list::
 
-IPython is optional (decision D-PY-1): the module imports and runs without it.
+    px.run(["--system", "gpscalar", "--N", 128, 128, ...])
+
+Two conveniences are applied to every launch:
+
+* ``--outputFileType npy`` is appended (and any user-supplied format flag is
+  replaced), because pyphoenix mode is NumPy-only;
+* ``path=...`` can inject ``--path`` without hand-editing the list.
+
+A launch record (:class:`Run` / :class:`Batch`) only says what was started and
+where it wrote.  Reading the results is separate: see :func:`pyphoenix.results`.
+
+Batches use PHOENIX's own ``--runs <spec-file>`` mode, so all runs execute in
+one process and share the JIT cache.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
-import threading
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional, Union
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Iterator, Optional, Sequence, Union
 
-from pyphoenix import binary as _binary
-from pyphoenix import results as _results
-from pyphoenix.binary import BinaryInfo
-from pyphoenix.config import RunConfig
-from pyphoenix.manifest import Workspace
+from pyphoenix._version import __version__
+from pyphoenix.binary import find_binary
 
-__all__ = ["Simulation", "RunHandle", "RunResult"]
+__all__ = ["run", "run_batch", "Run", "Batch", "PhoenixError", "SIDECAR_NAME"]
 
-_VALID_CLI = ("auto", "off", "plain", "json", "rich", "live", "milestones",
-              "verbose", "debug", "less", "mute")
+PathLike = Union[str, os.PathLike]
 
-_PROGRESS_PATTERNS = (
-    re.compile(r"\bT\s*=\s*([0-9eE.+-]+)"),
-    re.compile(r"Progress[:=]\s*([0-9eE.+-]+)"),
-)
+#: Per-run launch sidecar written next to PHOENIX's own ``manifest.json``.
+SIDECAR_NAME = "pyphoenix.json"
+
+_PATH_FLAGS = ("--path", "--workspace", "--outputPath")
+_FORMAT_FLAGS = ("--outputFileType", "--of")
+_DATA_DIR = "data"
 
 
-def _have_ipython() -> bool:
-    try:  # pragma: no cover - depends on the environment
-        import IPython.display  # noqa: F401
-        return True
-    except Exception:
-        return False
+class PhoenixError(RuntimeError):
+    """A PHOENIX process returned a non-zero exit code."""
+
+    def __init__(self, run: "Run"):
+        self.run = run
+        tail = "\n".join((run.stdout or "").strip().splitlines()[-20:])
+        super().__init__(
+            "PHOENIX failed with exit code %s%s"
+            % (run.returncode, ("\n" + tail) if tail else "")
+        )
+
+
+def _as_args(args: Sequence[object]) -> list[str]:
+    if isinstance(args, str):
+        raise TypeError("run() expects a list of arguments, not a single string")
+    return [str(value) for value in args]
+
+
+def _strip_flag(args: list[str], flags: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token in flags:
+            index += 2
+            continue
+        if any(token.startswith(flag + "=") for flag in flags):
+            index += 1
+            continue
+        out.append(token)
+        index += 1
+    return out
+
+
+def _prepare_args(args: Sequence[object], path: Optional[PathLike]) -> list[str]:
+    prepared = _strip_flag(_as_args(args), _FORMAT_FLAGS)
+    if path is not None:
+        prepared = _strip_flag(prepared, _PATH_FLAGS)
+        prepared.extend(["--path", os.fspath(path)])
+    prepared.extend(["--outputFileType", "npy"])
+    return prepared
+
+
+def _absolute(path: PathLike, cwd: Optional[PathLike]) -> str:
+    target = Path(path).expanduser()
+    if target.is_absolute():
+        return str(target)
+    base = Path(cwd).expanduser() if cwd is not None else Path.cwd()
+    return str((base / target).resolve())
+
+
+def _path_from_args(args: Sequence[str], cwd: Optional[PathLike]) -> str:
+    for index, token in enumerate(args):
+        if token in _PATH_FLAGS and index + 1 < len(args):
+            return _absolute(args[index + 1], cwd)
+    return _absolute(_DATA_DIR, cwd)
+
+
+def _resolve_binary(binary, directory) -> str:
+    if binary is None:
+        return find_binary(directory=directory)
+    candidate = Path(str(binary)).expanduser()
+    if candidate.is_file():
+        return str(candidate.resolve())
+    if candidate.is_dir():
+        return find_binary(directory=candidate)
+    return find_binary(path=candidate)
+
+
+def _slangc_beside(binary: str) -> Optional[str]:
+    root = Path(binary).resolve().parent
+    for base in (root, root / "bin"):
+        for name in ("slangc.exe", "slangc"):
+            candidate = base / name
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _environment(binary: str, env: Optional[dict]) -> dict:
+    result = dict(os.environ)
+    if env:
+        result.update({str(key): str(value) for key, value in env.items()})
+    if "PHOENIX_SLANGC" not in result:
+        slangc = _slangc_beside(binary)
+        if slangc:
+            result["PHOENIX_SLANGC"] = slangc
+    return result
 
 
 def _console(text: str) -> None:
-    """Write to stdout without raising on a non-UTF-8 terminal."""
+    """Write to stdout without raising on a non-UTF-8 Windows console."""
     try:
         sys.stdout.write(text)
     except UnicodeEncodeError:
-        enc = sys.stdout.encoding or "utf-8"
-        sys.stdout.write(text.encode(enc, "replace").decode(enc))
+        encoding = sys.stdout.encoding or "utf-8"
+        sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
+    sys.stdout.flush()
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _parse_progress_line(line: str) -> Optional[dict]:
-    """Best-effort parse of one console progress line into a sample dict."""
-    stripped = line.strip()
-    if not stripped:
-        return None
-    if stripped.startswith("{"):
-        try:
-            payload = json.loads(stripped)
-            if isinstance(payload, dict):
-                return payload
-        except ValueError:
-            return None
-    sample: dict[str, Any] = {}
-    for pattern in _PROGRESS_PATTERNS:
-        match = pattern.search(stripped)
-        if match:
-            try:
-                sample["t"] = float(match.group(1))
-            except ValueError:
-                pass
-    match = re.search(r"(?:Time per ps|Runtime)[:=\s]+([0-9eE.+-]+)", stripped)
-    if match:
-        sample["wall_s"] = float(match.group(1))
-    if stripped.startswith(("key=", "progress=")) or "=" in stripped and " " not in stripped:
-        for key, value in re.findall(r"([A-Za-z_]+)=([^\s]+)", stripped):
-            sample.setdefault(key, value)
-    return sample or None
+def _write_sidecar(directory: PathLike, payload: dict) -> None:
+    """Write ``<directory>/pyphoenix.json``; never fail a launch over it."""
+    target = Path(directory) / SIDECAR_NAME
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, target)
+    except OSError:
+        pass
+
+
+def _sidecar(
+    args: Sequence[str],
+    command: Sequence[str],
+    binary: str,
+    cwd: Optional[PathLike],
+    path: str,
+) -> dict:
+    return {
+        "schema": 1,
+        "pyphoenix_version": __version__,
+        "args": list(args),
+        "command": list(command),
+        "binary": binary,
+        "cwd": str(cwd) if cwd is not None else None,
+        "path": path,
+        "started": _now_iso(),
+    }
+
+
+def _launch(
+    command: list[str],
+    *,
+    cwd: Optional[PathLike],
+    quiet: bool,
+    env: Optional[dict],
+) -> tuple[int, str]:
+    process = subprocess.Popen(
+        command,
+        cwd=str(cwd) if cwd is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=_environment(command[0], env),
+    )
+    assert process.stdout is not None
+    lines: list[str] = []
+    for line in process.stdout:
+        lines.append(line)
+        if not quiet:
+            _console(line)
+    process.stdout.close()
+    return process.wait(), "".join(lines)
 
 
 @dataclass
-class RunResult:
-    """The outcome of one PHOENIX run."""
+class Run:
+    """One PHOENIX launch: the command, the output directory and its exit code.
 
+    This object deliberately has no loader methods.  Use
+    :func:`pyphoenix.results` (``px.results(run.path)``) to read the data.
+    """
+
+    args: list[str]
     path: str
-    workspace: str
-    config: RunConfig
-    runstring: str
-    returncode: int
-    stdout: str
-    stderr: str
-    started: Optional[datetime]
-    finished: Optional[datetime]
-    duration: float
-    binary: Optional[BinaryInfo]
-    device: Any
-    tags: dict = field(default_factory=dict)
-    system: str = ""
-    precision: str = ""
-    backend: str = ""
+    command: list[str]
+    cwd: Optional[str] = None
+    returncode: Optional[int] = None
+    stdout: str = ""
+    skipped: bool = False
 
     @property
     def ok(self) -> bool:
         return self.returncode == 0
 
-    def raise_for_status(self) -> None:
-        if self.ok:
-            return
-        tail = (self.stderr or self.stdout or "").strip().splitlines()[-15:]
-        raise RuntimeError(
-            "PHOENIX run failed (rc=%d).\n%s" % (self.returncode, "\n".join(tail)))
+    def check(self) -> "Run":
+        if not self.ok:
+            raise PhoenixError(self)
+        return self
 
-    # --- reading --------------------------------------------------------
-
-    def load(self, query=None, exact: bool = False):
-        return _results.load(self.path, query=query, exact=exact)
-
-    def load_all(self, query, exact: bool = False):
-        return _results.load_all(self.path, query=query, exact=exact)
-
-    def scalar(self):
-        """The ``scalar``/``times`` time series (xarray Dataset or a dict)."""
-        for name in ("scalar.txt", "times.txt"):
-            candidate = os.path.join(self.path, name)
-            if os.path.isfile(candidate):
-                from pyphoenix.io import read_table
-                columns = read_table(candidate)
-                try:
-                    import xarray as xr
-                except ImportError:
-                    return columns
-                return xr.Dataset({k: ("index", v) for k, v in columns.items()})
-        raise FileNotFoundError("no scalar.txt/times.txt in %s" % self.path)
-
-    def _timeoutput_dir(self) -> str:
-        """Locate the history-frame directory of this run.
-
-        A headless run writes ``<path>/timeoutput/``; a run with ``--name X``
-        writes ``<path>/X_timeoutput/``. Prefer whichever one actually holds
-        frames.
-        """
-        default = os.path.join(self.path, "timeoutput")
-        if os.path.isdir(default) and os.listdir(default):
-            return default
-        if os.path.isdir(self.path):
-            for name in sorted(os.listdir(self.path)):
-                candidate = os.path.join(self.path, name)
-                if (name.endswith("timeoutput") and os.path.isdir(candidate)
-                        and os.listdir(candidate)):
-                    return candidate
-        return default
-
-    def history(self, matrix: Optional[str] = None, **kwargs):
-        """Chunked access to ``timeoutput/`` (see :class:`pyphoenix.analysis.History`)."""
-        from pyphoenix.analysis.history import History
-        return History(self._timeoutput_dir(), matrix=matrix, **kwargs)
-
-    @property
-    def analysis(self):
-        return _AnalysisView(self.path)
-
-    def field(self, name: str, exact: bool = False):
-        """Load matrix *name* as a :class:`pyphoenix.analysis.Field`."""
-        from pyphoenix.analysis.field import Field
-        return Field.from_run(self, name, exact=exact)
-
-    @property
-    def project(self):
-        from pyphoenix.project import load_phoenix
-        stem = self.config.name or "phoenix"
-        for base in (self.workspace, self.path):
-            candidate = os.path.join(base, stem + ".phoenix")
-            if os.path.isfile(candidate):
-                return load_phoenix(candidate)
-        raise FileNotFoundError("no .phoenix project in %s" % self.workspace)
-
-
-class _AnalysisView:
-    """Read the ``analysis/`` CSVs written by ``--trackPoint``/``--trackCut``/``--matrixStats``.
-
-    ``read(name)``/attribute access return the parsed columns; ``all()`` scans
-    the directory into ``{stem: parsed}``. The physics layer for matrices lives
-    on :meth:`RunResult.field` and :meth:`RunResult.history`.
-    """
-
-    def __init__(self, path: str):
-        self._dir = os.path.join(path, "analysis")
-
-    def read(self, name: str):
-        from pyphoenix.io import read_analysis
-        return read_analysis(os.path.join(self._dir, name))
-
-    def keys(self) -> list[str]:
-        if not os.path.isdir(self._dir):
-            return []
-        return sorted(n[:-4] for n in os.listdir(self._dir) if n.endswith(".csv"))
-
-    def all(self) -> dict:
-        from pyphoenix.io import read_analysis
-        return read_analysis(self._dir)
-
-    def _read_many(self, stem: str, suffixes) -> dict:
-        from pyphoenix.io import read_analysis
-        out: dict = {}
-        for suffix, key in suffixes:
-            path = os.path.join(self._dir, stem + suffix)
-            if os.path.isfile(path):
-                out[key] = read_analysis(path)
-        return out
-
-    def cut(self, matrix: str, tag: str = "cut") -> dict:
-        """The ``--trackCut`` products for *matrix*/*tag*.
-
-        Returns ``{"kymograph": …, "kfft": …, "tfft": …}``, omitting whichever
-        of the three CSVs the run did not request (``sfft``/``tfft``).
-        """
-        return self._read_many("%s_%s" % (matrix, tag), (
-            ("_kymograph.csv", "kymograph"),
-            ("_kfft.csv", "kfft"),
-            ("_tfft.csv", "tfft"),
-        ))
-
-    def point(self, matrix: str, tag: str = "point") -> dict:
-        """The ``--trackPoint`` products (``series``/``spectrum``/``peaks``)."""
-        return self._read_many("%s_%s" % (matrix, tag), (
-            ("_series.csv", "series"),
-            ("_spectrum.csv", "spectrum"),
-            ("_peaks.csv", "peaks"),
-        ))
-
-    def stats(self, matrix: str, tag: str = "stats") -> dict:
-        """The ``--matrixStats`` product for *matrix*/*tag*."""
-        return self._read_many("%s_%s" % (matrix, tag), (("_stats.csv", "stats"),))
-
-    def __getattr__(self, name):
-        return self.read(name + ".csv")
-
-    def __repr__(self) -> str:  # pragma: no cover - trivial
-        return "AnalysisView(%s)" % self._dir
-
-
-class RunHandle:
-    """A non-blocking handle around a PHOENIX subprocess."""
-
-    def __init__(self, process, config: RunConfig, argv, workspace, binary,
-                 device=None, progress: Optional[Callable] = None,
-                 cli: str = "auto", doprint: bool = True, tags=None,
-                 record: bool = True):
-        self._process = process
-        self.config = config
-        self.argv = list(argv)
-        self.workspace = workspace
-        self.binary = binary
-        self.device = device
-        self.cli = cli
-        self.doprint = doprint
-        self.tags = dict(tags or {})
-        self.returncode: Optional[int] = None
-        self.started = _now()
-        self.finished: Optional[datetime] = None
-        self._progress_cb = progress
-        self._progress: Optional[dict] = None
-        self._record = record
-        self._lock = threading.Lock()
-        self._out: list[str] = []
-        self._err: list[str] = []
-        self._done = threading.Event()
-        self._live = (cli == "live") and _have_ipython()
-        self._live_buf: list[str] = []
-        self._ipython = None
-        if self._live:
-            try:  # pragma: no cover - only inside a notebook
-                from IPython.display import clear_output
-                self._ipython = clear_output
-            except Exception:
-                self._live = False
-        self._threads = [
-            threading.Thread(target=self._pump_stdout, daemon=True),
-            threading.Thread(target=self._pump_stderr, daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
-
-    # --- pumping --------------------------------------------------------
-
-    def _pump_stdout(self) -> None:
-        for line in self._process.stdout:
-            with self._lock:
-                self._out.append(line)
-            sample = _parse_progress_line(line)
-            if sample is not None:
-                merged = dict(self._progress or {})
-                merged.update(sample)
-                self._progress = merged
-                if self._progress_cb is not None:
-                    try:
-                        self._progress_cb(merged)
-                    except Exception:
-                        pass
-            if self._live:
-                self._render_live(line)
-            elif self.doprint:
-                _console(line)
-
-    def _pump_stderr(self) -> None:
-        for line in self._process.stderr:
-            with self._lock:
-                self._err.append(line)
-            if self.doprint and not self._live:
-                _console(line)
-
-    def _render_live(self, line: str) -> None:  # pragma: no cover - notebook only
-        if any(marker in line for marker in ("T =", "Progress:", "Runtime:", "Time per ps:")):
-            self._live_buf.append(line)
-        if "Time per ps:" in line and self._ipython is not None:
-            self._ipython(wait=True)
-            for buffered in self._live_buf:
-                _console(buffered)
-            self._live_buf = []
-
-    # --- lifecycle ------------------------------------------------------
-
-    def poll(self) -> Optional[int]:
-        code = self._process.poll()
-        if code is not None:
-            self.returncode = code
-        return code
-
-    @property
-    def progress(self) -> Optional[dict]:
-        return self._progress
-
-    @property
-    def stdout(self) -> str:
-        with self._lock:
-            return "".join(self._out)
-
-    @property
-    def stderr(self) -> str:
-        with self._lock:
-            return "".join(self._err)
-
-    def cancel(self, grace: float = 5.0) -> int:
-        """Terminate the run, escalating to kill after *grace* seconds."""
-        if self.poll() is None:
-            try:
-                self._process.terminate()
-            except Exception:
-                pass
-            try:
-                self._process.wait(timeout=grace)
-            except subprocess.TimeoutExpired:
-                try:
-                    self._process.kill()
-                except Exception:
-                    pass
-        self._join()
-        return self.returncode if self.returncode is not None else -1
-
-    def wait(self, timeout: Optional[float] = None) -> RunResult:
-        try:
-            code = self._process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise TimeoutError("PHOENIX run did not finish within %s s" % timeout)
-        self.returncode = code
-        self._join()
-        self.finished = _now()
-        result = self._build_result()
-        if self._record:
-            try:
-                Workspace(self.workspace).record(result)
-            except Exception:
-                pass
-        return result
-
-    def result(self) -> RunResult:
-        if self._done.is_set():
-            return self._build_result()
-        return self.wait()
-
-    def _join(self) -> None:
-        for thread in self._threads:
-            thread.join(timeout=10)
-        self._done.set()
-
-    def _build_result(self) -> RunResult:
-        system = self.config.system
-        if isinstance(system, (list, tuple)) and system:
-            system = system[0]
-        finished = self.finished or _now()
-        return RunResult(
-            path=self._effective_path(),
-            workspace=self.workspace,
-            config=self.config,
-            runstring=" ".join(self.argv),
-            returncode=self.returncode if self.returncode is not None else -1,
-            stdout=self.stdout,
-            stderr=self.stderr,
-            started=self.started,
-            finished=finished,
-            duration=(finished - self.started).total_seconds(),
-            binary=self.binary,
-            device=self.device,
-            tags=self.tags,
-            system=str(system or ""),
-            precision=str(self.config.precision or ""),
-            backend=str(self.config.backend or ""),
+    def __repr__(self) -> str:
+        return "Run(path=%r, returncode=%r%s)" % (
+            self.path,
+            self.returncode,
+            ", skipped=True" if self.skipped else "",
         )
 
-    def _effective_path(self) -> str:
-        return _results.latest_dir(self.workspace)
+
+@dataclass
+class Batch:
+    """The result of one ``PHOENIX --runs`` invocation."""
+
+    runs: list[Run]
+    spec: str
+    command: list[str]
+    returncode: Optional[int] = None
+    stdout: str = ""
+    root: str = ""
+    name: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+    @property
+    def executed(self) -> int:
+        """Number of runs this invocation actually simulated."""
+        return sum(1 for run in self.runs if not run.skipped)
+
+    @property
+    def skipped(self) -> int:
+        """Number of runs skipped because ``skip_existing=True`` found them."""
+        return sum(1 for run in self.runs if run.skipped)
+
+    def check(self) -> "Batch":
+        if not self.ok:
+            tail = "\n".join((self.stdout or "").strip().splitlines()[-20:])
+            raise PhoenixError(
+                Run(
+                    args=list(self.command),
+                    path=str(Path(self.spec).parent),
+                    command=self.command,
+                    returncode=self.returncode,
+                    stdout=tail,
+                )
+            )
+        return self
+
+    def __iter__(self) -> Iterator[Run]:
+        return iter(self.runs)
+
+    def __len__(self) -> int:
+        return len(self.runs)
+
+    def __getitem__(self, index: int) -> Run:
+        return self.runs[index]
+
+    def __repr__(self) -> str:
+        return "Batch(%d run(s), %d skipped, returncode=%r)" % (
+            len(self.runs),
+            self.skipped,
+            self.returncode,
+        )
 
 
-class Simulation:
-    """Machine-level defaults for launching PHOENIX runs."""
+def run(
+    args: Sequence[object],
+    *,
+    binary: Optional[Union[str, os.PathLike]] = None,
+    directory: Optional[Union[str, os.PathLike]] = None,
+    cwd: Optional[Union[str, os.PathLike]] = None,
+    path: Optional[Union[str, os.PathLike]] = None,
+    quiet: bool = False,
+    check: bool = True,
+    env: Optional[dict] = None,
+    record: bool = True,
+) -> Run:
+    """Launch PHOENIX with a regular command-line argument list.
 
-    def __init__(self, system: str = "gpscalar", precision: str = "fp32",
-                 backend: Optional[str] = None, device: Optional[int] = None,
-                 workspace: Optional[str] = None, name: Optional[str] = None,
-                 binary: Union[None, str, BinaryInfo] = None,
-                 hint_path: Optional[str] = None, jit_cache: str = "shared",
-                 default_project: Any = None, cli: str = "auto",
-                 threads: Optional[int] = None, headless: bool = True,
-                 debug: bool = False, visible_devices: Optional[Any] = None):
-        if cli not in _VALID_CLI and " " not in str(cli):
-            raise ValueError(
-                "cli must be one of %s, or a raw `--cli` body such as "
-                "'loglevel trace' (got %r)" % (_VALID_CLI, cli))
-        self.system = system
-        self.precision = precision
-        self.backend = backend
-        self.device = device
-        # When set, pin the process to this physical device via
-        # ``CUDA_VISIBLE_DEVICES`` (the in-process ``--gpu`` index is then 0).
-        self.visible_devices = visible_devices
-        self.workspace = os.path.abspath(workspace) if workspace else None
-        self.name = name
-        self._binary = binary
-        self._hint_path = hint_path
-        self.jit_cache = jit_cache
-        self.default_project = default_project
-        self.cli = cli
-        self.threads = threads
-        self.headless = headless
-        self.debug = debug
+    ``args`` must not contain the executable itself; it is prepended after the
+    binary is resolved.  ``--outputFileType npy`` is always enforced.
 
-    # --- binary ---------------------------------------------------------
+    With ``record=True`` (the default) the launched argv is written to
+    ``<output>/pyphoenix.json`` before the process starts and updated when it
+    exits, so :func:`pyphoenix.results` can find the run after a restart.
+    Reading data is not part of the returned :class:`Run`.
+    """
+    executable = _resolve_binary(binary, directory)
+    prepared = _prepare_args(args, path)
+    output_path = _path_from_args(prepared, cwd)
+    command = [executable, *prepared]
 
-    def binary(self) -> BinaryInfo:
-        if isinstance(self._binary, BinaryInfo):
-            return self._binary
-        if isinstance(self._binary, str) and os.path.isfile(self._binary):
-            return BinaryInfo(path=os.path.abspath(self._binary),
-                              slangc=_binary._slangc_beside(self._binary)
-                              or _binary._slangc_from_env_or_path())
-        return _binary.find_binary(hint_path=self._hint_path, explicit=self._binary)
+    sidecar = None
+    started = 0.0
+    if record:
+        started = time.monotonic()
+        sidecar = _sidecar(prepared, command, executable, cwd, output_path)
+        _write_sidecar(output_path, sidecar)
 
-    # --- config / argv --------------------------------------------------
+    try:
+        returncode, output = _launch(command, cwd=cwd, quiet=quiet, env=env)
+    except BaseException as exc:
+        if sidecar is not None:
+            sidecar.update(
+                finished=_now_iso(),
+                duration_s=round(time.monotonic() - started, 3),
+                error="%s: %s" % (type(exc).__name__, exc),
+            )
+            _write_sidecar(output_path, sidecar)
+        raise
 
-    def _default_workspace(self) -> str:
-        os.makedirs("phoenix_tmp", exist_ok=True)
-        index = 0
-        while os.path.isdir(os.path.join("phoenix_tmp", str(index))):
-            index += 1
-        return os.path.abspath(os.path.join("phoenix_tmp", str(index)))
+    if sidecar is not None:
+        sidecar.update(
+            finished=_now_iso(),
+            duration_s=round(time.monotonic() - started, 3),
+            returncode=returncode,
+        )
+        _write_sidecar(output_path, sidecar)
 
-    def _build_config(self, config, save_project=None) -> RunConfig:
-        cfg = RunConfig.from_dict(config)
-        if cfg.system is None and cfg._system_raw is None:
-            cfg.system = self.system
-        if cfg.precision is None:
-            cfg.precision = self.precision
-        if cfg.backend is None:
-            cfg.backend = self.backend
-        if cfg.device is None:
-            cfg.device = self.device
-        if cfg.threads is None:
-            cfg.threads = self.threads
-        if cfg.workspace is None:
-            cfg.workspace = self.workspace or self._default_workspace()
-        if cfg.name is None and self.name is not None:
-            cfg.name = self.name
-        cfg.headless = self.headless
-        # RunConfig normalizes the shorthand onto the binary's `--cli` grammar.
-        if self.cli != "auto":
-            cfg.cli = self.cli
-        if save_project is not None:
-            cfg.project = save_project
-        elif cfg.project is None and self.default_project is not None:
-            cfg.project = self.default_project
-        return cfg
+    result = Run(
+        args=prepared,
+        path=output_path,
+        command=command,
+        cwd=str(cwd) if cwd is not None else None,
+        returncode=returncode,
+        stdout=output,
+    )
+    if check:
+        result.check()
+    return result
 
-    def _environment(self, binary: BinaryInfo, cfg: RunConfig) -> dict:
-        env = os.environ.copy()
-        if binary.slangc:
-            env["PHOENIX_SLANGC"] = binary.slangc
-        if self.visible_devices is not None:
-            env["CUDA_VISIBLE_DEVICES"] = str(self.visible_devices)
-        elif cfg.device is not None:
-            env["CUDA_VISIBLE_DEVICES"] = str(cfg.device)
-        cache = self._jit_cache_dir(cfg.workspace)
-        if cache:
-            env["PHOENIX_CACHE_DIR"] = cache
-        return env
 
-    def _jit_cache_dir(self, workspace: str) -> Optional[str]:
-        if self.jit_cache is None or self.jit_cache is False:
-            return None
-        if isinstance(self.jit_cache, str):
-            if self.jit_cache == "shared":
-                return os.path.expanduser(os.path.join("~", ".cache", "phoenix"))
-            if self.jit_cache == "local":
-                return os.path.join(workspace, ".phoenix_cache")
-            if self.jit_cache:
-                return os.path.abspath(self.jit_cache)
-        return None
+def run_batch(
+    runs: Iterable[Sequence[object]],
+    *,
+    binary: Optional[Union[str, os.PathLike]] = None,
+    directory: Optional[Union[str, os.PathLike]] = None,
+    root: Union[str, os.PathLike] = "runs",
+    name: str = "run",
+    continue_on_error: bool = False,
+    skip_existing: bool = False,
+    cwd: Optional[Union[str, os.PathLike]] = None,
+    quiet: bool = False,
+    check: bool = True,
+    env: Optional[dict] = None,
+    record: bool = True,
+) -> Batch:
+    """Run many argument lists through PHOENIX's ``--runs`` batch mode.
 
-    # --- launching ------------------------------------------------------
+    PHOENIX reads one whitespace-tokenised runstring per line, so every
+    argument is required to be free of whitespace.  Each run is written to
+    ``<root>/<name>_000``, ``<root>/<name>_001``, and so on.
 
-    def start(self, config, *, save_project=None, check: bool = True,
-              progress: Optional[Callable] = None, doprint: bool = True,
-              tags: Optional[dict] = None, record: bool = True) -> RunHandle:
-        binary = self.binary()
-        cfg = self._build_config(config, save_project)
-        if check:
-            cfg.validate(binary)
-        os.makedirs(cfg.workspace, exist_ok=True)
-        argv = cfg.to_argv(binary, default_project_none=(cfg.project is None))
-        if self.debug:
-            print(" ".join(argv))
-        env = self._environment(binary, cfg)
-        process = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            text=True, encoding="utf-8", errors="replace")
-        return RunHandle(process, cfg, argv, cfg.workspace, binary,
-                         device=cfg.device, progress=progress, cli=self.cli,
-                         doprint=doprint, tags=tags, record=record)
+    With ``skip_existing=True`` a line is not executed when the previous spec
+    line at the same index is identical and ``<root>/<name>_NNN`` already holds
+    a finished run.  Indices stay aligned with *runs*: skipped entries are
+    marked ``Run.skipped`` and PHOENIX is told to skip them, so the remaining
+    runs keep their original directory names.
+    """
+    executable = _resolve_binary(binary, directory)
+    prepared_runs = [_prepare_args(args, path=None) for args in runs]
+    if not prepared_runs:
+        raise ValueError("run_batch needs at least one run")
 
-    def run(self, config, *, save_project=None, check: bool = True,
-            doprint: bool = True, tags: Optional[dict] = None,
-            record: bool = True) -> RunResult:
-        handle = self.start(config, save_project=save_project, check=check,
-                            doprint=doprint, tags=tags, record=record)
-        return handle.wait()
+    if os.sep in name or (os.altsep and os.altsep in name):
+        raise ValueError("batch name must not contain path separators: %r" % name)
+
+    lines: list[str] = []
+    for run_index, prepared in enumerate(prepared_runs):
+        for token in prepared:
+            if any(char.isspace() for char in token):
+                raise ValueError(
+                    "PHOENIX --runs cannot represent whitespace in an argument "
+                    "(run %d, token %r)" % (run_index, token)
+                )
+        lines.append(" ".join(prepared))
+
+    root_path = Path(_absolute(root, cwd))
+    root_path.mkdir(parents=True, exist_ok=True)
+    spec_path = root_path / (name + ".spec.txt")
+
+    skip_indices: set[int] = set()
+    if skip_existing and spec_path.is_file():
+        from pyphoenix.results import is_complete
+
+        previous = [
+            line.strip()
+            for line in spec_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        for index, line in enumerate(lines):
+            if index >= len(previous) or previous[index] != line:
+                continue
+            if is_complete(root_path / ("%s_%03d" % (name, index))):
+                skip_indices.add(index)
+
+    spec_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    command = [
+        executable,
+        "--runs",
+        str(spec_path),
+        "path",
+        str(root_path),
+        "name",
+        name,
+    ]
+    if continue_on_error:
+        command.append("continue-on-error")
+    if skip_indices:
+        command.extend(["skip", *[str(index) for index in sorted(skip_indices)]])
+
+    run_paths = [str(root_path / ("%s_%03d" % (name, index))) for index in range(len(lines))]
+
+    sidecars: Optional[list[dict]] = None
+    started = 0.0
+    if record:
+        started = time.monotonic()
+        sidecars = []
+        for index, (prepared, run_path) in enumerate(zip(prepared_runs, run_paths)):
+            sidecar = _sidecar(prepared, [executable, *prepared], executable, cwd, run_path)
+            sidecar["skipped"] = index in skip_indices
+            sidecars.append(sidecar)
+            _write_sidecar(run_path, sidecar)
+
+    if len(skip_indices) == len(lines):
+        returncode, output = 0, ""
+    else:
+        try:
+            returncode, output = _launch(command, cwd=cwd, quiet=quiet, env=env)
+        except BaseException as exc:
+            if sidecars is not None:
+                for run_path, sidecar in zip(run_paths, sidecars):
+                    sidecar.update(
+                        finished=_now_iso(),
+                        duration_s=round(time.monotonic() - started, 3),
+                        error="%s: %s" % (type(exc).__name__, exc),
+                    )
+                    _write_sidecar(run_path, sidecar)
+            raise
+
+    if sidecars is not None:
+        finished = _now_iso()
+        duration = round(time.monotonic() - started, 3)
+        for index, (prepared, run_path, sidecar) in enumerate(
+            zip(prepared_runs, run_paths, sidecars)
+        ):
+            sidecar.update(finished=finished, duration_s=duration, batch_returncode=returncode)
+            if index in skip_indices:
+                sidecar["returncode"] = 0
+            _write_sidecar(run_path, sidecar)
+
+    batch_runs = [
+        Run(
+            args=prepared,
+            path=run_paths[index],
+            command=[executable, *prepared],
+            cwd=str(cwd) if cwd is not None else None,
+            returncode=0 if index in skip_indices else returncode,
+            stdout=output,
+            skipped=index in skip_indices,
+        )
+        for index, prepared in enumerate(prepared_runs)
+    ]
+    batch = Batch(
+        runs=batch_runs,
+        spec=str(spec_path),
+        command=command,
+        returncode=returncode,
+        stdout=output,
+        root=str(root_path),
+        name=name,
+    )
+    if check:
+        batch.check()
+    return batch

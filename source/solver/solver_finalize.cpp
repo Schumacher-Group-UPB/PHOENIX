@@ -14,5 +14,8 @@ void PHOENIX::Solver::finalize() {
     outputMatrices( 0 /*start*/, system.p.N_c /*end*/, 0 /*start*/, system.p.N_r /*end*/, 1.0 /*increment*/ );
     PHOENIX::print::info( "Caching to Files... " );
     cacheToFiles();
+    // The matrix dump above is queued; wait for it so the run's files (and any
+    // write failure the caller must see) are final when finalize() returns.
+    filehandler.waitForCompletion();
     PHOENIX::print::trace( "Solver::finalize complete" );
 }

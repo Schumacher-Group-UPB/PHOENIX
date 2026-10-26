@@ -792,6 +792,14 @@ void SimulationSession::finish() {
     system_.finishCMD();
     solver_->finalize();
 
+    // A failed matrix/table write is data loss, not a cosmetic problem: mark
+    // the run failed so the process exits non-zero (and a --runs batch aborts
+    // instead of reporting success with a 0-byte output file).
+    if ( system_.filehandler.hadWriteError() ) {
+        state_ = State::Failed;
+        error_ = "matrix output failed: " + system_.filehandler.firstWriteError();
+    }
+
     // Headless analysis: write every accumulated series / spectrum / kymograph /
     // stats table to <outputPath>/analysis/. Runs after finalize so the solver is
     // still alive but idle; the engine only reads the matrices it already synced.

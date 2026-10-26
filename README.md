@@ -51,15 +51,29 @@ for authoring your own system.
 
 ## Python interface (`pyphoenix`)
 
-The [`pyphoenix`](pyphoenix/README.md) package configures and launches PHOENIX runs
-(including parameter sweeps in parallel across GPUs) and loads/evaluates their output —
-fields and k-space, profiles and vortices, spectra, correlations/TWA, linear response,
-chunked histories and ensembles. Install it from the repository root with `pip install .`
-(see [`pyphoenix/README.md`](pyphoenix/README.md) for extras, the API quickstart and the
-output-file reference).
+The [`pyphoenix`](pyphoenix/README.md) package is a thin launcher around the solver.  It
+finds the executable, runs one argument list (or a `--runs` batch), and reads the resulting
+NumPy matrices and tracker CSVs.  Launching and reading are separate calls, so a notebook
+can re-open finished results after a restart instead of simulating again.  There is no
+configuration object or analysis library to maintain alongside PHOENIX.  Install it from
+the repository root with `pip install .` (see [`pyphoenix/README.md`](pyphoenix/README.md)
+for the API and examples).
 
 ```bash
 pip install .
+```
+
+```python
+import pyphoenix as px
+
+px.run([
+    "-headless", "--system", "gpscalar", "--N", 256, 256, "--L", 20, 20,
+    "--tmax", 500, "--output", "every", 5, "ps", "psi", "scalar",
+], path="results")
+
+runs = px.results("results")     # scans the directory, nothing is simulated
+runs.summary()
+psi = runs.latest().load("psi")
 ```
 
 ---

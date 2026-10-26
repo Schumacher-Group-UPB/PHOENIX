@@ -1,145 +1,511 @@
-"""Tests for the pyphoenix results loading/discovery helpers (synthetic)."""
+"""Tests for discovering and loading finished runs (no solver required)."""
 
-import os
-import tempfile
-import unittest
+from __future__ import annotations
+
+import json
 
 import numpy as np
+import pytest
 
-from pyphoenix import results
-from pyphoenix.project import _npy_to_ash, _write_npy
-
-
-def _write(path, text):
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
+import pyphoenix as px
 
 
-def _complex_txt(cols=2, rows=2):
-    header = "# SIZE %d %d LX 1 LY 1 DX 0.5 DY 0.5 TIME 0 :: PHOENIX_ MATRIX\n" % (cols, rows)
-    return header + "1 2\n3 4\n" + "10 20\n30 40\n"
+def _manifest(*, created="2026-01-01T00:00:00Z", grid=(8, 8), outputs=("psi",), system="gpscalar"):
+    return {
+        "schema": 1,
+        "phoenix_version": "test",
+        "created": created,
+        "backend": "cuda",
+        "device": {"index": 0, "name": "Test GPU"},
+        "precision": "fp32",
+        "grid": {
+            "N": list(grid),
+            "L": [20.0, 20.0],
+            "boundary": ["periodic", "periodic"],
+            "subgrids": [1, 1],
+        },
+        "iterator": "RK4",
+        "rng": {"engine": "philox", "seed": 7},
+        "system": {"name": system, "hash": "deadbeef"},
+        "outputs": {
+            "matrices": list(outputs),
+            "scalars": ["t"],
+            "analysis": [],
+            "history": False,
+        },
+    }
 
 
-class LatestDirTest(unittest.TestCase):
-    def test_prefers_newest_run_folder(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "run_001"))
-            os.makedirs(os.path.join(d, "run_002"))
-            self.assertEqual(results.latest_dir(d), os.path.join(d, "run_002"))
-
-    def test_workspace_when_no_run_folder(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "a.txt"), "x")
-            self.assertEqual(results.latest_dir(d), d)
-
-
-class FindTest(unittest.TestCase):
-    def test_priority_exact_prefix_substring(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "wavefunction_plus.txt"), "x")
-            _write(os.path.join(d, "wavefunction_minus.txt"), "x")
-            _write(os.path.join(d, "wavefunction.txt"), "x")
-            self.assertEqual(os.path.basename(results.find(d, "wavefunction")),
-                             "wavefunction.txt")
-            os.remove(os.path.join(d, "wavefunction.txt"))
-            self.assertEqual(os.path.basename(results.find(d, "wavefunction")),
-                             "wavefunction_plus.txt")
-
-    def test_exact_refuses_prefix(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "wavefunction_plus.txt"), "x")
-            with self.assertRaises(FileNotFoundError):
-                results.find(d, "wavefunction", exact=True)
-
-    def test_csv_is_findable_and_loadable(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "psi_wave_stats.csv"),
-                   "time_ps,max_abs,max_abs2,min_re,max_re,min_im,max_im,mean_abs\n"
-                   "0,1,1,-1,1,-1,1,0.5\n1,2,4,-2,2,-2,2,1.0\n")
-            path = results.find(d, "psi_wave_stats")
-            self.assertTrue(path.endswith(".csv"))
-            parsed = results.load(d, "psi_wave_stats")
-            np.testing.assert_allclose(parsed["max_abs"], [1.0, 2.0])
-
-    def test_manifest_is_ignored(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "manifest.json"), "{}")
-            _write(os.path.join(d, "scalar.txt"), "index t\n0 1\n")
-            self.assertEqual(os.path.basename(results.latest_file(d)), "scalar.txt")
+def _make_run(
+    root,
+    name,
+    *,
+    created="2026-01-01T00:00:00Z",
+    outputs=("psi",),
+    scalar=True,
+    manifest=True,
+    launch=None,
+    grid=(8, 8),
+):
+    path = root / name
+    path.mkdir(parents=True)
+    if manifest:
+        (path / "manifest.json").write_text(
+            json.dumps(_manifest(created=created, outputs=outputs, grid=grid)), encoding="utf-8"
+        )
+    if outputs:
+        np.save(path / "psi.npy", np.eye(2), allow_pickle=False)
+    if scalar:
+        (path / "scalar.txt").write_text("index t\n0 0\n", encoding="utf-8")
+        (path / "times.txt").write_text("iteration Main-Loop\n0 0.1\n", encoding="utf-8")
+    if launch is not None:
+        (path / "pyphoenix.json").write_text(json.dumps(launch), encoding="utf-8")
+    return path
 
 
-class LoadTest(unittest.TestCase):
-    def test_complex_matrix_txt(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "wavefunction_plus.txt"), _complex_txt())
-            got = results.load(d, "wavefunction")
-            self.assertEqual(got.shape, (2, 2))
-            self.assertTrue(np.iscomplexobj(got))
-            np.testing.assert_allclose(got[0, 0], 1 + 10j)
-
-    def test_real_matrix_txt(self):
-        with tempfile.TemporaryDirectory() as d:
-            header = "# SIZE 2 2 LX 1 LY 1 DX 0.5 DY 0.5 TIME 0 :: PHOENIX_ MATRIX\n"
-            _write(os.path.join(d, "potential_plus.txt"), header + "1 2\n3 4\n")
-            got = results.load(d, "potential")
-            self.assertFalse(np.iscomplexobj(got))
-            np.testing.assert_allclose(got, [[1, 2], [3, 4]])
-
-    def test_npy_and_ash(self):
-        arr = np.arange(4, dtype=np.float64).reshape(2, 2)
-        for name, payload in (("matrix.npy", _write_npy(arr)),
-                              ("matrix.ash", _npy_to_ash(_write_npy(arr)))):
-            with tempfile.TemporaryDirectory() as d:
-                with open(os.path.join(d, name), "wb") as handle:
-                    handle.write(payload)
-                np.testing.assert_array_equal(results.load(d, "matrix"), arr)
-
-    def test_latest_when_no_query(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "scalar.txt"), "index t\n0 1\n1 2\n")
-            cols = results.load(d)
-            self.assertIn("t", cols)
-
-    def test_load_all(self):
-        with tempfile.TemporaryDirectory() as d:
-            _write(os.path.join(d, "wavefunction_plus.txt"), _complex_txt())
-            _write(os.path.join(d, "wavefunction_minus.txt"), _complex_txt())
-            got = results.load_all(d, "wavefunction")
-            self.assertEqual(sorted(got), ["wavefunction_minus", "wavefunction_plus"])
-
-    def test_load_none_raises(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(FileNotFoundError):
-                results.load(d, "wavefunction")
+def _sidecar(args, path, **extra):
+    payload = {
+        "schema": 1,
+        "pyphoenix_version": "0.8.0",
+        "args": list(args),
+        "command": ["PHOENIX", *args],
+        "path": str(path),
+        "started": "2026-01-01T00:00:00Z",
+        "finished": "2026-01-01T00:00:01Z",
+        "returncode": 0,
+    }
+    payload.update(extra)
+    return payload
 
 
-class TableTest(unittest.TestCase):
-    def test_whitespace(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "scalar.txt")
-            _write(path, "index max t \n0 0.5 1.5 \n1 0.6 2.5 \n")
-            cols = results.read_table(path)
-            self.assertEqual(list(cols), ["index", "max", "t"])
-            np.testing.assert_allclose(cols["t"], [1.5, 2.5])
+ARGS_A = [
+    "-headless",
+    "--system",
+    "gpscalar",
+    "g_c",
+    "6e-06",
+    "--N",
+    "256",
+    "256",
+    "--tmax",
+    "2000",
+    "--outputFileType",
+    "npy",
+]
+ARGS_B = [
+    "-headless",
+    "--system",
+    "gpscalar",
+    "g_c",
+    "1.0",
+    "--N",
+    "256",
+    "256",
+    "--tmax",
+    "3000",
+    "--outputFileType",
+    "npy",
+]
 
-    def test_comma(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "table.csv")
-            _write(path, "a,b\n1,2\n3,4\n")
-            cols = results.read_table(path)
-            np.testing.assert_allclose(cols["b"], [2.0, 4.0])
+
+# ---------------------------------------------------------------------------
+# discovery
+# ---------------------------------------------------------------------------
 
 
-class ListTest(unittest.TestCase):
-    def test_list_and_print(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "run_001"))
-            _write(os.path.join(d, "run_001", "scalar.txt"), "index\n0\n")
-            entries = results.list_results(d)
-            names = [rel for rel, _s, _m in entries]
-            self.assertIn("scalar.txt", names)
-            self.assertEqual(results.print_results(d), entries)
+def test_single_run_directory_is_a_collection_of_one(tmp_path):
+    path = _make_run(tmp_path, "results")
+    runs = px.results(path)
+
+    assert isinstance(runs, px.Results)
+    assert len(runs) == 1
+    assert runs.latest().path == str(path.resolve())
+    assert runs.get(0).name == "results"
+    assert runs.one().complete
+    assert runs.first().system == "gpscalar"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_batch_root_uses_the_spec_for_arguments(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(
+        " ".join(ARGS_A) + "\n" + " ".join(ARGS_B) + "\n", encoding="utf-8"
+    )
+    _make_run(root, "scan_000", created="2026-01-01T00:00:00Z")
+    _make_run(root, "scan_001", created="2026-01-01T00:01:00Z")
+
+    runs = px.results(root)
+
+    assert len(runs) == 2
+    assert runs[0].args == ARGS_A
+    assert runs[1].args == ARGS_B
+    assert runs.latest().name == "scan_001"
+    assert runs.get(["g_c", "1.0"]).one().name == "scan_001"
+    assert runs.get(["g_c", 6e-6]).one().name == "scan_000"  # numeric tolerance
+    assert len(runs.get(g_c="1")) == 1
+    assert len(runs.get([("g_c", "1.0"), ("--N", "256")])) == 1
+    assert len(runs.get([("g_c", "1.0"), ("--N", "512")])) == 0
+    assert len(runs.get(tmax=3000)) == 1
+    assert len(runs.get(N="256")) == 2
+    assert len(runs.get(["--system", "gpscalar"])) == 2
+
+
+def test_sidecar_arguments_win_over_the_spec(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(" ".join(ARGS_A) + "\n", encoding="utf-8")
+    path = _make_run(root, "scan_000")
+    (path / "pyphoenix.json").write_text(
+        json.dumps(_sidecar(ARGS_B, path)), encoding="utf-8"
+    )
+
+    assert px.results(root).one().args == ARGS_B
+
+
+def test_phoenix_batch_manifest_supplies_status_and_args(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    _make_run(root, "scan_000", created="2026-01-01T00:00:00Z")
+    _make_run(root, "scan_001" , outputs=(), scalar=False, manifest=True)
+    _make_run(root, "scan_002")
+    (root / "scan.manifest.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "name": "scan",
+                "runs": [
+                    {
+                        "id": "000",
+                        "path": str(root / "scan_000"),
+                        "status": "done",
+                        "runstring": "--system gpscalar g_c 6e-06 --N 256 256 --tmax 2000",
+                    },
+                    {
+                        "id": "001",
+                        "path": str(root / "scan_001"),
+                        "status": "failed",
+                        "runstring": "--system gpscalar g_c 1.0 --tmax 3000",
+                    },
+                    {
+                        "id": "002",
+                        "path": str(root / "scan_002"),
+                        "status": "skipped",
+                        "runstring": "--system gpscalar g_c 2.0 --tmax 4000",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    runs = px.results(root)
+    assert len(runs) == 3
+    assert runs[0].status == "complete"
+    assert runs[1].status == "failed"
+    assert runs[2].skipped
+    assert runs[2].complete
+    assert runs[1].args[:2] == ["--system", "gpscalar"]
+    assert runs.get(g_c="2.0").one().name == "scan_002"
+
+
+def test_nested_tree_is_scanned(tmp_path):
+    first = tmp_path / "campaign" / "a"
+    second = tmp_path / "campaign" / "b"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    _make_run(first, "run_001")
+    _make_run(second, "run_002")
+
+    runs = px.results(tmp_path / "campaign")
+    assert [item.name for item in runs] == ["run_001", "run_002"]
+
+
+def test_history_and_analysis_are_not_mistaken_for_runs(tmp_path):
+    path = _make_run(tmp_path, "results")
+    history = path / "timeoutput"
+    history.mkdir()
+    np.save(history / "psi_0.1.npy", np.eye(2), allow_pickle=False)
+    analysis = path / "analysis"
+    analysis.mkdir()
+    (analysis / "psi_stats.csv").write_text("time_ps,max_abs\n0,1\n", encoding="utf-8")
+
+    assert len(px.results(tmp_path)) == 1
+
+
+def test_corrupt_manifest_is_tolerated(tmp_path):
+    path = tmp_path / "legacy"
+    path.mkdir()
+    (path / "manifest.json").write_text("{not json", encoding="utf-8")
+    (path / "scalar.txt").write_text("index t\n0 0\n", encoding="utf-8")
+    (path / "times.txt").write_text("iteration Main-Loop\n0 0.1\n", encoding="utf-8")
+
+    runs = px.results(tmp_path)
+    assert len(runs) == 1
+    assert runs.one().status == "complete"
+    assert runs.one().args == []
+
+
+def test_missing_path_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        px.results(tmp_path / "does-not-exist")
+
+
+# ---------------------------------------------------------------------------
+# selection
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def scan(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    (root / "scan.spec.txt").write_text(
+        " ".join(ARGS_A) + "\n" + " ".join(ARGS_B) + "\n", encoding="utf-8"
+    )
+    _make_run(root, "scan_000", created="2026-01-01T00:00:00Z")
+    _make_run(root, "scan_001", created="2026-01-01T00:01:00Z")
+    return px.results(root)
+
+
+def test_get_returns_a_result_for_an_index(scan):
+    assert isinstance(scan.get(0), px.Result)
+    assert scan.get(-1).name == "scan_001"
+    with pytest.raises(IndexError):
+        scan.get(99)
+
+
+def test_get_returns_results_for_filters(scan):
+    assert isinstance(scan.get("scan_0.*"), px.Results)
+    assert isinstance(scan.get(["g_c", "1.0"]), px.Results)
+    assert len(scan.get(slice(0, 1))) == 1
+    assert len(scan.get(r"scan_000")) == 1
+    assert len(scan.get(r"nomatch")) == 0
+    assert not scan.get(r"nomatch")
+    assert len(scan.get(lambda run: run.complete)) == 2
+    assert len(scan.get()) == 2
+    assert len(scan[0:2]) == 2
+
+
+def test_get_accepts_compiled_regex(scan):
+    import re
+
+    assert scan.get(re.compile("_001$")).one().name == "scan_001"
+
+
+def test_get_keyword_and_pair_queries_are_anded(scan):
+    assert len(scan.get(g_c="1.0", tmax="2000")) == 0
+    assert len(scan.get(g_c="1.0", tmax="3000")) == 1
+    assert len(scan.get([("g_c", "1.0")], tmax="3000")) == 1
+
+
+def test_one_rejects_an_ambiguous_selection(scan):
+    with pytest.raises(LookupError):
+        scan.one()
+    with pytest.raises(LookupError):
+        scan.get("nothing").one()
+
+
+def test_closest_matches_numerically(scan):
+    assert scan.closest(tmax=2900).name == "scan_001"
+    assert scan.closest(tmax=2100).name == "scan_000"
+    with pytest.raises(TypeError):
+        scan.closest(system="gpscalar")
+    with pytest.raises(LookupError):
+        scan.closest(missing=1.0)
+
+
+def test_tail(scan):
+    assert len(scan.tail(1)) == 1
+    assert scan.tail(1).one().name == "scan_001"
+
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+
+def test_status_variants(tmp_path):
+    _make_run(tmp_path, "complete")
+    _make_run(tmp_path, "incomplete", outputs=(), scalar=False)
+    failed = _make_run(tmp_path, "failed")
+    (failed / "pyphoenix.json").write_text(
+        json.dumps(_sidecar(ARGS_A, failed, returncode=1)), encoding="utf-8"
+    )
+    unknown = tmp_path / "unknown"
+    unknown.mkdir()
+    (unknown / "pyphoenix.json").write_text(
+        json.dumps(_sidecar(ARGS_A, unknown)), encoding="utf-8"
+    )
+
+    runs = px.results(tmp_path)
+    by_name = {item.name: item for item in runs}
+    assert by_name["complete"].status == "complete"
+    assert by_name["incomplete"].status == "incomplete"
+    assert by_name["failed"].status == "failed"
+    assert by_name["unknown"].status == "unknown"
+    assert [item.name for item in runs.get(status="failed")] == ["failed"]
+    assert len(runs.get(complete=True)) == 0  # not a metadata key
+
+
+def test_metadata_is_searchable_without_arguments(tmp_path):
+    _make_run(tmp_path, "run_001", grid=(64, 64))
+
+    runs = px.results(tmp_path)
+    assert len(runs.get(system="gpscalar")) == 1
+    assert len(runs.get(precision="fp32")) == 1
+    assert len(runs.get(seed=7)) == 1
+    assert len(runs.get(N=64)) == 1
+    assert len(runs.get(N=65)) == 0
+    assert len(runs.get(boundary="periodic")) == 1
+
+
+# ---------------------------------------------------------------------------
+# loading
+# ---------------------------------------------------------------------------
+
+
+def test_result_loads_matrices_tables_analysis_and_history(tmp_path):
+    path = _make_run(tmp_path, "results")
+    np.save(path / "psi_fft.npy", np.full((2, 2), 3.0), allow_pickle=False)
+    (path / "scalar.txt").write_text("index t\n0 0\n", encoding="utf-8")
+    analysis = path / "analysis"
+    analysis.mkdir()
+    (analysis / "psi_norm_stats.csv").write_text("time_ps,max_abs\n0,1\n", encoding="utf-8")
+    history = path / "timeoutput"
+    history.mkdir()
+    for time in ("0.200000", "0.100000"):
+        np.save(history / ("psi_" + time + ".npy"), np.full((1, 1), float(time)),
+                allow_pickle=False)
+        np.save(history / ("psi_fft_" + time + ".npy"), np.full((1, 1), 99.0),
+                allow_pickle=False)
+
+    result = px.results(tmp_path).one()
+
+    np.testing.assert_array_equal(result.load("psi"), np.eye(2))
+    np.testing.assert_array_equal(result.load("psi.npy"), np.eye(2))
+    assert set(result.load_all()) == {"psi", "psi_fft"}
+    np.testing.assert_array_equal(result.load_table()["t"], [0.0])
+    np.testing.assert_array_equal(result.load_analysis("psi_norm_stats")["max_abs"], [1.0])
+    assert set(result.load_analysis()) == {"psi_norm_stats"}
+    assert result.history_times("psi") == [0.1, 0.2]
+    assert [float(frame[0, 0]) for frame in result.history("psi")] == [0.1, 0.2]
+    assert len(result.history()) == 4
+
+
+def test_load_does_not_fall_back_to_a_child_matrix(tmp_path):
+    path = _make_run(tmp_path, "results", outputs=())
+    np.save(path / "psi_fft.npy", np.eye(2), allow_pickle=False)
+
+    with pytest.raises(FileNotFoundError):
+        px.results(tmp_path).one().load("psi")
+
+
+def test_load_rejects_an_ambiguous_match(tmp_path):
+    path = _make_run(tmp_path, "results", outputs=())
+    np.save(path / "a_psi.npy", np.eye(2), allow_pickle=False)
+    np.save(path / "b_psi.npy", np.eye(2), allow_pickle=False)
+
+    with pytest.raises(FileNotFoundError):
+        px.results(tmp_path).one().load("psi")
+
+
+# ---------------------------------------------------------------------------
+# reporting
+# ---------------------------------------------------------------------------
+
+
+def test_summary_prints_identity_and_varying_columns(scan, capsys):
+    rows = scan.summary()
+    output = capsys.readouterr().out
+
+    assert len(rows) == 2
+    assert "PHOENIX results: 2 run(s)" in output
+    assert "g_c" in output
+    assert "scan_000" in output and "scan_001" in output
+
+
+def test_summary_handles_an_empty_selection(tmp_path, capsys):
+    rows = px.results(tmp_path).summary()
+    assert rows == []
+    assert "no PHOENIX runs found" in capsys.readouterr().out
+
+
+def test_result_summary_reports_shapes_and_config(scan, capsys):
+    scan.get(0).summary()
+    output = capsys.readouterr().out
+    assert "scan_000" in output
+    assert "gpscalar" in output
+    assert "2x2" in output
+    assert "--tmax" in output
+
+
+def test_to_dicts(scan):
+    rows = scan.to_dicts()
+    assert rows[0]["name"] == "scan_000"
+    assert rows[0]["status"] == "complete"
+    assert rows[0]["precision"] == "fp32"
+    assert rows[0]["config"]["--tmax"] == ["2000"]
+
+
+def test_to_dataframe_requires_pandas(scan, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "pandas":
+            raise ImportError("no pandas")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(ImportError):
+        scan.to_dataframe()
+
+
+def test_config_view_keeps_raw_cli_values(scan):
+    config = scan.get(0).config
+    assert config["g_c"] == ["6e-06"]
+    assert config["--N"] == ["256", "256"]
+    assert config["--tmax"] == ["2000"]
+    assert "-headless" in config
+    assert config["--system"] == ["gpscalar"]
+
+
+def test_split_args_preserves_quoted_spaces_and_backslashes():
+    from pyphoenix.results import _split_args
+
+    tokens = _split_args(r'--path "C:\my results" --name x')
+    assert tokens == ["--path", r"C:\my results", "--name", "x"]
+
+
+def test_repeated_scalar_flag_is_last_wins():
+    from pyphoenix.results import _config_from_args
+
+    config = _config_from_args(["--tmax", "1.0", "--tmax", "0.5"])
+    assert config["--tmax"] == ["0.5"]
+
+
+def test_repeated_structured_flag_keeps_every_value():
+    from pyphoenix.results import _config_from_args
+
+    config = _config_from_args(
+        ["--envelope", "pump", "load", "a.npy", "--envelope", "potential", "load", "b.npy"]
+    )
+    assert config["--envelope"] == ["pump", "load", "a.npy", "potential", "load", "b.npy"]
+
+
+def test_appended_override_filters_on_the_effective_value(tmp_path):
+    root = tmp_path / "runs"
+    root.mkdir()
+    base = ["--system", "gpscalar", "--tmax", "1.0", "--N", "16", "16"]
+    (root / "scan.spec.txt").write_text(
+        " ".join([*base, "--tmax", "0.5"]) + "\n" + " ".join(base) + "\n",
+        encoding="utf-8",
+    )
+    _make_run(root, "scan_000", created="2026-01-01T00:00:00Z")
+    _make_run(root, "scan_001", created="2026-01-01T00:01:00Z")
+
+    runs = px.results(root)
+    assert runs.get(0).config["--tmax"] == ["0.5"]
+    assert runs.get(tmax="1.0").one().name == "scan_001"
+    assert runs.get(tmax="0.5").one().name == "scan_000"

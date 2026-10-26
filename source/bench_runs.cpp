@@ -1,15 +1,29 @@
 #include "bench_runs.hpp"
 
+#include "dsl/kernel_format.hpp"
 #include "harness.hpp"
 #include "misc/print.hpp"
 #include "system/phoenix_cli.hpp"
+#include "system/system_parameters.hpp"
 
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <ctime>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#ifndef PHOENIX_VERSION
+#define PHOENIX_VERSION "unknown"
+#endif
+#ifndef GIT_COMMIT
+#define GIT_COMMIT "unknown"
+#endif
 
 namespace PHOENIX::BenchRuns {
 
@@ -47,6 +61,43 @@ std::string zeroPad( int n ) {
     return os.str();
 }
 
+/** @brief Current UTC time as an ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` string. */
+std::string nowIso() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t( now );
+    std::tm tm{};
+#if defined( _WIN32 )
+    gmtime_s( &tm, &t );
+#else
+    gmtime_r( &t, &tm );
+#endif
+    std::ostringstream os;
+    os << std::put_time( &tm, "%Y-%m-%dT%H:%M:%SZ" );
+    return os.str();
+}
+
+/**
+ * @brief Write the batch manifest through a sibling temp file.
+ *
+ * The manifest is a convenience for consumers (pyphoenix, HPC tooling): it
+ * records one entry per spec line, refreshed after every run so a crash keeps
+ * the finished entries. Never let a write failure fail the batch.
+ */
+void writeBatchManifest( const std::string& path, const nlohmann::json& doc ) {
+    try {
+        const std::string tmp = path + ".tmp";
+        {
+            std::ofstream f( tmp );
+            if ( !f.is_open() ) return;
+            f << doc.dump( 2 );
+        }
+        std::error_code ec;
+        std::filesystem::remove( path, ec );
+        std::filesystem::rename( tmp, path, ec );
+    } catch ( ... ) {
+    }
+}
+
 } // namespace
 
 int run( const SystemParameters& system ) {
@@ -78,16 +129,54 @@ int run( const SystemParameters& system ) {
 
     const std::string name = cfg.name.empty() ? std::string( "run" ) : cfg.name;
 
+    // Batch manifest: <root>/<name>.manifest.json. Named after the batch so
+    // several batches can share a root without overwriting each other's index.
+    const std::string manifest_path = root + name + ".manifest.json";
+    nlohmann::json batch_doc;
+    batch_doc["schema"]          = 1;
+    batch_doc["name"]            = name;
+    batch_doc["spec"]            = cfg.spec;
+    batch_doc["created"]         = nowIso();
+    batch_doc["phoenix_version"] = std::string( PHOENIX_VERSION );
+    batch_doc["git_commit"]      = std::string( GIT_COMMIT );
+    batch_doc["runs"]            = nlohmann::json::array();
+    writeBatchManifest( manifest_path, batch_doc );
+
     PHOENIX::print::info( "Production batch: " + std::to_string( configs.size() ) + " run(s) from '" +
                           cfg.spec + "' into '" + root + "'" +
                           ( cfg.continue_on_error ? "  (continue-on-error)" : "" ) );
+    PHOENIX::print::info( "Batch manifest: " + manifest_path );
 
     int failures = 0;
+    int skipped  = 0;
     int index    = 0;
     for ( const auto& toks : configs ) {
-        const std::string run_dir = root + name + "_" + zeroPad( index ) + "/";
+        const std::string id      = zeroPad( index );
+        const std::string run_dir = root + name + "_" + id + "/";
         std::filesystem::create_directories( run_dir, ec );
 
+        // A skipped line still reserves its index (and therefore its directory
+        // name) so a resumed batch keeps every run where it was. pyphoenix's
+        // `skip_existing=True` fills this list.
+        if ( std::find( cfg.skip.begin(), cfg.skip.end(), index ) != cfg.skip.end() ) {
+            batch_doc["runs"].push_back( { { "id", id },
+                                           { "path", run_dir },
+                                           { "status", "skipped" },
+                                           { "finished", nowIso() } } );
+            writeBatchManifest( manifest_path, batch_doc );
+            PHOENIX::print::info( "[" + std::to_string( index + 1 ) + "/" +
+                                  std::to_string( configs.size() ) + "] " + run_dir + "  (skipped)" );
+            ++skipped;
+            ++index;
+            continue;
+        }
+
+        batch_doc["runs"].push_back( { { "id", id },
+                                       { "path", run_dir },
+                                       { "status", "running" },
+                                       { "started", nowIso() } } );
+        const std::size_t slot = batch_doc["runs"].size() - 1;
+        writeBatchManifest( manifest_path, batch_doc );
         std::vector<std::string> args;
         args.reserve( toks.size() + 3 );
         args.push_back( "phoenix" );
@@ -101,17 +190,40 @@ int run( const SystemParameters& system ) {
 
         PHOENIX::print::info( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) +
                               "] " + run_dir );
+
+        const auto started = std::chrono::steady_clock::now();
         int rc = 1;
+        std::string error;
         try {
             SystemParameters run_system( (int)argv.size(), argv.data() );
+            // Identity is recorded BEFORE the run so a crash still leaves a
+            // reproducible entry behind.
+            batch_doc["runs"][slot]["runstring"] = run_system.toRunstring();
+            batch_doc["runs"][slot]["system"]    = run_system.system_name;
+            batch_doc["runs"][slot]["precision"] = DSL::precisionCeilingName( run_system.precision );
+            batch_doc["runs"][slot]["backend"]   = run_system.backend;
+            batch_doc["runs"][slot]["device"]    = run_system.cuda_device;
+            writeBatchManifest( manifest_path, batch_doc );
             rc = PHOENIX::Harness::runSimulation( run_system, PHOENIX::ProjectDirective{} );
         } catch ( const std::exception& e ) {
-            PHOENIX::print::error( "Run " + std::to_string( index ) + " failed: " + std::string( e.what() ) );
+            error = e.what();
+            PHOENIX::print::error( "Run " + std::to_string( index ) + " failed: " + error );
             rc = 1;
         } catch ( ... ) {
+            error = "unknown exception";
             PHOENIX::print::error( "Run " + std::to_string( index ) + " failed: unknown exception" );
             rc = 1;
         }
+
+        const double duration =
+            std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+        auto& record = batch_doc["runs"][slot];
+        record["status"]      = rc == 0 ? "done" : "failed";
+        record["returncode"]  = rc;
+        record["finished"]    = nowIso();
+        record["duration_s"]  = duration;
+        if ( !error.empty() ) record["error"] = error;
+        writeBatchManifest( manifest_path, batch_doc );
 
         if ( rc != 0 ) {
             ++failures;
@@ -125,7 +237,8 @@ int run( const SystemParameters& system ) {
     }
 
     PHOENIX::print::info( "Production batch finished: " + std::to_string( index ) + " run(s) executed, " +
-                          std::to_string( failures ) + " failure(s)" );
+                          std::to_string( failures ) + " failure(s)" +
+                          ( skipped > 0 ? ", " + std::to_string( skipped ) + " skipped" : "" ) );
     return failures == 0 ? 0 : 1;
 }
 
