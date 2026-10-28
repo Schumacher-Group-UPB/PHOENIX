@@ -48,6 +48,8 @@ reimplementing it in NumPy:
 | 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
 | 4 — Monte Carlo | `--fft`, `--matrixStats`, `--historyMatrix`, `--runs` batch campaign |
 | 5 — linear response | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
+| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--historyMatrix` orbit window, `--runs` scans and ensembles |
+| benchmark — Figs. 4 and 5 of the paper | `--harness` step timing, `--benchmark kernels` isolated kernel timing |
 
 1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  
    Explore the stability of topological corner states in large AAH-SSH potential lattices using efficient time-domain simulations.
@@ -61,9 +63,29 @@ reimplementing it in NumPy:
 4. [Example 4: Phase-Space Sampling and Quantum-State Tomography](example_4/README.md)  
    Analyzes quantum coherence and statistical properties of polariton condensates using Monte Carlo simulations.
 
+# Benchmarking
+
+[Benchmark: reproducing Figs. 4 and 5 of the PHOENIX paper](benchmark/README.md)  
+Measures the grid point update rate of one device for both compute backends
+(CUDA and Vulkan), fp32 and fp64, over the paper's subgrid layouts, and the
+per-kernel rates from `--benchmark kernels`. Nothing is timed in Python: the
+notebook drives `--harness` and `--benchmark kernels` and plots what they
+report. [`benchmark/example_plain.ipynb`](benchmark/example_plain.ipynb)
+reproduces the same Fig. 4 from plain headless runs and compares the two, so the
+harness itself can be checked, and
+[`benchmark/example_old.ipynb`](benchmark/example_old.ipynb) repeats the
+measurement against the archived v0.3.2 baseline binary. See
+[`benchmark/example.ipynb`](benchmark/example.ipynb).
+
 # Selected further applications
    
 1. [Exceptional rings in nonlinear non-Hermitian planar optical microcavities](example_5/README.md) [![arXiv](https://img.shields.io/badge/arXiv-2507.07099-b31b1b.svg)](https://arxiv.org/abs/2507.07099)  
    Analyzes linear response of spin-orbit coupled microresonators with circular dichroism.
    The Python notebook is [`example_5/example.ipynb`](example_5/example.ipynb); the original
    MATLAB script is kept alongside it as `example_5/example.m`.
+
+2. [Dynamics of Phase Defects Trapped in Optically Imprinted Orbits in Dissipative Binary Polariton Condensates](example_6/README.md) [![arXiv](https://img.shields.io/badge/arXiv-2112.09415-b31b1b.svg)](https://arxiv.org/abs/2112.09415)  
+   Traces Magnus-force driven vortex circulation, frozen dark solutions and the snake
+   instability in ring lattices imprinted by a radially modulated pump, including the
+   collective motion of vortex constellations. The Python notebook is
+   [`example_6/example.ipynb`](example_6/example.ipynb).

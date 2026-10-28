@@ -522,7 +522,25 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             PHOENIX::print::debug( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
-            auto spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
+            // `pol` is optional here: a per-component slot (initial_state_plus,
+            // pump_minus, ...) has exactly one target, so the token is only a
+            // relic of the shared-slot grammar. Consume it when it really is a
+            // polarization name, otherwise leave it for the next keyword.
+            std::string spol = "both";
+            if ( index < argc && argv[index] ) {
+                const std::string tok = argv[index];
+                bool is_pol = !tok.empty();
+                for ( std::size_t start = 0; is_pol && start <= tok.size(); ) {
+                    const std::size_t plus = tok.find( '+', start );
+                    const std::string part = ( plus == std::string::npos )
+                                                 ? tok.substr( start )
+                                                 : tok.substr( start, plus - start );
+                    if ( part != "plus" && part != "minus" && part != "both" ) is_pol = false;
+                    if ( plus == std::string::npos ) break;
+                    start = plus + 1;
+                }
+                if ( is_pol ) spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
+            }
             ret.addSpacial( path, amp, sbehavior, spol );
         } else {
             index--;

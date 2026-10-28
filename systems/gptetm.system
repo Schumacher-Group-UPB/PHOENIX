@@ -8,6 +8,11 @@
 // `--envelope pulse_plus+pulse_minus ...` populates both with the same
 // parameters. The parser synthesizes `<name>_amp` / `<name>_amp_next` and
 // `n_<name>` for every `& envelope` matrix.
+//
+// Initial states are per component: `initial_state_plus` feeds `psi_plus` and
+// `initial_state_minus` feeds `psi_minus`. A shared `initial_state` slot is
+// kept (and layered into both) only for older runstrings; it adds to whatever
+// the component slots already provide.
 
 -- System --
 name        : gptetm
@@ -62,13 +67,17 @@ dt_default           : float64 = FORMULA(0.5 * dx * dy / (m_e / e_e * 1e8 / m_ef
 // slot `psi_*_fft`. The `n_*` reservoirs are advanced by the solver but
 // excluded from the adaptive error norm (`& error_exclude`).
 psi_plus          : complex64 | complex32 = 0.0 & state & output & normalize & label "Psi+" & group psi
-                  & fft mask fft_mask_plus & init envelope initial_state
+                  & fft mask fft_mask_plus & init envelope initial_state_plus
+                  & init envelope initial_state
 psi_minus         : complex64 | complex32 = 0.0 & state & output & normalize & label "Psi-" & group psi
-                  & fft mask fft_mask_minus & init envelope initial_state
+                  & fft mask fft_mask_minus & init envelope initial_state_minus
+                  & init envelope initial_state
 n_plus            : complex64 | complex32 = 0.0 & state & output & normalize & label "n+" & group n
                   & error_exclude & only_when PHOENIX_USE_RESERVOIR & init envelope initial_reservoir
 n_minus           : complex64 | complex32 = 0.0 & state & output & normalize & label "n-" & group n
                   & error_exclude & only_when PHOENIX_USE_RESERVOIR & init envelope initial_reservoir
+initial_state_plus  : complex64 | complex32 = 0.0 & input & envelope
+initial_state_minus : complex64 | complex32 = 0.0 & input & envelope
 initial_state     : complex64 | complex32 = 0.0 & input & envelope
 initial_reservoir : complex64 | complex32 = 0.0 & input & envelope
 pump_plus         : float64 | float32 | float16 = 0.0 & input & envelope & label "pump+" & group pump
