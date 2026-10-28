@@ -1,0 +1,61 @@
+![banner.png](../../resources/banner.png)
+
+# Reproductions
+
+Full research notebooks. Each folder reproduces a published result - the
+figures of a paper - with the complete physics: a bespoke potential or pump
+built in Python, a production-size grid, and a scan or ensemble where the paper
+has one. These are the notebooks to read when you want to see PHOENIX used the
+way a research group uses it; for one-flag-at-a-time demonstrations see
+[`../unit/`](../unit/README.md), and for performance figures see
+[`../benchmark/`](../benchmark/README.md).
+
+Every notebook drives the solver through its native instrumentation rather than
+reimplementing the analysis in NumPy:
+
+| Example | Native features |
+|---|---|
+| 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--historyMatrix` |
+| 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
+| 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
+| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--historyMatrix`, `--runs` batch campaign |
+| 5 — linear response | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
+| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--historyMatrix` orbit window, `--runs` scans and ensembles |
+
+## Running a reproduction
+
+The prerequisites are the same as for every example folder: a built
+`bin/PHOENIX` / `bin/PHOENIX.exe` and `pip install .` from the repository root
+(or just run from a checkout - every notebook adds the root to `sys.path`). Run
+a notebook from its own directory or from the repository root; run data lands
+in that folder's `runs/` (git-ignored) and a re-executed analysis cell reads the
+existing run instead of simulating again.
+
+These notebooks are sized like research, not like demos: expect minutes per
+simulation, and a `--runs` scan can take tens of minutes. Each notebook's
+README says what it produces and how long it takes.
+
+## Index
+
+1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  
+   Explore the stability of topological corner states in large AAH-SSH potential lattices using efficient time-domain simulations.
+
+2. [Example 2: Algorithm-Assisted Localization of Exceptional Points](example_2/README.md)  
+   Demonstrates the localization of exceptional points in reservoir-coupled polariton condensates using numerical optimization.
+
+3. [Example 3: Localized Vortices in Spinor Polariton Condensates](example_3/README.md)  
+   Investigates the formation and classification of vortex states with spin-orbit coupling in spinor polariton condensates.
+
+4. [Example 4: Phase-Space Sampling and Quantum-State Tomography](example_4/README.md)  
+   Analyzes quantum coherence and statistical properties of polariton condensates using Monte Carlo simulations.
+
+5. [Exceptional rings in nonlinear non-Hermitian planar optical microcavities](example_5/README.md) [![arXiv](https://img.shields.io/badge/arXiv-2507.07099-b31b1b.svg)](https://arxiv.org/abs/2507.07099)  
+   Analyzes linear response of spin-orbit coupled microresonators with circular dichroism.
+   The Python notebook is [`example_5/example.ipynb`](example_5/example.ipynb); the original
+   MATLAB script is kept alongside it as `example_5/example.m`.
+
+6. [Dynamics of Phase Defects Trapped in Optically Imprinted Orbits in Dissipative Binary Polariton Condensates](example_6/README.md) [![arXiv](https://img.shields.io/badge/arXiv-2112.09415-b31b1b.svg)](https://arxiv.org/abs/2112.09415)  
+   Traces Magnus-force driven vortex circulation, frozen dark solutions and the snake
+   instability in ring lattices imprinted by a radially modulated pump, including the
+   collective motion of vortex constellations. The Python notebook is
+   [`example_6/example.ipynb`](example_6/example.ipynb).
