@@ -49,14 +49,15 @@ struct SpatialComponentEdit {
     /** @brief k0_x/k0_y = carrier momentum components. */
     float k0_x = 0.f, k0_y = 0.f;
     int   m = 0; ///< topological charge (0 = none)
-    /** @brief Shape flags combined into the "gauss+ring+..." type string. */
-    bool flag_gauss    = true;
+    /** @brief Shape (0=gauss, 1=sech, 2=lorentz, 3=disk, 4=parabola,
+     *  5=sinc, 6=exp, 7=lattice, 8=cross) plus modifier flags combined into
+     *  the "gauss+ring+..." type string. */
+    int  shape_idx     = 0;
     bool flag_ring     = false;
     bool flag_noDivide = true;
     bool flag_outerExp = false;
     bool flag_local    = false;
-    int polarization_idx = 2; ///< 0=plus, 1=minus, 2=both
-    int behavior_idx = 0;     ///< 0=add, 1=multiply, 2=replace, 3=adaptive, 4=complex
+    int behavior_idx = 0;     ///< index into kBehaviorNames (see envelope_model.hpp)
     int   ads_idx   = 0;      ///< pseudo-adaptive timestep: 0=none, 1=auto, 2=value
     float ads_value = 0.0f;   ///< pseudo-adaptive timestep value when ads_idx==2.
     /**

@@ -18,8 +18,8 @@
 namespace PHOENIX::Gui {
 
 /** @brief Name tables matching the index conventions of the edit structs. */
-extern const char* const kPolarizationNames[3]; ///< plus, minus, both
-extern const char* const kBehaviorNames[5];     ///< add, multiply, replace, adaptive, complex
+extern const char* const kShapeNames[9];        ///< gauss, sech, lorentz, disk, parabola, sinc, exp, lattice, cross
+extern const char* const kBehaviorNames[14];    ///< combine operators + common combinations
 extern const char* const kTemporalNames[4];     ///< constant, gauss, iexp, cos
 extern const char* const kMoveNames[5];         ///< none, linear, orbit, oscillate, rotate
 extern const char* const kComputeModeNames[3];  ///< auto, cached, device

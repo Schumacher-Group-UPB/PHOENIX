@@ -190,6 +190,8 @@ struct StagedSolver {
     std::string scheme;
     std::string mode = "sequential";
     bool        adaptive = false;
+    double      tolerance = 0.0; ///< 0 = keyword absent (engine default)
+    double      dt_min = 0.0, dt_max = 0.0; ///< 0 = keyword absent
     int         blocksize = 0; ///< 0 = auto (fit probe / tuner)
     int         sub_c = 0, sub_r = 0;   ///< 0 0 = auto
     int         tile_c = 0, tile_r = 0; ///< 0 0 = auto
@@ -210,6 +212,9 @@ StagedSolver parseStagedSolver( const std::string& value ) {
     for ( ; i < tok.size(); ++i ) {
         const std::string& t = tok[i];
         if ( t == "adaptive" ) s.adaptive = true;
+        else if ( t == "tol" && i + 1 < tok.size() ) s.tolerance = std::atof( tok[++i].c_str() );
+        else if ( t == "min" && i + 1 < tok.size() ) s.dt_min = std::atof( tok[++i].c_str() );
+        else if ( t == "max" && i + 1 < tok.size() ) s.dt_max = std::atof( tok[++i].c_str() );
         else if ( t == "sequential" || t == "seq" ) s.mode = "sequential";
         else if ( t == "fused" ) s.mode = "fused";
         else if ( t == "auto" ) s.mode = "auto";
@@ -230,7 +235,12 @@ StagedSolver parseStagedSolver( const std::string& value ) {
 std::string buildStagedSolver( const StagedSolver& s ) {
     std::string v = s.scheme.empty() ? "RK4" : s.scheme;
     if ( s.mode != "sequential" ) v += " " + s.mode;
-    if ( s.adaptive ) v += " adaptive";
+    if ( s.adaptive ) {
+        v += " adaptive";
+        if ( s.tolerance > 0.0 ) v += " tol " + std::to_string( s.tolerance );
+        if ( s.dt_min > 0.0 ) v += " min " + std::to_string( s.dt_min );
+        if ( s.dt_max > 0.0 ) v += " max " + std::to_string( s.dt_max );
+    }
     if ( s.blocksize > 0 ) v += " blocksize " + std::to_string( s.blocksize );
     if ( s.sub_c > 0 && s.sub_r > 0 ) v += " subgrid " + std::to_string( s.sub_c ) + " " + std::to_string( s.sub_r );
     if ( s.tile_c > 0 && s.tile_r > 0 ) v += " tile " + std::to_string( s.tile_c ) + " " + std::to_string( s.tile_r );
@@ -314,6 +324,23 @@ void stagedSolverSection( GuiContext& ctx ) {
         formLabel( "Adaptive \xCE\x94t" );
         if ( switchControl( "##setup_solver_adaptive", s.adaptive ) ) changed = true;
         attachTooltip( "Use the embedded error estimate's variable timestep." );
+        if ( s.adaptive ) {
+            formLabel( "Tolerance" );
+            ImGui::SetNextItemWidth( 120.f );
+            if ( dragOrEditDouble( "##setup_solver_tol", &s.tolerance, 1e-5f, 1e-12, 1.0, "%.1e" ) ) changed = true;
+            attachTooltip( "Adaptive error tolerance (--solver ... adaptive tol). 0 = engine default 1e-4." );
+            formRowEnd();
+            formLabel( "Min \xCE\x94t [ps]" );
+            ImGui::SetNextItemWidth( 120.f );
+            if ( dragOrEditDouble( "##setup_solver_dtmin", &s.dt_min, 1e-4f, 0.0, 1e6 ) ) changed = true;
+            attachTooltip( "Adaptive timestep floor (--solver ... adaptive min). 0 = engine default." );
+            formRowEnd();
+            formLabel( "Max \xCE\x94t [ps]" );
+            ImGui::SetNextItemWidth( 120.f );
+            if ( dragOrEditDouble( "##setup_solver_dtmax", &s.dt_max, 1e-2f, 0.0, 1e9 ) ) changed = true;
+            attachTooltip( "Adaptive timestep ceiling (--solver ... adaptive max). 0 = engine default." );
+            formRowEnd();
+        }
     } else if ( s.adaptive ) {
         // The scheme was switched to a fixed-step one while adaptive stayed on.
         s.adaptive = false;

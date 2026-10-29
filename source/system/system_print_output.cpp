@@ -367,7 +367,7 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     const bool markdown = options.markdown;
     const size_t width  = content_width();
 
-    // Every CLI-reachable entry, deduplicated by key (--rkvdt is registered twice,
+    // Every CLI-reachable entry, deduplicated by key (--rkvdt is registered once,
     // once per value) and kept in registry order within each category.
     std::vector<const ParameterDescriptor*> entries;
     {

@@ -116,12 +116,33 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         }
         o << "            const " << R << " wxi = " << R << "(" << num( term.width_x ) << ");\n";
         o << "            const " << R << " wyi = " << R << "(" << num( term.width_y ) << ");\n";
-        o << "            const " << R << " ef = " << R << "(0.5) * ((rx / wxi) * (rx / wxi) + (ry / wyi) * (ry / wyi));\n";
-        if ( term.outer_exponent )
-            o << "            const " << R << " exf = pow(exp(-ef), " << R << "(" << num( term.exponent ) << "));\n";
-        else
-            o << "            const " << R << " exf = exp(-pow(ef, " << R << "(" << num( term.exponent ) << ")));\n";
-        o << "            const " << R << " pf = " << ( term.ring ? std::string( "ef" ) : ( R + "(1.0)" ) ) << ";\n";
+        o << "            const " << R << " r2 = (rx / wxi) * (rx / wxi) + (ry / wyi) * (ry / wyi);\n";
+        o << "            const " << R << " ef = " << R << "(0.5) * r2;\n";
+        o << "            const " << R << " r = sqrt(r2);\n";
+        const std::string p = R + "(" + num( term.exponent ) + ")";
+        o << "            " << R << " exf = " << R << "(1.0);\n";
+        switch ( term.shape ) {
+            case 1: o << "            exf = pow(" << R << "(1.0) / cosh(r), " << p << ");\n"; break;
+            case 2: o << "            exf = pow(" << R << "(1.0) / (" << R << "(1.0) + r2), " << p << ");\n"; break;
+            case 3: o << "            exf = (r <= " << R << "(1.0)) ? " << R << "(1.0) : " << R << "(0.0);\n"; break;
+            case 4: o << "            exf = pow(max(" << R << "(0.0), " << R << "(1.0) - r2), " << p << ");\n"; break;
+            case 5: o << "            exf = pow(abs(sin(" << R << "(3.1415) * max(r, " << R << "(1e-12))) / ("
+                      << R << "(3.1415) * max(r, " << R << "(1e-12)))), " << p << ");\n"; break;
+            case 6: o << "            exf = pow(exp(-r), " << p << ");\n"; break;
+            case 7: o << "            exf = cos(" << R << "(2.0) * " << R << "(3.1415) * rx / wxi) * cos("
+                      << R << "(2.0) * " << R << "(3.1415) * ry / wyi);\n"; break;
+            case 8: o << "            exf = pow(exp(-(abs(rx / wxi) + abs(ry / wyi))), " << p << ");\n"; break;
+            default:
+                if ( term.outer_exponent )
+                    o << "            exf = pow(exp(-ef), " << p << ");\n";
+                else
+                    o << "            exf = exp(-pow(ef, " << p << "));\n";
+                break;
+        }
+        o << "            const " << R << " pf = "
+          << ( term.ring ? ( term.shape == 0 ? std::string( "0.5 * r2" ) : std::string( "r2" ) )
+                         : ( R + "(1.0)" ) )
+          << ";\n";
         o << "            " << C << " ampl = " << C << "(" << R << "(" << num( term.amp ) << "));\n";
         if ( !term.no_divide ) {
             const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );

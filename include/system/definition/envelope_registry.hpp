@@ -44,12 +44,11 @@ struct EnvelopeSlot {
 /**
  * @brief A concrete matrix a slot writes.
  *
- * A slot has exactly one target (its own matrix), at `Polarization::Both`; kept
- * as a list for the upload/output/GUI call sites.
+ * A slot has exactly one target (its own matrix); kept as a list for the
+ * upload/output/GUI call sites.
  */
 struct EnvelopeTarget {
     std::string matrix; ///< Target matrix name.
-    Envelope::Polarization polarization = Envelope::Polarization::Both; ///< Polarization written.
 };
 
 /**

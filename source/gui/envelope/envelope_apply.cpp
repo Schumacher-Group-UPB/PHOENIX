@@ -101,7 +101,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, desc.polarization, dim, 0.0, true, preview_t );
+                tmp.calculate( slot.data(), g, dim, 0.0, true, preview_t );
                 const Type::complex w = groupWeight( g );
                 for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
             }
@@ -121,7 +121,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, desc.polarization, dim, 0.0, true, preview_t );
+                tmp.calculate( slot.data(), g, dim, 0.0, true, preview_t );
                 // Real targets use Re(temporal_envelope[g]), mirroring
                 // solver_cache's pump/potential caching.
                 const Type::real w = Math::real( groupWeight( g ) );
@@ -244,7 +244,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
     if ( desc.host_target ) {
         // Initial-state target: write into host_vector, then seed wavefunction from it.
         if ( tmp.amp.size() > 0 )
-            tmp.calculate( desc.host_target->data(), Envelope::AllGroups, desc.polarization, dim );
+            tmp.calculate( desc.host_target->data(), Envelope::AllGroups, dim );
         applyAllNoise( desc.host_target->data() );
         if ( desc.cmplx_target )
             desc.cmplx_target->setTo( *desc.host_target ).hostToDeviceSync();
@@ -255,7 +255,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
             auto* ptr = desc.real_target->getHostPtr( g );
             if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
             if ( tmp.amp.size() > 0 )
-                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, desc.polarization, dim );
+                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, dim );
             applyAllNoise( ptr );
             desc.real_target->hostToDeviceSync( g );
         }
@@ -265,7 +265,7 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
             auto* ptr = desc.cmplx_target->getHostPtr( g );
             if ( !ptr ) { p.last_apply_status = "Error: matrix slot " + std::to_string( g ) + " is null"; return; }
             if ( tmp.amp.size() > 0 )
-                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, desc.polarization, dim );
+                tmp.calculate( ptr, use_per_group ? g : Envelope::AllGroups, dim );
             applyAllNoise( ptr );
             desc.cmplx_target->hostToDeviceSync( g );
         }
@@ -357,7 +357,7 @@ bool EnvelopeEditorManager::recomputeEnvelopeToMatrix( GuiContext& ctx, const st
         for ( int g = 0; g < ng && g < slots; g++ ) {
             auto* ptr = desc.real_target->getHostPtr( g );
             if ( !ptr ) continue;
-            desc.source_env->calculate( sys.filehandler, ptr, g, desc.polarization, dim, 0.0, true, t );
+            desc.source_env->calculate( sys.filehandler, ptr, g, dim, 0.0, true, t );
             desc.real_target->hostToDeviceSync( g );
             wrote = true;
         }
@@ -366,7 +366,7 @@ bool EnvelopeEditorManager::recomputeEnvelopeToMatrix( GuiContext& ctx, const st
         for ( int g = 0; g < ng && g < slots; g++ ) {
             auto* ptr = desc.cmplx_target->getHostPtr( g );
             if ( !ptr ) continue;
-            desc.source_env->calculate( sys.filehandler, ptr, g, desc.polarization, dim, 0.0, true, t );
+            desc.source_env->calculate( sys.filehandler, ptr, g, dim, 0.0, true, t );
             desc.cmplx_target->hostToDeviceSync( g );
             wrote = true;
         }
@@ -386,9 +386,6 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
         (Type::uint32)sys.p.N_c, (Type::uint32)sys.p.N_r,
         sys.p.L_x, sys.p.L_y, sys.p.dx, sys.p.dy
     };
-    const Envelope::Polarization pol =
-        ctx.envelopes.validIndex( p.selected_target ) ? ctx.envelopes[p.selected_target].polarization
-                                                      : Envelope::Polarization::Both;
     const bool is_complex =
         !ctx.envelopes.validIndex( p.selected_target ) || ctx.envelopes[p.selected_target].is_complex;
 
@@ -421,7 +418,7 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, pol, dim, 0.0, true, preview_t );
+                tmp.calculate( slot.data(), g, dim, 0.0, true, preview_t );
                 const Type::complex w = groupWeight( g );
                 for ( int i = 0; i < N; i++ ) buf[i] += slot[i] * w;
             }
@@ -437,7 +434,7 @@ bool EnvelopeEditorManager::buildPanelMatrixData( GuiContext& ctx, EnvelopeEdito
             std::vector<Type::complex> slot( N );
             for ( int g = 0; g < ng; g++ ) {
                 refillCache();
-                tmp.calculate( slot.data(), g, pol, dim, 0.0, true, preview_t );
+                tmp.calculate( slot.data(), g, dim, 0.0, true, preview_t );
                 const Type::real w = Math::real( groupWeight( g ) );
                 for ( int i = 0; i < N; i++ ) buf[i] += Math::real( slot[i] ) * w;
             }

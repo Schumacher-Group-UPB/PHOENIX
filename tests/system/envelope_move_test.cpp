@@ -139,21 +139,21 @@ static void testLinearMoveShift() {
     const Envelope::Dimensions dim( N, N, L, L, d, d );
 
     Envelope stat;
-    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     stat.addTemporal( 0.0, 0.0, 0.0, "constant" );
     stat.finalizeLayers();
     stat.cache.resize( stat.size() );
 
     Envelope mov;
-    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     mov.addMove( Envelope::Move::Linear, 2.0, 0.0 );
     mov.addTemporal( 0.0, 0.0, 0.0, "constant" );
     mov.finalizeLayers();
     mov.cache.resize( mov.size() );
 
     std::vector<Type::complex> a( N * N ), b( N * N );
-    stat.calculate( a.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
-    mov.calculate( b.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 1.0 );
+    stat.calculate( a.data(), 0, dim, 0.0, true, 0.0 );
+    mov.calculate( b.data(), 0, dim, 0.0, true, 1.0 );
 
     // vx = 2, t = 1 -> +2 cells. b[row][col] == a[row][col-2].
     int compared = 0;
@@ -168,7 +168,7 @@ static void testLinearMoveShift() {
 
     // At t = 0 every movement reduces to the static field.
     std::vector<Type::complex> c( N * N );
-    mov.calculate( c.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
+    mov.calculate( c.data(), 0, dim, 0.0, true, 0.0 );
     for ( int i = 0; i < N * N; ++i )
         CHECK_NEAR( std::abs( c[i] ), std::abs( a[i] ), 1e-12, "movement at t=0 is the identity" );
 }
@@ -226,13 +226,13 @@ static void testCustomMoveShift() {
     const Envelope::Dimensions dim( N, N, 8.0, 8.0, 1.0, 1.0 );
 
     Envelope stat;
-    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     stat.addTemporal( 0.0, 0.0, 0.0, "constant" );
     stat.finalizeLayers();
     stat.cache.resize( stat.size() );
 
     Envelope mov;
-    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     // points: t=0 -> (0,0); t=1 -> (2,0). At t=0.5 -> offset (1,0) = +1 cell.
     mov.addMove( Envelope::Move::Custom, 0, 0, 0, 0, { 0.0, 0.0, 0.0, 1.0, 2.0, 0.0 } );
     mov.addTemporal( 0.0, 0.0, 0.0, "constant" );
@@ -240,8 +240,8 @@ static void testCustomMoveShift() {
     mov.cache.resize( mov.size() );
 
     std::vector<Type::complex> a( N * N ), b( N * N );
-    stat.calculate( a.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
-    mov.calculate( b.data(), 0, Envelope::Polarization::Both, dim, 0.0, true, 0.5 );
+    stat.calculate( a.data(), 0, dim, 0.0, true, 0.0 );
+    mov.calculate( b.data(), 0, dim, 0.0, true, 0.5 );
     for ( int row = 0; row < N; ++row )
         for ( int col = 1; col < N; ++col )
             CHECK_NEAR( std::abs( b[row * N + col] ), std::abs( a[row * N + col - 1] ), 1e-12,
@@ -254,9 +254,9 @@ static void testCustomMoveShift() {
 static void testStaticMovingSplit() {
     std::printf( "-- unit: static/moving layers do not merge --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    e.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
-    e.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    e.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     e.addMove( Envelope::Move::Linear, 0.5, 0.0 );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
     e.finalizeLayers( std::string(), /*log=*/false );
@@ -264,9 +264,9 @@ static void testStaticMovingSplit() {
 
     // Two static terms with the same temporal DO merge (unchanged behaviour).
     Envelope s2;
-    s2.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    s2.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
-    s2.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "both", "add", "none" );
+    s2.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
     s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
     s2.finalizeLayers( std::string(), /*log=*/false );
     CHECK( s2.groupSize() == 1, "two static terms still merge" );
@@ -282,7 +282,7 @@ static void testStaticMovingSplit() {
 static Envelope makeBehaviourSlot( const std::vector<std::pair<Type::real, std::string>>& terms ) {
     Envelope e;
     for ( const auto& t : terms )
-        e.addSpacial( t.first, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", t.second, "none" );
+        e.addSpacial( t.first, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", t.second, "none" );
     e.finalizeLayers( std::string(), /*log=*/false );
     return e;
 }
@@ -294,7 +294,7 @@ static Type::complex centreValue( Envelope& e, int group = Envelope::AllGroups )
     const Envelope::Dimensions dim( N, N, 4.0, 4.0, 1.0, 1.0 );
     std::vector<Type::complex> buf( (std::size_t)N * N, Type::complex( 0.0, 0.0 ) );
     e.cache.resize( e.size() ); // calculate() clears the cache at the end of a call
-    e.calculate( buf.data(), group, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
+    e.calculate( buf.data(), group, dim, 0.0, true, 0.0 );
     return buf[(std::size_t)2 * N + 2];
 }
 
@@ -337,26 +337,53 @@ static void testBehaviourChain() {
     CHECK( std::abs( centreValue( lone, 0 ) - Type::complex( 4.0, 0.0 ) ) < 1e-12,
            "a lone layer is seeded on the per-group path" );
 
-    // A non-add term that follows another term in a moving envelope cannot share
-    // a buffer; it is downgraded to `add` (and its stored behaviour string
-    // follows), rather than silently doing nothing.
+    // A non-add term is NOT downgraded in a moving envelope: the whole slot is
+    // one ordered chain, so A * B is really A*B even when a term moves.
     Envelope dm;
-    dm.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    dm.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     dm.addMove( Envelope::Move::Linear, 1.0, 0.0 ); // the slot moves
-    dm.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "multiply", "none" );
+    dm.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "multiply", "none" );
     dm.finalizeLayers( std::string(), /*log=*/false );
-    CHECK( dm.behavior.size() == 2 && dm.behavior[1] == Envelope::Behavior::Add,
-           "a non-add term after another in a moving envelope is downgraded to add" );
-    CHECK( dm.s_behavior.size() == 2 && dm.s_behavior[1] == "add", "the downgrade is reflected in the runstring" );
+    CHECK( dm.behavior.size() == 2 && dm.behavior[1] == Envelope::Behavior::Multiply,
+           "a moving non-add term keeps its operator" );
+    CHECK( dm.groupSize() == 1 && dm.isChain(), "a non-add term collapses the slot into one chain buffer" );
+    CHECK( std::abs( centreValue( dm ) - Type::complex( 2.0, 0.0 ) ) < 1e-12,
+           "the moving chain still evaluates A*B" );
 
-    // A static envelope keeps its non-add behaviour (the AllGroups/host path can
-    // combine it with the preceding term).
+    // The additive fast path is untouched: pure-add terms still get their own
+    // layers and are summed by the kernel.
     Envelope st;
-    st.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
-    st.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "multiply", "none" );
+    st.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    st.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     st.finalizeLayers( std::string(), /*log=*/false );
-    CHECK( st.behavior.size() == 2 && st.behavior[1] == Envelope::Behavior::Multiply,
-           "a static non-add term is left alone" );
+    CHECK( st.groupSize() == 1 && !st.isChain(), "pure add terms still merge into one additive layer" );
+
+    // New combine operators.
+    Envelope sub = makeBehaviourSlot( { { 3.0, "add" }, { 2.0, "subtract" } } );
+    CHECK( std::abs( centreValue( sub ) - Type::complex( 1.0, 0.0 ) ) < 1e-12, "subtract" );
+    Envelope div = makeBehaviourSlot( { { 6.0, "add" }, { 2.0, "divide" } } );
+    CHECK( std::abs( centreValue( div ) - Type::complex( 3.0, 0.0 ) ) < 1e-12, "divide" );
+    Envelope mx = makeBehaviourSlot( { { 3.0, "add" }, { 5.0, "max" } } );
+    CHECK( std::abs( centreValue( mx ) - Type::complex( 5.0, 0.0 ) ) < 1e-12, "max keeps the larger magnitude" );
+    Envelope mn = makeBehaviourSlot( { { 3.0, "add" }, { 5.0, "min" } } );
+    CHECK( std::abs( centreValue( mn ) - Type::complex( 3.0, 0.0 ) ) < 1e-12, "min keeps the smaller magnitude" );
+    Envelope av = makeBehaviourSlot( { { 2.0, "add" }, { 4.0, "average" } } );
+    CHECK( std::abs( centreValue( av ) - Type::complex( 3.0, 0.0 ) ) < 1e-12, "average blends 50/50" );
+    Envelope cj = makeBehaviourSlot( { { 2.0, "add" }, { 3.0, "add+complex+conjugate" } } );
+    CHECK( std::abs( centreValue( cj ) - Type::complex( 2.0, -3.0 ) ) < 1e-12, "conjugate flips the imaginary part" );
+    Envelope re = makeBehaviourSlot( { { 2.0, "replace" }, { 3.0, "add+complex+real" } } );
+    CHECK( std::abs( centreValue( re ) - Type::complex( 2.0, 0.0 ) ) < 1e-12, "real keeps only the real part" );
+    Envelope im = makeBehaviourSlot( { { 2.0, "replace" }, { 3.0, "add+complex+imag" } } );
+    CHECK( std::abs( centreValue( im ) - Type::complex( 2.0, 3.0 ) ) < 1e-12, "imag keeps only the imaginary part" );
+
+    // `pol` is gone: the parser rejects it with a migration message.
+    bool threw = false;
+    try {
+        reparse( "pump", { "1", "add", "width", "2", "2", "pol", "plus" } );
+    } catch ( const std::exception& ) {
+        threw = true;
+    }
+    CHECK( threw, "the removed 'pol' keyword is rejected" );
 }
 
 static void testCacheAfterKeyword() {

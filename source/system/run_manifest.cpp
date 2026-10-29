@@ -119,6 +119,8 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
                            { "history", history },
                            { "matrices_dir", history ? ( "matrices/" + system.filehandler.matricesBatch() ) : std::string() } };
 
+        std::error_code dir_ec;
+        std::filesystem::create_directories( base, dir_ec );
         std::ofstream f( base + "manifest.json" );
         if ( !f.is_open() ) return false;
         f << doc.dump( 2 );

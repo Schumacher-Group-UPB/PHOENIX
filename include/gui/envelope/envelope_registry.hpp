@@ -28,7 +28,6 @@ struct EnvelopeDescriptor {
     DeviceMatrix<Type::complex>* cmplx_target = nullptr; ///< pulse+/-, psi+/-, n+/-
     Type::host_vector<Type::complex>* host_target = nullptr; ///< initial_state+/- (host only)
     bool                       is_complex   = false;       ///< whether the target is complex-valued.
-    Envelope::Polarization     polarization = Envelope::Polarization::Plus; ///< plus/minus component.
     bool                       available    = true;        ///< false when the target is not present.
     std::string                unavail_reason;             ///< why the target is unavailable ("" when available).
 };

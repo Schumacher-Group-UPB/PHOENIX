@@ -445,13 +445,13 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             }
             if ( tableFloatRow( "Width Y", "##wy", c.width_y ) ) markDirty();
             if ( tableFloatRow( "Exponent", "##exp", c.exponent ) ) markDirty();
+            if ( tableComboRow( "Shape", "##shape", kShapeNames, 9, c.shape_idx ) ) markDirty();
             // Type flags on one row, wrapping when narrow (each keeps its own id).
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
             ImGui::TextUnformatted( "Flags" );
             ImGui::TableSetColumnIndex( 1 );
             bool first = true;
-            if ( flagCheckbox( first, "Gauss##fg",    c.flag_gauss    ) ) markDirty();
             if ( flagCheckbox( first, "Ring##fr",     c.flag_ring     ) ) markDirty();
             if ( flagCheckbox( first, "NoDivide##fn", c.flag_noDivide ) ) markDirty();
             if ( flagCheckbox( first, "OuterExp##fo", c.flag_outerExp ) ) markDirty();
@@ -611,11 +611,10 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
 
     auto body_behavior = [&]() {
         if ( beginComponentTable( "##env_behavior" ) ) {
-            if ( tableRadioRow( "Polarization", "##envpol", kPolarizationNames, 3, c.polarization_idx ) ) markDirty();
             const bool is_complex_target = ctx.envelopes.validIndex( p.selected_target )
                                            ? ctx.envelopes[p.selected_target].is_complex : true;
-            if ( tableRadioRow( "Behavior", "##envbeh", kBehaviorNames, 5, c.behavior_idx,
-                                is_complex_target ? 0u : ( 1u << 4 ) ) ) markDirty();
+            if ( tableComboRow( "Behavior", "##envbeh", kBehaviorNames, 14, c.behavior_idx ) ) markDirty();
+            (void)is_complex_target;
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex( 0 );
             ImGui::TextUnformatted( "Adaptive \xCE\x94t" );

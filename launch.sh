@@ -34,7 +34,7 @@ system_parameters=(
     #"--tmax <ps>"                      # Evaluated Time in ps
     #"--tstep <ps>"                     # Time step. If omitted, the magic time step is used
     #"-rk45"                            # Use the RK45 solver
-    #"--tol <value>"                    # Adaptive tolerance (default 1e-4; the value in force is printed at startup)
+    #"--solver <scheme> adaptive tol <value> min <dt> max <dt>"  # Adaptive error control (default tol 1e-4)
     #"--dt-adaptive <trigger> <dt> ..." # Deterministic dt schedule, given as trigger/dt quantity pairs
     # -- Structure -- #
     #"-tetm"                            # Use TE/TM Splitting

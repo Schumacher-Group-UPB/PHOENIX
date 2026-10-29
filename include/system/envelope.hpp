@@ -63,7 +63,7 @@ class Envelope {
     std::vector<PHOENIX::Type::real> amp, width_x, width_y, x, y, exponent, k0_x, k0_y; ///< Per-spatial-component parameters.
     std::vector<int> m;                                   ///< Per-spatial-component topological charge.
     std::vector<PHOENIX::Type::real> freq, sigma, t0;     ///< Per-temporal-component parameters.
-    std::vector<std::string> s_type, s_pol, s_behavior, s_temp; ///< Raw keyword strings per component.
+    std::vector<std::string> s_type, s_behavior, s_temp; ///< Raw keyword strings per component.
     std::vector<std::string> load_path, load_path_temporal; ///< Paths to load the spatial/temporal matrix from.
     // Either way, all of these vectors should have the same length.
 
@@ -92,23 +92,44 @@ class Envelope {
     PHOENIX::Type::host_vector<PHOENIX::Type::complex> temporal_envelope; ///< Temporal Envelope — one entry per layer, recalculated every timestep.
     std::vector<std::vector<std::vector<Type::real>>> temporal_time_points; ///< Points for interpolation (one entry per temporal component).
 
-    /** @brief Spatial shape flags, combinable with `|`. */
+    /**
+     * @brief Spatial shape flags, combinable with `|`.
+     *
+     * `Gauss` is the default radial profile. The other shape bits are mutually
+     * exclusive (the first matching one in the order below wins); `Ring`,
+     * `OuterExponent`, `NoDivide` and `Local` are modifiers that may accompany a
+     * shape. Every shape is built from the same relative coordinates, so
+     * `width`, `pos`, `exponent` and `momenta` keep their usual meaning.
+     *
+     *   gauss    exp(-r^exponent), r = sqrt((x/wx)^2 + (y/wy)^2)
+     *   sech     sech(r)^exponent
+     *   lorentz  1 / (1 + r^2)^exponent
+     *   disk     1 inside r <= 1, 0 outside (hard edge)
+     *   parabola max(0, 1 - r^2)^exponent
+     *   sinc     (sin(pi r)/(pi r))^exponent
+     *   exp      exp(-r)^exponent
+     *   lattice  cos(2*pi*x/wx) * cos(2*pi*y/wy) (a periodic lattice)
+     *   cross    exp(-(|x/wx| + |y/wy|))^exponent
+     *
+     * The removed `pol` keyword has no replacement: the slot name selects the
+     * component (e.g. `initial_state_plus`).
+     */
     enum class EnvType : Type::uint32 {
-        Gauss = 1,              ///< Gaussian envelope.
+        Gauss = 1,              ///< Gaussian envelope (default).
         OuterExponent = 1 << 1, ///< Exponent applies to the total envelope, not just the function argument.
-        Ring = 1 << 2,          ///< Ring shape enabled.
+        Ring = 1 << 2,          ///< Multiply the Gaussian by r^2 (a ring/donut).
         NoDivide = 1 << 3,      ///< Amplitude is NOT divided by sqrt(2*pi)*w.
-        Local = 1 << 4          ///< Grid is treated as -1..1 instead of -xmax..xmax.
+        Local = 1 << 4,         ///< Grid is treated as -1..1 instead of -xmax..xmax.
+        Sech = 1 << 5,          ///< Hyperbolic-secant profile (bright soliton shape).
+        Lorentz = 1 << 6,       ///< Lorentzian/Cauchy profile.
+        Disk = 1 << 7,          ///< Hard-edged disk.
+        Parabola = 1 << 8,      ///< Parabolic (inverted) profile.
+        Sinc = 1 << 9,          ///< Sinc profile (diffraction pattern).
+        Exp = 1 << 10,          ///< Pure radial exponential.
+        Lattice = 1 << 11,      ///< Periodic cosine lattice along x and y.
+        Cross = 1 << 12         ///< Cross-shaped exponential profile.
     };
     std::vector<EnvType> type; ///< Spatial shape flags per component.
-
-    /** @brief Which wavefunction component an envelope applies to. */
-    enum class Polarization : Type::uint32 {
-        Plus = 1,
-        Minus = 1 << 1,
-        Both = 3 ///< Set to three explicitly such that Plus|Minus == Both.
-    };
-    std::vector<Polarization> pol; ///< Polarization per component.
 
     /**
      * Combination behaviour of a spatial term.
@@ -118,16 +139,27 @@ class Envelope {
      * contribution (it never reads the not-yet-seeded buffer), so every
      * behaviour has a defined left operand:
      *
-     *   * `add`      — `v += c` (the first term: `v = c`);
-     *   * `multiply` — `v *= c` (the first term: `v = c`);
-     *   * `adaptive` — `c` is scaled by the current value; the first term of a
-     *                  layer is not scaled and seeds (`v = c`);
-     *   * `complex`  — replace `c` by `i*Re(c)` before combining;
-     *   * `replace`  — reset the accumulator to `c`.
+     *   * `add`       -> `v += c` (the first term seeds: `v = c`);
+     *   * `subtract`  -> `v -= c`;
+     *   * `multiply`  -> `v *= c`;
+     *   * `divide`    -> `v /= c` (a near-zero divisor leaves `v` unchanged);
+     *   * `replace`   -> `v = c` (reset the accumulator);
+     *   * `max`/`min` -> keep the operand with the larger/smaller magnitude;
+     *   * `average`   -> `v = (v + c)/2` (a 50/50 blend);
+     *   * `adaptive`  -> `c` is scaled by the current value before combining;
+     *   * `complex`   -> `c` becomes `i*Re(c)` before combining;
+     *   * `conjugate` -> `c` becomes `conj(c)` before combining;
+     *   * `real`/`imag` -> `c` becomes its real/imaginary part before combining.
      *
-     * Flags combine in the order adaptive -> complex -> combine, so `add+complex`
-     * is `v += i*Re(c)` and `multiply+complex` is `v *= i*Re(c)`. A term with
-     * none of `add`/`multiply`/`replace` combines as `add`.
+     * Modifiers (`adaptive`, `complex`, `conjugate`, `real`, `imag`) are applied
+     * to the term first; exactly one combine operator is then used, with the
+     * precedence replace > divide > multiply > subtract > add > max > min >
+     * average. A term with no combine bit combines as `add`.
+     *
+     * When ANY term in a slot uses a non-`add` operator the whole slot is
+     * evaluated as one ordered chain (see `isChain()`), so a later operator sees
+     * the result of every earlier term. Without that, the kernel's per-layer sum
+     * would silently turn `multiply`/`replace` into `add`.
      */
     enum class Behavior : Type::uint32 {
         Add = 1,
@@ -135,6 +167,14 @@ class Envelope {
         Replace = 1 << 2,
         Adaptive = 1 << 3,
         Complex = 1 << 4,
+        Subtract = 1 << 5,
+        Divide = 1 << 6,
+        Max = 1 << 7,
+        Min = 1 << 8,
+        Average = 1 << 9,
+        Conjugate = 1 << 10,
+        Real = 1 << 11,
+        Imag = 1 << 12,
     };
     std::vector<Behavior> behavior; ///< Combination behaviour per component.
 
@@ -214,15 +254,21 @@ class Envelope {
     int cache_after_steps = 10;
 
     static inline std::map<std::string, Behavior> BehaviorFromString = { ///< Keyword -> Behavior.
-        { "add", Behavior::Add }, { "multiply", Behavior::Multiply }, { "replace", Behavior::Replace }, { "adaptive", Behavior::Adaptive }, { "complex", Behavior::Complex },
-    };
-    static inline std::map<std::string, Polarization> PolarizationFromString = { ///< Keyword -> Polarization.
-        { "plus", Polarization::Plus },
-        { "minus", Polarization::Minus },
-        { "both", Polarization::Both },
+        { "add", Behavior::Add }, { "multiply", Behavior::Multiply }, { "replace", Behavior::Replace },
+        { "adaptive", Behavior::Adaptive }, { "complex", Behavior::Complex },
+        { "subtract", Behavior::Subtract }, { "sub", Behavior::Subtract },
+        { "divide", Behavior::Divide },
+        { "max", Behavior::Max }, { "min", Behavior::Min },
+        { "average", Behavior::Average }, { "avg", Behavior::Average },
+        { "conjugate", Behavior::Conjugate }, { "conj", Behavior::Conjugate },
+        { "real", Behavior::Real }, { "imag", Behavior::Imag },
     };
     static inline std::map<std::string, EnvType> TypeFromString = { ///< Keyword -> EnvType.
-        { "gauss", EnvType::Gauss }, { "outerExponent", EnvType::OuterExponent }, { "ring", EnvType::Ring }, { "noDivide", EnvType::NoDivide }, { "local", EnvType::Local },
+        { "gauss", EnvType::Gauss }, { "outerExponent", EnvType::OuterExponent }, { "ring", EnvType::Ring },
+        { "noDivide", EnvType::NoDivide }, { "local", EnvType::Local },
+        { "sech", EnvType::Sech }, { "lorentz", EnvType::Lorentz }, { "lorentzian", EnvType::Lorentz },
+        { "disk", EnvType::Disk }, { "parabola", EnvType::Parabola }, { "sinc", EnvType::Sinc },
+        { "exp", EnvType::Exp }, { "lattice", EnvType::Lattice }, { "cross", EnvType::Cross },
     };
     static inline std::map<std::string, Temporal> TemporalFromString = { ///< Keyword -> Temporal.
         { "gauss", Temporal::Gauss }, { "iexp", Temporal::IExp }, { "osc", Temporal::IExp }, { "cos", Temporal::Cos }, { "constant", Temporal::Constant },
@@ -231,9 +277,9 @@ class Envelope {
     static inline int AllGroups = -1; ///< Sentinel selecting every group.
 
     /** @brief Add a spatial component from explicit parameters. */
-    void addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_pol, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x = 0.0, PHOENIX::Type::real k0_y = 0.0, AdsMode p_ads_mode = AdsMode::None, PHOENIX::Type::real p_ads_value = 0.0 );
+    void addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x = 0.0, PHOENIX::Type::real k0_y = 0.0, AdsMode p_ads_mode = AdsMode::None, PHOENIX::Type::real p_ads_value = 0.0 );
     /** @brief Add a spatial component loaded from `path`. */
-    void addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour, const std::string& s_pol );
+    void addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour );
     /** @brief Add a temporal component from explicit parameters. */
     void addTemporal( PHOENIX::Type::real t0, PHOENIX::Type::real sigma, PHOENIX::Type::real freq, const std::string& s_temp );
     /** @brief Add a temporal component loaded from `path`. */
@@ -249,6 +295,19 @@ class Envelope {
                   std::vector<Type::real> points = {}, const std::string& path = std::string() );
     /** @brief True when any spatial term declares a non-`None` movement. */
     bool hasMove() const;
+
+    /**
+     * @brief True when the slot must be evaluated as one ordered operator chain.
+     *
+     * A slot containing only `add` terms keeps the fast per-layer representation
+     * (layers may be cached and summed by the kernel). As soon as one term uses
+     * `multiply`, `replace`, `divide`, `subtract`, `max`, `min`, `average` or a
+     * modifier, the operators must see the running value, so `finalizeLayers()`
+     * collapses the slot into a single layer and the solver re-evaluates it on
+     * the host each step (with per-term temporal factors folded in). Such a slot
+     * is never inlined and always resolves to `Cached`.
+     */
+    bool isChain() const { return chain_; }
     /**
      * @brief The effective compute mode (`Device` whenever a term moves).
      *
@@ -300,9 +359,9 @@ class Envelope {
      * component matches; subsequent slots accumulate onto the existing contents
      * and never write the default. A single evaluate keeps clear = true.
      */
-    void calculate( PHOENIX::Type::real* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
+    void calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
     /** @brief Complex-buffer overload of `calculate`. */
-    void calculate( PHOENIX::Type::complex* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
+    void calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 );
 
     /** @brief Evaluates all the current temporal envelopes and stores them in the temporal_envelope vector. */
     void updateTemporal( const PHOENIX::Type::real t );
@@ -359,9 +418,9 @@ class Envelope {
     }
     /** @brief Load caches through `filehandler`, then evaluate into `buffer`. */
     template <class FH, typename T>
-    void calculate( FH& filehandler, T* buffer, const int group, Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
+    void calculate( FH& filehandler, T* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask = 0.0, bool clear = true, PHOENIX::Type::real t = 0.0 ) {
         prepareCache( filehandler, dim );
-        calculate( buffer, group, polarization, dim, default_value_if_no_mask, clear, t );
+        calculate( buffer, group, dim, default_value_if_no_mask, clear, t );
     }
 
     /** @brief True when `key` names a known temporal profile. */
@@ -395,6 +454,13 @@ class Envelope {
     // Number of layers (buffers). Maintained by addSpacial (one new layer per
     // term until finalizeLayers() merges) and by finalizeLayers.
     int layer_count_ = 0;
+    /** One ordered operator chain: set by finalizeLayers() when any non-add
+     *  behaviour is present. See isChain(). */
+    bool chain_ = false;
+
+    /** Value of temporal component `j` at time `t` (the same formula
+     *  updateTemporal() uses, factored out so a chain can apply it per term). */
+    Type::complex temporalComponentValue( int j, Type::real t ) const;
 
     /** @brief Unit table for readQuantity() (nullptr = parse plain numbers). */
     static const Units::UnitSystem* s_units_;
@@ -402,7 +468,7 @@ class Envelope {
 
 /** @brief Bitwise OR for the envelope flag enums. */
 template <typename T>
-typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::Polarization>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type operator|( T lhs, T rhs ) {
+typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), T>::type operator|( T lhs, T rhs ) {
     using underlying_type = typename std::underlying_type<T>::type;
     return static_cast<T>( static_cast<underlying_type>( lhs ) | static_cast<underlying_type>( rhs ) );
 }
@@ -412,7 +478,7 @@ typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Be
  * operator is not otherwise needed for enums.
  */
 template <typename T>
-typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::Polarization>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type operator&( T lhs, T rhs ) {
+typename std::enable_if<std::is_enum<T>::value && ( std::is_same<T, Envelope::Behavior>::value || std::is_same<T, Envelope::EnvType>::value || std::is_same<T, Envelope::Temporal>::value ), bool>::type operator&( T lhs, T rhs ) {
     using underlying_type = typename std::underlying_type<T>::type;
     return std::has_single_bit<underlying_type>( static_cast<underlying_type>( lhs ) & static_cast<underlying_type>( rhs ) );
 }

@@ -158,6 +158,14 @@ class Solver : public PHOENIX::Bench::Sink {
      */
     bool anyEnvelopeInline() const;
 
+    /** @brief True while any slot is an ordered operator chain (host-evaluated
+     *  once per step, so a batched plan would freeze it). */
+    bool anyEnvelopeChain() const;
+
+    /** @brief Re-evaluate every operator-chain slot at the current simulation
+     *  time and upload it to its matrix. A no-op for ordinary slots. */
+    void refreshChainEnvelopes();
+
     /**
      * @brief Fill a slot's CACHED layers into its device matrix on demand (the
      * adaptive switch and manual recompute). Honors forcedCachedLayers().
@@ -243,6 +251,9 @@ class Solver : public PHOENIX::Bench::Sink {
 
     /** @brief True once the "explicit batch cannot take effect" warning was emitted. */
     bool batch_warning_emitted_ = false;
+
+    /** @brief True once the "accepted at the adaptive dt floor" warning was emitted. */
+    bool adaptive_floor_warned_ = false;
 
     /** @brief Boundary the latched batch length was chosen for (-1 = none yet). */
     double latched_batch_boundary_ = -1.0;

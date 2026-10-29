@@ -237,7 +237,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     // Registry-driven single-value/flag parsing: the same ParameterRegistry table
     // drives CLI startup, the GUI, config load, and timeline replay (DRY). Only
-    // multi-value args (--N, --L, --rkvdt, --historyMatrix, ...) and flags with
+    // multi-value args (--N, --L, --solver, --historyMatrix, ...) and flags with
     // side effects remain as dedicated blocks below.
     ParameterRegistry::applyParametersFromArgv( *this, argc, argv, /*include_restart_required=*/true );
 
@@ -247,6 +247,17 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X[unit]> <globs>` (e.g. `--output every 5ps all`)." );
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fftEvery" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X[unit]>` (e.g. `--fft every 10it`)." );
+
+    // Regrouped solver/noise flags. Keep the old spellings as hard errors: a
+    // silently ignored `--tol`/`--noiseType` would run a different configuration
+    // than the user asked for.
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "tol" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--tol has moved into --solver. Use `--solver <scheme> adaptive tol <T>`." );
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "rkvdt" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--rkvdt has moved into --solver. Use `--solver <scheme> adaptive min <dt> max <dt>`." );
+    if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "noiseType", "noiseCorrLength", "rngEngine" }, argc, argv, 0, "--" ) != -1 )
+        throw std::runtime_error( "--noiseType/--noiseCorrLength/--rngEngine have moved into --noise. "
+                                  "Use `--noise <gauss|random|perlin> [corr <length>] [engine <philox|curand>]`." );
 
     // Hard-removed SI scalings. The SI constants are fixed formula/guard
     // built-ins (`h_bar`, `m_e`, `e_e`; builtin_scalars.hpp), not settable: a
@@ -625,6 +636,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // keyword is accepted too).
     p.subgrids_columns = 0;
     p.subgrids_rows = 0;
+    bool solver_tol_given = false;
     {
         const int solver_idx = PHOENIX::CLIO::findInArgvLast( "--solver", argc, argv );
 
@@ -675,6 +687,39 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 const std::string kw = argv[k];
                 if ( kw == "adaptive" ) {
                     use_adaptive_timestep = true;
+                } else if ( kw == "tol" ) {
+                    if ( k + 1 < argc && is_value_token( argv[k + 1] ) ) {
+                        bool parsed = true;
+                        try {
+                            tolerance = (Type::real)std::stod( argv[k + 1] );
+                        } catch ( const std::exception& ) {
+                            parsed = false;
+                            PHOENIX::print::warn( std::string( "--solver tol: expected a number, got '" ) + argv[k + 1] + "'; ignored." );
+                        }
+                        if ( parsed ) {
+                            solver_tol_given     = true;
+                            use_adaptive_timestep = true;
+                        }
+                        ++k;
+                    } else {
+                        PHOENIX::print::warn( "--solver tol needs a value; ignored." );
+                    }
+                } else if ( kw == "min" ) {
+                    if ( k + 1 < argc && is_value_token( argv[k + 1] ) ) {
+                        dt_min = parseQuantityArg( argv[k + 1], Units::Dim::Time, "solver minimum dt" );
+                        use_adaptive_timestep = true;
+                        ++k;
+                    } else {
+                        PHOENIX::print::warn( "--solver min needs a time value; ignored." );
+                    }
+                } else if ( kw == "max" ) {
+                    if ( k + 1 < argc && is_value_token( argv[k + 1] ) ) {
+                        dt_max = parseQuantityArg( argv[k + 1], Units::Dim::Time, "solver maximum dt" );
+                        use_adaptive_timestep = true;
+                        ++k;
+                    } else {
+                        PHOENIX::print::warn( "--solver max needs a time value; ignored." );
+                    }
                 } else if ( kw == "blocksize" ) {
                     Type::uint32 v = block_size;
                     if ( k + 1 < argc && is_value_token( argv[k + 1] ) && parse_count( argv[k + 1], "blocksize", v ) ) {
@@ -742,6 +787,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
             std::string log = "Solver: " + iterator + " (" + executionModeName( execution_mode );
             if ( use_adaptive_timestep ) log += ", adaptive";
+            if ( solver_tol_given )      log += ", tol " + PHOENIX::CLIO::to_str( tolerance );
             if ( block_size_explicit )   log += ", blocksize " + std::to_string( block_size );
             if ( subgrids_explicit )     log += ", subgrid " + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows );
             if ( fused_tile_explicit )   log += ", tile " + std::to_string( fused_tile_c ) + "x" + std::to_string( fused_tile_r );
@@ -765,10 +811,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     if ( use_adaptive_timestep ) {
         // The tolerance decides both the proposed dt and the acceptance test, so
         // print the value actually in force (and whether it is the default).
-        const bool tol_given = PHOENIX::CLIO::findInArgvLast( { "tol" }, argc, argv, "--" ) != -1;
         PHOENIX::print::info( "Adaptive timestep enabled (tolerance "
                               + PHOENIX::CLIO::to_str( tolerance )
-                              + ( tol_given ? "" : " [default; pass --tol to change]" ) + ")" );
+                              + ( solver_tol_given ? "" : " [default; pass --solver <scheme> adaptive tol <t> to change]" ) + ")" );
     }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "L", "gridlength", "xmax" }, argc, argv, "--" ) ) != -1 ) {
@@ -807,28 +852,121 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
         PHOENIX::print::info( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries" );
     }
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--rkvdt", argc, argv ) ) != -1 ) {
-        ++index;
-        if ( index < argc ) dt_min = parseQuantityArg( argv[index], Units::Dim::Time, "dt_min" );
-        ++index;
-        if ( index < argc ) dt_max = parseQuantityArg( argv[index], Units::Dim::Time, "dt_max" );
-    }
-
+    // --initRandom <amp> [<seed>|random] [uniform|gauss|perlin] [corr <length>]
+    // is the initial-state draw only. It never enables the per-step stochastic
+    // term (that is the system's `stochastic_amplitude`).
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "initRandom", "iR" }, argc, argv, "--" ) ) != -1 ) {
         randomly_initialize_system = true;
-        random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", ++index );
+        ++index;
+        if ( index < argc && std::string( argv[index] )[0] != '-' ) {
+            random_system_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "random_system_amplitude", index );
+        } else {
+            PHOENIX::print::warn( "--initRandom needs an amplitude; using 1.0." );
+            random_system_amplitude = 1.0;
+        }
         random_seed = std::random_device{}();
-        auto str_seed = PHOENIX::CLIO::getNextStringInput( argv, argc, "random_seed", index );
-        if ( str_seed != "random" ) {
-            random_seed = (Type::uint32)std::stod( str_seed );
-            PHOENIX::print::info( "Overwritten random seed to " + std::to_string( random_seed ) );
+
+        const auto parse_uint = []( const std::string& s, unsigned long& out ) {
+            if ( s.empty() ) return false;
+            char*       end = nullptr;
+            const unsigned long v = std::strtoul( s.c_str(), &end, 10 );
+            if ( !end || *end != '\0' ) return false;
+            out = v;
+            return true;
+        };
+        while ( index < argc ) {
+            const std::string tok = argv[index] ? argv[index] : "";
+            if ( tok.empty() || tok[0] == '-' ) break;
+            if ( tok == "random" ) {
+                ++index; // keep the random_device seed
+                continue;
+            }
+            unsigned long seed_value = 0;
+            if ( parse_uint( tok, seed_value ) ) {
+                random_seed = (Type::uint32)seed_value;
+                PHOENIX::print::info( "Overwritten random seed to " + std::to_string( random_seed ) );
+                ++index;
+                continue;
+            }
+            if ( tok == "uniform" || tok == "flat" || tok == "gauss" || tok == "gaussian" ||
+                 tok == "perlin" || tok == "correlated" ) {
+                init_noise_type = ( tok == "gaussian" ) ? "gauss"
+                                : ( tok == "correlated" || tok == "perlin" ) ? "perlin"
+                                : ( tok == "flat" ) ? "uniform" : tok;
+                ++index;
+                continue;
+            }
+            if ( tok == "corr" ) {
+                if ( index + 1 < argc && argv[index + 1] && argv[index + 1][0] != '-' ) {
+                    init_noise_correlation_length =
+                        parseQuantityArg( argv[index + 1], Units::Dim::Length, "initRandom correlation length" );
+                    index += 2;
+                } else {
+                    PHOENIX::print::warn( "--initRandom corr needs a length; ignored." );
+                    ++index;
+                }
+                continue;
+            }
+            PHOENIX::print::warn( "--initRandom: unknown token '" + tok + "'; ignored." );
+            ++index;
+        }
+        if ( init_noise_type == "perlin" )
+            PHOENIX::print::info( "Initial state: correlated noise (correlation length "
+                                  + PHOENIX::CLIO::to_str( init_noise_correlation_length ) + ")" );
+    }
+
+    // --noise <gauss|random|perlin> [corr <length>] [engine <philox|curand>]
+    // groups the distribution, its correlation length and the RNG engine.
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--noise", argc, argv ) ) != -1 ) {
+        ++index;
+        if ( index < argc && argv[index] && argv[index][0] != '-' ) {
+            const std::string t = argv[index++];
+            if ( t == "gauss" || t == "random" || t == "perlin" )
+                noise_type = t;
+            else
+                PHOENIX::print::warn( "Unknown noise type '" + t + "' (expected gauss, random or perlin); keeping '" + noise_type + "'." );
+        } else {
+            PHOENIX::print::warn( "--noise needs a type (gauss|random|perlin); ignored." );
+        }
+        while ( index < argc && argv[index] && argv[index][0] != '-' ) {
+            const std::string kw = argv[index];
+            if ( kw == "corr" ) {
+                if ( index + 1 < argc && argv[index + 1] && argv[index + 1][0] != '-' ) {
+                    noise_correlation_length = parseQuantityArg( argv[index + 1], Units::Dim::Length, "noise correlation length" );
+                    index += 2;
+                } else {
+                    PHOENIX::print::warn( "--noise corr needs a length; ignored." );
+                    ++index;
+                }
+            } else if ( kw == "engine" ) {
+                if ( index + 1 < argc && argv[index + 1] && argv[index + 1][0] != '-' ) {
+                    const std::string e = argv[index + 1];
+                    const auto& available = BackendRegistry::rngEnginesFor( backend );
+                    bool known = false;
+                    for ( const char* engine : available )
+                        if ( e == engine ) {
+                            rng_engine = e;
+                            known = true;
+                            break;
+                        }
+                    if ( !known )
+                        PHOENIX::print::warn( "Noise engine '" + e + "' is not available on backend '" + backend +
+                                              "'; keeping '" + rng_engine + "'." );
+                    index += 2;
+                } else {
+                    PHOENIX::print::warn( "--noise engine needs a name; ignored." );
+                    ++index;
+                }
+            } else {
+                PHOENIX::print::warn( "Unknown --noise keyword '" + kw + "'; ignored." );
+                ++index;
+            }
         }
     }
 
     // The stochastic amplitude is a system parameter
-    // (`--system <name> stochastic_amplitude <amp>`); the noise distribution and
-    // correlation length remain general solver parameters (--noiseType /
-    // --noiseCorrLength).
+    // (`--system <name> stochastic_amplitude <amp>`); the distribution,
+    // correlation length and RNG engine are grouped under `--noise`.
 
     // --imagTime AMP: enabling imaginary time + setting the normalization
     // constant. Multi-value, so parsed here (the registry skips it). Giving the
@@ -912,9 +1050,11 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     } else if ( kw == "time" ) {
                         ++index;
                         output_history_start_time = parseQuantityArg( argv[index], Units::Dim::Time, "history start time" );
+                        ++index;
                     } else if ( kw == "end" ) {
                         ++index;
                         output_history_end_time = parseQuantityArg( argv[index], Units::Dim::Time, "history end time" );
+                        ++index;
                     } else if ( kw == "batch" ) {
                         ++index;
                         output_plan.batch = argv[index];
@@ -1871,10 +2011,6 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         if ( fft_cadence.once ) ss << " once";
         ss << "\n";
     }
-    if ( use_adaptive_timestep ) {
-        ss << "--rkvdt " << dt_min << " " << dt_max << "\n";
-        ss << "--tol " << tolerance << "\n";
-    }
     if ( !dt_schedule.empty() ) {
         ss << "--dt-adaptive";
         for ( const auto& [t, dt] : dt_schedule )
@@ -1887,18 +2023,23 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // the autotuner always fill block_size and the subgrid layout, so emitting a
     // derived value would pin it in every relaunch and freeze the tuning axes.
     if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential || use_adaptive_timestep
-         || block_size_explicit || subgrids_explicit || fused_tile_explicit ) {
+         || block_size_explicit || subgrids_explicit || fused_tile_explicit || batch_explicit ) {
         ss << "--solver " << iterator;
         if ( execution_mode != ExecutionMode::Sequential )
             ss << " " << executionModeName( execution_mode );
-        if ( use_adaptive_timestep )
-            ss << " adaptive";
+        if ( use_adaptive_timestep ) {
+            ss << " adaptive tol " << tolerance << " min " << dt_min << " max " << dt_max;
+        }
         if ( block_size_explicit )
             ss << " blocksize " << block_size;
         if ( subgrids_explicit )
             ss << " subgrid " << p.subgrids_columns << " " << p.subgrids_rows;
         if ( fused_tile_explicit )
             ss << " tile " << fused_tile_c << " " << fused_tile_r;
+        if ( batch_explicit )
+            ss << " batch " << ( batch_mode == BatchMode::Off ? std::string( "nobatch" )
+                                : batch_mode == BatchMode::Auto ? std::string( "auto" )
+                                                                : std::to_string( batch_steps ) );
         ss << "\n";
     }
     if ( backend != BackendRegistry::defaultBackend().name )
@@ -1919,17 +2060,17 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // `<param> <value>` grammar parses back exactly.
     ss << toSystemRunstring();
 
-    // Stochastic distribution/engine. The amplitude itself is a system
-    // parameter (stochastic_amplitude), emitted by toSystemRunstring() above.
-    if ( noise_type != "gauss" )
-        ss << "--noiseType " << noise_type << "\n";
-    if ( noise_correlation_length != Type::real( 1 ) )
-        ss << "--noiseCorrLength " << noise_correlation_length << "\n";
-    // The engine is validated against the ACTIVE backend by its setter, and the
-    // registry pass applies --backend before everything else, so this survives
-    // the round trip regardless of where the two land in the emitted argv.
-    if ( rng_engine != "philox" )
-        ss << "--rngEngine " << rng_engine << "\n";
+    // Stochastic distribution, correlation length and engine are one grouped
+    // `--noise` line. The amplitude itself is a system parameter
+    // (stochastic_amplitude), emitted by toSystemRunstring() above.
+    if ( noise_type != "gauss" || noise_correlation_length != Type::real( 1 ) || rng_engine != "philox" ) {
+        ss << "--noise " << noise_type;
+        if ( noise_correlation_length != Type::real( 1 ) )
+            ss << " corr " << noise_correlation_length;
+        if ( rng_engine != "philox" )
+            ss << " engine " << rng_engine;
+        ss << "\n";
+    }
     // Imaginary time is enabled from the amplitude flag: passing --imagTime on
     // the command line both enables it and sets the amplitude, so a runstring
     // with imaginary time active is exactly "--imagTime <amp>".
@@ -2047,8 +2188,14 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // resolved to, which is what makes a relaunch reproduce the run.
     if ( random_seed != 0 )
         ss << "--seed " << random_seed << "\n";
-    if ( randomly_initialize_system )
-        ss << "--initRandom " << random_system_amplitude << " " << random_seed << "\n";
+    if ( randomly_initialize_system ) {
+        ss << "--initRandom " << random_system_amplitude << " " << random_seed;
+        if ( init_noise_type != "uniform" )
+            ss << " " << init_noise_type;
+        if ( init_noise_type == "perlin" && init_noise_correlation_length != Type::real( 1 ) )
+            ss << " corr " << init_noise_correlation_length;
+        ss << "\n";
+    }
 
     // Envelopes: every declared `& envelope` slot serialises under its own name
     // via the namespaced `--envelope <slot> ...` grammar.

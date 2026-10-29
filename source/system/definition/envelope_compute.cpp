@@ -24,6 +24,10 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
                           DSL::PrecisionCeiling ceiling, DSL::EnvSlotSpec& out ) {
     if ( env.groupSize() <= 0 )
         return false;
+    // An operator chain is host-evaluated (per-term temporal factors); the
+    // generated helper only implements the additive layer model.
+    if ( env.isChain() )
+        return false;
     // A file-loaded term needs the cache matrix on the host; the generated
     // helper cannot reproduce it, so the slot stays on the host/cached path.
     for ( const std::string& p : env.load_path )
@@ -51,6 +55,15 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
         t.no_divide = env.type[std::size_t( i )] & Envelope::EnvType::NoDivide;
         t.outer_exponent = env.type[std::size_t( i )] & Envelope::EnvType::OuterExponent;
         t.local = env.type[std::size_t( i )] & Envelope::EnvType::Local;
+        if ( env.type[std::size_t( i )] & Envelope::EnvType::Sech )          t.shape = 1;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Lorentz )  t.shape = 2;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Disk )     t.shape = 3;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Parabola ) t.shape = 4;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Sinc )     t.shape = 5;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Exp )      t.shape = 6;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Lattice )  t.shape = 7;
+        else if ( env.type[std::size_t( i )] & Envelope::EnvType::Cross )    t.shape = 8;
+        else                                                                 t.shape = 0;
         t.behavior = int( env.behavior[std::size_t( i )] );
         if ( i < int( env.move_kind.size() ) ) {
             t.move.kind = int( env.move_kind[std::size_t( i )] );

@@ -7,8 +7,14 @@
 
 namespace PHOENIX::Gui {
 
-const char* const kPolarizationNames[3] = { "plus", "minus", "both" };
-const char* const kBehaviorNames[5]     = { "add", "multiply", "replace", "adaptive", "complex" };
+const char* const kShapeNames[9] = { "gauss", "sech", "lorentz", "disk", "parabola",
+                                    "sinc", "exp", "lattice", "cross" };
+// The editor picks one entry; a few editor-friendly combinations are included
+// because the CLI composes them from separate flags (e.g. add+complex).
+const char* const kBehaviorNames[14] = {
+    "add", "subtract", "multiply", "divide", "replace", "max", "min", "average",
+    "add+complex", "add+adaptive", "multiply+complex", "conjugate", "real", "imag"
+};
 const char* const kTemporalNames[4]     = { "constant", "gauss", "iexp", "cos" };
 const char* const kMoveNames[5]         = { "none", "linear", "orbit", "oscillate", "rotate" };
 const char* const kComputeModeNames[3]  = { "auto", "cached", "device" };
@@ -24,8 +30,7 @@ int moveArity( int move_idx ) {
 }
 
 std::string envTypeString( const SpatialComponentEdit& c ) {
-    std::string s;
-    if ( c.flag_gauss )    s += ( s.empty() ? "" : "+" ) + std::string( "gauss" );
+    std::string s = kShapeNames[ std::max( 0, std::min( 8, c.shape_idx ) ) ];
     if ( c.flag_ring )     s += ( s.empty() ? "" : "+" ) + std::string( "ring" );
     if ( c.flag_noDivide ) s += ( s.empty() ? "" : "+" ) + std::string( "noDivide" );
     if ( c.flag_outerExp ) s += ( s.empty() ? "" : "+" ) + std::string( "outerExponent" );
@@ -38,8 +43,7 @@ void appendComponentToEnvelope( Envelope& env, const SpatialComponentEdit& comp,
     env.addSpacial(
         comp.amp, comp.width_x, comp.width_y, comp.x, comp.y, comp.exponent,
         envTypeString( comp ),
-        kPolarizationNames[comp.polarization_idx],
-        kBehaviorNames[comp.behavior_idx],
+        kBehaviorNames[ std::max( 0, std::min( 13, comp.behavior_idx ) ) ],
         std::to_string( comp.m ),
         comp.k0_x, comp.k0_y,
         static_cast<Envelope::AdsMode>( comp.ads_idx ),
@@ -102,21 +106,35 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         c.k0_x     = (float)env->k0_x[i];
         c.k0_y     = (float)env->k0_y[i];
         c.m        = env->m[i];
-        c.flag_gauss    = ( env->type[i] & Envelope::EnvType::Gauss );
         c.flag_ring     = ( env->type[i] & Envelope::EnvType::Ring );
         c.flag_noDivide = ( env->type[i] & Envelope::EnvType::NoDivide );
         c.flag_outerExp = ( env->type[i] & Envelope::EnvType::OuterExponent );
         c.flag_local    = ( env->type[i] & Envelope::EnvType::Local );
-        // Reverse-map Polarization enum to idx (0=plus, 1=minus, 2=both)
-        if      ( env->pol[i] == Envelope::Polarization::Plus  ) c.polarization_idx = 0;
-        else if ( env->pol[i] == Envelope::Polarization::Minus ) c.polarization_idx = 1;
-        else                                                     c.polarization_idx = 2;
-        // Reverse-map Behavior enum to idx (0=add, 1=multiply, 2=replace, 3=adaptive, 4=complex)
-        if      ( env->behavior[i] == Envelope::Behavior::Multiply ) c.behavior_idx = 1;
-        else if ( env->behavior[i] == Envelope::Behavior::Replace  ) c.behavior_idx = 2;
-        else if ( env->behavior[i] == Envelope::Behavior::Adaptive ) c.behavior_idx = 3;
-        else if ( env->behavior[i] == Envelope::Behavior::Complex  ) c.behavior_idx = 4;
-        else                                                         c.behavior_idx = 0; // Add
+        if      ( env->type[i] & Envelope::EnvType::Sech )     c.shape_idx = 1;
+        else if ( env->type[i] & Envelope::EnvType::Lorentz )  c.shape_idx = 2;
+        else if ( env->type[i] & Envelope::EnvType::Disk )     c.shape_idx = 3;
+        else if ( env->type[i] & Envelope::EnvType::Parabola ) c.shape_idx = 4;
+        else if ( env->type[i] & Envelope::EnvType::Sinc )     c.shape_idx = 5;
+        else if ( env->type[i] & Envelope::EnvType::Exp )      c.shape_idx = 6;
+        else if ( env->type[i] & Envelope::EnvType::Lattice )  c.shape_idx = 7;
+        else if ( env->type[i] & Envelope::EnvType::Cross )    c.shape_idx = 8;
+        else                                                   c.shape_idx = 0;
+        // Reverse-map the behaviour bitmask to the editor's index.
+        const auto b = env->behavior[i];
+        if ( b & Envelope::Behavior::Conjugate ) c.behavior_idx = 11;
+        else if ( b & Envelope::Behavior::Real ) c.behavior_idx = 12;
+        else if ( b & Envelope::Behavior::Imag ) c.behavior_idx = 13;
+        else if ( ( b & Envelope::Behavior::Add ) && ( b & Envelope::Behavior::Complex ) ) c.behavior_idx = 8;
+        else if ( ( b & Envelope::Behavior::Multiply ) && ( b & Envelope::Behavior::Complex ) ) c.behavior_idx = 10;
+        else if ( ( b & Envelope::Behavior::Add ) && ( b & Envelope::Behavior::Adaptive ) ) c.behavior_idx = 9;
+        else if ( b & Envelope::Behavior::Subtract ) c.behavior_idx = 1;
+        else if ( b & Envelope::Behavior::Multiply ) c.behavior_idx = 2;
+        else if ( b & Envelope::Behavior::Divide )   c.behavior_idx = 3;
+        else if ( b & Envelope::Behavior::Replace )  c.behavior_idx = 4;
+        else if ( b & Envelope::Behavior::Max )      c.behavior_idx = 5;
+        else if ( b & Envelope::Behavior::Min )      c.behavior_idx = 6;
+        else if ( b & Envelope::Behavior::Average )  c.behavior_idx = 7;
+        else                                         c.behavior_idx = 0;
         // Reverse-map AdsMode to GUI idx (0=none, 1=auto, 2=value)
         if ( i < (int)env->ads_mode.size() ) {
             switch ( env->ads_mode[i] ) {

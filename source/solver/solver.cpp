@@ -328,6 +328,12 @@ bool documentReferencesTime() {
 }
 } // namespace
 
+bool Solver::anyEnvelopeChain() const {
+    for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() )
+        if ( s.envelope && s.envelope->isChain() ) return true;
+    return false;
+}
+
 bool Solver::anyEnvelopeInline() const {
     for ( const System::EnvelopeSlot& s : system.envelope_registry.slots() ) {
         if ( !s.envelope ) continue;
@@ -383,6 +389,9 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
     // An inline (moving) envelope uses the batch-start `t` for its movement, so
     // only single steps keep the spatial movement exact. Resumes once cached.
     if ( anyEnvelopeInline() ) return refuse( "an inline (moving) envelope is active" );
+    // A chain is host-evaluated once per step; one matrix cannot represent
+    // several different times inside a batched plan.
+    if ( anyEnvelopeChain() ) return refuse( "a chained envelope is active" );
 
     // Nearest boundary, in STEPS from the current state, across both time-valued
     // and iteration-valued boundaries. A time boundary may be landed (floor:
@@ -517,6 +526,9 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     updateKernelTime();
     updateEnvelopeMotion();
+    // An operator-chain slot is materialized at the step's start time, exactly
+    // like the kernel's `t` scalar (movement uses the same reference).
+    refreshChainEnvelopes();
 
     system.p.t = system.p.t + system.p.dt * Type::real( batch_steps_ );
 
@@ -628,6 +640,14 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
         final_error = std::numeric_limits<Type::real>::max();
     }
 
+    // Was THIS attempted step already at the floor? If so, rejecting it can
+    // never help: the next attempt would use the same dt and produce the same
+    // error, so the rejection loop below would spin forever (e.g. a rough
+    // `--initRandom` field at very tight `adaptive tol`). Accept such a step
+    // and warn once; a tiny floor is a user-set accuracy/robustness trade.
+    const Type::real floor = system.dt_min;
+    const bool       was_at_floor = floor > Type::real( 0 ) && system.p.dt <= floor * ( Type::real( 1 ) + 1e-12 );
+
     Type::real new_dt = std::min( system.p.dt * dh, system.dt_max );
     if ( new_dt < system.dt_min ) {
         new_dt = system.dt_min;
@@ -637,6 +657,18 @@ bool Solver::adaptTimeStep( const Type::real power, bool use_discrete_update_ste
     updateKernelTime();
 
     if (final_error < system.tolerance) {
+        return true;
+    }
+    if ( was_at_floor ) {
+        if ( !adaptive_floor_warned_ ) {
+            adaptive_floor_warned_ = true;
+            PHOENIX::print::warn(
+                "Adaptive timestep reached its minimum (" + PHOENIX::CLIO::to_str( floor )
+                + ") while the scaled error was still " + PHOENIX::CLIO::to_str( final_error )
+                + " > tolerance " + PHOENIX::CLIO::to_str( system.tolerance )
+                + "; accepting the step at the floor so the run can progress. "
+                  "Loosen the tolerance or lower --solver ... adaptive min for the requested accuracy." );
+        }
         return true;
     }
     

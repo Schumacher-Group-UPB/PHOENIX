@@ -58,7 +58,7 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`timestep_and_adaptive`](03_time/timestep_and_adaptive.ipynb) | `--tstep`, `--solver ... adaptive`, `--tol`, `--rkvdt`, `--dt-adaptive` | the magic timestep, what a too-large step does, and the adaptive step size chosen over time |
+| [`timestep_and_adaptive`](03_time/timestep_and_adaptive.ipynb) | `--tstep`, `--solver ... adaptive tol/min/max`, `--dt-adaptive` | the magic timestep, what a too-large step does, and the adaptive step size chosen over time |
 | [`imaginary_time`](03_time/imaginary_time.ipynb) | `--imagTime` | relaxation to the ground state, the convergence of `max|psi|`, and the same state evolving in real time afterwards |
 
 ### 04 - Solver & execution
@@ -80,15 +80,15 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`initial_random`](06_random/initial_random.ipynb) | `--initRandom`, `--seed` | noise-seeded initial states, amplitude dependence, and which parts are reproducible from the seed |
-| [`stochastic_noise`](06_random/stochastic_noise.ipynb) | `stochastic_amplitude`, `--noiseType`, `--noiseCorrLength`, `--rngEngine` | gaussian vs uniform vs Perlin noise, the correlation length, and Philox vs cuRAND streams |
+| [`initial_random`](06_random/initial_random.ipynb) | `--initRandom <amp> [seed] [uniform\|gauss\|perlin] [corr <len>]`, `--seed` | uniform vs Gaussian vs correlated initial states, amplitude dependence, correlation length, and seed reproducibility |
+| [`stochastic_noise`](06_random/stochastic_noise.ipynb) | `stochastic_amplitude`, `--noise <type> [corr <len>] [engine <name>]` | gaussian vs uniform vs Perlin noise, the correlation length, and Philox vs cuRAND streams |
 
 ### 07 - Envelopes
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`spatial_envelopes`](07_envelopes/spatial_envelopes.ipynb) | `--envelope ... width/pos/exponent/type/pol/charge/momenta`, `load`, `fft_mask`, `--fft` | the spatial envelope grammar as a gallery, a phase winding from `charge`, a momentum kick, a loaded matrix, and the k-space mask |
-| [`temporal_and_behaviors`](07_envelopes/temporal_and_behaviors.ipynb) | `--envelope ... time/behavior/load` | `iexp`/`cos`/`gauss` drives, a loaded `t:value` table, and how `add`/`multiply`/`replace`/`adaptive`/`complex` combine stacked components |
+| [`spatial_envelopes`](07_envelopes/spatial_envelopes.ipynb) | `--envelope ... width/pos/exponent/type/charge/momenta`, `load`, `fft_mask`, `--fft` | all nine shapes (gauss/sech/lorentz/disk/parabola/sinc/exp/lattice/cross) and the ring/outerExponent/noDivide/local modifiers, charge, momenta, a loaded matrix, and the k-space mask |
+| [`temporal_and_behaviors`](07_envelopes/temporal_and_behaviors.ipynb) | `--envelope ... time/behavior/load` | `iexp`/`cos`/`gauss` drives, a loaded `t real imag` table, and every operator (`add`/`subtract`/`multiply`/`divide`/`replace`/`max`/`min`/`average`) plus the `adaptive`/`complex`/`conjugate`/`real`/`imag` modifiers |
 | [`moving_and_compute`](07_envelopes/moving_and_compute.ipynb) | `--envelope ... move/compute/cache_after` | linear/orbit/oscillate/rotate/custom movement with the tracked centroid, and cached vs device-computed slots |
 
 ### 08 - Output & I/O

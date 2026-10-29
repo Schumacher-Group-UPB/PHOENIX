@@ -262,7 +262,18 @@ void Solver::initializeMatricesFromSystem() {
     if ( system.randomly_initialize_system ) {
         Type::uint32 seed = system.random_seed;
         for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
-            host_rng_.fillUniform( c.initial->data(), c.initial->size(), system.random_system_amplitude, seed );
+            if ( system.init_noise_type == "perlin" ) {
+                host_rng_.fillCorrelated( c.initial->data(), system.p.N_c, system.p.N_r,
+                                          system.random_system_amplitude, seed,
+                                          system.init_noise_correlation_length,
+                                          system.p.dx, system.p.dy );
+            } else if ( system.init_noise_type == "gauss" ) {
+                host_rng_.fillGaussian( c.initial->data(), c.initial->size(),
+                                        system.random_system_amplitude, seed );
+            } else {
+                host_rng_.fillUniform( c.initial->data(), c.initial->size(),
+                                       system.random_system_amplitude, seed );
+            }
             ++seed;
         }
     }
@@ -281,7 +292,7 @@ namespace {
 // the envelope as its initial-condition host vector; an `fft mask` target is
 // evaluated into its full-grid tagged buffer and shifted.
 void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
-                         std::set<std::string>& cleared ) {
+                         std::set<std::string>& cleared, bool initial_pass = true ) {
     auto& system = solver.system;
     auto& matrix = solver.matrix;
     Envelope* env = slot.envelope;
@@ -311,6 +322,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     // evaluates the envelope into its initial-condition host vector.
     bool handled_state = false;
     for ( const MatrixContainer::StateComponent& c : matrix.components() ) {
+        if ( !initial_pass ) break;
         if ( !c.initial ) continue;
         const System::MatrixSlot* ms = matrix.registry().slot( c.name );
         if ( !ms ) continue;
@@ -322,7 +334,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
             }
         if ( !refs ) continue;
         env->calculate( system.filehandler, c.initial->data(), Envelope::AllGroups,
-                        Envelope::Polarization::Both, dim, 0.0, cleared.insert( c.name ).second );
+                        dim, 0.0, cleared.insert( c.name ).second );
         handled_state = true;
     }
     if ( handled_state ) return;
@@ -335,7 +347,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         const size_t N = size_t( system.p.N_c ) * system.p.N_r;
         Type::host_vector<Type::real> buffer( N, 1.0 );
         env->calculate( system.filehandler, buffer.data(), Envelope::AllGroups,
-                        Envelope::Polarization::Both, dim, 1.0 /* Default if no mask is applied */,
+                        dim, 1.0 /* Default if no mask is applied */,
                         cleared.insert( n ).second );
         // The host buffer is fp64, but the tagged FFT mask lives in the runtime
         // DEVICE element type (fp16/fp32/fp64). Convert before uploading: a raw
@@ -389,6 +401,22 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
         return;
     }
 
+    // Operator chain: one ordered expression, evaluated on the host at the
+    // CURRENT simulation time (per-term temporal factors are folded in). It is
+    // re-uploaded every step by Solver::refreshChainEnvelopes().
+    if ( env->isChain() ) {
+        if ( h.real_mat ) {
+            env->calculate( system.filehandler, h.real_mat->getHostPtr( 0 ), 0, dim, 0.0, true, system.p.t );
+            h.real_mat->hostToDeviceSync( 0 );
+            solver.dispatcher().synchronizeHalos( 0, h.real_mat->getSubgridDevicePtrs( 0 ), h.real_mat->deviceElemType() );
+        } else if ( h.complex_mat ) {
+            env->calculate( system.filehandler, h.complex_mat->getHostPtr( 0 ), 0, dim, 0.0, true, system.p.t );
+            h.complex_mat->hostToDeviceSync( 0 );
+            solver.dispatcher().synchronizeHalos( 0, h.complex_mat->getSubgridDevicePtrs( 0 ), h.complex_mat->deviceElemType() );
+        }
+        return;
+    }
+
     // Cached matrix: compute it on the device from the SAME generated helper the
     // inline path uses (single source of truth). Falls back to the host
     // evaluator below when the slot is not expressible (file-loaded terms).
@@ -419,8 +447,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     auto uploadReal = [&]( DeviceMatrix<Type::real>& m ) {
         const Type::uint32 groups = m.matrixCount();
         for ( Type::uint32 g = 0; g < groups; g++ ) {
-            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g,
-                            Envelope::Polarization::Both, dim, 0.0, clear );
+            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g, dim, 0.0, clear );
             m.hostToDeviceSync( g );
             solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
         }
@@ -428,8 +455,7 @@ void uploadEnvelopeSlot( Solver& solver, const System::EnvelopeSlot& slot,
     auto uploadComplex = [&]( DeviceMatrix<Type::complex>& m ) {
         const Type::uint32 groups = m.matrixCount();
         for ( Type::uint32 g = 0; g < groups; g++ ) {
-            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g,
-                            Envelope::Polarization::Both, dim, 0.0, clear );
+            env->calculate( system.filehandler, m.getHostPtr( g ), (int)g, dim, 0.0, clear );
             m.hostToDeviceSync( g );
             solver.dispatcher().synchronizeHalos( 0, m.getSubgridDevicePtrs( g ), m.deviceElemType() );
         }
@@ -467,6 +493,17 @@ void reinitializeEnvelopeMatrices( Solver& solver ) {
                                       + "' requested device compute but uses a file-loaded term; keeping the cached path." );
         }
         uploadEnvelopeSlot( solver, slot, cleared );
+    }
+}
+
+void Solver::refreshChainEnvelopes() {
+    // Only slots whose ordered operator chain must see the running value are
+    // re-evaluated. Each writes its own matrix, so a fresh `cleared` set per
+    // slot keeps `replace`/`multiply` semantics independent of slot order.
+    for ( const System::EnvelopeSlot& slot : system.envelope_registry.slots() ) {
+        if ( !slot.envelope || !slot.envelope->isChain() ) continue;
+        std::set<std::string> cleared;
+        uploadEnvelopeSlot( *this, slot, cleared, /*initial_pass=*/false );
     }
 }
 

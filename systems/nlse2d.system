@@ -10,6 +10,9 @@
 //
 // One complex `state` component, no reservoir/pump/potential, and no SSFM
 // kernel blocks -- so operator-split (SSFM) is unavailable for this system.
+// `psi` carries `& normalize`, so `--imagTime <amp>` rescales it to that norm
+// every step (a fixed-norm ground-state relaxation); without `--imagTime` the
+// annotation has no effect on real-time evolution.
 // No `dt_default` is declared, so the default timestep is the generic
 // 0.5 * dx * dy.
 
@@ -29,7 +32,7 @@ g : float64 | float32 = 1.0 & live & description "Nonlinear self-interaction str
 m : float64 | float32 = 1.0 & live & description "Particle mass (units where hbar = 1)."
 
 -- Matrices --
-psi           : complex64 | complex32 = 0.0 & state & output & init envelope initial_state
+psi           : complex64 | complex32 = 0.0 & state & output & normalize & init envelope initial_state
 initial_state : complex64 | complex32 = 0.0 & input & envelope
 
 -- Kernel --

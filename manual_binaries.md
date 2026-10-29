@@ -177,12 +177,15 @@ transform is scheduled.
 
 #### Adaptive stepping and run configuration
 
-* `--tol <t>` sets the adaptive-scheme tolerance. The default is `1e-4` and the value actually
-  in force is printed at startup (`Adaptive timestep enabled (tolerance ...)`), marked
-  `[default]` when `--tol` was not given. Values `<= 0` are rejected.
+* `--solver <scheme> adaptive tol <t> min <dt> max <dt>` sets the adaptive-scheme tolerance and
+  timestep range. The defaults are `1e-4`, `1e-4 ps` and `3 ps`; the value actually in force is
+  printed at startup (`Adaptive timestep enabled (tolerance ...)`). Giving any of these keywords
+  implies `adaptive`.
+* The old standalone `--tol` and `--rkvdt` flags were removed; their GUI fields still edit the
+  same values and serialize them into the grouped `--solver` line.
 * `--dt-adaptive` takes whitespace-separated `<trigger> <dt>` **quantity pairs**, both with
   optional time units: `--dt-adaptive 5ps 0.005ps 12ps 0.02ps`. It is a deterministic
-  schedule, not error control; use `--solver <scheme> adaptive --tol <t>` for error control.
+  schedule, not error control; use `--solver <scheme> adaptive tol <t>` for error control.
 * A bare `--imagTime` (no number) warns and is ignored: it does not consume the following
   flag. The value is both the target norm and the switch.
 * `--autotune blocks <b> <b> ...` takes a run of candidate block sizes and stops at the next

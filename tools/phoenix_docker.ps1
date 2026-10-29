@@ -64,7 +64,7 @@
                 [ValueParameter]@{ 
                     Keys = @("--solver"); 
                     Name = "solver"; 
-                    Description = "Scheme + launch shape, e.g. 'RK4 fused subgrid 2 2' or 'DP45 adaptive'.";
+                    Description = "Scheme + launch shape + adaptive control, e.g. 'RK4 fused subgrid 2 2' or 'DP45 adaptive tol 1e-6 min 1e-3 max 0.5'.";
                 },
                 [ValueParameter]@{ 
                     Keys = @("--L", "--gridlength", "--xmax"); 
@@ -80,16 +80,6 @@
                     Keys = @("--tstep", "--dt"); 
                     Name = "timestep"; 
                     Description = "Simulation timestep (ps).";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--rkvdt"); 
-                    Name = "rkvdt"; 
-                    Description = "Minimum and maximum timestep for adaptive iterator.";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--tol"); 
-                    Name = "tolerance"; 
-                    Description = "Tolerance for adaptive timestep.";
                 },
 
                 # Iteration is configured through --solver above.

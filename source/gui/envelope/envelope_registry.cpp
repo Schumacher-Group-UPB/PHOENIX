@@ -37,7 +37,6 @@ void EnvelopeRegistry::buildFromSystem( SystemParameters& sys ) {
         d.label        = slot.name;
         d.source_env   = slot.envelope;
         d.is_complex   = slot.is_complex;
-        d.polarization = Envelope::Polarization::Both;
         d.available    = md ? matrixActive( *md, sys ) : true;
         d.unavail_reason = d.available ? "" : "Not allocated yet. It will allocate on first use.";
         items_.push_back( std::move( d ) );

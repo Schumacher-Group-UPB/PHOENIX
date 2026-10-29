@@ -190,7 +190,7 @@ The notebook uses the thin `pyphoenix` wrapper:
   analysis cells load the existing data instead of simulating again.
 * The pump maps, the vortex-free backgrounds and the imprinted initial states
   are written to `assets/` with `px.save_matrix` and loaded with
-  `--envelope <slot> load <file> <amp> <behaviour> <pol>`.
+  `--envelope <slot> load <file> <amp> <behaviour>`.
 * The initial condition is built in **two stages**: the pump is switched on with
   a broad smooth Gaussian seed (no phase structure, no eigensolve - a linear
   eigenmode of the pump potential is exponentially small in the density valleys

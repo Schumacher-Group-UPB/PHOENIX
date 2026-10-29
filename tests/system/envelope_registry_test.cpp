@@ -34,7 +34,7 @@ static int g_checks = 0;
 // behaviour and local coordinates (so the grid centre is an exact sample).
 static Envelope makeEnvelope( Type::real amp ) {
     Envelope e;
-    e.addSpacial( amp, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( amp, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
     // `calculate` indexes the per-component cache; the file-handler overload
     // sizes it via prepareCache(), which the in-memory test skips.
@@ -69,10 +69,9 @@ static void testPerMatrixSlots() {
     CHECK( reg.temporalSlots().size() == 2, "every slot is an amplitude slot" );
     CHECK( reg.envelope( "pulse" ) != nullptr, "slot resolves to an Envelope" );
 
-    // Targets are the slot's own matrix, at polarization Both.
+    // Targets are the slot's own matrix.
     const auto t = reg.targets( *reg.slot( "pulse" ) );
     CHECK( t.size() == 1 && t[0].matrix == "pulse", "slot targets its own matrix" );
-    CHECK( t[0].polarization == Envelope::Polarization::Both, "single-target polarization is Both" );
 
     // The auto amplitude pair is synthesized by the parser.
     CHECK( r.document.findMatrix( "pulse_amp" ) >= 0, "pulse_amp synthesized" );
@@ -100,7 +99,7 @@ static void testEvaluation() {
     const Envelope::Dimensions dim = dim5();
     const auto targets = reg.targets( *reg.slot( "a" ) );
     CHECK( targets.size() == 1 && targets[0].matrix == "a", "a targets a" );
-    reg.envelope( "a" )->calculate( buffer.data(), Envelope::AllGroups, targets[0].polarization, dim, 0.0, true );
+    reg.envelope( "a" )->calculate( buffer.data(), Envelope::AllGroups, dim, 0.0, true );
 
     // Centre pixel (col=2,row=2) of the 5x5 local grid: amplitude 2.
     CHECK( std::fabs( buffer[2 * 5 + 2].real() - 2.0 ) < 1e-9, "slot evaluated into its matrix" );
@@ -156,9 +155,9 @@ static void testBuiltins() {
 static void testSameSpatialDifferentTime() {
     std::printf( "-- unit: same spatial / different time --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
 
@@ -178,9 +177,9 @@ static void testSameSpatialDifferentTime() {
 static void testDifferentSpatialSameTime() {
     std::printf( "-- unit: different spatial / same time --\n" );
     Envelope e;
-    e.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
 
@@ -189,7 +188,7 @@ static void testDifferentSpatialSameTime() {
 
     e.cache.resize( e.size() );
     std::vector<Type::complex> buf( 25, Type::complex( 0.0, 0.0 ) );
-    e.calculate( buf.data(), 0, Envelope::Polarization::Both, dim5() );
+    e.calculate( buf.data(), 0, dim5() );
     CHECK( std::fabs( buf[2 * 5 + 2].real() - 5.0 ) < 1e-9, "the two spatial profiles sum in the merged buffer" );
 }
 
@@ -197,18 +196,18 @@ static void testDifferentSpatialSameTime() {
 static void testBothDifferent() {
     std::printf( "-- unit: different spatial / different time --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
     // Same spatial / different time collapses (see testSameSpatialDifferentTime).
     CHECK( e.groupSize() == 1, "same spatial / different time -> one buffer" );
 
     Envelope d;
-    d.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    d.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     d.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    d.addSpacial( 2.0, 2.0, 2.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    d.addSpacial( 2.0, 2.0, 2.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
     d.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     d.finalizeLayers( "test" );
     CHECK( d.groupSize() == 2, "different spatial / different time -> two buffers" );

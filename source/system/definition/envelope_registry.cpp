@@ -52,7 +52,7 @@ std::vector<int> EnvelopeRegistry::temporalSlots() const {
 }
 
 std::vector<EnvelopeTarget> EnvelopeRegistry::targets( const EnvelopeSlot& s ) const {
-    return { EnvelopeTarget{ s.matrix, Envelope::Polarization::Both } };
+    return { EnvelopeTarget{ s.matrix } };
 }
 
 } // namespace PHOENIX::System

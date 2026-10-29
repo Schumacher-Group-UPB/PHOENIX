@@ -270,6 +270,16 @@ class SystemParameters {
      */
     Type::real noise_correlation_length = 1.0;
 
+    /**
+     * @brief Distribution used by `--initRandom` for the INITIAL state only:
+     *        "uniform" (default, bit-identical to the historical draw) | "gauss"
+     *        | "perlin" (spatially correlated). Independent of `noise_type`,
+     *        which controls the per-step stochastic term.
+     */
+    std::string init_noise_type = "uniform";
+    /** @brief Correlation length for `--initRandom ... perlin` (base length unit). */
+    Type::real init_noise_correlation_length = 1.0;
+
     Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0, history_matrix_output_increment = 1; ///< History-matrix region and subsampling.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.

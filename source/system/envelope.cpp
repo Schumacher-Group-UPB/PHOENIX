@@ -47,7 +47,7 @@ eval_enum _cast_string_list_to_enum( const std::string& input, std::string split
     return ret;
 }
 
-void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_pol, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x, PHOENIX::Type::real k0_y, AdsMode p_ads_mode, PHOENIX::Type::real p_ads_value ) {
+void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real width_x, PHOENIX::Type::real width_y, PHOENIX::Type::real x, PHOENIX::Type::real y, PHOENIX::Type::real exponent, const std::string& s_type, const std::string& s_behavior, const std::string& s_m, PHOENIX::Type::real k0_x, PHOENIX::Type::real k0_y, AdsMode p_ads_mode, PHOENIX::Type::real p_ads_value ) {
     this->amp.push_back( amp );
     this->width_x.push_back( width_x );
     this->width_y.push_back( width_y );
@@ -59,9 +59,6 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->s_type.push_back( s_type );
     auto type = _cast_string_list_to_enum<EnvType>( s_type, "+", TypeFromString );
     this->type.push_back( type );
-    this->s_pol.push_back( s_pol );
-    auto pol = _cast_string_list_to_enum<Polarization>( s_pol, "+", PolarizationFromString );
-    this->pol.push_back( pol );
     this->s_behavior.push_back( s_behavior );
     auto behavior = _cast_string_list_to_enum<Behavior>( s_behavior, "+", BehaviorFromString );
     this->behavior.push_back( behavior );
@@ -87,7 +84,7 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->layer_count_++;
 }
 
-void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour, const std::string& s_pol ) {
+void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real amp, const std::string& s_behaviour ) {
     this->amp.push_back( amp );
     width_x.push_back( 0 );
     width_y.push_back( 0 );
@@ -98,9 +95,6 @@ void PHOENIX::Envelope::addSpacial( const std::string& path, PHOENIX::Type::real
     k0_y.push_back( 0 );
     s_type.push_back( "" );
     type.push_back( EnvType::Gauss );
-    this->s_pol.push_back( s_pol );
-    auto pol = _cast_string_list_to_enum<Polarization>( s_pol, "+", PolarizationFromString );
-    this->pol.push_back( pol );
     this->s_behavior.push_back( s_behaviour );
     auto behavior = _cast_string_list_to_enum<Behavior>( s_behaviour, "+", BehaviorFromString );
     this->behavior.push_back( behavior );
@@ -199,6 +193,9 @@ bool PHOENIX::Envelope::hasMove() const {
 }
 
 PHOENIX::Envelope::ComputeMode PHOENIX::Envelope::resolvedComputeMode() const {
+    // A chain needs the running value of the slot, including per-term temporal
+    // factors, so it is materialized on the host and always read as a matrix.
+    if ( chain_ ) return ComputeMode::Cached;
     // Motion dominates the compute type: a moving envelope cannot be cached, so
     // even an explicit `Cached` resolves to `Device` (an incompatible setting
     // combination, see normalizeComputeMode()).
@@ -209,6 +206,20 @@ PHOENIX::Envelope::ComputeMode PHOENIX::Envelope::resolvedComputeMode() const {
 }
 
 void PHOENIX::Envelope::normalizeComputeMode( const std::string& slot, bool warn ) {
+    // A chain is always host-evaluated. Rewrite an explicit `device` so the GUI
+    // and the solver agree; warn once because the user asked for something the
+    // operator chain cannot do inline (per-term temporal factors).
+    if ( chain_ ) {
+        if ( compute_mode == ComputeMode::Device ) {
+            compute_mode = ComputeMode::Cached;
+            if ( warn ) {
+                const std::string label = slot.empty() ? std::string( "<envelope>" ) : ( "'" + slot + "'" );
+                PHOENIX::print::warn( "Envelope " + label + ": an operator chain is evaluated as one ordered "
+                                      "expression on the host, so 'compute device' is overridden to 'cached'." );
+            }
+        }
+        return;
+    }
     // Explicit `compute cached` + motion is an incompatible setting combination.
     // The raw field is rewritten here so every consumer (emitter, solver, GUI)
     // sees `device`; calling this again is a no-op, so the warning is printed
@@ -230,6 +241,7 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     const std::string label = name.empty() ? std::string( "<envelope>" ) : ( "'" + name + "'" );
 
     if ( n_terms == 0 ) {
+        chain_ = false;
         layer_count_ = 0;
         group_identifier.clear();
         temporal_layer.assign( temporal.size(), 0 );
@@ -250,7 +262,7 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
         std::ostringstream o;
         o << std::setprecision( prec ) << amp[i] << '|' << width_x[i] << '|' << width_y[i] << '|' << x[i] << '|' << y[i]
           << '|' << exponent[i] << '|' << k0_x[i] << '|' << k0_y[i] << '|' << m[i] << '|' << s_type[i] << '|'
-          << s_pol[i] << '|' << s_behavior[i] << '|' << load_path[i] << '|' << (int)ads_mode[i] << '|' << ads_value[i]
+          << s_behavior[i] << '|' << load_path[i] << '|' << (int)ads_mode[i] << '|' << ads_value[i]
           << '|' << (int)move_kind[i] << '|' << move_p1[i] << '|' << move_p2[i] << '|' << move_p3[i] << '|' << move_p4[i];
         if ( i < (int)move_points.size() ) {
             o << "|mp";
@@ -281,23 +293,15 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     };
     auto is_pure_add = [&]( int i ) { return behavior[i] == Behavior::Add; };
 
-    // A non-add term that follows another term cannot stack onto it in a moving
-    // envelope: every non-add term keeps its own layer (its own buffer/matrix),
-    // and a moving envelope's layers are recomputed/translated independently, so
-    // a multiply/adaptive/replace against the preceding term would silently do
-    // nothing. Downgrade it to `add` (the safest option: a GUI preview rebuild
-    // must not throw) and say so once, when logging is on.
-    if ( hasMove() ) {
-        for ( int i = 0; i < n_terms; i++ ) {
-            if ( i == 0 || is_pure_add( i ) ) continue;
-            if ( log )
-                PHOENIX::print::warn( "Envelope " + label + ": term " + std::to_string( i ) + " ('" + s_behavior[(std::size_t)i]
-                                      + "') cannot share a buffer with the preceding term in a moving envelope, so a "
-                                      "non-add behaviour cannot stack; treating it as 'add'." );
-            behavior[(std::size_t)i] = Behavior::Add;
-            s_behavior[(std::size_t)i] = "add";
+    // Any non-add operator forces one ordered chain. The per-layer model sums
+    // layers in the kernel, which is only valid for `add`; a chain must see the
+    // running value (see Behavior). `finalizeLayers` collapses it below.
+    chain_ = false;
+    for ( int i = 0; i < n_terms; i++ )
+        if ( !is_pure_add( i ) ) {
+            chain_ = true;
+            break;
         }
-    }
 
     struct Layer {
         std::vector<int> terms;      // kept spatial/term indices (spatial summed)
@@ -393,6 +397,26 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     layers = std::move( merged );
     std::sort( layers.begin(), layers.end(), []( const Layer& a, const Layer& b ) { return a.order < b.order; } );
 
+    // Operator chain: one layer, original term order, nothing merged. The layer
+    // body applies every term's operator in sequence, so `A multiply B` really
+    // is A*B instead of two layers the kernel would add.
+    if ( chain_ ) {
+        Layer all;
+        all.is_add = false;
+        all.order = 0;
+        for ( int i = 0; i < n_terms; i++ ) {
+            rep[(std::size_t)i] = i;
+            all.terms.push_back( i );
+            all.temporals.insert( all.temporals.end(), term_temporals[(std::size_t)i].begin(),
+                                  term_temporals[(std::size_t)i].end() );
+            all.origin.push_back( i );
+        }
+        layers.clear();
+        layers.push_back( std::move( all ) );
+        if ( log )
+            PHOENIX::print::info( "Envelope " + label + ": operator chain, evaluated in order (one buffer)" );
+    }
+
     // Final layer index for every kept term; old-term -> new-term remap.
     std::vector<int> old_to_new( (size_t)n_terms, -1 );
     std::vector<int> term_layer( (size_t)n_terms, -1 );
@@ -413,7 +437,7 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
 
     std::vector<PHOENIX::Type::real> n_amp, n_wx, n_wy, n_x, n_y, n_exp, n_k0x, n_k0y;
     std::vector<int> n_m, n_gid;
-    std::vector<std::string> n_stype, n_spol, n_sbeh, n_lpath;
+    std::vector<std::string> n_stype, n_sbeh, n_lpath;
     std::vector<AdsMode> n_ads_mode;
     std::vector<PHOENIX::Type::real> n_ads_value;
     std::vector<Move> n_move_kind;
@@ -431,7 +455,6 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
         n_k0y.push_back( k0_y[t] );
         n_m.push_back( m[t] );
         n_stype.push_back( s_type[t] );
-        n_spol.push_back( s_pol[t] );
         n_sbeh.push_back( s_behavior[t] );
         n_lpath.push_back( load_path[t] );
         n_ads_mode.push_back( ads_mode[t] );
@@ -455,7 +478,6 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     k0_y.swap( n_k0y );
     m.swap( n_m );
     s_type.swap( n_stype );
-    s_pol.swap( n_spol );
     s_behavior.swap( n_sbeh );
     load_path.swap( n_lpath );
     ads_mode.swap( n_ads_mode );
@@ -468,18 +490,15 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
     move_points.swap( n_move_points );
     move_custom_path.swap( n_move_custom_path );
     group_identifier.swap( n_gid );
-    // `type`, `pol` and `behavior` bitmasks follow the same keep order.
+    // `type` and `behavior` bitmasks follow the same keep order.
     {
         std::vector<EnvType> nt;
-        std::vector<Polarization> np;
         std::vector<Behavior> nb;
         for ( int t : kept ) {
             nt.push_back( type[t] );
-            np.push_back( pol[t] );
             nb.push_back( behavior[t] );
         }
         type.swap( nt );
-        pol.swap( np );
         behavior.swap( nb );
     }
     cache.clear();
@@ -566,26 +585,15 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
             PHOENIX::print::debug( "Queuing envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
             auto sbehavior = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_behaviour", index );
-            // `pol` is optional here: a per-component slot (initial_state_plus,
-            // pump_minus, ...) has exactly one target, so the token is only a
-            // relic of the shared-slot grammar. Consume it when it really is a
-            // polarization name, otherwise leave it for the next keyword.
-            std::string spol = "both";
+            // `pol` is gone. Address the component with its slot name.
             if ( index < argc && argv[index] ) {
                 const std::string tok = argv[index];
-                bool is_pol = !tok.empty();
-                for ( std::size_t start = 0; is_pol && start <= tok.size(); ) {
-                    const std::size_t plus = tok.find( '+', start );
-                    const std::string part = ( plus == std::string::npos )
-                                                 ? tok.substr( start )
-                                                 : tok.substr( start, plus - start );
-                    if ( part != "plus" && part != "minus" && part != "both" ) is_pol = false;
-                    if ( plus == std::string::npos ) break;
-                    start = plus + 1;
+                if ( tok == "plus" || tok == "minus" || tok == "both" || tok == "pol" ) {
+                    throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed. "
+                                              "The slot name selects the component (e.g. initial_state_plus)." );
                 }
-                if ( is_pol ) spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
             }
-            ret.addSpacial( path, amp, sbehavior, spol );
+            ret.addSpacial( path, amp, sbehavior );
         } else {
             index--;
             PHOENIX::Type::real amp = PHOENIX::CLIO::getNextInput( argv, argc, key + "_amp", index );
@@ -599,14 +607,13 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                                       syntax_peek == "move" || syntax_peek == "compute" || syntax_peek == "cache_after" );
 
             PHOENIX::Type::real width_x, width_y, pos_x, pos_y, exponent, k0_x_val, k0_y_val;
-            std::string spol, sm, stype;
+            std::string sm, stype;
             AdsMode leg_ads_mode = AdsMode::None;
             PHOENIX::Type::real leg_ads_value = 0.0;
 
             if ( named_mode ) {
                 width_x = 0; width_y = 0;
                 pos_x = 0; pos_y = 0;
-                spol = "both";
                 exponent = 1.0;
                 sm = "none";
                 stype = "gauss+noDivide";
@@ -635,7 +642,8 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
                         pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
                     } else if ( kw == "pol" ) {
-                        spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
+                        throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed. "
+                                                  "The slot name selects the component (e.g. initial_state_plus)." );
                     } else if ( kw == "exponent" ) {
                         exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
                     } else if ( kw == "charge" ) {
@@ -726,7 +734,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                     }
                 }
 
-                ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
+                ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, sbehavior, sm, k0_x_val, k0_y_val, t_ads_mode, t_ads_value );
                 if ( pending_move != Move::None ) {
                     ret.addMove( pending_move, pending_move_p[0], pending_move_p[1], pending_move_p[2], pending_move_p[3],
                                  std::move( pending_move_points ), pending_move_path );
@@ -756,7 +764,15 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 width_y = readQuantity( argv, argc, key + "_width_y", index, "mum" );
                 pos_x = readQuantity( argv, argc, key + "_X", index, "mum" );
                 pos_y = readQuantity( argv, argc, key + "_Y", index, "mum" );
-                spol = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_pol", index );
+                // The legacy positional grammar used to carry a `pol` token here.
+                // Reject it explicitly instead of silently reading it as the
+                // exponent (which would produce a nonsensical envelope).
+                if ( index < argc && argv[index] ) {
+                    const std::string tok = argv[index];
+                    if ( tok == "plus" || tok == "minus" || tok == "both" )
+                        throw std::runtime_error( "Envelope " + key + ": the 'pol' keyword was removed from the "
+                                                  "positional grammar. Use the slot name to select the component." );
+                }
                 exponent = PHOENIX::CLIO::getNextInput( argv, argc, key + "_exponent", index );
                 sm = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_m", index );
                 stype = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
@@ -785,7 +801,7 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 }
             }
 
-            ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, spol, sbehavior, sm, k0_x_val, k0_y_val, leg_ads_mode, leg_ads_value );
+            ret.addSpacial( amp, width_x, width_y, pos_x, pos_y, exponent, stype, sbehavior, sm, k0_x_val, k0_y_val, leg_ads_mode, leg_ads_value );
         }
 
         PHOENIX::print::debug( "Added spatial component to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
@@ -826,16 +842,16 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
 }
 
 // Host-side startup helper: compute as complex, copy out the real part.
-void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
     std::unique_ptr<PHOENIX::Type::complex[]> tmp_buffer = std::make_unique<PHOENIX::Type::complex[]>( dim.N_c * dim.N_r );
-    calculate( tmp_buffer.get(), group, polarization, dim, default_value_if_no_mask, clear, t );
+    calculate( tmp_buffer.get(), group, dim, default_value_if_no_mask, clear, t );
 #pragma omp parallel for
     for ( int i = 0; i < dim.N_c * dim.N_r; i++ ) {
         buffer[i] = Math::real( tmp_buffer[i] );
     }
 }
 
-void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
+void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
     // The first term written into a ZEROED buffer seeds the accumulator with a
     // copy of its own contribution instead of combining with zero, so
     // multiply/adaptive/complex have a defined left operand. For a per-layer
@@ -847,10 +863,6 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
     for ( int c = 0; c < (int)amp.size(); c++ ) {
         if ( group >= 0 && ( c >= (int)group_identifier.size() || group_identifier[c] != group ) )
             continue;
-        if ( c >= (int)pol.size() )
-            continue;
-        if ( pol[c] != PHOENIX::Envelope::Polarization::Both and pol[c] != polarization and polarization != PHOENIX::Envelope::Polarization::Both )
-            continue;
         seeds_buffer[(std::size_t)c] = 1;
         break;
     }
@@ -861,10 +873,8 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
             if ( clear )
                 buffer[i] = PHOENIX::Type::complex( 0.0, 0.0 );
             bool has_been_set = false;
-            for ( int c = 0; c < amp.size(); c++ ) {
+            for ( int c = 0; c < (int)amp.size(); c++ ) {
                 if ( group >= 0 and group_identifier[c] != group )
-                    continue;
-                if ( pol[c] != PHOENIX::Envelope::Polarization::Both and pol[c] != polarization and polarization != PHOENIX::Envelope::Polarization::Both )
                     continue;
 
                 auto cx = -dim.L_x / 2.0 + dim.dx * col;
@@ -905,33 +915,58 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 }
 
                 PHOENIX::Type::complex amplitude( amp[c], 0.0 );
-
-                PHOENIX::Type::real exp_factor = 1, pre_fractor = 1, exp_function = 1;
+                PHOENIX::Type::real    base_shape = 1.0; // the radial profile before charge/momentum
                 PHOENIX::Type::complex charge( 1.0, 0 );
 
                 // If the matrix was loaded, use cached value
                 if ( cache[c] != nullptr ) {
                     amplitude = cache[c][i] * amp[c];
                 } else {
-                    exp_factor = 0.5 * ( Math::abs2( rx / width_x[c] ) + Math::abs2( ry / width_y[c] ) );
-                    exp_function = std::exp( -std::pow( exp_factor, exponent[c] ) );
-                    // If the type is a gaussian outer, we calculate std::exp(...)^N instead of std::exp((...)^N)
-                    if ( type[c] & PHOENIX::Envelope::EnvType::OuterExponent )
-                        exp_function = std::pow( std::exp( -exp_factor ), exponent[c] );
-                    // If the shape is a ring, we multiply the exp function with r^2/w^2 again.
-                    pre_fractor = 1.0;
-                    if ( type[c] & PHOENIX::Envelope::EnvType::Ring )
-                        pre_fractor = exp_factor;
+                    const PHOENIX::Type::real r2 = ( rx / width_x[c] ) * ( rx / width_x[c] )
+                                                 + ( ry / width_y[c] ) * ( ry / width_y[c] );
+                    const PHOENIX::Type::real r = std::sqrt( r2 );
+                    const PHOENIX::Type::real p = exponent[c];
+                    const auto                T = type[c];
+
+                    if ( T & PHOENIX::Envelope::EnvType::Sech ) {
+                        base_shape = std::pow( 1.0 / std::cosh( r ), p );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Lorentz ) {
+                        base_shape = std::pow( 1.0 / ( 1.0 + r2 ), p );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Disk ) {
+                        base_shape = ( r <= 1.0 ) ? 1.0 : 0.0;
+                    } else if ( T & PHOENIX::Envelope::EnvType::Parabola ) {
+                        base_shape = std::pow( std::max( PHOENIX::Type::real( 0.0 ), 1.0 - r2 ), p );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Sinc ) {
+                        const PHOENIX::Type::real s = ( r < 1e-12 ) ? 1.0 : std::sin( 3.1415 * r ) / ( 3.1415 * r );
+                        base_shape = std::pow( std::abs( s ), p );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Exp ) {
+                        base_shape = std::pow( std::exp( -r ), p );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Lattice ) {
+                        base_shape = std::cos( 2.0 * 3.1415 * rx / width_x[c] )
+                                   * std::cos( 2.0 * 3.1415 * ry / width_y[c] );
+                    } else if ( T & PHOENIX::Envelope::EnvType::Cross ) {
+                        base_shape = std::pow( std::exp( -( std::abs( rx / width_x[c] ) + std::abs( ry / width_y[c] ) ) ), p );
+                    } else {
+                        const PHOENIX::Type::real exp_factor = 0.5 * r2;
+                        if ( T & PHOENIX::Envelope::EnvType::OuterExponent )
+                            base_shape = std::pow( std::exp( -exp_factor ), p );
+                        else
+                            base_shape = std::exp( -std::pow( exp_factor, p ) );
+                    }
+                    // `ring` multiplies by r^2. On the default Gaussian this
+                    // keeps the historical r^2/2 factor exactly.
+                    if ( T & PHOENIX::Envelope::EnvType::Ring )
+                        base_shape *= ( T & PHOENIX::Envelope::EnvType::Gauss ) ? 0.5 * r2 : r2;
 
                     // Charge is e^(i*m*phi) where phi is the angle or r = [x,y]
                     charge = Math::exp( PHOENIX::Type::complex( 0.0, m[c] * std::atan2( rx, ry ) ) );
 
                     // Default amplitude is A/sqrt(2pi)/w
-                    if ( not( type[c] & PHOENIX::Envelope::EnvType::NoDivide ) )
+                    if ( not( T & PHOENIX::Envelope::EnvType::NoDivide ) )
                         amplitude = amplitude / Math::sqrt<PHOENIX::Type::real>( 2 * 3.1415 * width_x[c] * width_y[c] );
                 }
 
-                // Momentum phase: exp(i*(k0_x*(cx-x0) + k0_y*(cy-y0)))
+                // Momentum phase: exp(i*(k0_x*(x-x0) + k0_y*(y-y0)))
                 PHOENIX::Type::complex momentum_phase = Math::exp( PHOENIX::Type::complex( 0.0, k0_x[c] * rx + k0_y[c] * ry ) );
 
                 // If the behaviour is adaptive, the amplitude is set to the
@@ -944,22 +979,55 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 if ( behavior[c] & PHOENIX::Envelope::Behavior::Complex )
                     amplitude = PHOENIX::Type::complex( 0.0, Math::real( amplitude ) );
 
-                PHOENIX::Type::complex contribution = amplitude * pre_fractor * exp_function * charge * momentum_phase;
+                PHOENIX::Type::complex contribution = amplitude * base_shape * charge * momentum_phase;
+
+                // An operator chain folds each term's temporal factor into the
+                // term itself, so `replace` really replaces with `B(t)` and
+                // `multiply` really multiplies by `B(t)`.
+                if ( chain_ ) {
+                    PHOENIX::Type::complex temporal_factor( 1.0, 0.0 );
+                    for ( int j = 0; j < (int)temporal.size(); j++ ) {
+                        const int attached = ( j < (int)temporal_term.size() ) ? temporal_term[(std::size_t)j] : 0;
+                        if ( attached == c )
+                            temporal_factor *= temporalComponentValue( j, t );
+                    }
+                    contribution *= temporal_factor;
+                }
+
+                // Value modifiers act on the whole term (phase included).
+                if ( behavior[c] & PHOENIX::Envelope::Behavior::Conjugate )
+                    contribution = Math::conjugate( contribution );
+                if ( behavior[c] & PHOENIX::Envelope::Behavior::Real )
+                    contribution = PHOENIX::Type::complex( Math::real( contribution ), 0.0 );
+                if ( behavior[c] & PHOENIX::Envelope::Behavior::Imag )
+                    contribution = PHOENIX::Type::complex( 0.0, Math::imag( contribution ) );
+
                 // First term of the layer: a copy of its contribution, never a
                 // combination with the zero-initialised buffer. On a stacking
                 // (clear == false) pass the previous slot's value IS the left
                 // operand, so the term combines normally below instead.
-                // The flags are tested, not equality, so combined masks
-                // (add+complex, multiply+complex, adaptive+complex, ...) do not
-                // fall through; a bare adaptive/complex combines as `add`.
+                // Combine operators have a documented precedence (see Behavior).
                 if ( seeds_layer && clear )
                     buffer[i] = contribution;
-                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Add )
-                    buffer[i] = buffer[i] + contribution;
-                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Multiply )
-                    buffer[i] = buffer[i] * contribution;
                 else if ( behavior[c] & PHOENIX::Envelope::Behavior::Replace )
                     buffer[i] = contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Divide ) {
+                    if ( Math::abs2( contribution ) > 1e-30 )
+                        buffer[i] = buffer[i] / contribution;
+                } else if ( behavior[c] & PHOENIX::Envelope::Behavior::Multiply )
+                    buffer[i] = buffer[i] * contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Subtract )
+                    buffer[i] = buffer[i] - contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Add )
+                    buffer[i] = buffer[i] + contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Max ) {
+                    if ( Math::abs2( contribution ) > Math::abs2( buffer[i] ) )
+                        buffer[i] = contribution;
+                } else if ( behavior[c] & PHOENIX::Envelope::Behavior::Min ) {
+                    if ( Math::abs2( contribution ) < Math::abs2( buffer[i] ) )
+                        buffer[i] = contribution;
+                } else if ( behavior[c] & PHOENIX::Envelope::Behavior::Average )
+                    buffer[i] = ( buffer[i] + contribution ) * PHOENIX::Type::complex( 0.5, 0.0 );
                 else
                     buffer[i] = buffer[i] + contribution;
             }
@@ -1017,7 +1085,6 @@ std::string PHOENIX::Envelope::toString() const {
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Momentum k0_y: ", std::to_string( k0_y[i] ), "1/mum", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Gauss Exponent: ", std::to_string( exponent[i] ), "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Type: ", s_type[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
-                   << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Polarization: ", s_pol[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl
                    << "    " << b << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Behavior: ", s_behavior[i], "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
                 if ( i < (int)move_kind.size() && move_kind[i] != Move::None ) {
                     static const char* kMoveNames[] = { "none", "linear", "orbit", "oscillate", "rotate", "custom" };
@@ -1028,14 +1095,54 @@ std::string PHOENIX::Envelope::toString() const {
                 if ( resolvedComputeMode() == ComputeMode::Device )
                     os << b << "    " << EscapeSequence::GRAY << PHOENIX::print::unifyLength( "Compute: ", "device (inline)", "", 25, 25, 25, " " ) << EscapeSequence::RESET << std::endl;
             } else {
-                os << b << "  Envelope " << i << ":" << std::endl << b << EscapeSequence::GRAY << "     Loaded from: " << load_path[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Scaling Amp: " << amp[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Behavior: " << s_behavior[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Polarization: " << s_pol[i] << EscapeSequence::RESET << std::endl;
+                os << b << "  Envelope " << i << ":" << std::endl << b << EscapeSequence::GRAY << "     Loaded from: " << load_path[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Scaling Amp: " << amp[i] << EscapeSequence::RESET << std::endl << b << EscapeSequence::GRAY << "     Behavior: " << s_behavior[i] << EscapeSequence::RESET << std::endl;
             }
         }
     }
     return os.str();
 }
 
+PHOENIX::Type::complex PHOENIX::Envelope::temporalComponentValue( int j, PHOENIX::Type::real t ) const {
+    PHOENIX::Type::complex value( 1.0, 0.0 ); // constant default
+    if ( j < 0 || j >= (int)temporal.size() ) return value;
+    if ( temporal[j] & PHOENIX::Envelope::Temporal::Constant ) {
+        value = PHOENIX::Type::complex( 1.0, 0.0 );
+    } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded ) {
+        // Interpolate between the cached points (indexed by temporal component).
+        // prepareCache() guarantees at least the three `t real imag` columns.
+        if ( j < (int)temporal_time_points.size() && temporal_time_points[(std::size_t)j].size() >= 3 ) {
+            const auto& pts = temporal_time_points[(std::size_t)j];
+            if ( !pts[0].empty() ) {
+                if ( t > pts[0].back() ) {
+                    value = PHOENIX::Type::complex( pts[1].back(), pts[2].back() );
+                } else {
+                    auto it = std::lower_bound( pts[0].begin(), pts[0].end(), t );
+                    size_t index = std::min<size_t>( std::max<size_t>( 1, std::distance( pts[0].begin(), it ) ), pts[0].size() - 1 );
+                    const auto t1 = pts[0][index - 1];
+                    const auto t2 = pts[0][index];
+                    const auto v1 = PHOENIX::Type::complex( pts[1][index - 1], pts[2][index - 1] );
+                    const auto v2 = PHOENIX::Type::complex( pts[1][index], pts[2][index] );
+                    value = v1 + ( v2 - v1 ) * ( t - t1 ) / ( t2 - t1 );
+                }
+            }
+        }
+    } else if ( temporal[j] & PHOENIX::Envelope::Temporal::IExp ) {
+        value = gaussian_complex_oscillator( t, t0[j], sigma[j], freq[j] );
+    } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Cos ) {
+        value = gaussian_oscillator( t, t0[j], sigma[j], freq[j] );
+    } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Gauss ) {
+        value = gaussian_envelope( t, t0[j], sigma[j], freq[j] );
+    }
+    return value;
+}
+
 void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
+    // A chain folds each temporal factor into its term inside calculate(), so
+    // the kernel must see a unit weight for the single buffer.
+    if ( chain_ ) {
+        temporal_envelope.assign( (std::size_t)std::max( 1, layer_count_ ), PHOENIX::Type::complex( 1.0, 0.0 ) );
+        return;
+    }
     // One entry per layer. Each layer sums the temporal components assigned to
     // it; a constant component contributes 1.0.
     if ( (int)temporal_envelope.size() != layer_count_ )
@@ -1047,37 +1154,7 @@ void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
         const int g = ( j < (int)temporal_layer.size() ) ? temporal_layer[(std::size_t)j] : 0;
         if ( g < 0 || g >= layer_count_ )
             continue;
-
-        PHOENIX::Type::complex value( 1.0, 0.0 ); // constant default
-        if ( temporal[j] & PHOENIX::Envelope::Temporal::Constant ) {
-            value = PHOENIX::Type::complex( 1.0, 0.0 );
-        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded ) {
-            // Interpolate between the cached points (indexed by temporal component).
-            // prepareCache() guarantees at least the three `t real imag` columns.
-            if ( j < (int)temporal_time_points.size() && temporal_time_points[(std::size_t)j].size() >= 3 ) {
-                const auto& pts = temporal_time_points[(std::size_t)j];
-                if ( !pts[0].empty() ) {
-                    if ( t > pts[0].back() ) {
-                        value = PHOENIX::Type::complex( pts[1].back(), pts[2].back() );
-                    } else {
-                        auto it = std::lower_bound( pts[0].begin(), pts[0].end(), t );
-                        size_t index = std::min<size_t>( std::max<size_t>( 1, std::distance( pts[0].begin(), it ) ), pts[0].size() - 1 );
-                        const auto t1 = pts[0][index - 1];
-                        const auto t2 = pts[0][index];
-                        const auto v1 = PHOENIX::Type::complex( pts[1][index - 1], pts[2][index - 1] );
-                        const auto v2 = PHOENIX::Type::complex( pts[1][index], pts[2][index] );
-                        value = v1 + ( v2 - v1 ) * ( t - t1 ) / ( t2 - t1 );
-                    }
-                }
-            }
-        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::IExp ) {
-            value = gaussian_complex_oscillator( t, t0[j], sigma[j], freq[j] );
-        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Cos ) {
-            value = gaussian_oscillator( t, t0[j], sigma[j], freq[j] );
-        } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Gauss ) {
-            value = gaussian_envelope( t, t0[j], sigma[j], freq[j] );
-        }
-        temporal_envelope[(std::size_t)g] += value;
+        temporal_envelope[(std::size_t)g] += temporalComponentValue( j, t );
     }
 }
 
@@ -1100,13 +1177,12 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             // File-loaded spatial component (quote the path in the external
             // `--envelope` grammar, which is re-tokenized quote-aware).
             ss << flag << " load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path[i] ) : load_path[i] )
-               << " " << amp[i] << " " << s_behavior[i] << " " << s_pol[i];
+               << " " << amp[i] << " " << s_behavior[i];
         } else {
             // Parametric spatial component — named-parameter syntax
             ss << flag << " " << amp[i] << " " << s_behavior[i];
             ss << " width " << width_x[i] << " " << width_y[i];
             ss << " pos " << x[i] << " " << y[i];
-            ss << " pol " << s_pol[i];
             if ( exponent[i] != 1.0 )
                 ss << " exponent " << exponent[i];
             if ( m[i] != 0 )

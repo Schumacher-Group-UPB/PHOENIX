@@ -403,7 +403,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     if ( k == "--threads" || k == "--gpu" || k == "--precision" || k == "--backend" ||
          k == "--list-devices" || k == "--capabilities-json" )
         return HelpSection::Hardware;
-    if ( k == "--seed" || k == "--rngEngine" || k == "--noiseType" ||
+    if ( k == "--seed" || k == "--rngEngine" || k == "--noise" || k == "--noiseType" ||
          k == "--noiseCorrLength" || k == "--initRandom" )
         return HelpSection::Random;
     if ( k == "--[observables]" ) return HelpSection::System;
@@ -673,7 +673,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--rkvdt",
           .display_name = "Adaptive \xCE\x94t range",
-          .tooltip = "Minimum and maximum timestep for the adaptive schemes",
+          .tooltip = "Minimum and maximum timestep for the adaptive schemes (set with --solver adaptive min/max)",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
           .runtime_updatable = true,
@@ -681,23 +681,25 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = setS( &S::dt_min ),
           .multi_value = true,
           .min = Type::real( 0 ),
+          .cli_arg = false,
           .arg_signature = "<double> <double>",
-          .details = "Minimum and maximum timestep for the adaptive schemes. The first value is the floor, the second the ceiling; the integrator picks \xCE\x94t between them from its embedded error estimate.",
-          .examples = "--rkvdt 0.01 1.0 (minimum timestep 0.01ps, maximum 1.0ps)",
+          .details = "GUI/timeline representation of the adaptive timestep floor and ceiling. The command-line spelling is now grouped: `--solver <scheme> adaptive min <dt> max <dt>`.",
+          .examples = "--solver DP45 adaptive min 0.01 max 1.0",
           .default_fn = []( S& s ) { return std::to_string( s.dt_min ) + " : " + std::to_string( s.dt_max ); } },
 
         { .cli_key = "--tol",
           .display_name = "Tolerance",
-          .tooltip = "Adaptive timestepping tolerance (default 1e-4; the value in force is printed at startup)",
+          .tooltip = "Adaptive timestepping tolerance (set with --solver adaptive tol <T>; default 1e-4)",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
           .runtime_updatable = true,
           .get = getS( &S::tolerance ),
           .set = setS( &S::tolerance ),
           .min = Type::real( 1e-12 ),
+          .cli_arg = false,
           .arg_signature = "<double>",
-          .details = "Error tolerance for the adaptive schemes, used both to propose the next dt and to accept or reject the step (a step is accepted when the scaled embedded error is below the tolerance). The default is 1e-4: loose values are cheap but can end a run in a completely different state while still looking healthy, because the integrator takes large steps through the interesting dynamics. Adaptive stepping is also slower than fixed-step integration per ps (the error norm is read back from the device every attempted step), so tune it deliberately.\nThe value actually in force is printed at startup as `Adaptive timestep enabled (tolerance ...)` and marked `[default]` when --tol was not given. It is also echoed in the contract summary at the end. Values <= 0 are rejected.",
-          .examples = "--tol 1e-4 (the default)\n--tol 1e-6 (converged reference run; several times slower)", },
+          .details = "GUI/timeline representation of the adaptive error tolerance, used both to propose the next dt and to accept or reject the step. The command-line spelling is now grouped: `--solver <scheme> adaptive tol <T>`. The default is 1e-4: loose values are cheap but can end a run in a completely different state while still looking healthy. The value actually in force is printed at startup.",
+          .examples = "--solver DP45 adaptive tol 1e-4 (the default)\n--solver DP45 adaptive tol 1e-6 (converged reference run; several times slower)", },
 
         { .cli_key = "--dt-adaptive",
           .display_name = "\xCE\x94t schedule",
@@ -741,20 +743,24 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // subgrid layout, fused tile).
         { .cli_key = "--solver",
           .display_name = "Solver",
-          .tooltip = "Scheme + execution mode + launch shape: --solver <scheme> [sequential/fused/auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch]",
+          .tooltip = "Scheme + execution mode + adaptive tolerance/range + launch shape: --solver <scheme> [sequential/fused/auto] [adaptive [tol <T>] [min <dt>] [max <dt>]] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch]",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .requires_restart = true,
           .structural = true,
           .multi_value = true,
-          .arg_signature = "<scheme> [sequential/fused/auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled (with a one-time warning when an explicit batch was requested) for adaptive timestepping, stochastic regeneration, imaginary time, a dt schedule, a multi-subgrid layout, a periodic or absorbing boundary, a time-referencing kernel body, a moving/inline envelope and benchmarking. A change requires a restart.",
-          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tile 16 16\n--solver RK4 fused batch 32\n--solver RK4 fused batch nobatch",
-          .sub_rows = "sequential/seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)\nbatch <N>/auto/nobatch	Fixed steps folded into one recorded plan (default: auto)",
+          .arg_signature = "<scheme> [sequential/fused/auto] [adaptive [tol <T>] [min <dt>] [max <dt>]] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch]",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, its adaptive error control, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'adaptive tol <T>' sets the error tolerance (default 1e-4, printed at startup); 'adaptive min <dt>' and 'adaptive max <dt>' set the timestep floor and ceiling (defaults 1e-4 ps and 3 ps). Giving tol/min/max implies 'adaptive'. These replaced the old --tol and --rkvdt flags.\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled (with a one-time warning when an explicit batch was requested) for adaptive timestepping, stochastic regeneration, imaginary time, a dt schedule, a multi-subgrid layout, a periodic or absorbing boundary, a time-referencing kernel body, a moving/inline envelope, an operator-chain envelope and benchmarking. A change requires a restart.",
+          .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tol 1e-6 min 1e-3 max 0.5\n--solver DP45 adaptive tol 1e-4\n--solver RK4 fused batch 32\n--solver RK4 fused batch nobatch",
+          .sub_rows = "sequential/seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\ntol <T>	Adaptive error tolerance (default 1e-4; implies adaptive)\nmin <dt>	Adaptive timestep floor in time units (default 1e-4 ps)\nmax <dt>	Adaptive timestep ceiling in time units (default 3 ps)\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)\nbatch <N>/auto/nobatch	Fixed steps folded into one recorded plan (default: auto)",
           .default_fn = []( S& s ) {
               std::string v = s.iterator;
               if ( s.execution_mode != ExecutionMode::Sequential ) { v += " "; v += executionModeName( s.execution_mode ); }
-              if ( s.use_adaptive_timestep ) v += " adaptive";
+              if ( s.use_adaptive_timestep ) {
+                  v += " adaptive tol " + PHOENIX::CLIO::to_str( s.tolerance )
+                     + " min " + PHOENIX::CLIO::to_str( s.dt_min )
+                     + " max " + PHOENIX::CLIO::to_str( s.dt_max );
+              }
               if ( s.block_size_explicit ) v += " blocksize " + std::to_string( s.block_size );
               if ( s.subgrids_explicit ) v += " subgrid " + std::to_string( s.p.subgrids_columns ) + " " + std::to_string( s.p.subgrids_rows );
               if ( s.fused_tile_explicit ) v += " tile " + std::to_string( s.fused_tile_c ) + " " + std::to_string( s.fused_tile_r );
@@ -801,7 +807,26 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
                                                   "' (available: " + BackendRegistry::rngEngineNames( s.backend ) +
                                                   "); falling back to '" + s.rng_engine + "'." );
           },
-          .gpu_only = true },
+          .gpu_only = true,
+          .cli_arg = false },
+
+        { .cli_key = "--noise",
+          .display_name = "Stochastic noise",
+          .tooltip = "Distribution + correlation length + RNG engine: --noise <gauss|random|perlin> [corr <length>] [engine <philox|curand>]",
+          .category = ParamCategory::Solver,
+          .type = ParamType::String,
+          .runtime_updatable = true,
+          .get = []( S& s ) { return ParamValue{ s.noise_type }; },
+          .arg_signature = "<gauss|random|perlin> [corr <length>] [engine <philox|curand>]",
+          .details = "Groups the per-step stochastic noise settings (the amplitude itself is the system parameter `stochastic_amplitude`):\n  gauss   Gaussian white noise (default).\n  random  Uniform white noise.\n  perlin  Spatially correlated Gaussian: white noise convolved with a Gaussian of width `corr`. The resulting RMS grows with `corr` (it is not renormalised to the amplitude), so compare noise strengths by measuring them.\n  corr <length>    Correlation length for perlin, with an optional length unit (e.g. `0.5mum`).\n  engine <name>    RNG engine: philox (default, cross-backend) or curand (CUDA only).\nKeywords stop at the next dash-prefixed flag. An omitted `corr` keeps the current value (default 1 in base length units).",
+          .examples = "--noise gauss\n--noise perlin corr 2.0\n--noise perlin corr 0.5mum engine curand",
+          .sub_rows = "corr <length>	Correlation length of the perlin noise (optional length unit)\nengine <name>	philox (default) or curand (CUDA only)",
+          .default_fn = []( S& s ) {
+              std::string v = s.noise_type;
+              if ( s.noise_correlation_length != Type::real( 1 ) ) v += " corr " + PHOENIX::CLIO::to_str( s.noise_correlation_length );
+              if ( s.rng_engine != "philox" ) v += " engine " + s.rng_engine;
+              return v;
+          } },
 
         { .cli_key = "--noiseType",
           .display_name = "Noise type",
@@ -818,7 +843,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
                   PHOENIX::print::warn( "Unknown noise type '" + e + "' (expected 'random', 'gauss' or 'perlin'); falling back to 'gauss'." );
                   s.noise_type = "gauss";
               }
-          } },
+          },
+          .cli_arg = false },
 
         { .cli_key = "--noiseCorrLength",
           .display_name = "Correlation length",
@@ -829,6 +855,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .get = getS( &S::noise_correlation_length ),
           .set = setS( &S::noise_correlation_length ),
           .min = Type::real( 0 ),
+          .cli_arg = false,
           .arg_signature = "<double>",
           .unit = "mum",
           .unit_dim = (int)Units::Dim::Length },
@@ -935,7 +962,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .min = Type::real( 0 ),
           .arg_signature = "<double>",
-          .details = "Imaginary-time propagation with the given normalisation amplitude. The value is BOTH the target norm and the switch: the imaginary-time step only runs while it is non-zero, and a bare `--imagTime` (no number) is a no-op with a warning - it never consumes the following flag. Giving a value also enables imaginary time (the historical behaviour).\nAfter each step, every state component annotated `& normalize` is rescaled so that sum|psi|^2 dV equals the given amplitude. A system whose wavefunction is NOT declared `& normalize` (e.g. nlse2d) is therefore not renormalised: imaginary time decays its amplitude instead of converging to a ground state. Use a system that declares the annotation, or run without imaginary time.\nThe CLI value enables the feature; the GUI's checkbox is the separate --imagTimeEnabled (not a CLI key).",
+          .details = "Imaginary-time propagation with the given normalisation amplitude. The value is BOTH the target norm and the switch: the imaginary-time step only runs while it is non-zero, and a bare `--imagTime` (no number) is a no-op with a warning - it never consumes the following flag. Giving a value also enables imaginary time (the historical behaviour).\nAfter each step, every state component annotated `& normalize` is rescaled so that sum|psi|^2 dV equals the given amplitude. All built-in systems (gpscalar, gptetm and nlse2d) declare `& normalize` on their wavefunction. A custom system whose wavefunction is NOT declared `& normalize` is therefore not renormalised: imaginary time decays its amplitude instead of converging to a ground state. Use a system that declares the annotation, or run without imaginary time.\nThe CLI value enables the feature; the GUI's checkbox is the separate --imagTimeEnabled (not a CLI key).",
           .examples = "--imagTime 1 (enables imaginary time with amplitude 1)\n--imagTime 0.5 --tmax 2000 (relaxation run)" },
 
         { .cli_key = "-bake",
@@ -1082,13 +1109,13 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // Output extras (documentation-only: multi-token parsing)
         { .cli_key = "--initRandom",
           .display_name = "Randomize initial state",
-          .tooltip = "Randomly initialize Psi with the given amplitude",
+          .tooltip = "Randomly initialize Psi: --initRandom <amp> [<seed>|random] [uniform|gauss|perlin] [corr <length>]",
           .category = ParamCategory::Output,
           .type = ParamType::Real,
           .aliases = "iR",
-          .arg_signature = "<double> <seed>",
-          .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator used for THIS INITIAL DRAW only; --seed re-seeds the time-dependent (stochastic) stream instead, so a reproducible trajectory needs both when stochastic noise is active. The amplitude is a SCALE applied to an existing distribution, not a new draw. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` parameter for that).",
-          .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)\n--initRandom 0.1 42 --seed 42 (reproducible draw AND reproducible noise stream)" },
+          .arg_signature = "<amp> [<seed>|random] [uniform|gauss|perlin] [corr <length>]",
+          .details = "Adds noise of the given amplitude to the initial state. The distribution is chosen by an optional type token: `uniform` (default, each channel in [-amp,+amp]), `gauss` (normal, std-dev = amp) or `perlin` (spatially correlated Gaussian, rescaled so its RMS equals amp). `corr <length>` sets the perlin correlation length (optionally unit-suffixed, e.g. `2mum`). An optional seed (a number or `random`) seeds THIS INITIAL DRAW only; --seed re-seeds the time-dependent (stochastic) stream instead. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` for that).",
+          .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)\n--initRandom 0.05 42 perlin corr 2.0 (correlated initial condition)\n--initRandom 0.1 42 --seed 42 (reproducible draw AND reproducible noise stream)" },
 
         // System observables (`-- Observables --`) are declared by the document,
         // not set on the CLI; documented here because no other topic describes
@@ -1105,30 +1132,30 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // Envelope syntax (documentation-only)
         { .cli_key = "--[envelope]",
           .display_name = "Envelope syntax",
-          .tooltip = "Amplitude and behaviour are required and positional; everything else is an optional named keyword in any order. Defaults: pos=(0,0), pol=both, exponent=1, charge=none, type=gauss+noDivide, momenta=(0,0), no temporal.",
+          .tooltip = "Amplitude and behaviour are required and positional; everything else is an optional named keyword in any order. Defaults: pos=(0,0), exponent=1, charge=none, type=gauss+noDivide, momenta=(0,0), no temporal.",
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
-          .arg_signature = "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [pol <pol>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [ads <mode>] [move <kind> <p...>] [compute <mode>] [cache_after <n>] [time <kind> <t0> <sigma> <freq>]",
-          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with the slot's previous component: add, multiply, replace, adaptive (scale by the value accumulated so far), complex (multiply by i). The FIRST component of a slot seeds it (it is copied, not combined with zero), so a lone multiply/adaptive/complex is now well defined. replace RESETS the slot (it is not added to the previous term). A moving term cannot share a buffer with a preceding term, so a non-add behaviour there is downgraded to add with a warning.\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. This is a GRAMMAR token, not a selector: the slot name already fixes the component (e.g. gptetm declares pump_plus / pump_minus), so `--envelope pump ...` on gptetm is an error; address `pump_plus` instead. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi) with phi = atan2(rx, ry). Note the argument order: the tracker's winding integral therefore reports winding = -m for a charge-m vortex.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  ads <mode>: Adaptive-scaling mode for this spatial component: no/none, auto, or a numeric value (optionally suffixed ps). Default: none.\n  move <kind> <p...>: Spatial movement over time, x/y. Kinds and their fixed parameters:\n      linear    <vx> <vy>          - drift (mum/ps)\n      orbit     <radius> <omega>   - circular centre motion (mum, 1/ps). The circle is centred at pos + (-r, 0) and STARTS at pos.\n      oscillate <ax> <ay> <omega>  - sinusoidal centre motion (mum, 1/ps). This is a straight LINE (x and y share one sin(wt)), not a Lissajous figure.\n      rotate    <omega>            - spin the profile about its centre (1/ps)\n      custom    t0,x0,y0,t1,x1,y1,...  - piecewise-linear (t,x,y) points, clamped outside the range\n                 (also: `custom load <file>` with 3 columns t x y)\n    A moving component cannot be cached: `compute cached` together with `move` is an INCOMPATIBLE combination, and move wins over the compute type (Phoenix warns once and uses device).\n  compute <mode>: How the slot's spatial envelope is evaluated: auto (default), cached or device. auto = cached unless a component moves, then device. cached fills the matrix once and loads it each step; device recomputes it inside the physics kernel every step (needed for movement). An explicit cached on a moving slot is rejected (warning) and resolved to device. A device-computed slot's stored matrix is a ZERO placeholder: its values only exist inside the kernel, so validating movement from the on-disk matrix is meaningless - use a point/cut tracker instead.\n  cache_after <n>: adaptive caching for a moving envelope. After n consecutive steps in which the envelope's spatial position is unchanged, its layers are filled once and switched to cached reads (the physics kernel is re-emitted). 0 disables it. Default 10. Only Auto slots; an explicit compute device/cached is left alone.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>].",
-          .examples = "--[envelope] 15 add width 10 10 (basic Gaussian at origin)\n--[envelope] 15 add width 20 10 pos 50 0 type ring+noDivide exponent 3 (steeper ring, asymmetric, shifted to x=50)\n--[envelope] 1 add width 0.3 0.3 pol plus type local+noDivide (local-mapped envelope -1:1, plus component only)\n--[envelope] 15 add width 2 2 momenta 1.0 0.5 (Gaussian with momentum kick)\n--[envelope] 15 add width 10 10 time iexp 200 50 0.1 (time-dependent with complex oscillator)\n--[envelope] 15 add width 10 10 move linear 0.5 0 (drift along x; device-computed)\n--[envelope] 15 add width 10 10 move orbit 5 0.1 compute device (circular motion, forced device)" },
+          .arg_signature = "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [ads <mode>] [move <kind> <p...>] [compute <mode>] [cache_after <n>] [time <kind> <t0> <sigma> <freq>]",
+          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with the slot's previous component. Combine operators: add, subtract, multiply, divide, replace, max, min, average. Modifiers (combine them with +): adaptive (scale by the value accumulated so far), complex (multiply by i), conjugate, real, imag. The FIRST component of a slot seeds it (it is copied, not combined with zero), so a lone multiply/adaptive/complex is well defined. replace RESETS the accumulator. Any non-add operator turns the whole slot into one ordered chain, evaluated left to right; the kernel no longer sums independent layers. The chain is materialized on the host once per step, so prefer add-only envelopes on performance-critical large grids; pure-add slots keep the cached/inline path. Precedence when several combine bits are given: replace > divide > multiply > subtract > add > max > min > average.\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi) with phi = atan2(rx, ry). Note the argument order: the tracker's winding integral therefore reports winding = -m for a charge-m vortex.\n  type <t>: Spatial shape flags joined with +. Shapes: gauss (default), sech, lorentz, disk, parabola, sinc, exp, lattice, cross. Modifiers: ring (multiply by r^2), outerExponent, noDivide, local. A later shape flag wins over gauss. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  ads <mode>: Adaptive-scaling mode for this spatial component: no/none, auto, or a numeric value (optionally suffixed ps). Default: none.\n  move <kind> <p...>: Spatial movement over time, x/y. Kinds and their fixed parameters:\n      linear    <vx> <vy>          - drift (mum/ps)\n      orbit     <radius> <omega>   - circular centre motion (mum, 1/ps). The circle is centred at pos + (-r, 0) and STARTS at pos.\n      oscillate <ax> <ay> <omega>  - sinusoidal centre motion (mum, 1/ps). This is a straight LINE (x and y share one sin(wt)), not a Lissajous figure.\n      rotate    <omega>            - spin the profile about its centre (1/ps)\n      custom    t0,x0,y0,t1,x1,y1,...  - piecewise-linear (t,x,y) points, clamped outside the range\n                 (also: `custom load <file>` with 3 columns t x y)\n    A moving component cannot be cached: `compute cached` together with `move` is an INCOMPATIBLE combination, and move wins over the compute type (Phoenix warns once and uses device).\n  compute <mode>: How the slot's spatial envelope is evaluated: auto (default), cached or device. auto = cached unless a component moves, then device. cached fills the matrix once and loads it each step; device recomputes it inside the physics kernel every step (needed for movement). An explicit cached on a moving slot is rejected (warning) and resolved to device. A device-computed slot's stored matrix is a ZERO placeholder: its values only exist inside the kernel, so validating movement from the on-disk matrix is meaningless - use a point/cut tracker instead.\n  cache_after <n>: adaptive caching for a moving envelope. After n consecutive steps in which the envelope's spatial position is unchanged, its layers are filled once and switched to cached reads (the physics kernel is re-emitted). 0 disables it. Default 10. Only Auto slots; an explicit compute device/cached is left alone.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <exp> <charge> <type> [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>].",
+          .examples = "--[envelope] 15 add width 10 10 (basic Gaussian at origin)\n--[envelope] 15 add width 20 10 pos 50 0 type ring+noDivide exponent 3 (steeper ring, asymmetric, shifted to x=50)\n--[envelope] initial_state_plus 1 add width 0.3 0.3 type local+noDivide (local-mapped envelope -1:1 in the plus slot)\n--[envelope] 15 add width 2 2 momenta 1.0 0.5 (Gaussian with momentum kick)\n--[envelope] 15 add width 10 10 time iexp 200 50 0.1 (time-dependent with complex oscillator)\n--[envelope] 15 add width 10 10 move linear 0.5 0 (drift along x; device-computed)\n--[envelope] 15 add width 10 10 move orbit 5 0.1 compute device (circular motion, forced device)" },
 
         { .cli_key = "--[envelope] (legacy)",
           .display_name = "Envelope syntax (legacy positional)",
           .tooltip = "Legacy positional syntax for time-dependent envelopes. Prefer the named-keyword syntax above.",
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
-          .arg_signature = "<amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] time <kind> <t0> <sigma> <freq>",
+          .arg_signature = "<amp> <behavior> <wx> <wy> <px> <py> <exp> <charge> <type> [momenta <k0x> <k0y>] time <kind> <t0> <sigma> <freq>",
           .details = "Legacy positional time-dependent syntax. All spatial parameters must be given in fixed order before the time keyword. Prefer the named-keyword syntax, which allows omitting parameters and giving them in any order.\ntime kind options: iexp = exp(i*freq*(t-t0)) * gauss(t0, sigma); cos = gauss(t0, sigma) * (1 + cos(freq*(t-t0))) / 2, a 0..1 gate that never changes sign; gauss = gauss(t0, sigma)^power, where the FOURTH number after `gauss` is a POWER, not a frequency.",
-          .examples = "--[envelope] 15 add 10 10 0 0 both 1 none gauss+noDivide time iexp 200 50 0 (complex oscillator at t=200, width=50)\n--[envelope] 15 add 10 10 0 0 both 1 3 gauss+noDivide time iexp 0 1e5 0.1 (topological charge 3, quasi-constant temporal)" },
+          .examples = "--[envelope] 15 add 10 10 0 0 1 none gauss+noDivide time iexp 200 50 0 (complex oscillator at t=200, width=50)\n--[envelope] 15 add 10 10 0 0 1 3 gauss+noDivide time iexp 0 1e5 0.1 (topological charge 3, quasi-constant temporal)" },
 
         { .cli_key = "--[envelope] (loaded)",
           .display_name = "Envelope syntax (loaded from file)",
           .tooltip = "Both the spatial and the temporal component can be loaded from files.",
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
-          .arg_signature = "load <string> <double> <string> <string> time load <string>",
-          .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes a file with EXACTLY THREE whitespace-separated columns per line - `t real imag` (a leading # comment is allowed) - and the final temporal envelope is linearly interpolated between those points. A file with any other column count (including the old `t:value` spelling) is a hard error at startup, so a missing drive can never silently become a constant one.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour, pol.\nTemporal component: path.",
-          .examples = "--[envelope] load 'path/to/spatial/envelope' 1 add both load 'path/to/temporal/envelope'" },
+          .arg_signature = "load <string> <double> <string> time load <string>",
+          .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes a file with EXACTLY THREE whitespace-separated columns per line - `t real imag` (a leading # comment is allowed) - and the final temporal envelope is linearly interpolated between those points. A file with any other column count (including the old `t:value` spelling) is a hard error at startup, so a missing drive can never silently become a constant one.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour.\nTemporal component: path.",
+          .examples = "--[envelope] load 'path/to/spatial/envelope' 1 add load 'path/to/temporal/envelope'" },
 
         // Benchmarking & Modes (documentation-only: keyword blocks)
         { .cli_key = "--benchmark",

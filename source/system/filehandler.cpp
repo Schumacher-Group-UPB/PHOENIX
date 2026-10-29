@@ -62,8 +62,11 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     // --workspace is the GUI's spelling for this folder; --path/--outputPath
     // keep working unchanged -- every example, notebook and baseline uses
     // --path.
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "path", "workspace", "outputPath" }, argc, argv, "--" ) ) != -1 )
-        outputPath = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
+    bool path_explicit = false;
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "path", "workspace", "outputPath" }, argc, argv, "--" ) ) != -1 ) {
+        outputPath    = PHOENIX::CLIO::getNextStringInput( argv, argc, "path", ++index );
+        path_explicit = true;
+    }
     if ( outputPath.empty() )
         outputPath = "data";
     if ( outputPath.back() != '/' )
@@ -94,11 +97,18 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
         }
     }
 
-    try {
-        std::filesystem::create_directories( outputPath );
-        PHOENIX::print::info( "Successfully created directory '" + outputPath + "'" );
-    } catch ( std::filesystem::filesystem_error& e ) {
-        PHOENIX::print::error( "Error creating directory '" + outputPath + "'", PHOENIX::print::Style::ColorText );
+    // Create the workspace only when the user asked for it explicitly. The
+    // default "data" folder is created lazily by the first write (and by
+    // run_manifest before writing manifest.json), so processes that never write
+    // - a `--runs` batch parent, `--benchmark`, an early-exit directive - do
+    // not leave an empty `data/` directory in the current working directory.
+    if ( path_explicit ) {
+        try {
+            std::filesystem::create_directories( outputPath );
+            PHOENIX::print::info( "Successfully created directory '" + outputPath + "'" );
+        } catch ( std::filesystem::filesystem_error& e ) {
+            PHOENIX::print::error( "Error creating directory '" + outputPath + "'", PHOENIX::print::Style::ColorText );
+        }
     }
 
     if ( PHOENIX::CLIO::findInArgv( { "historyMatrix", "hm" }, argc, argv, 0, "--" ) != -1 ) {
