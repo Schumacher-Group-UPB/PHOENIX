@@ -13,6 +13,7 @@
  *    cuts     line cuts / kymographs
  *    stats    min/max reductions + the `scalar` time series
  *    history  history-matrix snapshots
+ *    series   periodic full-matrix series (`--output interval`)
  *
  * A leading cadence clause (`--output every 5 ps`) is the global default; a
  * channel clause (`--output points every 1 ps`) overrides that one channel.
@@ -34,7 +35,7 @@
 namespace PHOENIX {
 
 /** @brief The independent output/measurement channels. */
-enum class OutputChannel { Gui, Points, Cuts, Stats, History, Count };
+enum class OutputChannel { Gui, Points, Cuts, Stats, History, Series, Count };
 
 /** @brief Number of OutputChannel values. */
 inline constexpr int kOutputChannelCount = static_cast<int>( OutputChannel::Count );
@@ -47,6 +48,7 @@ inline const char* outputChannelName( OutputChannel c ) {
         case OutputChannel::Cuts:    return "cuts";
         case OutputChannel::Stats:   return "stats";
         case OutputChannel::History: return "history";
+        case OutputChannel::Series:  return "series";
         case OutputChannel::Count:   break;
     }
     return "all";
@@ -62,6 +64,7 @@ inline bool parseOutputChannel( const std::string& s, OutputChannel& out ) {
     if ( s == "cuts" || s == "cut" ) { out = OutputChannel::Cuts; return true; }
     if ( s == "stats" || s == "matrixstats" || s == "minmax" ) { out = OutputChannel::Stats; return true; }
     if ( s == "history" || s == "hist" ) { out = OutputChannel::History; return true; }
+    if ( s == "series" || s == "matrix" ) { out = OutputChannel::Series; return true; }
     return false;
 }
 

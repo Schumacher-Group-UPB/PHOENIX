@@ -16,7 +16,9 @@
 #include <unordered_map>
 #include "core/types.hpp"
 #include "dsl/kernel_format.hpp"
+#include "system/boundary.hpp"
 #include "system/cadence.hpp"
+#include "system/output_plan.hpp"
 #include "system/output_schedule.hpp"
 #include "system/param_value.hpp"
 #include "system/units.hpp"
@@ -136,7 +138,10 @@ class SystemParameters {
 
         Type::real L_x = 0, L_y = 0, dx = 0, dy = 0, dV = 0, one_over_dx2 = 0, one_over_dy2 = 0, m2_over_dx2_p_dy2 = 0; ///< System geometry and derived spacing terms.
 
-        bool periodic_boundary_x = false, periodic_boundary_y = false; ///< Per-axis boundary condition (true = periodic).
+        /// @brief Per-axis boundary condition. `periodic_boundary_*` is kept in
+        ///        sync as the cheap flag the kernels and batching code read.
+        BoundarySpec boundary_x, boundary_y;
+        bool periodic_boundary_x = false, periodic_boundary_y = false; ///< Derived: boundary_*.kind == Periodic.
 
     } kernel_parameters;
     /** @brief Truncated alias for the kernel parameters so we can use p. instead of kernel_parameters. */
@@ -279,6 +284,7 @@ class SystemParameters {
      */
     Type::real output_history_end_time = 0.0;
     OutputSchedule output_schedule;           ///< Global + per-channel output/measurement cadences.
+    OutputPlan     output_plan;               ///< Structured `--output initial/final/interval/matrices` phases.
 
     /**
      * @brief True when the user set an explicit global `--output ... every`
@@ -552,6 +558,25 @@ class SystemParameters {
     void ensureAnalysisChannel( OutputChannel ch );
     /** @brief Effective cadence of an output/measurement channel. */
     const Cadence& outputCadence( OutputChannel c ) const { return output_schedule.effective( c ); }
+
+    // --- Structured output phases (include/system/output_plan.hpp) ----------
+
+    /** @brief Selection used by the start-up dump: the `initial` rule, else the legacy list. */
+    const std::vector<std::string>& initialOutputKeys() const {
+        return output_plan.initial.hasKeys() ? output_plan.initial.keys : output_keys;
+    }
+    /** @brief Selection used by the end-of-run dump: the `final` rule, else the legacy list. */
+    const std::vector<std::string>& finalOutputKeys() const {
+        return output_plan.final_rule.hasKeys() ? output_plan.final_rule.keys : output_keys;
+    }
+    /** @brief Selection used by the periodic `interval` series. */
+    const std::vector<std::string>& intervalOutputKeys() const {
+        return output_plan.interval.hasKeys() ? output_plan.interval.keys : output_keys;
+    }
+    /** @brief Selection used by the history frames. */
+    const std::vector<std::string>& historyOutputKeys() const {
+        return output_plan.matrices.hasKeys() ? output_plan.matrices.keys : output_keys;
+    }
 
     /**
      * @brief True when any declared `& regen` noise field is active.

@@ -77,6 +77,7 @@ class FileHandler {
     std::string outputPath, workspacePath, outputName, outputFiletype;
     bool outputFiletypeExplicit = false; ///< True when --outputFileType was given (then the run-mode default never applies).
     int fileout_precision = -1; ///< -1 = full precision (default); otherwise sets significant digits for txt output.
+    mutable std::string matrices_batch_; ///< Resolved `matrices/<batch>/` name (empty = auto).
 
     /** @brief Default constructor. */
     FileHandler();
@@ -142,6 +143,27 @@ class FileHandler {
 
     /** @brief Directory the history-matrix output lands in (see filehandler.cpp). */
     std::string historyOutputDir() const;
+
+    /**
+     * @brief The per-invocation measurement batch folder, e.g. "batch_000".
+     *
+     * Resolved lazily on first use by scanning `<outputPath>/matrices/` for the
+     * next free index, so rerunning into an existing workspace never mixes two
+     * geometries or cadences in one folder. `--output matrices batch <name>`
+     * overrides it (`setMatricesBatch`).
+     */
+    std::string matricesBatch() const;
+    /** @brief Force the batch folder name (validated to a single path component). */
+    void setMatricesBatch( const std::string& name );
+    /**
+     * @brief Directory for matrix output: `<outputPath>matrices/<batch>/<sub>/`.
+     * @param sub  "series" for `--output interval`, "history" for history frames.
+     *             The directory is created on demand by the write path.
+     */
+    std::string matricesOutputDir( const std::string& sub = "history" ) const;
+
+    /** @brief The same path RELATIVE to outputPath, for the file writer's prefix argument. */
+    std::string matricesOutputPrefix( const std::string& sub = "history" ) const;
 
     /**
      * @brief Directory a GUI export of the given kind lands in: <outputPath>/{screenshots,plots,csv}/.
@@ -385,4 +407,17 @@ class FileHandler {
 /** @brief Expand `--config <file>` arguments in argv into their file contents. */
 std::vector<char*> readConfigFromFile( int argc, char** argv );
 
+/**
+ * @brief Expand `--config <file>` pairs in an owned token list.
+ *
+ * Same precedence as readConfigFromFile(): config tokens are inserted after
+ * `args[0]` and before the explicit tokens, so a later (CLI) token wins. Used by
+ * `--runs`/`--harness` spec lines, which never pass through process argv.
+ *
+ * @param args  tokens including the program name at index 0.
+ * @return      the expanded list, also including the program name.
+ */
+std::vector<std::string> expandConfigTokens( std::vector<std::string> args );
+
 } // namespace PHOENIX
+

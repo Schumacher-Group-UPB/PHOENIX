@@ -620,6 +620,11 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         advance_channel( PHOENIX::OutputChannel::History, now_active );
                         serviced_any = true;
                     }
+                    if ( channel_due( PHOENIX::OutputChannel::Series, now_active ) ) {
+                        solver.outputIntervalMatrices();
+                        advance_channel( PHOENIX::OutputChannel::Series, now_active );
+                        serviced_any = true;
+                    }
                 }
                 if ( !worker_batch.empty() )
                     worker_.submit( std::move( worker_batch ) );

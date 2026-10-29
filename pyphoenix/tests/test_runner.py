@@ -142,14 +142,47 @@ def test_run_batch_writes_spec_and_returns_runs(tmp_path, monkeypatch):
         assert (tmp_path / "runs" / os.path.basename(run.path) / runner.SIDECAR_NAME).is_file()
 
 
-def test_run_batch_rejects_whitespace_arguments(tmp_path):
+def test_run_batch_rejects_newlines_in_arguments(tmp_path):
     binary = _binary(tmp_path)
     with pytest.raises(ValueError):
         runner.run_batch(
-            [["--system", "gpscalar", "--path", "has space"]],
+            [["--system", "gpscalar", "--note", "two\nlines"]],
             binary=binary,
             cwd=tmp_path,
         )
+
+
+def test_quote_token_matches_the_solver_rules():
+    assert runner._quote_token("plain") == "plain"
+    assert runner._quote_token(r"C:\path\to") == r"C:\path\to"
+    assert runner._quote_token("two words") == '"two words"'
+    assert runner._quote_token("") == '""'
+    assert runner._quote_token('a"b') == '"a\\"b"'
+    assert runner._quote_token("a#b") == '"a#b"'
+    assert runner._quote_token("a'b") == '"a\'b"'
+    assert runner._quote_token("a\\b c") == '"a\\\\b c"'
+
+
+def test_run_batch_quotes_spec_tokens(tmp_path, monkeypatch):
+    from pyphoenix.results import _split_args
+
+    binary = _binary(tmp_path)
+    monkeypatch.setattr(runner, "_launch", lambda *a, **k: (0, ""))
+    args = ["--system", "gpscalar", "--name", "has space", "--note", "a#b"]
+    runner.run_batch(
+        [args],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        quiet=True,
+        progress=False,
+    )
+
+    line = (tmp_path / "runs" / "scan.spec.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert '"has space"' in line
+    assert '"a#b"' in line
+    assert _split_args(line) == [*args, "--outputFileType", "npy"]
 
 
 def _completed_run(root, name, index, line):

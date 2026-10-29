@@ -82,7 +82,9 @@ Info cudaInfo( int index ) {
         out.details.emplace_back( "Runtime Version", rbuf );
     }
 
-    out.details.emplace_back( "Peak Memory Bandwidth (GB/s)", num( peakBandwidthGBs( index, prop ) ) );
+    // Datasheet peak, not a measured figure: the benchmark reports its own
+    // measured-copy bandwidth separately and labels it as such.
+    out.details.emplace_back( "Memory bandwidth (datasheet, GB/s)", num( peakBandwidthGBs( index, prop ) ) );
     out.details.emplace_back( "Total Global Memory (GB)", num( double( prop.totalGlobalMem ) / 1024.0 / 1024.0 / 1024.0 ) );
     out.details.emplace_back( "Total L2 Memory (MB)", num( double( prop.l2CacheSize ) / 1024.0 / 1024.0 ) );
     return out;

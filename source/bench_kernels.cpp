@@ -182,8 +182,8 @@ std::string sectionTable( const std::string& title, const std::vector<Row>& rows
     }
     ss << std::left << std::setw( 26 ) << "kernel" << std::right << std::setw( 7 ) << "n/step"
        << std::setw( 12 ) << "hot_us" << std::setw( 12 ) << "cold_us" << std::setw( 11 ) << "MB/call"
-       << std::setw( 11 ) << "hot_GB/s" << std::setw( 12 ) << "cold_GB/s" << std::setw( 9 ) << "%peak" << "\n";
-    ss << std::string( 100, '-' ) << "\n";
+       << std::setw( 11 ) << "hot_GB/s" << std::setw( 12 ) << "cold_GB/s" << std::setw( 15 ) << "%measured_peak" << "\n";
+    ss << std::string( 106, '-' ) << "\n";
     ss << std::fixed;
     for ( const auto& r : rows ) {
         ss << std::left << std::setw( 26 ) << r.name << std::right << std::setw( 7 ) << r.launches_per_step
@@ -198,11 +198,11 @@ std::string sectionTable( const std::string& title, const std::vector<Row>& rows
             const double cg = r.gbs( r.cold.median_us );
             ss << std::setw( 12 ) << std::setprecision( 1 ) << cg;
             if ( peak_gbs > 0.0 && cg > 0.0 )
-                ss << std::setw( 8 ) << std::setprecision( 0 ) << ( cg / peak_gbs * 100.0 ) << "%";
+                ss << std::setw( 14 ) << std::setprecision( 0 ) << ( cg / peak_gbs * 100.0 ) << "%";
             else
-                ss << std::setw( 9 ) << "-";
+                ss << std::setw( 15 ) << "-";
         } else {
-            ss << std::setw( 12 ) << "-" << std::setw( 9 ) << "-";
+            ss << std::setw( 12 ) << "-" << std::setw( 15 ) << "-";
         }
         if ( !r.note.empty() ) ss << "  " << r.note;
         // Cold below hot is physically impossible — evicting the cache cannot
@@ -256,7 +256,15 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
 
         std::vector<Captured> captured;
         jit.beginLaunchCapture( &captured );
+        // `--benchmark kernels` never produces physics, and `--tmax 0` is a
+        // legal way to say "do not simulate" in this mode. Solver::iterate()
+        // declines to step once t >= t_max, so give it one step of headroom for
+        // the capture only and restore the user's value afterwards.
+        const Type::real saved_tmax = solver->system.t_max;
+        if ( !( solver->system.p.t < saved_tmax ) )
+            solver->system.t_max = solver->system.p.t + ( solver->system.p.dt > 0 ? solver->system.p.dt : 1.0 );
         solver->iterate();
+        solver->system.t_max = saved_tmax;
         jit.endLaunchCapture();
         disp.synchronizeDevice();
 
@@ -482,8 +490,10 @@ std::string formatReport( const Results& results, const SystemParameters& system
                   "            [cold within noise] = came out at or below hot, i.e. no\n"
                   "            measurable cache penalty rather than a speed-up.\n"
                   "  n/step  = launches per solver step (subgrids).\n"
-                  "  %peak   = cold GB/s vs measured device bandwidth. Hot is omitted here:\n"
-                  "            an L2-resident kernel legitimately exceeds DRAM bandwidth.\n";
+                  "  %measured_peak = cold GB/s vs the bandwidth basis printed below: the\n"
+                  "            MEASURED copy probe by default, or a --benchmark peak\n"
+                  "            datasheet/override figure. Hot is omitted here: an\n"
+                  "            L2-resident kernel legitimately exceeds DRAM bandwidth.\n";
 
         report << sectionTable( "Step kernels (as launched by this configuration)", step_rows, results.cold_available, peak_gbs );
         report << sectionTable( "Summation order sweep", results.sweep, results.cold_available, peak_gbs );
@@ -503,8 +513,12 @@ std::string formatReport( const Results& results, const SystemParameters& system
         report << "\n  Hot excludes host work, parameter uploads and submission, so it must come\n"
                   "  in below a real per-step wall time. Cold is an upper bound.\n";
 
-        if ( peak_gbs > 0.0 )
-            report << "\n  device bandwidth (measured): " << std::setprecision( 1 ) << peak_gbs << " GB/s\n";
+        if ( peak_gbs > 0.0 ) {
+            const bool overridden = system.benchmark.peak_gbs > 0.0;
+            report << "\n  device bandwidth (" << ( overridden ? "datasheet/override" : "measured copy" )
+                   << ", basis for %measured_peak): "
+                   << std::setprecision( 1 ) << peak_gbs << " GB/s\n";
+        }
         report << "  FFT not measured: its interface takes no stream, so it cannot be batched.\n";
 
     }

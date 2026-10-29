@@ -62,8 +62,19 @@ int listDevices( int argc, char** argv ) {
         return 1;
     }
 
-    const int  hint     = readInt( argc, argv, "--gpu", 0 );
-    const bool as_json  = PHOENIX::CLIO::findInArgv( "--json", argc, argv ) != -1;
+    const int  hint = readInt( argc, argv, "--gpu", 0 );
+    // Mode is a VALUE of --list-devices: `--list-devices json` (the historical
+    // bare `--json` is gone). The mode token is accepted anywhere on the line.
+    bool as_json = false;
+    {
+        // `json` is a value of --list-devices, accepted anywhere on the line so
+        // `--list-devices json --backend vulkan` and `--list-devices --backend
+        // vulkan json` behave the same. Nothing else in this run mode reads it.
+        as_json = PHOENIX::CLIO::findInArgv( "json", argc, argv ) != -1;
+        if ( as_json && PHOENIX::CLIO::findInArgv( "text", argc, argv ) != -1 )
+            std::cerr << "--list-devices: both `json` and `text` given; using json.\n";
+    }
+
     const int  n        = PHOENIX::Compute::Device::count( backend );
     const int  selected = PHOENIX::Compute::Device::selected( backend, hint );
 
@@ -131,3 +142,4 @@ int capabilitiesJson( int argc, char** argv ) {
 }
 
 } // namespace PHOENIX::DeviceQuery
+

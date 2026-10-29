@@ -159,7 +159,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
     if ( keys.empty() ) {
         ImGui::TextWrapped( "No history matrices found in '%s'.\n\n"
                             "Enable \"Output History Matrix\" (Parameters -> Output) and run the "
-                            "simulation; files appear in the timeoutput subfolder.", dir.c_str() );
+                            "simulation; files appear in the matrices/<batch>/ subfolder.", dir.c_str() );
         return;
     }
 
@@ -193,7 +193,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         attachTooltip( "Re-scan the output directory for new history files" );
         ImGui::SameLine();
         if ( dangerButton( "Delete All##hview" ) ) confirm_delete_all_ = true;
-        attachTooltip( "Delete ALL history matrix files in the timeoutput folder" );
+        attachTooltip( "Delete ALL history matrix files in this batch folder" );
     };
 
     auto body_playback = [&]() {
@@ -261,7 +261,7 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
         ImGui::OpenPopup( "Delete All History##hview" );
         const ConfirmResult res = renderConfirmBox(
             "Delete All History##hview",
-            "Delete ALL history matrix files in the timeoutput folder?\nThis cannot be undone." );
+            "Delete ALL history matrix files in this batch folder?\nThis cannot be undone." );
         if ( res == ConfirmResult::Confirmed )
             deleteAll( ctx ); // clears confirm_delete_all_
         else if ( res == ConfirmResult::Cancelled )
@@ -359,3 +359,5 @@ void HistoryViewerWindow::renderBody( GuiContext& ctx ) {
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER
+
+

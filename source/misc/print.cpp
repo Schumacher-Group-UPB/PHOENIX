@@ -219,7 +219,9 @@ struct Controller {
 
     int  lines_drawn = 0;
     int  last_decile = -1;
+    bool last_emit_set = false; // a non-Live record was emitted (see progress())
     std::chrono::steady_clock::time_point last_draw{};
+    std::chrono::steady_clock::time_point last_emit{};
 };
 
 Controller& ctl() {
@@ -237,9 +239,9 @@ void ensureInit( Controller& c ) {
 }
 
 std::string signFor( Level level, bool color ) {
-    // Presentation keeps the gutter but blanks the sign: spaces as wide as the
-    // info glyph, so the message column lines up with every tagged line.
-    if ( level == Level::Presentation )
+    // Presentation and Result keep the gutter but blank the sign: spaces as wide
+    // as the info glyph, so the message column lines up with every tagged line.
+    if ( level == Level::Presentation || level == Level::Result )
         return std::string( displayWidth( signFor( Level::Info, false ) ), ' ' );
 
     auto c = [color]( const std::string& code ) { return color ? code : std::string(); };
@@ -311,8 +313,9 @@ int levelRank( Level level ) {
         case Level::Info:    return 2;
         case Level::Debug:   return 3;
         case Level::Trace:   return 4;
-        case Level::Plain:   return -1;        // never filtered
-        case Level::Presentation: return -1;   // never filtered (banner/summary)
+        case Level::Plain:      return -1;     // never filtered
+        case Level::Presentation: return 2;    // ranks as Info: mute suppresses it
+        case Level::Result:     return -1;     // never filtered (final result)
     }
     return 2;
 }
@@ -475,6 +478,10 @@ void print( const std::string& message, Style style ) {
     line( Level::Presentation, message, style );
 }
 
+void result( const std::string& message, Style style ) {
+    line( Level::Result, message, style );
+}
+
 size_t prefixWidth() {
     return displayWidth( signFor( Level::Info, false ) ) + 4; // sign + "  | "
 }
@@ -557,6 +564,7 @@ void begincli() {
     c.recent.clear();
     c.log.clear();
     c.last_decile = -1;
+    c.last_emit_set = false;
     c.lines_drawn = 0;
     c.last_draw   = std::chrono::steady_clock::now();
 
@@ -691,8 +699,33 @@ void progress( const Stats& stats ) {
 
     const int pct = stats.t_max > 0.0 ? (int)std::floor( 100.0 * stats.t / stats.t_max ) : 0;
     const int decile = std::clamp( pct / 10, 0, 10 );
-    if ( decile <= c.last_decile ) return;
-    c.last_decile = decile;
+    const auto now = std::chrono::steady_clock::now();
+    const bool final_record = decile >= 10;
+
+    if ( c.mode == CliConfig::Progress::Milestones ) {
+        // Milestone de-duplication: one text line per crossed 10% step. The
+        // final 100% record is always emitted, however recently the previous one
+        // went out — but only once.
+        if ( final_record ) {
+            if ( c.last_decile >= 10 ) return;
+        } else if ( decile <= c.last_decile ) {
+            return;
+        }
+    } else if ( final_record && c.last_decile >= 10 ) {
+        // json/plain are a plain time series, not decile milestones: they must
+        // not be decile-gated (that is what made `every` look ignored).
+        return;
+    }
+
+    // Time gate: `every` throttles every non-Live mode, not just Live. The final
+    // record ignores it so a run always ends with a 100% sample.
+    if ( !final_record && c.last_emit_set &&
+         std::chrono::duration<double>( now - c.last_emit ).count() < c.config.every )
+        return;
+
+    c.last_decile     = decile;
+    c.last_emit       = now;
+    c.last_emit_set   = true;
 
     switch ( c.mode ) {
         case CliConfig::Progress::Milestones: std::cout << milestoneText( stats ) << "\n"; break;

@@ -24,7 +24,13 @@ namespace PHOENIX {
  *   - `verbose` = debug verbosity (trace is only ever enabled by an explicit
  *     `loglevel trace`; it is far too verbose to be a shorthand);
  *   - `less`    = info verbosity + milestone progress (linear, log-friendly);
- *   - `mute`    = error verbosity + no progress (only errors + the final result).
+ *   - `mute`    = error verbosity + no progress (only errors + the final result:
+ *     banner, device report and other presentation blocks are suppressed, the
+ *     result section is not).
+ *
+ * `every <s>` throttles every progress mode, not just Live: milestone/json/plain
+ * records are time-gated by it. Milestone text stays de-duplicated to one line
+ * per crossed 10%, and one final 100% record is always emitted.
  *
  * Explicit `loglevel` / `progress` keywords override whichever shorthand came
  * before them. When nothing is given, the print module resolves `Auto`: a TTY
@@ -50,7 +56,7 @@ struct CliConfig {
     Color       color = Color::Auto;         ///< Colour policy.
     LogLevel    loglevel = LogLevel::Info;   ///< Log severity filter.
     Symbols     symbols = Symbols::Blocks;   ///< Live progress-bar glyph set.
-    double      every = 1.0;                 ///< Live redraw cadence, seconds.
+    double      every = 1.0;                 ///< Progress cadence in seconds: throttles the Live redraw AND every non-Live (milestone/json/plain) record. The final 100% record is always emitted.
     double      log_ttl = 10.0;              ///< Seconds a buffered log line stays in the live block.
     int         log_lines = 2;               ///< How many recent log lines the live block shows (0..20).
     std::string logfile;                     ///< "" = no logfile tee.

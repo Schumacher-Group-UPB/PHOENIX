@@ -118,5 +118,7 @@ void PHOENIX::Solver::cacheMatrices() {
         return;
 
     std::string suffix = "_" + std::to_string( system.p.t );
-    outputMatrices( system.history_matrix_start_x, system.history_matrix_end_x, system.history_matrix_start_y, system.history_matrix_end_y, system.history_matrix_output_increment, suffix, "timeoutput/" );
+    if ( !system.output_plan.batch.empty() )
+        system.filehandler.setMatricesBatch( system.output_plan.batch );
+    outputMatrices( system.history_matrix_start_x, system.history_matrix_end_x, system.history_matrix_start_y, system.history_matrix_end_y, system.history_matrix_output_increment, suffix, system.filehandler.matricesOutputPrefix( "history" ), &system.historyOutputKeys() );
 }

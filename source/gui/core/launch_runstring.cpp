@@ -97,7 +97,7 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
     // general settings (grid, time, iterator, backend, path, ...) are kept.
     static const char* kSystemSpecific[] = { "--system", "--envelope", "--output",
                                              "--trackPoint", "--trackCut", "--matrixStats",
-                                             "--trackTopology", "--trackMode", "--trackEnergy" };
+                                             "--trackTopology", "--trackMode" };
 
     std::string base = "--system " + system_override + "\n";
     std::istringstream iss( sys.toRunstring() );
@@ -191,7 +191,7 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
         out.errors.push_back( "--solver subgrid rows (" + std::to_string( p.subgrids_rows ) +
                               ") must divide N_r (" + std::to_string( p.N_r ) + ")." );
 
-    if ( !( sys->t_max > 0 ) )
+    if ( !( sys->t_max > 0 ) && !sys->benchmark.kernels.enabled )
         out.errors.push_back( "--tmax must be greater than 0." );
     if ( !( p.dt > 0 ) )
         out.errors.push_back( "--tstep (\xCE\x94t) must be greater than 0." );

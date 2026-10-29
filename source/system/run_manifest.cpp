@@ -65,8 +65,9 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
         doc["grid"] = {
             { "N", { (int)system.p.N_c, (int)system.p.N_r } },
             { "L", { (double)system.p.L_x, (double)system.p.L_y } },
-            { "boundary", { system.p.periodic_boundary_x ? "periodic" : "zero",
-                            system.p.periodic_boundary_y ? "periodic" : "zero" } },
+            // One spec per axis: "zero", "periodic" or "absorber <coeff>".
+            { "boundary", { formatBoundarySpec( system.p.boundary_x ),
+                            formatBoundarySpec( system.p.boundary_y ) } },
             { "subgrids", { (int)system.p.subgrids_columns, (int)system.p.subgrids_rows } },
         };
 
@@ -89,7 +90,7 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
         nlohmann::json matrices = nlohmann::json::array();
         nlohmann::json scalars  = nlohmann::json::array();
         nlohmann::json analysis = nlohmann::json::array();
-        bool history = system.output_schedule.effective( OutputChannel::History ).enabled;
+        bool history = system.do_output_history_matrix;
 
         if ( final ) {
             // Matrices the document flags for per-step output (guard-passing).
@@ -115,7 +116,8 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
         doc["outputs"] = { { "matrices", matrices },
                            { "scalars", scalars },
                            { "analysis", analysis },
-                           { "history", history } };
+                           { "history", history },
+                           { "matrices_dir", history ? ( "matrices/" + system.filehandler.matricesBatch() ) : std::string() } };
 
         std::ofstream f( base + "manifest.json" );
         if ( !f.is_open() ) return false;

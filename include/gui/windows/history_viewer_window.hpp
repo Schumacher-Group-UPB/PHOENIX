@@ -20,7 +20,7 @@ struct GuiContext;
 
 /**
  * @brief History viewer: lazily loads the exported history matrices (the
- *        timeoutput/ subfolder) and shows a single frame in a full 2D/1D/3D
+ *        matrices/<batch>/ subfolder) and shows a single frame in a full 2D/1D/3D
  *        matrix panel.
  *
  * Uses the same renderMatrixPanelBody the Matrix View windows use, with scales,
@@ -92,3 +92,4 @@ class HistoryViewerWindow {
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER
+

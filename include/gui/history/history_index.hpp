@@ -30,7 +30,7 @@ struct HistoryFrame {
 };
 
 /**
- * @brief Lazy index over PHOENIX history-matrix files (the timeoutput/ subfolder).
+ * @brief Lazy index over PHOENIX history-matrix files (the matrices/<batch>/ subfolder).
  * scan() reads only the header of every `.txt`/`.npy`/`.ash` file (cheap);
  * matrix data is loaded on demand via loadFrame(). Physical geometry is not in a
  * binary header, so it is supplied by the caller (the run's grid); a `.txt`
@@ -41,7 +41,7 @@ class HistoryIndex {
    public:
     /**
      * @brief Scan a directory for history matrices; clears previous contents.
-     * @param dir  the `timeoutput/` folder.
+     * @param dir  the `matrices/<batch>/` folder.
      * @param Lx,Ly,dx,dy  fallback geometry for binary frames (no header).
      * @return the number of frames found (0 when the dir is missing/empty).
      */
@@ -90,3 +90,4 @@ class HistoryIndex {
 } // namespace PHOENIX::Gui
 
 #endif // SFML_RENDER
+

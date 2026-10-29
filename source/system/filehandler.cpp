@@ -103,10 +103,10 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
 
     if ( PHOENIX::CLIO::findInArgv( { "historyMatrix", "hm" }, argc, argv, 0, "--" ) != -1 ) {
         try {
-            std::filesystem::create_directories( outputPath + "timeoutput" );
-            PHOENIX::print::info( "Successfully created sub-directory '" + outputPath + "timeoutput'" );
+            std::filesystem::create_directories( outputPath + "matrices" );
+            PHOENIX::print::info( "Successfully created sub-directory '" + outputPath + "matrices'" );
         } catch ( std::filesystem::filesystem_error& e ) {
-            PHOENIX::print::error( "Error creating directory '" + outputPath + "timeoutput'", PHOENIX::print::Style::ColorText );
+            PHOENIX::print::error( "Error creating directory '" + outputPath + "matrices'", PHOENIX::print::Style::ColorText );
         }
     }
 }
@@ -608,9 +608,58 @@ std::string PHOENIX::FileHandler::toPath( const std::string& name, const std::st
 }
 
 // Directory the history-matrix output lands in (files are written with the
-// "timeoutput/" name prefix, so they end up in <outputPath>[outputName_]timeoutput).
+// "matrices/history/" name prefix, so they end up in
+// <outputPath>matrices/<batch>/history). Kept as a compatibility accessor.
 std::string PHOENIX::FileHandler::historyOutputDir() const {
-    return outputPath + outputName + ( outputName.empty() ? "" : "_" ) + "timeoutput";
+    return outputPath + "matrices/" + matricesBatch();
+}
+
+void PHOENIX::FileHandler::setMatricesBatch( const std::string& name ) {
+    if ( name.empty() || name.find( '/' ) != std::string::npos || name.find( '\\' ) != std::string::npos
+         || name == "." || name == ".." )
+        throw std::runtime_error( "Invalid matrix batch name '" + name + "' (must be one path component)." );
+    matrices_batch_ = name;
+}
+
+std::string PHOENIX::FileHandler::matricesBatch() const {
+    if ( !matrices_batch_.empty() ) return matrices_batch_;
+    const std::string base = outputPath + "matrices/";
+    for ( int i = 0; i < 100000; i++ ) {
+        char idx[32];
+        std::snprintf( idx, sizeof( idx ), "batch_%03d", i );
+        std::error_code ec;
+        // A batch is taken when its directory does not exist or is empty.
+        const std::string candidate = base + idx;
+        if ( !std::filesystem::exists( candidate, ec ) ) {
+            matrices_batch_ = idx;
+            return matrices_batch_;
+        }
+        bool empty = true;
+        for ( auto it = std::filesystem::directory_iterator( candidate, ec );
+              !ec && it != std::filesystem::directory_iterator(); ++it ) {
+            empty = false;
+            break;
+        }
+        if ( ec || empty ) {
+            matrices_batch_ = idx;
+            return matrices_batch_;
+        }
+    }
+    matrices_batch_ = "batch_999";
+    return matrices_batch_;
+}
+
+std::string PHOENIX::FileHandler::matricesOutputPrefix( const std::string& sub ) const {
+    // History frames sit directly in the batch folder (so a reader only has to
+    // look one level down); the periodic full-matrix series gets its own
+    // `series/` child to keep the two frame kinds apart.
+    const std::string base = "matrices/" + matricesBatch() + "/";
+    if ( sub.empty() || sub == "history" ) return base;
+    return base + sub + "/";
+}
+
+std::string PHOENIX::FileHandler::matricesOutputDir( const std::string& sub ) const {
+    return outputPath + matricesOutputPrefix( sub );
 }
 
 std::string PHOENIX::FileHandler::exportDir( ExportKind kind ) const {
@@ -689,3 +738,4 @@ PHOENIX::FileHandler::OutputFile& PHOENIX::FileHandler::outputFile( const std::s
 std::ofstream& PHOENIX::FileHandler::getFile( const std::string& name, const std::string& filetype ) {
     return outputFile( name, filetype ).stream;
 }
+

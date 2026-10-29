@@ -216,7 +216,7 @@ bool buildProjectSaveData( SimulationSession& session, PhoenixProfile profile, P
     for ( const System::MatrixSlot& slot : mc.registry().slots() ) {
         if ( !slot.active ) continue;
         if ( !guardAllows( slot ) ) continue;
-        if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
+        if ( !System::selectedForRuntimeOutput( slot, system.finalOutputKeys() ) ) continue;
         MatrixContainer::SlotHandle h = mc.handleFor( slot.name );
         if ( !h.bound ) continue;
         const std::string& base = slot.output_name;
@@ -297,3 +297,4 @@ std::vector<std::string> buildProjectDiff( const std::string& project_runstring,
 }
 
 } // namespace PHOENIX
+

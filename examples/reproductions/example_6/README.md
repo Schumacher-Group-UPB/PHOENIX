@@ -388,8 +388,8 @@ and an `analysis/` directory. The two CSVs used here are
 
 `track` is left empty by the solver (see above); `x`/`y` are in $\mu$m and
 `charge` is the winding number. History frames are written to
-`<run>/timeoutput/<matrix>_<t>.npy` and are loaded with
-`result.history_files(name)` / `px.load_matrix`.
+`<run>/matrices/<batch>/<matrix>_<t>.npy` (the batch defaults to `batch_000`)
+and are loaded with `result.history_files(name)` / `px.load_matrix`.
 
 ## Performance
 

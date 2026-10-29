@@ -19,7 +19,7 @@
 namespace PHOENIX::DeviceQuery {
 
 /**
- * @brief Implement `--list-devices [--backend <name>] [--gpu <n>] [--json]`.
+ * @brief Implement `--list-devices [json|text] [--backend <name>] [--gpu <n>]`.
  *
  * Text mode prints one block per selected backend:
  * ```
@@ -27,7 +27,7 @@ namespace PHOENIX::DeviceQuery {
  *   0 - NVIDIA GeForce RTX 4090 (…)
  *   1 - …   [selected]
  * ```
- * `--json` prints a JSON array of
+ * `json` prints a JSON array of
  * `{"index","name","description","backend","selected"}` objects instead. Only
  * the requested backend is listed (default: the compile-time default backend).
  * Enumeration is the existing `Compute::Device` path, which for CUDA does not
@@ -52,3 +52,4 @@ int listDevices( int argc, char** argv );
 int capabilitiesJson( int argc, char** argv );
 
 } // namespace PHOENIX::DeviceQuery
+

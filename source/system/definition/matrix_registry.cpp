@@ -181,9 +181,20 @@ std::vector<OutputToken> parseOutputTokens( const std::vector<std::string>& keys
 
 bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern ) {
     const bool glob = isGlobPattern( pattern );
+    // A glob without a leading wildcard also matches a whole `_`-delimited
+    // segment of the name, so `fft*` reaches the synthesized `psi_fft` (and
+    // `charge_fft`, ...) while `psi*` still means "starts with psi". The global
+    // globMatch stays anchored because --help and the benchmark filters depend
+    // on that; this is an output-selection rule only.
     const auto match = [&]( const std::string& name ) {
         if ( name.empty() ) return false;
-        return glob ? PHOENIX::CLIO::globMatch( pattern, name ) : pattern == name;
+        if ( !glob ) return pattern == name;
+        if ( PHOENIX::CLIO::globMatch( pattern, name ) ) return true;
+        if ( !pattern.empty() && pattern.front() != '*' && pattern.front() != '?' ) {
+            for ( std::size_t p = name.find( '_' ); p != std::string::npos; p = name.find( '_', p + 1 ) )
+                if ( PHOENIX::CLIO::globMatch( pattern, name.substr( p + 1 ) ) ) return true;
+        }
+        return false;
     };
     return match( slot.name ) || match( slot.output_name );
 }

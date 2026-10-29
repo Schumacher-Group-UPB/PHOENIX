@@ -16,6 +16,7 @@
 #include "misc/benchmark_export.hpp"
 #include "misc/kernel_cost.hpp"
 #include "misc/commandline_io.hpp"
+#include "system/filehandler.hpp"
 #include "misc/print.hpp"
 #include "misc/timeit.hpp"
 #include "solver/solver.hpp"
@@ -30,6 +31,7 @@ struct ConfigResult {
     std::string runstring;       // the spec line as written
     std::string resolved_config; // SystemParameters::toRunstring() after parsing
     std::string effective_argv;  // the FULL argv the harness ran, injections included
+    size_t spec_index = 0;       // 0-based position of this config in the spec file
     bool twin      = false;
     bool reservoir = false;
     BenchmarkExport::Metadata meta;
@@ -59,11 +61,9 @@ struct ConfigResult {
 };
 
 std::vector<std::string> tokenize( const std::string& line ) {
-    std::vector<std::string> out;
-    std::istringstream iss( line );
-    std::string tok;
-    while ( iss >> tok ) out.push_back( tok );
-    return out;
+    // Same quote- and comment-aware reader as `--runs` and `--config`, so a
+    // spec line can carry a path with spaces (`--path "C:\my results"`).
+    return PHOENIX::CLIO::tokenizeConfigLine( line );
 }
 
 std::string join( const std::vector<std::string>& toks ) {
@@ -130,6 +130,9 @@ PassResult runPass( const std::vector<std::string>& tokens, const SystemParamete
         if ( instrumented ) args.push_back( "--benchmark" );
         args.push_back( "--path" );
         args.push_back( work_path );
+        // Spec lines may carry `--config <file>`; expand it here too so the
+        // harness measures the configuration the line actually names.
+        args = PHOENIX::expandConfigTokens( std::move( args ) );
 
         // What the harness ACTUALLY ran, injections included, so a reader can paste
         // it and reproduce the number instead of guessing at the defaults.
@@ -240,6 +243,7 @@ bool runOneConfig( const std::vector<std::string>& tokens, const SystemParameter
     r.effective_argv  = clean.ok ? clean.effective_argv : instr.effective_argv;
     r.label           = desc.label;
     r.runstring       = join( tokens );
+    r.spec_index      = index;
 
     r.steps          = clean.steps;
     r.wall_median_us = clean.median_us;
@@ -291,8 +295,12 @@ void printTable( const std::vector<ConfigResult>& results ) {
             << std::setw( 13 ) << std::fixed << std::setprecision( 3 ) << r.wall_median_us
             << std::setw( 13 ) << r.wall_mean_us
             << std::setw( 13 ) << r.instr_median_us
-            << std::setw( 12 ) << obs.str()
-            << std::setw( 14 ) << sumKernelMeans( r.kernels ) << "\n";
+            << std::setw( 12 ) << obs.str();
+        // An empty breakdown is NOT 0.000 us: no kernel crossed the read-back
+        // cadence, so say so rather than report a fake zero.
+        if ( r.kernels.empty() ) out << std::setw( 14 ) << "n/a";
+        else                     out << std::setw( 14 ) << sumKernelMeans( r.kernels );
+        out << "\n";
     }
     out << std::string( 99, '-' ) << "\n";
     out << "  median/mean = per-step wall time of the CLEAN pass (no --benchmark); this is the\n"
@@ -311,7 +319,12 @@ void printTable( const std::vector<ConfigResult>& results ) {
 
 void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
                        const std::vector<ConfigResult>& results ) {
-    const std::string path = out_dir + "benchmark_harness.csv";
+    // Schema v2: `spec_index` (the config's position in the spec file) and
+    // `config` (the per-run runstring as written, CSV-escaped) were added, so a
+    // reader can tell which line of the matrix a row came from. The version is
+    // in the FILE NAME — an existing v1 file keeps its old columns and is never
+    // appended to with a different schema.
+    const std::string path = out_dir + "benchmark_harness_v2.csv";
     const bool new_file = !std::filesystem::exists( path );
     std::ofstream f( path, std::ios::app );
     if ( !f.is_open() ) {
@@ -319,7 +332,9 @@ void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
         return;
     }
     if ( new_file )
-        f << "run_id,timestamp,git_commit,version,precision,gpu,grid,iterator,twin,reservoir,steps,median_us_iter,mean_us_iter,kernel_us_iter,instr_median_us_iter,instr_mean_us_iter,observer_overhead_pct\n";
+        f << "run_id,timestamp,git_commit,version,precision,gpu,grid,iterator,twin,reservoir,"
+             "spec_index,config,steps,median_us_iter,mean_us_iter,kernel_us_iter,"
+             "instr_median_us_iter,instr_mean_us_iter,observer_overhead_pct\n";
     f << std::fixed << std::setprecision( 3 );
     for ( const auto& r : results ) {
         f << run_id << "," << BenchmarkExport::csvEscape( r.meta.timestamp ) << ","
@@ -331,9 +346,12 @@ void appendSummaryCsv( const std::string& out_dir, const std::string& run_id,
           << BenchmarkExport::csvEscape( r.meta.iterator ) << ","
           << ( r.twin ? "on" : "off" ) << ","
           << ( r.reservoir ? "on" : "off" ) << ","
-          << r.steps << "," << r.wall_median_us << "," << r.wall_mean_us << ","
-          << sumKernelMeans( r.kernels ) << ","
-          << r.instr_median_us << "," << r.instr_mean_us << "," << r.observerOverheadPct() << "\n";
+          << r.spec_index << "," << BenchmarkExport::csvEscape( r.runstring ) << ","
+          << r.steps << "," << r.wall_median_us << "," << r.wall_mean_us << ",";
+        // An empty breakdown stays an EMPTY cell: a blank is "not measured",
+        // 0.000 would read as a real (impossible) measurement.
+        if ( !r.kernels.empty() ) f << sumKernelMeans( r.kernels );
+        f << "," << r.instr_median_us << "," << r.instr_mean_us << "," << r.observerOverheadPct() << "\n";
     }
 }
 
@@ -384,7 +402,10 @@ void writeReportFile( const std::string& out_dir, const std::string& run_id,
         f << "observer cost  : " << std::showpos << std::setprecision( 1 ) << r.observerOverheadPct() << "%"
           << std::noshowpos << std::setprecision( 3 )
           << "   (instrumentation overhead; NOT comparable across backends)\n";
-        f << "kernel us/iter : " << sumKernelMeans( r.kernels ) << " (sum of per-kernel means, instrumented pass)\n";
+        f << "kernel us/iter : ";
+        if ( r.kernels.empty() ) f << "n/a (no kernel crossed the --benchmark read-back cadence)";
+        else                     f << sumKernelMeans( r.kernels ) << " (sum of per-kernel means, instrumented pass)";
+        f << "\n";
 
         f << "\neffective runstring (clean pass):\n  PHOENIX " << r.effective_argv << "\n";
 
@@ -458,9 +479,10 @@ int run( const SystemParameters& system ) {
     printTable( results );
     appendSummaryCsv( out_dir, run_id, results );
     writeReportFile( out_dir, run_id, cfg, results );
-    PHOENIX::print::info( "Harness summary appended to " + out_dir + "benchmark_harness.csv" );
+    PHOENIX::print::info( "Harness summary appended to " + out_dir + "benchmark_harness_v2.csv" );
     PHOENIX::print::info( "Harness report written to " + out_dir + "benchmark_harness_" + run_id + ".txt" );
     return 0;
 }
 
 } // namespace PHOENIX::BenchHarness
+

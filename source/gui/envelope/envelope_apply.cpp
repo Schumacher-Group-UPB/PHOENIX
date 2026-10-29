@@ -301,6 +301,12 @@ void EnvelopeEditorManager::applyToMatrix( GuiContext& ctx, EnvelopeEditorPanel&
         // kernel (device-inline vs cached) on the next step.
         desc.source_env->compute_mode = static_cast<Envelope::ComputeMode>(
             std::max( 0, std::min( 2, p.compute_mode_idx ) ) );
+        // Motion dominates the compute type: `cached` on a moving envelope is an
+        // incompatible combination, resolved to device here (validateInputs is
+        // the CLI/runstring/import choke point; a live GUI edit does not go
+        // through it). Show the resolved mode so it is not re-warned per apply.
+        desc.source_env->normalizeComputeMode( desc.label, /*warn=*/true );
+        p.compute_mode_idx = static_cast<int>( desc.source_env->compute_mode );
         if ( desc.source_env->resolvedComputeMode() != mode_before ) {
             const bool dev = desc.source_env->resolvedComputeMode() == Envelope::ComputeMode::Device;
             PHOENIX::print::info( "Envelope '" + desc.label + "': compute mode -> "

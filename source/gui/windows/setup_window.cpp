@@ -161,6 +161,8 @@ bool stagedCombo2Row( const char* label, const char* key, const char* hint,
     if ( segmentedSingle( id_b.c_str(), items, 2, b ) ) changed = true;
     if ( changed )
         value = std::string( kNames[a] ) + " " + std::string( kNames[b] );
+    attachTooltip( "zero = reflecting wall, periodic = wrap. `absorber <coefficient>` is a CLI/parameter-file option; "
+                   "editing these two toggles rewrites the condition as zero/periodic." );
     return changed;
 }
 

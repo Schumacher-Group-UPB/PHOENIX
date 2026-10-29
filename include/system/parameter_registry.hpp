@@ -396,7 +396,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     if ( k == "--N" || k == "--L" || k == "--boundary" )
         return HelpSection::Grid;
     if ( k == "--tstep" || k == "--tmax" || k == "--fft" || k == "--fftCadence" || k == "--fftCadenceUnit" ||
-         k == "--rkvdt" || k == "--tol" || k == "--dt-adaptive" )
+         k == "--rkvdt" || k == "--tol" || k == "--dt-adaptive" || k == "--timeline" || k == "--timeline-offset" )
         return HelpSection::Time;
     if ( k == "--solver" || k == "--imagTimeEnabled" || k == "--imagTime" || k == "-bake" )
         return HelpSection::Solver;
@@ -406,6 +406,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
     if ( k == "--seed" || k == "--rngEngine" || k == "--noiseType" ||
          k == "--noiseCorrLength" || k == "--initRandom" )
         return HelpSection::Random;
+    if ( k == "--[observables]" ) return HelpSection::System;
     if ( k == "--envelope" || k.rfind( "--[", 0 ) == 0 ) return HelpSection::Envelope;
     if ( k == "--path" || k == "--config" || k == "--fileoutPrecision" || k == "--outputFileType" ||
          k == "-norender" || k == "-headless" || k == "--output" ||
@@ -413,7 +414,7 @@ inline HelpSection helpSectionOf( const ParameterDescriptor& d ) {
          k == "--historyMatrix" || k.rfind( "--history", 0 ) == 0 )
         return HelpSection::Output;
     if ( k == "--trackPoint" || k == "--trackCut" || k == "--matrixStats" ||
-         k == "--trackTopology" || k == "--trackMode" || k == "--trackEnergy" )
+         k == "--trackTopology" || k == "--trackMode" )
         return HelpSection::Analysis;
     if ( k == "--benchmark" || k == "--benchmark kernels" || k == "--harness" || k == "--runs" )
         return HelpSection::Benchmark;
@@ -471,8 +472,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::Bool,
           .is_flag = true,
           .arg_signature = "[<topic> ...]",
-          .details = "Prints the command-line reference and exits. One or more optional topics filter the output: a topic may name a section (solver, output, envelope) or a flag/alias by name without leading dashes (tmax, jit). Matching is case-insensitive and accepts globs (* and ?). A section topic prints that whole section; a flag topic prints just the matching options. With no topic every section prints.",
-          .examples = "--help\n--help solver\n--help time output\n--help envelope noise\n--help tmax" },
+          .details = "Prints the command-line reference and exits. One or more optional topics filter the output: a topic may name a section (solver, output, envelope), a flag/alias by name without leading dashes (tmax, jit), or the active system (gpscalar) to print the System section. Matching is case-insensitive and accepts globs (* and ?). A section topic prints that whole section; a flag topic prints just the matching options. With no topic every section prints.",
+          .examples = "--help\n--help solver\n--help time output\n--help envelope noise\n--help tmax\n--help gpscalar (the System section of the active system)" },
 
         { .cli_key = "--helpVerbose",
           .display_name = "Show detailed help",
@@ -506,7 +507,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::System,
           .type = ParamType::String,
           .arg_signature = "<name/path> [<param> <value> ...]",
-          .details = "Selects the system definition: a built-in name (gpscalar, gptetm) or a path to a .system file. The declared parameters may be set inline as <param> <value> pairs directly after the name, up to the next dash-prefixed flag. Use --help to list the selected system's parameters.",
+          .details = "Selects the system definition: a built-in name (gpscalar, gptetm) or a path to a .system file. The declared parameters may be set inline as <param> <value> pairs directly after the name, up to the next dash-prefixed flag. Use --help to list the selected system's parameters.\nA system document also declares its matrices, guards, envelopes and observables. Two consequences that are easy to trip over: a storage matrix guarded by a `& only_when`/`& init` condition (e.g. the reservoir n in gpscalar) is only ALLOCATED while its guard holds (a non-empty pump), so its file simply does not exist otherwise; and a real-valued matrix may be stored as complex, in which case a reader must plot np.real(n). `-- Observables --` entries are the only supported way to get a system-specific time series (name, reducer, expression, key scalar/analysis, every n); there is no generic energy tracker.",
           .examples = "--system gpscalar gamma_c 1.5 gamma_r 0.25\n--system ./my.system\n--system gptetm",
           .default_fn = []( S& s ) { return s.system_name; } },
 
@@ -609,15 +610,41 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .details = "Simulation time limit.",
           .examples = "--tmax 1000 (sets the simulation time to 1000ps)" },
 
-        { .cli_key = "--fft",
-          .display_name = "FFT filter",
-          .tooltip = "Schedule the FFT mask filter: --fft [every <X[unit]>]",
+        { .cli_key = "--timeline",
+          .display_name = "Change timeline",
+          .tooltip = "Replay a recorded parameter-change timeline (JSON) during the run",
           .category = ParamCategory::Time,
           .type = ParamType::String,
-          .arg_signature = "[every <X[unit]>]",
-          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. The magnitude and unit are one token; time units (fs/ps/ns/us/ms/s) mean SIMULATION time (e.g. `10ps`, `0.1ns`, `1s`), `walltime` selects wall-clock (`every 0.5walltime`), and `it` is iterations. `exactly` is accepted for simulation-time cadences. Bare `--fft` enables it every iteration. Off by default: a configured `& fft mask <matrix>` filter does nothing unless --fft is given.",
-          .examples = "--fft\n--fft every 10it\n--fft every 0.5ps\n--fft every 0.1ns\n--fft every 1s walltime",
-          .sub_rows = "every <X[unit]>	Apply the FFT filter every X units\nit	Iterations (default)\nfs/ps/ns/us/ms/s	Simulation time (scaled to ps)\nwalltime	Wall-clock time (magnitude in seconds)",
+          .runtime_updatable = false,
+          .get = getSt( &S::timeline_filepath ),
+          .set = setSt( &S::timeline_filepath ),
+          .arg_signature = "<file.json>",
+          .details = "Loads a recorded change timeline: a JSON list of timed events (parameter edits, envelope changes, stop/pause markers) written by the GUI or `timeline_recorder`. Events fire when the simulation clock reaches their time; the same mechanism replays a GUI session headlessly. `--timeline-offset` shifts every event time by a constant, which is useful to align a recording made from t = 0 with a run that starts later. A project imported with `--project import` carries its embedded timeline automatically; an explicit --timeline wins.",
+          .examples = "--timeline run.timeline.json\n--timeline run.timeline.json --timeline-offset 50" },
+
+        { .cli_key = "--timeline-offset",
+          .display_name = "Timeline offset [ps]",
+          .tooltip = "Shift every --timeline event by this simulation time",
+          .category = ParamCategory::Time,
+          .type = ParamType::Real,
+          .runtime_updatable = true,
+          .get = []( S& s ) { return ParamValue{ s.timeline.time_offset }; },
+          .set = []( S& s, const ParamValue& v ) { s.timeline.time_offset = std::get<Type::real>( v ); },
+          .arg_signature = "<double>",
+          .unit = "ps",
+          .unit_dim = (int)Units::Dim::Time,
+          .details = "Added to every event time of the `--timeline` file. Negative values fire events earlier; events that would land before t = 0 are skipped.",
+          .examples = "--timeline-offset 50 (event at 10 ps now fires at 60 ps)\n--timeline-offset -5" },
+
+        { .cli_key = "--fft",
+          .display_name = "FFT filter",
+          .tooltip = "Schedule the FFT mask filter: --fft [every <X[unit]>] [once]",
+          .category = ParamCategory::Time,
+          .type = ParamType::String,
+          .arg_signature = "[every <X[unit]>] [once]",
+          .details = "Applies the FFT mask filter (and treats the FFT scratch as scheduled output) at the given cadence. The magnitude and unit are one token; time units (fs/ps/ns/us/ms/s) mean SIMULATION time (e.g. `10ps`, `0.1ns`, `1s`), `walltime` selects wall-clock (`every 0.5walltime`), and `it` is iterations. `exactly` is accepted for simulation-time cadences. Bare `--fft` enables it every iteration.\nThe mask is a RATE, not a one-off: it is multiplied into the spectrum once per due step, so after N applications the surviving amplitude is mask^N. `--fft every 5 it` over a long run therefore attenuates far more than one pass per 5 iterations suggests. Add `once` to apply it a single time and then disable the schedule. Off by default: a configured `& fft mask <matrix>` filter does nothing unless --fft is given.",
+          .examples = "--fft\n--fft every 10it\n--fft every 0.5ps\n--fft every 0.1ns\n--fft every 10it once (apply the mask once, then stop)",
+          .sub_rows = "every <X[unit]>	Apply the FFT filter every X units\nonce	Apply at the first due step only, then disable the filter\nit	Iterations (default)\nfs/ps/ns/us/ms/s	Simulation time (scaled to ps)\nwalltime	Wall-clock time (magnitude in seconds)",
           .default_fn = []( S& s ) { return s.fftScheduled() ? formatCadence( s.fft_cadence ) : std::string( "off" ); } },
 
         { .cli_key = "--fftCadence",
@@ -661,26 +688,30 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--tol",
           .display_name = "Tolerance",
-          .tooltip = "Adaptive timestepping tolerance",
+          .tooltip = "Adaptive timestepping tolerance (default 1e-4; the value in force is printed at startup)",
           .category = ParamCategory::Time,
           .type = ParamType::Real,
           .runtime_updatable = true,
           .get = getS( &S::tolerance ),
           .set = setS( &S::tolerance ),
-          .min = Type::real( 0 ),
+          .min = Type::real( 1e-12 ),
           .arg_signature = "<double>",
-          .details = "Error tolerance for the adaptive schemes.",
-          .examples = "--tol 0.1 (sets the tolerance to 0.1)" },
+          .details = "Error tolerance for the adaptive schemes, used both to propose the next dt and to accept or reject the step (a step is accepted when the scaled embedded error is below the tolerance). The default is 1e-4: loose values are cheap but can end a run in a completely different state while still looking healthy, because the integrator takes large steps through the interesting dynamics. Adaptive stepping is also slower than fixed-step integration per ps (the error norm is read back from the device every attempted step), so tune it deliberately.\nThe value actually in force is printed at startup as `Adaptive timestep enabled (tolerance ...)` and marked `[default]` when --tol was not given. It is also echoed in the contract summary at the end. Values <= 0 are rejected.",
+          .examples = "--tol 1e-4 (the default)\n--tol 1e-6 (converged reference run; several times slower)", },
 
         { .cli_key = "--dt-adaptive",
           .display_name = "\xCE\x94t schedule",
-          .tooltip = "Pseudo-adaptive \xCE\x94t schedule (trigger time ps -> \xCE\x94t ps). Edits apply from the next trigger time >= current t.",
+          .tooltip = "Pseudo-adaptive \xCE\x94t schedule: whitespace-separated <trigger> <dt> quantity pairs",
           .category = ParamCategory::Time,
           .type = ParamType::String,
           .runtime_updatable = true,
           .get = []( S& s ) { return ParamValue{ encodeDtSchedule( s.dt_schedule ) }; },
           .set = []( S& s, const ParamValue& v ) { s.dt_schedule = decodeDtSchedule( std::get<std::string>( v ) ); },
-          .multi_value = true },
+          .multi_value = true,
+          .arg_signature = "<trigger> <dt> [<trigger> <dt> ...]",
+          .details = "A fixed schedule of timestep changes: whitespace-separated <trigger> <dt> QUANTITY PAIRS, both with optional time units (e.g. `5ps 0.005ps 12ps 0.02ps`). Entries are sorted by trigger; each one applies from the first step whose simulation time is >= its trigger, and the last one whose trigger has passed wins. This is a deterministic schedule, not error control: for error-controlled steps use `--solver <scheme> adaptive --tol <t>`.\nThe GUI edits the same schedule as a `trigger,dt;trigger,dt` string; the CLI pair form is converted to it at parse time.",
+          .examples = "--dt-adaptive 5ps 0.005ps 12ps 0.02ps\n--dt-adaptive 0 0.01 100 0.05 (start at 0.01 ps, switch to 0.05 ps at t = 100 ps)",
+          .default_fn = []( S& s ) { return encodeDtSchedule( s.dt_schedule ); } },
 
         // Land exactly on each ps output boundary (the `exactly` keyword of
         // `--output every <X> ps exactly`). GUI-only synthetic key: the real CLI
@@ -717,7 +748,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .structural = true,
           .multi_value = true,
           .arg_signature = "<scheme> [sequential/fused/auto] [adaptive] [blocksize <N>] [subgrid <C> <R>] [tile <C> <R>] [batch <N>/auto/nobatch]",
-          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled for adaptive/stochastic/imaginary-time/multi-subgrid runs. A change requires a restart.",
+          .details = "Selects the time-stepping scheme, how its stage sequence is executed, and the kernel launch shape. Keywords after the scheme may appear in any order:\n'sequential' (default) is the global-intermediate path; 'fused' keeps the dependent Runge-Kutta stages local to each subgrid; 'auto' lets --autotune measure both and pick the faster (without --autotune it resolves to sequential); 'adaptive' enables the embedded error estimate's variable timestep (only with adaptive solvers).\n'blocksize <N>' pins the kernel block size (threads per block). 'subgrid <C> <R>' splits the main grid into C x R subgrids (valid in both modes; both must divide the grid). 'tile <C> <R>' pins the fused-RK interior tile (fused/auto only). Omitted launch-shape values are chosen by the autotuner / shared-memory fit probe.\n'batch <N>' folds N fixed steps into one recorded plan (one GPU submission), amortizing the per-submission driver latency that otherwise dominates small/medium steps; 'batch auto' (default) picks the largest count up to the cap that divides the interval to the next output/FFT/timeline boundary, so the block count stays constant across an interval; 'batch nobatch' (or 'batch 0') disables batching. Batching never crosses a boundary and is disabled (with a one-time warning when an explicit batch was requested) for adaptive timestepping, stochastic regeneration, imaginary time, a dt schedule, a multi-subgrid layout, a periodic or absorbing boundary, a time-referencing kernel body, a moving/inline envelope and benchmarking. A change requires a restart.",
           .examples = "--solver RK4 sequential\n--solver RK4 fused\n--solver RK4 auto --autotune\n--solver RK4 sequential blocksize 256 subgrid 2 2\n--solver DP45 fused adaptive tile 16 16\n--solver RK4 fused batch 32\n--solver RK4 fused batch nobatch",
           .sub_rows = "sequential/seq	Global-intermediate path (default)\nfused	Local Runge-Kutta stages: one tiled kernel per subgrid\nauto	With --autotune, measure fused vs sequential and pick the faster\nadaptive	Variable timestep from the embedded error estimate\nblocksize <N>	Kernel block size in threads (freezes the autotuner's block axis)\nsubgrid <C> <R>	Split the main grid into C x R subgrids (must divide the grid)\ntile <C> <R>	Fused-RK interior tile (fused/auto only)\nbatch <N>/auto/nobatch	Fixed steps folded into one recorded plan (default: auto)",
           .default_fn = []( S& s ) {
@@ -746,7 +777,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--rngEngine",
           .display_name = "RNG engine",
-          .tooltip = "Stochastic noise engine. 'philox' (counter-based, cross-backend reproducible) is the default and is available on every backend; 'curand' (native CUDA, legacy stream) only on CUDA. Switching restarts the noise stream from the current seed; initial-state noise is NOT re-applied.",
+          .tooltip = "Stochastic noise engine. 'philox' (counter-based, cross-backend reproducible) is the default and is available on every backend; 'curand' (native CUDA, legacy stream) only on CUDA. Switching restarts the noise stream from the current seed; initial-state noise is NOT re-applied. philox and curand are DIFFERENT streams by design, so equal seeds across the two engines do not reproduce each other - pick one for an ensemble.",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -774,7 +805,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--noiseType",
           .display_name = "Noise type",
-          .tooltip = "Distribution of the stochastic noise: 'gauss' (Gaussian, default), 'random' (uniform), or 'perlin' (spatially correlated Gaussian).",
+          .tooltip = "Distribution of the stochastic noise: 'gauss' (Gaussian, default), 'random' (uniform), or 'perlin' (spatially correlated Gaussian). The three are NOT normalised identically: at the same stochastic_amplitude, gauss and random have different variances, and perlin is not renormalised at all, so its strength depends on the correlation length. Compare noise types by measuring, not by assuming equal strength.",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -838,7 +869,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--precision",
           .display_name = "Device precision ceiling",
-          .tooltip = "Maximum element precision the JIT kernels and device matrices may use. The host side is always fp64 and converts at the matrix boundary; each DSL binding uses the highest declared type <= this ceiling (an 'always fp64' declaration stays fp64 regardless). fp16 demotes only real buffers that declare it; complex has no fp16 and stays complex32. Higher precision costs memory and speed.",
+          .tooltip = "Maximum element precision the JIT kernels and device matrices may use. The host side is always fp64 and converts at the matrix boundary; each DSL binding uses the highest declared type <= this ceiling (an 'always fp64' declaration stays fp64 regardless). fp16 demotes every real buffer that declares it and also demotes complex64 -> complex32; there is no complex-fp16 element type, so a complex field (psi, pump, ...) can never shrink below complex32 and `psi` is byte-identical between --precision fp16 and fp32.",
           .category = ParamCategory::Solver,
           .type = ParamType::String,
           .get = []( S& s ) { return ParamValue{ std::string( DSL::precisionCeilingName( s.precision ) ) }; },
@@ -904,8 +935,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .min = Type::real( 0 ),
           .arg_signature = "<double>",
-          .details = "Use imaginary time propagation with the given normalization constant. On the command line, giving --imagTime also enables imaginary time (matching the historical behaviour, where a non-zero amplitude alone was the switch).",
-          .examples = "--imagTime 1 (enables imaginary time with amplitude 1)" },
+          .details = "Imaginary-time propagation with the given normalisation amplitude. The value is BOTH the target norm and the switch: the imaginary-time step only runs while it is non-zero, and a bare `--imagTime` (no number) is a no-op with a warning - it never consumes the following flag. Giving a value also enables imaginary time (the historical behaviour).\nAfter each step, every state component annotated `& normalize` is rescaled so that sum|psi|^2 dV equals the given amplitude. A system whose wavefunction is NOT declared `& normalize` (e.g. nlse2d) is therefore not renormalised: imaginary time decays its amplitude instead of converging to a ground state. Use a system that declares the annotation, or run without imaginary time.\nThe CLI value enables the feature; the GUI's checkbox is the separate --imagTimeEnabled (not a CLI key).",
+          .examples = "--imagTime 1 (enables imaginary time with amplitude 1)\n--imagTime 0.5 --tmax 2000 (relaxation run)" },
 
         { .cli_key = "-bake",
           .display_name = "Bake kernel parameters",
@@ -919,8 +950,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         // Output
         { .cli_key = "--output",
-          .display_name = "Output keys + cadence",
-          .tooltip = "--output [every <X[it/ps/s]>] <token...>: output selection and cycle cadence",
+          .display_name = "Output phases + cadence",
+          .tooltip = "--output [initial|final|interval|matrices ...] or [every <X>] [<channel> every <X>] <tokens...>: what is written, where, and how often",
           .category = ParamCategory::Output,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -928,9 +959,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .multi_value = true,
           .aliases = "output fileoutput FO",
-           .arg_signature = "[every <X[unit]> [exactly]] [<channel> every <X[unit]> [exactly]] <token...>",
-          .details = "Selects what the periodic output cycle writes, and sets its cadence. The cadence splits into independent channels: gui (matrix-panel download), points (point tracks), cuts (line cuts), stats (min/max + the scalar series) and history (history matrices). A leading `every <X[unit]>` is the global default; the magnitude and unit are one token. Time units (fs/ps/ns/us/ms/s) mean SIMULATION time (e.g. `5ps`, `0.1ns`, `1s`), `walltime` selects wall-clock (`every 0.5walltime`), and `100it` is iterations; default 0.5walltime. A simulation-time cadence lands only *around* its interval by default; append the `exactly` keyword (`--output every 1ps exactly`) to make the integrator shorten one step so the run hits every output time exactly. `--output <channel> every <X[unit]> [exactly]` overrides one channel. Multiple --output flags accumulate. A channel word is only special when directly followed by a cadence, so a matrix of that name still works as a selection token. The remaining whitespace/comma-separated tokens are declared matrix names (e.g. psi, n, fft for gpscalar), their declared on-disk names (psi, n, pump), or glob patterns (* and ? match either). An explicit name always selects that matrix, even when it is not flagged for output. Keywords: all (every active grid matrix), mat (the matrices flagged for output), initial (the initial-state dump), scalar (the scalar time series), max. A token may be negated with `not` (e.g. `all not fft*`) to remove matching matrices. A multi-group matrix (e.g. a multi-layer pump) writes every group as KEY, KEY_1, ... An unknown literal name is an error. With no token list, the default selection (mat, scalar) is kept.",
-          .examples = "--output every 5ps all (every 5 ps of simulation time, all matrices + scalar)\n--output every 1ps exactly all (land on every 1 ps output time exactly)\n--output every 100it psi n (every 100 iterations, psi and n)\n--output every 0.5walltime all not fft* (every 0.5 wall-clock seconds, everything except FFT buffers)\n--output every 0.1ns all (every 0.1 ns = 100 ps of simulation time)\n--output every 5ps gui every 0.5walltime points every 1ps exactly cuts every 2ps stats every 1it history every 10ps\n--output points every 1ps (only the point tracks run faster; everything else keeps the global cadence)\n--output psi,fft (default cadence, psi and fft matrices)\n--output scalar (default cadence, only scalar data)" },
+           .arg_signature = "[initial [<tokens...>]] [final [<tokens...>]] [interval [matrices] every <X[unit]> [exactly] [<tokens...>]] [matrices [every <X>] [zone sx ex sy ey] [interval n] [time <t0>] [end <t1>] [batch <name>] [<tokens...>]]\n        or: [every <X[unit]> [exactly]] [<channel> every <X[unit]> [exactly]] <tokens...>",
+          .details = "Selects WHAT is written, in which PHASE, and at what cadence. Two forms share the flag; a phase word is only recognised as the FIRST token of a block, so `initial`/`final` still work as matrix selectors anywhere else (e.g. `--output all initial`).\nPHASES (one per --output block; blocks accumulate):\n  initial  [keys]   dump at t = 0 (the initial_* files), default selection `mat scalar`.\n  final    [keys]   dump at the end of the run (e.g. psi.npy), default selection `mat scalar`.\n  interval [matrices] every <X> [exactly] [keys]\n                    a real periodic FULL-MATRIX series: each due step writes <key>_<t>.<ext> into matrices/<batch>/series/. This is the matrix movie the legacy `every` never produced. Without an explicit cadence it runs at t_max/50 ps (not the 0.5 s wall clock), so a fast run still produces frames.\n  matrices [every <X>] [zone sx ex sy ey] [interval n] [time <t0>] [end <t1>] [batch <name>] [keys]\n                    history frames, written into matrices/<batch>/. `zone` crops the region (end exclusive), `interval n` subsamples every n-th cell, `time`/`end` gate the time window, `batch` names the measurement folder (default: the next free batch_NNN in the workspace). Without `every` the history channel also defaults to t_max/50 ps. `--historyMatrix` is a compatibility alias for this phase.\nLEGACY FORM (no phase word): `[every <X[unit]> [exactly]] [<channel> every <X[unit]> [exactly]] <tokens...>`. It selects the matrices for the initial and final dumps, the scalar series, and paces the independent measurement channels: gui (panel download), points, cuts, stats (min/max + scalar.txt), history (history frames) and series (the interval snapshots). A leading `every <X[unit]>` is the global default. The magnitude and unit are one token; time units (fs/ps/ns/us/ms/s) mean SIMULATION time, `walltime` selects wall-clock, and `100it` is iterations (default 0.5walltime). A simulation-time cadence lands only *around* its interval unless `exactly` makes the integrator shorten one step to hit it.\nTOKENS: declared matrix names (psi, n, fft), their on-disk names, or glob patterns. A glob without a leading wildcard also matches a whole `_`-delimited segment, so `fft*` reaches the synthesized `psi_fft`. Keywords: all (every active grid matrix), mat (the matrices flagged for output; this INCLUDES the FFT child), scalar, max. A token may be negated: `all not fft*`. An explicit list REPLACES the default selection (`mat scalar`), so `--output psi` writes only psi. An unknown literal name is an error.\nTimes.txt has one row per output sample (not per solver step): its `Main-Loop` column is that sample's wall time and its `iteration` column is the sample index.",
+          .examples = "--output interval every 5ps all (a 5 ps matrix movie into matrices/<batch>/series/)\n--output initial psi scalar (write only the initial state and the scalar series at t = 0)\n--output final psi (write only psi at the end)\n--output matrices every 10ps batch scan_1 zone 0 100 0 100 (history frames into matrices/scan_1/history/)\n--output every 5ps all (legacy: initial + final dumps, channels at 5 ps; no matrix series)\n--output every 1ps exactly all (land on every 1 ps output time exactly)\n--output every 0.5walltime all not fft* (everything except FFT buffers, every 0.5 s wall time)\n--output every 5ps gui every 0.5walltime points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--output psi,fft (default cadence, psi and fft matrices)" },
 
         { .cli_key = "--outputCadence",
           .display_name = "Output cadence",
@@ -958,7 +989,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
 
         { .cli_key = "--historyMatrix",
           .display_name = "Output history matrix",
-          .tooltip = "Write history matrices each output step (region and cadence via the keyword block)",
+          .tooltip = "Write history frames each output step to matrices/<batch>/ (alias: --output matrices)",
           .category = ParamCategory::Output,
           .type = ParamType::Bool,
           .runtime_updatable = true,
@@ -967,9 +998,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .multi_value = true,
           .aliases = "hM hm",
           .use_toggle = true,
-          .arg_signature = "[zone <sx> <ex> <sy> <ey>] [interval <incr>] [time <start>] [end <endT>]",
-          .details = "Outputs matrices specified in --output into the 'timeoutput' subfolder. Keywords: zone sx ex sy ey selects the submatrix region; interval n subsamples every n-th grid point (1 = full region); time start starts at the given simulation time; end t stops after t ps (0 = until the end). The write cadence is the `history` output channel: `--output history every <X[unit]>`. Legacy positional form (sx ex sy ey incr) still parses.",
-          .examples = "--historyMatrix zone 0 100 0 100 interval 1 (outputs a 100x100 submatrix)\n--historyMatrix zone 0 100 0 100 interval 5 (outputs a 20x20 submatrix)\n--historyMatrix zone 250 350 250 350 interval 1 time 1000 end 5000\n--output history every 10 ps --historyMatrix zone 0 100 0 100\n--historyMatrix 0 100 0 100 1 (legacy positional form)" },
+          .arg_signature = "[zone <sx> <ex> <sy> <ey>] [interval <incr>] [time <start>] [end <endT>] [batch <name>] [<matrix...>]",
+          .details = "Writes history frames of the matrices named in --output to matrices/<batch>/ (the folder used to be called 'timeoutput' and was flat; that mixed geometries and cadences when a workspace was reused). A batch is one invocation's measurement set: the next free `batch_NNN` under <path>/matrices/, or the name given by `batch <name>`. Frames are named <matrix>_<t>.<ext>.\nKeywords: zone sx ex sy ey selects the submatrix region (end exclusive); interval n subsamples every n-th grid point (1 = full region); time start starts at the given simulation time; end t stops after t ps (0 = until the end); batch <name> names the folder; trailing tokens select matrices (same grammar as --output). The write cadence is the `history` output channel: `--output history every <X[unit]>` or `--output matrices every <X[unit]>`. Legacy positional form (sx ex sy ey incr) still parses. Frames are never deleted automatically: use a fresh --path, a different batch name, or pyphoenix's clean=True.",
+          .examples = "--historyMatrix zone 0 100 0 100 interval 1 (writes a 100x100 region)\n--historyMatrix interval 5 batch scan_1 (subsampled frames into matrices/scan_1/history/)\n--output matrices every 10ps zone 250 350 250 350 (the same thing through --output)\n--historyMatrix 0 100 0 100 1 (legacy positional form)" },
 
         { .cli_key = "--historyStartTime",
           .display_name = "History start time [ps]",
@@ -1056,8 +1087,20 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::Real,
           .aliases = "iR",
           .arg_signature = "<double> <seed>",
-          .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` parameter for that).",
-          .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)" },
+          .details = "Initializes the wavefunction with uniform noise of the given amplitude. An optional second argument seeds the generator used for THIS INITIAL DRAW only; --seed re-seeds the time-dependent (stochastic) stream instead, so a reproducible trajectory needs both when stochastic noise is active. The amplitude is a SCALE applied to an existing distribution, not a new draw. This is the INITIAL state only; it does not enable the stochastic noise term (set the system's `stochastic_amplitude` parameter for that).",
+          .examples = "--initRandom 0.1 random (amplitude 0.1, random seed)\n--initRandom 1 42 (amplitude 1, fixed seed 42)\n--initRandom 0.1 42 --seed 42 (reproducible draw AND reproducible noise stream)" },
+
+        // System observables (`-- Observables --`) are declared by the document,
+        // not set on the CLI; documented here because no other topic describes
+        // their sampling and precision semantics.
+        { .cli_key = "--[observables]",
+          .display_name = "System observables",
+          .tooltip = "`-- Observables --` in a .system file declares named time series (reducer, expression, key, every)",
+          .category = ParamCategory::System,
+          .type = ParamType::String,
+          .arg_signature = "declared in the active .system document (not a CLI flag)",
+          .details = "A system document may declare named observables, one per line, as `name : <reducer> <expression> & key scalar|analysis & every <n>`. They are evaluated each stats sample and written to <outputPath>/analysis/. Two details matter:\n  `& every <n>` SUBSAMPLES the stats channel: the observable is evaluated and appended every n-th stats tick, not every n-th solver step.\n  `& key scalar` appends the series to the solver's scalar cache (so it lands in scalar.txt, 6 significant digits); `& key analysis` writes its own analysis CSV (10 significant digits). The same expression can therefore show a different printed precision depending on the key.\nThere is no generic energy observable: the energy functional depends on the system's Hamiltonian, so a system that wants one must declare it.",
+          .examples = "(inside a .system file)\n  interaction : sum (g_c * cabs2(psi)) & key scalar & every 4\n  peak        : max cabs2(psi) & key analysis" },
 
         // Envelope syntax (documentation-only)
         { .cli_key = "--[envelope]",
@@ -1066,7 +1109,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
           .arg_signature = "<amp> <behavior> [width <wx> <wy>] [pos <px> <py>] [pol <pol>] [exponent <n>] [charge <m>] [type <type>] [momenta <k0x> <k0y>] [ads <mode>] [move <kind> <p...>] [compute <mode>] [cache_after <n>] [time <kind> <t0> <sigma> <freq>]",
-          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with other envelopes in the same temporal group: add, multiply, replace, adaptive (scale by current matrix value), complex (multiply by i).\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi). Use integer or none. Default: none.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  ads <mode>: Adaptive-scaling mode for this spatial component: no/none, auto, or a numeric value (optionally suffixed ps). Default: none.\n  move <kind> <p...>: Spatial movement over time, x/y. Kinds and their fixed parameters:\n      linear    <vx> <vy>          - drift (mum/ps)\n      orbit     <radius> <omega>   - circular centre motion (mum, 1/ps)\n      oscillate <ax> <ay> <omega>  - sinusoidal centre motion (mum, 1/ps)\n      rotate    <omega>            - spin the profile about its centre (1/ps)\n      custom    t0,x0,y0,t1,x1,y1,...  - piecewise-linear (t,x,y) points, clamped outside the range\n                 (also: `custom load <file>` with 3 columns t x y)\n    A moving component cannot be cached, so the slot is computed on the device.\n  compute <mode>: How the slot's spatial envelope is evaluated: auto (default), cached or device. auto = cached unless a component moves, then device. cached fills the matrix once and loads it each step; device recomputes it inside the physics kernel every step (needed for movement).\n  cache_after <n>: adaptive caching for a moving envelope. After n consecutive steps in which the envelope's spatial position is unchanged, its layers are filled once and switched to cached reads (the physics kernel is re-emitted). 0 disables it. Default 10. Only Auto slots; an explicit compute device/cached is left alone.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>].",
+          .details = "Envelope syntax used by --envelope <slot>.\nRequired (positional):\n  amp: Amplitude.\n  behavior: How to combine with the slot's previous component: add, multiply, replace, adaptive (scale by the value accumulated so far), complex (multiply by i). The FIRST component of a slot seeds it (it is copied, not combined with zero), so a lone multiply/adaptive/complex is now well defined. replace RESETS the slot (it is not added to the previous term). A moving term cannot share a buffer with a preceding term, so a non-add behaviour there is downgraded to add with a warning.\nOptional named keywords (any order):\n  width <wx> <wy>: Gaussian width in x and y. Omitting gives a point-like envelope.\n  pos <px> <py>: Center position. Default: 0 0.\n  pol <p>: Polarization - plus, minus, or both. This is a GRAMMAR token, not a selector: the slot name already fixes the component (e.g. gptetm declares pump_plus / pump_minus), so `--envelope pump ...` on gptetm is an error; address `pump_plus` instead. Default: both.\n  exponent <n>: Gaussian exponent (larger = steeper). Default: 1.\n  charge <m>: Topological charge, adds phase winding e^(i*m*phi) with phi = atan2(rx, ry). Note the argument order: the tracker's winding integral therefore reports winding = -m for a charge-m vortex.\n  type <t>: Shape flags joined with +: gauss, ring, noDivide, outerExponent, local. Default: gauss+noDivide.\n  momenta <k0x> <k0y>: Momentum kick, multiplies envelope by exp(i*(k0x*(x-x0)+k0y*(y-y0))). Default: 0 0.\n  ads <mode>: Adaptive-scaling mode for this spatial component: no/none, auto, or a numeric value (optionally suffixed ps). Default: none.\n  move <kind> <p...>: Spatial movement over time, x/y. Kinds and their fixed parameters:\n      linear    <vx> <vy>          - drift (mum/ps)\n      orbit     <radius> <omega>   - circular centre motion (mum, 1/ps). The circle is centred at pos + (-r, 0) and STARTS at pos.\n      oscillate <ax> <ay> <omega>  - sinusoidal centre motion (mum, 1/ps). This is a straight LINE (x and y share one sin(wt)), not a Lissajous figure.\n      rotate    <omega>            - spin the profile about its centre (1/ps)\n      custom    t0,x0,y0,t1,x1,y1,...  - piecewise-linear (t,x,y) points, clamped outside the range\n                 (also: `custom load <file>` with 3 columns t x y)\n    A moving component cannot be cached: `compute cached` together with `move` is an INCOMPATIBLE combination, and move wins over the compute type (Phoenix warns once and uses device).\n  compute <mode>: How the slot's spatial envelope is evaluated: auto (default), cached or device. auto = cached unless a component moves, then device. cached fills the matrix once and loads it each step; device recomputes it inside the physics kernel every step (needed for movement). An explicit cached on a moving slot is rejected (warning) and resolved to device. A device-computed slot's stored matrix is a ZERO placeholder: its values only exist inside the kernel, so validating movement from the on-disk matrix is meaningless - use a point/cut tracker instead.\n  cache_after <n>: adaptive caching for a moving envelope. After n consecutive steps in which the envelope's spatial position is unchanged, its layers are filled once and switched to cached reads (the physics kernel is re-emitted). 0 disables it. Default 10. Only Auto slots; an explicit compute device/cached is left alone.\n  time <kind> <t0> <sigma> <freq>: Temporal envelope. kind = iexp (~exp(i*freq*t)*gauss), cos (~cos(freq*t)*gauss), gauss (~gauss^freq). Default: constant.\nLegacy positional syntax is also accepted: <amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] [ads <mode>] [time <kind> <t0> <sigma> <freq>].",
           .examples = "--[envelope] 15 add width 10 10 (basic Gaussian at origin)\n--[envelope] 15 add width 20 10 pos 50 0 type ring+noDivide exponent 3 (steeper ring, asymmetric, shifted to x=50)\n--[envelope] 1 add width 0.3 0.3 pol plus type local+noDivide (local-mapped envelope -1:1, plus component only)\n--[envelope] 15 add width 2 2 momenta 1.0 0.5 (Gaussian with momentum kick)\n--[envelope] 15 add width 10 10 time iexp 200 50 0.1 (time-dependent with complex oscillator)\n--[envelope] 15 add width 10 10 move linear 0.5 0 (drift along x; device-computed)\n--[envelope] 15 add width 10 10 move orbit 5 0.1 compute device (circular motion, forced device)" },
 
         { .cli_key = "--[envelope] (legacy)",
@@ -1075,7 +1118,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
           .arg_signature = "<amp> <behavior> <wx> <wy> <px> <py> <pol> <exp> <charge> <type> [momenta <k0x> <k0y>] time <kind> <t0> <sigma> <freq>",
-          .details = "Legacy positional time-dependent syntax. All spatial parameters must be given in fixed order before the time keyword. Prefer the named-keyword syntax, which allows omitting parameters and giving them in any order.\ntime kind options: iexp ~exp(i*freq*(t-t0))*gauss(t0,sigma), cos ~cos(freq*(t-t0))*gauss(t0,sigma), gauss ~gauss(t0,sigma)^freq.",
+          .details = "Legacy positional time-dependent syntax. All spatial parameters must be given in fixed order before the time keyword. Prefer the named-keyword syntax, which allows omitting parameters and giving them in any order.\ntime kind options: iexp = exp(i*freq*(t-t0)) * gauss(t0, sigma); cos = gauss(t0, sigma) * (1 + cos(freq*(t-t0))) / 2, a 0..1 gate that never changes sign; gauss = gauss(t0, sigma)^power, where the FOURTH number after `gauss` is a POWER, not a frequency.",
           .examples = "--[envelope] 15 add 10 10 0 0 both 1 none gauss+noDivide time iexp 200 50 0 (complex oscillator at t=200, width=50)\n--[envelope] 15 add 10 10 0 0 both 1 3 gauss+noDivide time iexp 0 1e5 0.1 (topological charge 3, quasi-constant temporal)" },
 
         { .cli_key = "--[envelope] (loaded)",
@@ -1084,7 +1127,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Envelope,
           .type = ParamType::String,
           .arg_signature = "load <string> <double> <string> <string> time load <string>",
-          .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes one 't:value' pair per line, and the final temporal envelope is linearly interpolated between those points.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour, pol.\nTemporal component: path.",
+          .details = "Loaded envelope syntax. Replace either set of parameters with 'load ...' to read it from a file. A spatial load takes a matrix file; a temporal load takes a file with EXACTLY THREE whitespace-separated columns per line - `t real imag` (a leading # comment is allowed) - and the final temporal envelope is linearly interpolated between those points. A file with any other column count (including the old `t:value` spelling) is a hard error at startup, so a missing drive can never silently become a constant one.\nSpatial component: path, amp (the loaded envelope is multiplied by this), behaviour, pol.\nTemporal component: path.",
           .examples = "--[envelope] load 'path/to/spatial/envelope' 1 add both load 'path/to/temporal/envelope'" },
 
         // Benchmarking & Modes (documentation-only: keyword blocks)
@@ -1094,7 +1137,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "[from <ps>] [to <ps>] [filter <glob>] [path <dir>] [warmup <n>] [iter <n>] [verbose] [peak <GB/s>] [every <n>] [max-space <bytes/suffix>]",
-          .details = "RUNTIME benchmark: samples per-kernel timings from a LIVE simulation and exports benchmark_<run_id>.json/.csv/_series.csv at simulation end. Also reports a COST MODEL per kernel: the bytes it must move (derived from its bound buffers and their resolved element types), the bandwidth that implies, and a static op count read from the compiled PTX/SPIR-V. Enabling this measures the device's achievable bandwidth once at startup with a STREAM-style copy, which becomes the roofline the per-kernel percentages are against. Note the traffic figure is COMPULSORY traffic - one pass over each buffer - so the derived 'ideal' iterations/s is an upper bound. Per-kernel times come from timestamps recorded INSIDE the execution plan (CUDA graph event nodes / Vulkan timestamp queries), so benchmarking no longer bypasses the graph; they are read back every `every` steps, which is also the sampling rate. Keywords stop at the next dash-prefixed flag.\nOBSERVER EFFECT: the instrumentation is not free, and not equally not-free across backends - the event nodes CUDA carries inside its captured graph cost it far more than Vulkan's in-command-buffer timestamps cost Vulkan (roughly +105% vs +12% on a 512x512 RK4 step). That is fine for a live readout and for comparing kernels WITHIN one backend, but the absolute numbers are inflated and are not comparable across backends. For authoritative per-kernel numbers use `--benchmark kernels`, which times batches instead of individual launches and carries no observer overhead. `--harness` measures and reports this overhead explicitly.",
+          .details = "RUNTIME benchmark: samples per-kernel timings from a LIVE simulation and exports benchmark_<run_id>.json/.csv/_series.csv at simulation end. Also reports a COST MODEL per kernel: the bytes it must move (derived from its bound buffers and their resolved element types), the bandwidth that implies, and a static op count read from the compiled PTX/SPIR-V. Enabling this measures the device's achievable bandwidth once at startup with a STREAM-style copy, which becomes the roofline the per-kernel percentages are against (the start-up banner separately prints the DATASHEET bandwidth; the two are labelled, and %measured_peak uses the measured copy). Note the traffic figure is COMPULSORY traffic - one pass over each buffer - so the derived 'ideal' iterations/s is an upper bound. Per-kernel times come from timestamps recorded INSIDE the execution plan (CUDA graph event nodes / Vulkan timestamp queries), so benchmarking no longer bypasses the graph; they are read back every `every` steps, which is also the sampling rate. Keywords stop at the next dash-prefixed flag.\nOBSERVER EFFECT: the instrumentation is not free, and not equally not-free across backends - the event nodes CUDA carries inside its captured graph cost it far more than Vulkan's in-command-buffer timestamps cost Vulkan (about +128% vs +12% measured on a 512x512 RK4 step; the header used to claim +105%). That is fine for a live readout and for comparing kernels WITHIN one backend, but the absolute numbers are inflated and are not comparable across backends. For authoritative per-kernel numbers use `--benchmark kernels`, which times batches instead of individual launches and carries no observer overhead. `--harness` measures and reports this overhead explicitly.",
           .examples = "--benchmark from 10 to 90 filter 'K*' warmup 5 max-space 512mb verbose\n--benchmark verbose peak 608 (score against a datasheet bandwidth instead of the measured one)",
           .sub_rows = "from/to	Record window in ps; to 0 = t_end\nfilter	Export-only kernel-name glob ('*'/'?', case-insensitive)\npath	Absolute output-dir override (default: <--path>/benchmarks/)\nwarmup/iter	Discard the first N samples per kernel / stop recording after N steps\nverbose	Print a text summary at simulation end\npeak <GB/s>	Device bandwidth for the roofline (default: measured at startup with a copy kernel)\nevery <n>	Read the plan timestamps back every nth step; each readback costs one device sync (default 10)\nmax-space	In-memory sample-cache cap (e.g. 512mb, 1g; default 1 GB)" },
 
@@ -1116,18 +1159,18 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "<spec-file> [warmup <n>] [reps <n>] [path <dir>] [detail]",
           .details = "Informal config-matrix benchmark: runs one full runstring per line of <spec-file> back-to-back with steady-state timing and writes a comparison report. Keywords stop at the next dash-prefixed flag.\nSpec syntax: one complete runstring per line, '#' comments and blank lines skipped. Lines must NOT contain --benchmark (it is injected automatically).\nEach config is run TWICE: a CLEAN pass with no instrumentation, whose median is the headline wall time and is what should match a plain CLI run of the same runstring, and an INSTRUMENTED pass (--benchmark) for the per-kernel breakdown. The gap between them is reported as the observer overhead. Only the clean number is comparable to a real run, and the observer figure is not comparable across backends - see --benchmark.",
           .examples = "--harness baselines/matrix.sample.txt warmup 10 reps 100 path baselines detail",
-          .sub_rows = "warmup/reps	Steps discarded before timing / recorded steady-state steps per config, per pass (default 10/100)\npath	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness.csv (append) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
+          .sub_rows = "warmup/reps	CONFIG steps discarded before timing / recorded steady-state steps per config, per pass (default 10/100). warmup is not a device warm-up: an idle GPU may still be at its low clock on the first pass\npath	Absolute results-dir override (default: <--path>/benchmarks/): benchmark_harness_v2.csv (append; carries the runstring and spec index) + benchmark_harness_<run_id>.txt\ndetail	Also write per-config benchmark_<run_id>.json/.csv/_series.csv" },
 
         { .cli_key = "--list-devices",
           .display_name = "List compute devices",
-          .tooltip = "Enumerate the devices of the selected backend and exit (machine-readable with --json)",
+          .tooltip = "Enumerate the devices of the selected backend and exit; `--list-devices json` is machine-readable",
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .launch_directive = true,
-          .arg_signature = "[--backend cuda / vulkan] [--gpu <n>] [--json]",
-          .details = "A RUN MODE and an early exit: enumerates the devices of the selected backend (default: the compiled-in default backend) and prints them, then exits 0 without a runstring, a solver or a workspace directory.\nText form is one block per backend, suitable for the pyphoenix device parser:\n  CUDA devices:\n    0 - NVIDIA GeForce RTX 4090 (24 SMs, 24564 MiB VRAM)  [selected]\nWith --json a JSON array is printed instead: [{\"index\",\"name\",\"description\",\"backend\",\"selected\"}].\n--gpu sets the hint used to mark the selected entry. Enumeration costs no context on CUDA and reuses Vulkan's cached one-shot probe. NOTE: Vulkan ranks devices (discrete > integrated > CPU) and requires bufferDeviceAddress, so the requested --gpu index can differ from the reported/selected index.",
-          .examples = "--list-devices\n--list-devices --backend vulkan\n--list-devices --gpu 1 --json",
-          .sub_rows = "--backend <name>	Backend to enumerate (default: compiled-in default)\n--gpu <n>	Device index hint used to mark [selected]\n--json	Emit a JSON array instead of text" },
+          .arg_signature = "[json | text] [--backend cuda / vulkan] [--gpu <n>]",
+          .details = "A RUN MODE and an early exit: enumerates the devices of the SELECTED backend (default: the compiled-in default backend) and prints them, then exits 0 without a runstring, a solver or a workspace directory. It does not enumerate every backend in one call: run it once per backend, or read `--capabilities-json` for the backend list.\nText form is one block per backend, suitable for the pyphoenix device parser:\n  CUDA devices:\n    0 - NVIDIA GeForce RTX 4090 (24 SMs, 24564 MiB VRAM)  [selected]\nWith `json` the same data is printed as a JSON array instead: [{\"index\",\"name\",\"description\",\"backend\",\"selected\"}]. CUDA's description carries the SM count and VRAM; Vulkan's does not (its device properties do not expose VRAM in the same way).\n--gpu sets the hint used to mark the selected entry. Enumeration costs no context on CUDA and reuses Vulkan's cached one-shot probe. NOTE: Vulkan ranks devices (discrete > integrated > CPU) and requires bufferDeviceAddress, so the requested --gpu index can differ from the reported/selected index.",
+          .examples = "--list-devices\n--list-devices json\n--list-devices --backend vulkan\n--list-devices json --gpu 1",
+          .sub_rows = "json	Emit a JSON array instead of text\ntext	Text form (default)\n--backend <name>	Backend to enumerate (default: compiled-in default)\n--gpu <n>	Device index hint used to mark [selected]" },
 
         { .cli_key = "--capabilities-json",
           .display_name = "Capabilities as JSON",
@@ -1158,7 +1201,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .arg_signature = "[verbose / less / mute] [loglevel <error/warn/info/debug/trace>] [progress <live/milestones/json/plain/off>] [every <s>] [symbols <blocks/shade/line/ascii/none>] [logttl <s>] [logs <n>] [nocolor / color <auto/always/never>] [logfile <path> / nologfile] [width <cols>]",
           .details = "Console presentation policy, two independent axes. VERBOSITY decides what is logged (error < warn < info < debug < trace). PROGRESS decides how interim progress is drawn: 'live' is a bordered box rewritten about once a second (progress bar, the last few still-recent log lines, runtime and configuration stats); 'milestones' prints one plain-text line per crossed 10%; 'json'/'plain' emit machine-readable records for HPC monitoring; 'off' disables interim progress entirely.\nThe shorthands set both axes at once: 'verbose' = debug verbosity; 'less' = info verbosity + milestone progress (linear, log-friendly); 'mute' = error verbosity + no progress (only errors and the final result are printed). Explicit 'loglevel'/'progress' keywords override whichever shorthand came before them. Trace is never enabled by a shorthand — it is reserved for an explicit 'loglevel trace', and is always off in headless runs unless requested. Inside the integration hot loop, Debug/Trace still feed the live box's 'Last Logs' area but are dropped from linear (milestone/JSON/plain) output, so a verbose run never floods a linear log per iteration.\nThe live box shows a log line only while it is recent: it disappears again after 'logttl' seconds (default 10). 'logs <n>' sets how many of those recent lines are shown (default 2, max 20; 0 hides the log area). 'symbols' picks the bar glyphs — 'blocks' is the original PHOENIX bar (▇ filled blue / ▇ gray), 'shade' █/░, 'line' ━/─, 'ascii' #/. , 'none' drops the bar for a bare percentage.\nDefaults: on a TTY the live box; when stdout is redirected, milestone text. Colour is auto-disabled when stdout is not a TTY, when NO_COLOR is set, or when TERM=dumb; 'color always' forces it back on. 'logfile <path>' tees every buffered line to a file (ANSI stripped). Keywords stop at the next dash-prefixed flag. -headless is shorthand for -norender plus --cli less.",
           .examples = "--cli less (linear 10% progress; all normal logs)\n--cli mute (only errors + the final summary)\n--cli progress json every 5 (JSON record every 5s, non-TTY-friendly)\n--cli symbols ascii logs 4 nocolor logfile run.log",
-          .sub_rows = "verbose	Debug-level logging\nless	Info-level logging + 10% milestone progress (linear)\nmute	Error-level logging only + no interim progress\nloglevel <level>	error / warn / info / debug / trace (trace: explicit only)\nprogress <mode>	live / milestones / json / plain / off\nevery <s>	Live redraw cadence in seconds (default 1.0)\nsymbols <set>	blocks (default) / shade / line / ascii / none\nlogttl <s>	Seconds a log line stays in the live box (default 10)\nlogs <n>	Recent log lines shown in the live box (default 2, max 20)\nnocolor / color <mode>	Disable colour / auto / always / never\nlogfile <path> / nologfile	Tee the buffered log to a file / disable it\nwidth <cols>	Override the detected terminal width (0 = auto)" },
+          .sub_rows = "verbose	Debug-level logging\nless	Info-level logging + 10% milestone progress (linear)\nmute	Error-level logging only + no interim progress. The banner and the device report are suppressed too; errors and the final result still print\nloglevel <level>	error / warn / info / debug / trace (trace: explicit only)\nprogress <mode>	live / milestones / json / plain / off\nevery <s>	Cadence of the live box AND of json/plain/milestone records (default 1.0 s); each mode also always emits a final 100 % record\nsymbols <set>	blocks (default) / shade / line / ascii / none\nlogttl <s>	Seconds a log line stays in the live box (default 10)\nlogs <n>	Recent log lines shown in the live box (default 2, max 20)\nnocolor / color <mode>	Disable colour / auto / always / never\nlogfile <path> / nologfile	Tee the buffered log to a file / disable it. A relative path is resolved against the workspace (--path), not the process cwd; the file is UTF-8 with ANSI stripped and is appended to\nwidth <cols>	Override the detected terminal width (0 = auto)" },
 
         { .cli_key = "--jit",
           .display_name = "JIT compile policy",
@@ -1166,9 +1209,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "[nostall / stall / stallfor <ps>] [alwaysrecompile] [cache <dir> / nocache] [noprewarm] [workers <n>] [verbose] [debug [kernels [<glob>]] [path <dir>] [stdout] [cuda] [asm]]",
-          .details = "Controls the runtime kernel compiler, and dumps the generated kernel source for inspection. Recompiles during a run only happen with -bake (a baked value edit changes the emitted source), and this decides what the solver does while the rebuild is in flight: by default it keeps stepping on the PREVIOUS variant of that kernel — never a stall, but a window of steps computed with the old constants — while 'stall' trades that window for a pause and 'stallfor' bounds it. The first compile of a kernel has no previous variant and always blocks, in every mode.\nThe 'debug' topic (synonym: 'kernels') dumps each DSL kernel exactly as it is handed to the JIT compiler — the emitted Slang source, with geometry, feature flags and baked scalars already substituted — so what you read is what gets compiled; an optional glob filters by family or entry name, 'cuda' additionally dumps slangc's CUDA translation, and 'asm' additionally dumps the backend's assembly (PTX + SASS on CUDA, SPIR-V assembly on Vulkan). Dumping happens once per distinct kernel (on compile, not per launch). Keywords stop at the next dash-prefixed flag.",
+          .details = "Controls the runtime kernel compiler, and dumps the generated kernel source for inspection. Recompiles during a run only happen with -bake (a baked value edit changes the emitted source), and this decides what the solver does while the rebuild is in flight: by default it keeps stepping on the PREVIOUS variant of that kernel — never a stall, but a window of steps computed with the old constants — while 'stall' trades that window for a pause and 'stallfor' bounds it. The first compile of a kernel has no previous variant and always blocks, in every mode.\nThe 'debug' topic (synonym: 'kernels') dumps each DSL kernel exactly as it is handed to the JIT compiler — the emitted Slang source, with geometry, feature flags and baked scalars already substituted — so what you read is what gets compiled; an optional glob filters by family or entry name, 'cuda' additionally dumps slangc's CUDA translation, and 'asm' additionally dumps the backend's assembly (PTX + SASS on CUDA, SPIR-V assembly on Vulkan). Dumping happens once per distinct kernel (on compile, not per launch). `.slang` and index.txt are written for every distinct kernel, cache hit or not; the .cu and assembly files require an actual compile, so a warm disk cache emits only the source plus a one-time warning - add `--jit alwaysrecompile`, `--jit nocache`, or a fresh `--jit cache <dir>` when you need them. Keywords stop at the next dash-prefixed flag.",
           .examples = "--jit stall (never step on stale baked constants)\n--jit stallfor 1 (allow at most 1 ps of simulation time on the old kernel)\n--jit alwaysrecompile verbose (ignore stored PTX, report compile timings)\n--jit workers 4 cache D:/ptx_cache\n--jit debug kernels (dump every generated kernel)\n--jit debug sum* cuda asm stdout (summation kernels: Slang + CUDA + assembly, also to console)",
-          .sub_rows = "nostall	Default: keep stepping on the old variant, swap in when ready\nstall	Block until the new kernel is ready; no step ever runs stale constants\nstallfor <ps>	Run the old variant for at most <ps> of SIMULATION time, then block (0 = stall)\nalwaysrecompile	Ignore stored PTX on load; the fresh build still refreshes the cache\ncache <dir>	PTX cache directory (overrides PHOENIX_CACHE_DIR and ~/.cache/phoenix)\nnocache	No disk cache at all — neither load nor store\nnoprewarm	Skip the eager stage-1 compile queued at solver init\nworkers <n>	Compile worker threads (default 0 = follow --threads)\nverbose	Per-compile wall-clock timing, cache hit/miss, and stall reporting\ndebug [kernels [<glob>]]	Dump the generated kernels; the optional glob filters by family or entry name\npath	Debug output-dir override (default: <--path>/debug/kernels/)\nstdout	Also print each kernel source to the console\ncuda	Also dump slangc's CUDA translation (what NVRTC compiles)\nasm	Also dump the backend assembly: PTX + SASS on CUDA, SPIR-V asm on Vulkan" },
+          .sub_rows = "nostall	Default: keep stepping on the old variant, swap in when ready\nstall	Block until the new kernel is ready; no step ever runs stale constants\nstallfor <ps>	Run the old variant for at most <ps> of SIMULATION time, then block (0 = stall)\nalwaysrecompile	Ignore stored PTX on load; the fresh build still refreshes the cache\ncache <dir>	PTX cache directory (overrides PHOENIX_CACHE_DIR and ~/.cache/phoenix)\nnocache	No disk cache at all — neither load nor store\nnoprewarm	Skip the eager stage-1 compile queued at solver init\nworkers <n>	Compile worker threads (default 0 = follow --threads)\nverbose	Per-compile wall-clock timing, cache hit/miss, and stall reporting\ndebug [kernels [<glob>]]	Dump the generated kernels; the optional glob filters by family or entry name\npath	Debug output-dir override (default: <--path>/debug/kernels/)\nstdout	Also print each kernel source to the console\ncuda	Also dump slangc's CUDA translation (what NVRTC compiles)\nasm	Also dump the backend assembly: PTX + SASS on CUDA, SPIR-V asm on Vulkan (only when the kernel is actually compiled; a cache hit emits .slang/index.txt and prints one warning)" },
 
         { .cli_key = "--autotune",
           .display_name = "Launch-shape autotuning",
@@ -1176,7 +1219,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .category = ParamCategory::Modes,
           .type = ParamType::String,
           .arg_signature = "[off / on / force] [blocks <b> <b> ...] [warmup <n>] [reps <n>] [path <dir>]",
-          .details = "tuning is OFF unless --autotune is given. The first run for a given {device, driver, precision, grid, feature flags} sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache — later runs load it without a sweep — pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --solver blocksize / --solver subgrid always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). Keywords stop at the next dash-prefixed flag.",
+          .details = "tuning is OFF unless --autotune is given. The first run for a given cache key - {device, driver, architecture, precision ceiling, grid + halo geometry, feature flags/guards, iterator, number of state matrices, and which launch axes are already pinned} - sweeps candidate block sizes and subgrid layouts, times a full per-step proxy (physics + summation + halo-sync) on the device with a warm-up + steady-state median, and caches the winner in the JIT disk cache; later runs load it WITHOUT a sweep and autotune.txt then has no candidate table (only the applied result). Pass `force` to re-sweep and overwrite that cached answer. Every run that tunes (or reuses a cached result) also writes a human-readable autotune.txt next to the run data, or into `path <dir>` when given. Manual --solver blocksize / --solver subgrid always win (that axis is frozen). Disabled when both axes are given explicitly, or with --jit nocache (nothing to persist into). The proxy is not the runtime: use --benchmark/--harness for end-to-end numbers. Keywords stop at the next dash-prefixed flag.\n`blocks` takes a run of positive integers (optionally comma-separated) and ends at the next keyword or flag, so `--autotune blocks 128 256 warmup 5 reps 20` parses as intended (warmup/reps are NOT candidate block sizes).",
           .examples = "--autotune (enable with the default candidates: blocks 128 256 512 1024)\n--autotune blocks 128 512 warmup 20 reps 50\n--autotune off (disable tuning; the current block size / subgrids stay)\n--autotune force (re-sweep even if a cached result exists, and replace it)\n--autotune path baselines (write the report to baselines/autotune.txt)",
            .sub_rows = "off / on	Disable / enable tuning — the default is OFF (flag present = on)\nforce	Ignore any cached result, re-run the sweep, and overwrite the cache (implies on)\nblocks <b> ...	Candidate block sizes to sweep (default 128 256 512 1024)\nwarmup <n>	Launches discarded before timing, per kernel (default 10)\nreps <n>	Timed launches per candidate; the median wins (default 30)\npath <dir>	Directory for the autotune.txt report (default: the run's --path)" },
 
@@ -1202,9 +1245,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::String,
           .multi_value = true,
           .arg_signature = "<matrix> <axis x/y> <index> tagname <label> [sfft] [tfft] [window <n>] [comp <c>] [track] [out <suffix>]",
-          .details = "Headless analogue of the GUI's Kymograph window. Samples the line cut of <matrix> each output cadence; the positional axis is <x> (fixed column, vary Y — a vertical cut) or <y> (fixed row, vary X — a horizontal cut), with index = the row/column. 0/1 and row/col are accepted as legacy aliases. `sfft` computes the spatial FFT of each frame (k-space kymograph) and `tfft` the temporal FFT of each column (spectrogram). Writes <outputPath>/analysis/<matrix>_<tag>_kymograph.csv, _kfft.csv and _tfft.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackCut Psi+ x 40 tagname vcut sfft tfft window 256\n--trackCut n+ y 64 tagname row64 tfft",
-          .sub_rows = "tagname <label>	Output-series label (file component)\nsfft	Compute the spatial FFT of each frame (k-space)\ntfft	Compute the temporal FFT of each column (spectrogram)\nwindow <n>	Frames shown / FFT'd (default 256)\ncomp <c>	Displayed component: abs / abs2 / re / im / arg (default abs)\ntrack	Draw/record the argmax position per frame (default on)\nout <suffix>	CSV filename suffix (default cut)" },
+          .details = "Headless analogue of the GUI's Kymograph window. Samples the line cut of <matrix> each output cadence; the positional axis is <x> (fixed column, vary Y — a vertical cut) or <y> (fixed row, vary X — a horizontal cut), with index = the row/column. 0/1 and row/col are accepted as legacy aliases. `comp` selects the recorded quantity for BOTH `_kymograph.csv` and the FFTs: abs (|z|), abs2 (|z|^2), re, im, arg. `sfft` computes the spatial FFT of each frame (k-space kymograph) and `tfft` the temporal FFT of each column (spectrogram). Writes <outputPath>/analysis/<matrix>_<tag>_kymograph.csv, _kfft.csv and _tfft.csv. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackCut Psi+ x 40 tagname vcut sfft tfft window 256\n--trackCut n+ y 64 tagname row64 tfft comp abs2",
+          .sub_rows = "tagname <label>	Output-series label (file component)\nsfft	Compute the spatial FFT of each frame (k-space)\ntfft	Compute the temporal FFT of each column (spectrogram)\nwindow <n>	Frames shown / FFT'd (default 256)\ncomp <c>	Recorded component: abs / abs2 / re / im / arg (default abs)\ntrack	Record the argmax position per frame (GUI only; the headless CSVs always contain the full cut)\nout <suffix>	CSV filename suffix (default cut)" },
 
         { .cli_key = "--matrixStats",
           .display_name = "Matrix summary statistics",
@@ -1224,8 +1267,8 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::String,
           .multi_value = true,
           .arg_signature = "<matrix> tagname <label> [center <cx> <cy>] [radius <r>] [min_radius <n>] [threshold <t>] [comp <c>] [every <n>] [out <suffix>]",
-          .details = "Headless topological tracker: each cadence locate phase singularities (vortices) in the complex <matrix>, sum their charges and record the winding number of the region loop. Writes <outputPath>/analysis/<matrix>_<tag>_topology.csv (time_ps, total_charge, vortex_count, winding) and <matrix>_<tag>_vortices.csv (time_ps, track, x, y, charge). center/radius (radius > 0) restrict the tracked region and select the winding loop; min_radius excludes singularities near the boundary; threshold rejects candidates whose min corner amplitude is >= it. May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackTopology Psi+ tagname wf\n--trackTopology Psi+ tagname core center 0 0 radius 20 min_radius 2",
+          .details = "Headless topological tracker: each cadence locate phase singularities (vortices) in the complex <matrix>, sum their charges and record the winding number of the region loop. Writes <outputPath>/analysis/<matrix>_<tag>_topology.csv (time_ps, total_charge, vortex_count, winding) and <matrix>_<tag>_vortices.csv (time_ps, track, x, y, charge).\ntotal_charge is the sum of the charges of the vortices KEPT in the region; winding is the independent contour integral around the region loop. They normally agree, but differ where a pair straddles the loop or a core is unresolved - which is exactly what the two columns are for. The `track` column is the continuity track id (1-based within this tracker), so consecutive rows of one core share an id. center/radius (radius > 0) restrict the tracked region and select the winding loop; center accepts signed mum values; min_radius excludes singularities near the boundary; threshold rejects candidates whose min corner amplitude is >= it. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .examples = "--trackTopology Psi+ tagname wf\n--trackTopology Psi+ tagname core center 0 0 radius 20 min_radius 2\n--trackTopology Psi+ tagname shifted center -4.0 -2.5 radius 8",
           .sub_rows = "tagname <label>	Output-series label (file component)\ncenter <cx> <cy>	Region centre (default: grid centre)\nradius <r>	Region radius and winding loop (0 = whole grid)\nmin_radius <n>	Exclude singularities within N cells of the boundary (default 1)\nthreshold <t>	Min corner amplitude to keep a candidate (default 0.1; <=0 disables)\ndip <x>	Reject a core unless it dips below this fraction of its surrounding amplitude (0 = off)\nlocalmin <on|off>	Require the core to be a local amplitude minimum (default on)\ncomp <c>	Processing before winding: complex / abs / abs2 / re / im / arg (default complex)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default topology)" },
 
         { .cli_key = "--trackMode",
@@ -1235,20 +1278,9 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .type = ParamType::String,
           .multi_value = true,
           .arg_signature = "<matrix> reference <file> tagname <label> [comp <c>] [every <n>] [out <suffix>]",
-          .details = "Headless mode-projection tracker: each cadence compute the overlap <matrix|reference> against a reference mode loaded from a PHOENIX matrix file, and record its real/imaginary parts, magnitude, phase and population |overlap|^2. Writes <outputPath>/analysis/<matrix>_<tag>_mode.csv with columns time_ps, overlap_re, overlap_im, abs, phase, population. The reference is resampled to the run grid when its dimensions differ. May repeat. Keywords stop at the next dash-prefixed flag.",
+          .details = "Headless mode-projection tracker: each cadence compute the overlap <matrix|reference> against a reference mode loaded from a PHOENIX matrix file, and record its real/imaginary parts, magnitude, phase and population |overlap|^2. Writes <outputPath>/analysis/<matrix>_<tag>_mode.csv with columns time_ps, overlap_re, overlap_im, abs, phase, population. `comp` transforms the STATE field before the projection (the reference is used as loaded): abs -> <|psi||ref>, abs2 -> <|psi|^2|ref>, re -> <Re psi|ref>, im -> <Im psi|ref>; the default is abs. A real transform makes overlap_im/phase trivial (0 or pi), which is expected. The reference is resampled to the run grid when its dimensions differ. May repeat. Keywords stop at the next dash-prefixed flag.",
           .examples = "--trackMode Psi+ reference ground_state.txt tagname gs\n--trackMode Psi+ reference modes/ground.npy tagname gs comp abs2",
-          .sub_rows = "reference <file>	PHOENIX matrix file holding the reference mode\ntagname <label>	Output-series label (file component)\ncomp <c>	Reported/used component: abs / abs2 / re / im (default abs)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default mode)" },
-
-        { .cli_key = "--trackEnergy",
-          .display_name = "Energy expectation over time",
-          .tooltip = "Record the system energy functional over time (needs a declared energy observable)",
-          .category = ParamCategory::Modes,
-          .type = ParamType::String,
-          .multi_value = true,
-          .arg_signature = "<matrix> tagname <label> [system_energy on]",
-          .details = "Headless energy tracker. The energy functional is system-specific, so this is available only when the active system declares it (as `-- Observables --` entries such as kinetic/potential/interaction/total); when the system declares no energy functional the tracker warns and produces no file. Writes <outputPath>/analysis/<matrix>_<tag>_energy.csv with the available columns (time_ps, kinetic, potential, interaction, total). May repeat. Keywords stop at the next dash-prefixed flag.",
-          .examples = "--trackEnergy Psi+ tagname wf\n--trackEnergy Psi+ tagname wf system_energy on",
-          .sub_rows = "tagname <label>	Output-series label (file component)\nsystem_energy on	Request the full functional (default on)\nout <suffix>	CSV filename suffix (default energy)" },
+          .sub_rows = "reference <file>	PHOENIX matrix file holding the reference mode\ntagname <label>	Output-series label (file component)\ncomp <c>	State transform before projection: abs / abs2 / re / im (default abs)\nevery <n>	Sample every Nth output-cadence hit (default 1)\nout <suffix>	CSV filename suffix (default mode)" },
 
         // A RUN DIRECTIVE, not a solver parameter: it is consumed by
         // applyProjectDirective() (phoenix_cli.cpp) BEFORE the argv is parsed into
@@ -1306,7 +1338,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .structural = true,
           .aliases = "gridsize",
           .arg_signature = "<int> <int>",
-          .details = "Grid dimensions (Nx x Ny). The grid is used for the spatial discretization of the wavefunction.",
+          .details = "Grid dimensions (Nx x Ny). Together with --L this fixes the spacing: the N points span -L/2 : +L/2 inclusively, so dx = L_x/(Nx-1) and dy = Ly/(Ny-1). Both dimensions must exceed 1 and be divisible by the requested subgrid layout and by the kernel block size used by the reduction kernels.",
           .examples = "--N 100 100 (sets the grid to 100x100)\n--N 500 1000 (sets the grid to 500x1000)",
           .default_fn = []( S& s ) { return std::to_string( s.p.N_c ) + " " + std::to_string( s.p.N_r ); } },
 
@@ -1320,21 +1352,25 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .aliases = "gridlength xmax",
           .arg_signature = "<double> <double>",
           .unit = "mum",
-          .details = "System size in x and y direction. For a given L, the grid spans -L/2:L/2.",
-          .examples = "--L 1 1 (sets the system size to 1x1 mum)",
+          .details = "System size in x and y direction. For a given L, the grid spans -L/2 : +L/2 INCLUSIVELY over N points, so the finite-difference spacing is dx = L/(N-1), not L/N. This matters for every resolution, energy and stability estimate (the magic timestep 0.5*dx*dy is computed from it: e.g. 0.0222, not 0.0217, for the default grid). A zero (reflecting) wall sits one halo ring outside the nominal L/2 edge, so the effective cavity is L + 2*halo*dx.",
+          .examples = "--L 1 1 (sets the system size to 1x1 mum)\n--L 20 20 --N 512 512 (dx = 20/511 mum)",
           .default_fn = []( S& s ) { return "x: " + std::to_string( s.p.L_x ) + " y: " + std::to_string( s.p.L_y ); } },
 
         { .cli_key = "--boundary",
           .display_name = "Boundary conditions",
-          .tooltip = "Boundary conditions for x and y",
+          .tooltip = "Per-axis boundary: zero (reflecting wall), periodic, or absorber <coefficient>; one spec applies to both axes",
           .category = ParamCategory::Numerics,
-          .type = ParamType::Real,
+          .type = ParamType::String,
           .requires_restart = true,
           .structural = true,
-          .arg_signature = "<string> <string>",
-          .details = "Boundary conditions for x and y. Each can be either 'periodic' or 'zero'.",
-          .examples = "--boundary periodic periodic (periodic in x and y)\n--boundary periodic zero (periodic in x, zero in y)",
-          .default_fn = []( S& s ) { return std::string( s.p.periodic_boundary_x ? "periodic" : "zero" ) + " " + ( s.p.periodic_boundary_y ? "periodic" : "zero" ); } },
+          .arg_signature = "<spec> [<spec>]   with spec = zero | periodic | absorber <coefficient>",
+          .details = "Boundary condition for the x and y axes. Give ONE spec to apply it to both axes, or TWO specs (x then y).\n  zero             reflecting Dirichlet wall. Implemented with fixed zero ghost cells on the sequential single-subgrid path, so it is norm-conserving (the historical halo update leaked ~14 % of the norm per wall hit; that is fixed). In fused mode and in multi-subgrid layouts the halo is still exchanged progressively, so a zero wall can absorb a small amount there.\n  periodic         wrap-around.\n  absorber <c>     partially absorbing (impedance/Robin) wall, c in [0, 1]. The ghost cell is (1 - c) times the boundary-adjacent interior value and is held fixed for the step. c = 0 is a Neumann mirror and c = 1 a Dirichlet mirror (both lossless); intermediate values are lossy, with the strongest one-cell absorption around c = 0.25. This is a single-cell impedance boundary, not a volumetric sponge layer; use zero/periodic when you need exact conservation. Absorber axes disable plan batching.\nDefaults: zero on both axes. The effective cavity of a zero wall lies one halo ring outside the nominal domain (L + 2*halo*dx), which is why zero-boundary mode energies differ slightly from the naive L-box estimate. A periodic or absorber axis disables plan batching (the halo must be refreshed every step).",
+          .examples = "--boundary periodic (periodic on both axes)\n--boundary zero (reflecting on both axes; the default)\n--boundary periodic zero (periodic x, reflecting y)\n--boundary absorber 0.25 zero (lossy x wall, reflecting y)\n--boundary absorber 0.25 absorber 1.0 (lossy x, Dirichlet mirror y)\n--boundary absorber 0.25 (lossy on both axes)",
+          .default_fn = []( S& s ) {
+              if ( s.p.boundary_x.kind == s.p.boundary_y.kind && s.p.boundary_x.absorber == s.p.boundary_y.absorber )
+                  return formatBoundarySpec( s.p.boundary_x );
+              return formatBoundarySpec( s.p.boundary_x ) + " " + formatBoundarySpec( s.p.boundary_y );
+          } },
 
         { .cli_key = "--envelope",
           .display_name = "Envelope slot",
@@ -1568,3 +1604,4 @@ inline int applyParametersFromArgv( SystemParameters& sys, int argc, char** argv
 } // namespace ParameterRegistry
 
 } // namespace PHOENIX
+

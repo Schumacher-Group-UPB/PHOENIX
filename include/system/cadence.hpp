@@ -90,6 +90,7 @@ struct Cadence {
     CadenceUnit unit = CadenceUnit::Iterations;      ///< default unit is iterations
     bool enabled = true;                             ///< off when false
     bool exact = false;                              ///< sim-time only: snap dt to hit times exactly
+    bool once = false;                               ///< apply at the first due step, then disable
 };
 
 /** @brief Human-readable cadence ("0.5walltime", "10ps", "1it"). Unit is glued to the number. */

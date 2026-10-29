@@ -333,7 +333,7 @@ static void testBuiltins() {
     const MatrixDecl* gdw = gt.document.matrix( "dW" );
     CHECK( gdw && gdw->init.size() == 1 && gdw->init[0].scale == "stochastic_amplitude",
            "gptetm dW noise scaled by stochastic_amplitude" );
-    CHECK( gt.document.matrices.size() == 38, "gptetm has the plus/minus matrix set + synthesized amps" );
+    CHECK( gt.document.matrices.size() == 44, "gptetm has the plus/minus matrix set + synthesized amps" );
     const MatrixDecl* gtm = gt.document.matrix( "psi_minus" );
     CHECK( gtm && gtm->role == MatrixRole::State && !gtm->only_when, "gptetm psi_minus unconditional" );
     CHECK( gt.document.stateMatrices().size() == 4, "gptetm four state components" );
@@ -898,3 +898,5 @@ int main() {
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );
     return g_failures == 0 ? 0 : 1;
 }
+
+

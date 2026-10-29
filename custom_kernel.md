@@ -150,6 +150,11 @@ for example:
 // left_weight : sum cabs2(in(psi)) * step(0.0 - coord_x) & key analysis & every 2
 ```
 
+There is no generic energy observable - the energy functional depends on the system's
+Hamiltonian - and the old `--trackEnergy` CLI flag has been removed from the solver and its
+help. A system that wants an energy (or any other) time series declares it here, either as a
+`& key scalar` column in `scalar.txt` or as its own `& key analysis` CSV.
+
 ### Adding a guard
 
 ```

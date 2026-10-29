@@ -41,6 +41,9 @@ psi = runs.latest().load("psi")
 * Each run writes under `<example>/runs/` or `<example>/results*/` (git-ignored).
   Launching and reading are separate calls, so after a kernel restart the
   analysis cells load the existing results instead of simulating again.
+  History frames are grouped per solver invocation in `matrices/<batch>/`
+  (`batch_000`, `batch_001`, ...), and the periodic `--output interval` matrix
+  series lands in `matrices/<batch>/series/`.
 * pyphoenix always requests NumPy output (`--outputFileType npy`), so matrices
   are loaded with `result.load("psi")` and generated input matrices are written
   with `px.save_matrix(array, "potential.npy")`.

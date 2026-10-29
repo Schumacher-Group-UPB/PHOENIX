@@ -58,12 +58,17 @@ void PHOENIX::SystemParameters::validateInputs() {
     if ( p.N_c % 2 != 0 or p.N_r % 2 )
         fail( "Input Dimensions have to be even!" );
 
-    if ( t_max < 0 )
-        fail( "t_max = " + PHOENIX::CLIO::to_str( t_max ) + " cannot be negative!" );
+    // `--benchmark kernels` is an isolated run mode: it never integrates, so a
+    // timestep larger than the run window (or `--tmax 0`) is perfectly valid and
+    // must not be rejected. Every other check still applies.
+    if ( !benchmark.kernels.enabled ) {
+        if ( t_max < 0 )
+            fail( "t_max = " + PHOENIX::CLIO::to_str( t_max ) + " cannot be negative!" );
+        if ( p.dt > t_max )
+            fail( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " cannot be larger than t_max = " + PHOENIX::CLIO::to_str( t_max ) + "!" );
+    }
     if ( p.dt <= 0 )
         fail( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " cannot be negative or zero!" );
-    if ( p.dt > t_max )
-        fail( "dt = " + PHOENIX::CLIO::to_str( p.dt ) + " cannot be larger than t_max = " + PHOENIX::CLIO::to_str( t_max ) + "!" );
     if ( dt_max < 0 )
         fail( "dt_max = " + PHOENIX::CLIO::to_str( dt_max ) + " cannot be negative!" );
     if ( dt_min < 0 )
@@ -75,22 +80,43 @@ void PHOENIX::SystemParameters::validateInputs() {
     // `--output` selects declared matrices by name, on-disk name or glob plus
     // the general keywords; `not <pattern>` excludes. An unknown literal token
     // is a clear error rather than a silently ignored output (a glob is a valid
-    // pattern even when it matches nothing).
+    // pattern even when it matches nothing). Every phase rule is validated: the
+    // legacy selection plus the initial/final/interval/matrices lists.
     {
         const System::SystemDocument& doc = System::activeDocument();
-        for ( const System::OutputToken& token : System::parseOutputTokens( output_keys ) ) {
-            const std::string& key = token.pattern;
-            if ( System::isOutputKeyword( key ) ) continue;
-            if ( System::isGlobPattern( key ) ) continue;
-            bool known = doc.findMatrix( key ) >= 0;
-            if ( !known ) {
-                for ( const System::MatrixDecl& m : doc.matrices ) {
-                    if ( m.fileName() == key ) { known = true; break; }
+        const std::vector<const std::vector<std::string>*> lists = {
+            &output_keys, &initialOutputKeys(), &finalOutputKeys(), &intervalOutputKeys(), &historyOutputKeys() };
+        for ( const std::vector<std::string>* list : lists ) {
+            for ( const System::OutputToken& token : System::parseOutputTokens( *list ) ) {
+                const std::string& key = token.pattern;
+                if ( System::isOutputKeyword( key ) ) continue;
+                if ( System::isGlobPattern( key ) ) continue;
+                bool known = doc.findMatrix( key ) >= 0;
+                if ( !known ) {
+                    for ( const System::MatrixDecl& m : doc.matrices ) {
+                        if ( m.fileName() == key ) { known = true; break; }
+                    }
                 }
+                if ( !known )
+                    fail( "--output: unknown matrix or keyword '" + key + "'" );
             }
-            if ( !known )
-                fail( "--output: unknown matrix or keyword '" + key + "'" );
         }
+        // A batch name becomes one path component under matrices/.
+        if ( !output_plan.batch.empty() &&
+             ( output_plan.batch == "." || output_plan.batch == ".." ||
+               output_plan.batch.find( '/' ) != std::string::npos ||
+               output_plan.batch.find( '\\' ) != std::string::npos ) )
+            fail( "--output matrices batch '" + output_plan.batch + "' must be a single path component" );
+    }
+
+    // `compute cached` on an envelope that moves is an INCOMPATIBLE setting
+    // combination: motion dominates the compute type. Normalise the raw field to
+    // `device` here, the single choke point reached by the CLI, a runstring
+    // rebuild and a project import (all construct SystemParameters), and warn
+    // once per offending slot. The GUI edit path normalises its own write-back.
+    for ( const System::EnvelopeSlot& slot : envelope_registry.slots() ) {
+        if ( slot.envelope )
+            slot.envelope->normalizeComputeMode( slot.name, /*warn=*/true );
     }
 
     if ( !reasons.empty() )

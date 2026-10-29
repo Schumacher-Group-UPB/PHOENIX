@@ -159,7 +159,10 @@ Replace `custompath` with the correct path on your machine.
 You are now ready to run PHOENIX for the first time. Copy and execute the following command in your console in the `bin` folder:
 
 ```sh
-./PHOENIX_EXECUTABLE --N 400 400 --L 40 40 --boundary zero zero --tmax 1000 --initialState 0.1 add 70 70 0 0 plus 1 0 gauss+noDivide --gammaC 0.15 --pump 100 add 4.5 4.5 0 0 both 1 none gauss+noDivide+ring --output every 5 ps --path output\
+./PHOENIX_EXECUTABLE --system gpscalar gamma_c 0.15 \
+  --envelope initial_state 0.1 add width 70 70 type gauss+noDivide \
+  --envelope pump 100 add width 4.5 4.5 pol both type gauss+noDivide+ring \
+  --N 400 400 --L 40 40 --boundary zero --tmax 1000 --output every 5 ps --path output
 ```
 where `PHOENIX_EXECUTABLE` has to be replaced with the name of your PHOENIX-executable which is located in the `bin` folder.
 
@@ -167,9 +170,8 @@ This command will:
 
 - Execute PHOENIX on a 400x400 grid with zero boundary conditions for a real-space grid of 40x40 micrometers.
 - Evolve the system for 1 ns (`--tmax`).
-- Use PHOENIX-predefined pump and initial conditions, defining the initial state as a vortex with topological charge +1 (`--initialState`).
-- Set the polariton loss rate of the condensate to 0.15 meV (`--gammaC`).
-- Create a ring-shaped pump (`--pump`).
+- Select the `gpscalar` system with `--system` and configure its `initial_state` and `pump` envelope slots with `--envelope` (a Gaussian initial state and a ring-shaped pump).
+- Set the polariton loss rate of the condensate to 0.15 (`gamma_c`).
 - Set the data output rate to every 5 picoseconds (`--output every 5 ps`) and specify the output directory (`--path output`).
 
 For further details on the command syntax, use `./PHOENIX_EXECUTABLE --help`.

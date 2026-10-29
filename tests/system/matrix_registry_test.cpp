@@ -206,8 +206,9 @@ static void testOutputSelection() {
 
     // `not <pattern>` subtracts from the current set (globs included).
     const std::vector<std::string> all_but_fft = selected( gp, { "all", "not", "fft*" }, /*initial=*/false );
-    CHECK( all_but_fft.size() == 9, "`all not fft*` drops the fft_mask matrix" );
+    CHECK( all_but_fft.size() == 8, "`all not fft*` drops both FFT buffers (fft_mask and psi_fft)" );
     CHECK( !has( all_but_fft, "fft_mask" ), "`not fft*` excludes the mask" );
+    CHECK( !has( all_but_fft, "psi_fft" ), "`not fft*` also excludes the synthesized psi_fft child" );
     CHECK( has( all_but_fft, "psi" ), "`not fft*` keeps the other matrices" );
 
     // Whitespace/comma/`not` tokenization is equivalent.
@@ -263,3 +264,4 @@ int main() {
     if ( g_failures == 0 ) std::printf( "ALL MATRIX REGISTRY CHECKS PASSED\n" );
     return g_failures == 0 ? 0 : 1;
 }
+

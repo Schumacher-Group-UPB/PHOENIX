@@ -85,6 +85,10 @@ std::string emitCustomMove( const EnvMoveSpec& m, const std::string& R ) {
 std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
                            const std::string& R, const std::string& C ) {
     std::ostringstream o;
+    // The first term of the layer seeds the accumulator with a copy of its own
+    // contribution; nothing has been accumulated yet, so it must never read the
+    // zero-initialised `v` (important for `adaptive`, which scales by it).
+    bool first = true;
     for ( const EnvTermSpec& term : layer.terms ) {
         const std::string cx = term.local
             ? R + "(-1.0) + " + R + "(2.0) * col / (" + R + "(" + num( geo.N_c ) + ") - " + R + "(1.0))"
@@ -123,7 +127,7 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
             const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );
             o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
         }
-        if ( term.behavior & 8 )  // Adaptive: amplitude scaled by the running layer value.
+        if ( ( term.behavior & 8 ) && !first )  // Adaptive: amplitude scaled by the running layer value.
             o << "            ampl = cmul_scalar(v, " << R << "(" << num( term.amp ) << "));\n";
         if ( term.behavior & 16 ) // Complex: multiply by i.
             o << "            ampl = " << C << "(" << R << "(0.0), creal(ampl));\n";
@@ -138,13 +142,25 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
         else
             o << "            const " << C << " mo = " << C << "(" << R << "(1.0));\n";
         o << "            const " << C << " ct = cmul(cmul(cmul_scalar(cmul_scalar(ampl, pf), exf), ch), mo);\n";
-        if ( term.behavior & 1 )
-            o << "            v = cadd(v, ct);\n";
-        else if ( term.behavior == 2 )
-            o << "            v = cmul(v, ct);\n";
-        else if ( term.behavior == 4 )
+        // Behaviours combine in the order adaptive -> complex -> combine (the
+        // latter two are already applied to `ampl`/`ch`/`mo` above); test the
+        // flags, not equality, so combined masks such as multiply+complex do not
+        // fall through silently. The first term SEEDS `v` (v = ct) so a
+        // multiply/adaptive/complex term has a defined left operand instead of
+        // combining with the zero-initialised buffer; a bare adaptive/complex
+        // combines as `add`.
+        if ( first )
             o << "            v = ct;\n";
+        else if ( term.behavior & 1 )
+            o << "            v = cadd(v, ct);\n";
+        else if ( term.behavior & 2 )
+            o << "            v = cmul(v, ct);\n";
+        else if ( term.behavior & 4 )
+            o << "            v = ct;\n";
+        else
+            o << "            v = cadd(v, ct);\n";
         o << "        }\n";
+        first = false;
     }
     return o.str();
 }

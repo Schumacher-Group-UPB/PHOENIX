@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <ranges>
 #include <random>
 #include <sstream>
@@ -37,6 +38,21 @@ namespace {
 bool isBlockSeparator( const char* token ) {
     const std::string t( token ? token : "" );
     return t.find_first_not_of( " \t" ) == std::string::npos;
+}
+
+// Append one output-selection token, splitting on commas (space-separated
+// tokens already arrive one per argv entry). Shared by --output and
+// --historyMatrix so both accept `psi,fft` and `psi fft`.
+void appendSelectionToken( std::vector<std::string>& dst, const std::string& tok ) {
+    std::string cur;
+    for ( const char c : tok ) {
+        if ( c == ',' || std::isspace( (unsigned char)c ) ) {
+            if ( !cur.empty() ) { dst.push_back( cur ); cur.clear(); }
+        } else {
+            cur.push_back( c );
+        }
+    }
+    if ( !cur.empty() ) dst.push_back( cur );
 }
 
 // Parses a size like "1073741824", "1g", "512mb", "10kb" (case-insensitive) into
@@ -157,6 +173,26 @@ void PHOENIX::parseCliPolicy( int argc, char** argv, CliConfig& cli ) {
             if ( i == before ) {
                 PHOENIX::print::warn( "Unknown --cli keyword '" + std::string( argv[i] ) + "' ignored" );
                 i++;
+            }
+        }
+    }
+
+    // A relative logfile is resolved against the run's workspace (--path), not
+    // the process cwd: notebooks and HPC job scripts launch from arbitrary
+    // directories, and a log next to the data is what the user expects.
+    if ( !cli.logfile.empty() ) {
+        const std::filesystem::path lf( cli.logfile );
+        if ( lf.is_relative() ) {
+            std::string base;
+            for ( const char* flag : { "--path", "--workspace", "--outputPath" } ) {
+                const int idx = PHOENIX::CLIO::findInArgv( flag, argc, argv );
+                if ( idx != -1 && idx + 1 < argc && argv[idx + 1][0] != '-' ) {
+                    base = argv[idx + 1];
+                }
+            }
+            if ( !base.empty() ) {
+                std::filesystem::path dir( base );
+                cli.logfile = ( dir / lf ).string();
             }
         }
     }
@@ -338,20 +374,36 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             exact = true;
             ++i;
         }
+        // `once` applies at the first due step and then disables the cadence
+        // (`--fft ... once`); a no-op for the output channels.
+        bool once = false;
+        while ( i < end && isBlockSeparator( argv[i] ) ) ++i;
+        if ( i < end && !isBlockSeparator( argv[i] ) && std::string( argv[i] ) == "once" ) {
+            once = true;
+            ++i;
+        }
         found = true;
         out = { value, unit, true };
         out.exact = exact;
+        out.once = once;
         return i;
     };
 
-    // `--output [every <X[unit]>]` sets the global cadence; any number of
-    // `--output <channel> every <X[unit]>` clauses override one channel
-    // (gui|points|cuts|stats|history). Multiple --output flags accumulate:
-    // cadence clauses update the schedule, the remaining tokens append to the
-    // selection list. A token is only treated as a channel when it is followed
-    // by a cadence clause, so an existing matrix name never becomes a keyword.
-    // The generic registry pass skips --output (multi_value), so it is parsed
-    // here.
+    // `--output` grammar. Two forms share the flag:
+    //
+    //  legacy   : [every <X[unit]> [exactly]] [<channel> every <X> ...] <keys...>
+    //             sets the global/per-channel measurement cadence and the
+    //             selection used by the start-up and end-of-run dumps.
+    //  phases   : --output initial  [<keys...>]
+    //             --output final    [<keys...>]
+    //             --output interval [matrices] every <X> [<keys...>]
+    //             --output matrices [every <X>] [zone ...] [interval n]
+    //                               [time <t>] [end <t>] [batch <name>] [<keys...>]
+    //             A phase word is only recognised as the FIRST token of a block,
+    //             so legacy runstrings (which can name a matrix `initial`) keep
+    //             working. Blocks without a phase word behave exactly as before.
+    // Multiple --output flags accumulate. The generic registry pass skips
+    // --output (multi_value), so it is parsed here.
     bool output_cadence_given = false; ///< whether `--output ... every` set the global cadence
     {
         // Re-establish the defaults so a repeated init() cannot accumulate keys
@@ -359,12 +411,26 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         // default; an absent/empty one falls back to it after the loop.
         output_schedule = OutputSchedule{};
         output_keys.clear();
+        output_plan = OutputPlan{};
         output_cadence_explicit = false;
 
         const auto is_cadence_start = []( const char* t ) {
             const std::string s( t ? t : "" );
             return s == "every" || ( !s.empty() && ( std::isdigit( (unsigned char)s[0] ) || s[0] == '.' ) );
         };
+        // Append one token (optionally comma-separated) to a selection list.
+        const auto add_keys = []( const std::string& tok, std::vector<std::string>& dst ) {
+            std::string cur;
+            for ( const char c : tok ) {
+                if ( c == ',' || std::isspace( (unsigned char)c ) ) {
+                    if ( !cur.empty() ) { dst.push_back( cur ); cur.clear(); }
+                } else {
+                    cur.push_back( c );
+                }
+            }
+            if ( !cur.empty() ) dst.push_back( cur );
+        };
+
         int search = 0;
         for ( ;; ) {
             const int oi = PHOENIX::CLIO::findInArgv(
@@ -372,9 +438,95 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( oi == -1 ) break;
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
             int i = oi + 1;
+            while ( i < block_end && isBlockSeparator( argv[i] ) ) ++i;
+
+            // --- phase form -------------------------------------------------
+            if ( i < block_end ) {
+                const std::string phase = argv[i];
+                if ( phase == "initial" || phase == "final" || phase == "interval" || phase == "matrices" ) {
+                    output_plan.legacy = false;
+                    ++i;
+                    if ( phase == "initial" || phase == "final" ) {
+                        OutputRule& rule = ( phase == "initial" ) ? output_plan.initial : output_plan.final_rule;
+                        rule.configured = true;
+                        for ( ; i < block_end; ++i )
+                            if ( !isBlockSeparator( argv[i] ) ) add_keys( argv[i], rule.keys );
+                    } else if ( phase == "interval" ) {
+                        output_plan.interval.configured = true;
+                        if ( i < block_end && std::string( argv[i] ) == "matrices" ) ++i;
+                        bool have_cadence = false;
+                        Cadence parsed{};
+                        if ( i < block_end && is_cadence_start( argv[i] ) ) {
+                            const int after = parseCadenceClause( i, block_end, "--output interval", have_cadence, parsed );
+                            i = ( after <= i ) ? i + 1 : after;
+                        }
+                        if ( have_cadence ) {
+                            output_plan.interval.cadence = parsed;
+                            output_schedule.set( OutputChannel::Series, parsed );
+                        }
+                        for ( ; i < block_end; ++i )
+                            if ( !isBlockSeparator( argv[i] ) ) add_keys( argv[i], output_plan.interval.keys );
+                    } else { // matrices (history)
+                        output_plan.matrices.configured = true;
+                        do_output_history_matrix = true;
+                        for ( ; i < block_end; ) {
+                            if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+                            const std::string kw = argv[i];
+                            if ( kw == "every" ) {
+                                bool have_cadence = false;
+                                Cadence parsed{};
+                                const int after = parseCadenceClause( i, block_end, "--output matrices", have_cadence, parsed );
+                                if ( have_cadence ) {
+                                    output_plan.matrices.cadence = parsed;
+                                    output_schedule.set( OutputChannel::History, parsed );
+                                }
+                                i = ( after <= i ) ? i + 1 : after;
+                            } else if ( kw == "zone" && i + 4 < block_end ) {
+                                history_matrix_start_x = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 1] ) );
+                                history_matrix_end_x   = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 2] ) );
+                                history_matrix_start_y = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 3] ) );
+                                history_matrix_end_y   = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 4] ) );
+                                i += 5;
+                            } else if ( kw == "interval" && i + 1 < block_end ) {
+                                history_matrix_output_increment = ( Type::uint32 )std::max( 1, std::atoi( argv[i + 1] ) );
+                                i += 2;
+                            } else if ( kw == "time" && i + 1 < block_end ) {
+                                output_history_start_time = ( Type::real )std::atof( argv[i + 1] );
+                                i += 2;
+                            } else if ( kw == "end" && i + 1 < block_end ) {
+                                output_history_end_time = ( Type::real )std::atof( argv[i + 1] );
+                                i += 2;
+                            } else if ( kw == "batch" && i + 1 < block_end ) {
+                                output_plan.batch = argv[i + 1];
+                                i += 2;
+                            } else {
+                                add_keys( kw, output_plan.matrices.keys );
+                                ++i;
+                            }
+                        }
+                    }
+                    search = oi + 1;
+                    continue;
+                }
+            }
+
+            // --- legacy form ------------------------------------------------
             for ( ; i < block_end; ) {
                 if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
                 const std::string tok = argv[i];
+
+                // A declared system parameter may follow --output; consume the
+                // pair instead of treating both tokens as matrix names (2.7).
+                {
+                    const System::SystemDocument& doc = System::activeDocument();
+                    const int pi = doc.findParameter( tok );
+                    if ( pi >= 0 && i + 1 < block_end ) {
+                        const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
+                        setSystemValue( decl.name, parseSystemParameterValue( decl, argv[i + 1] ) );
+                        i += 2;
+                        continue;
+                    }
+                }
 
                 // Global cadence clause.
                 if ( is_cadence_start( argv[i] ) ) {
@@ -399,22 +551,23 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     }
                 }
 
-                // Selection token (may be comma/space separated).
-                std::string cur;
-                for ( const char c : tok ) {
-                    if ( c == ',' || std::isspace( (unsigned char)c ) ) {
-                        if ( !cur.empty() ) { output_keys.push_back( cur ); cur.clear(); }
-                    } else {
-                        cur.push_back( c );
-                    }
-                }
-                if ( !cur.empty() ) output_keys.push_back( cur );
+                add_keys( tok, output_keys );
                 ++i;
             }
             search = oi + 1;
         }
         if ( output_keys.empty() )
             output_keys = { "mat", "scalar" };
+        // A phase without an explicit cadence gets a SIMULATION-time default
+        // (t_max/50), not the wall-clock global: a fast run would otherwise
+        // finish before the first 0.5 s tick and write no frames at all.
+        const Cadence phase_default{ (Type::real)std::max( 0.01, (double)t_max / 50.0 ), CadenceUnit::Picoseconds, true };
+        if ( output_plan.interval.configured && !output_schedule.isOverridden( OutputChannel::Series ) )
+            output_schedule.set( OutputChannel::Series, phase_default );
+        if ( output_plan.matrices.configured && !output_schedule.isOverridden( OutputChannel::History ) )
+            output_schedule.set( OutputChannel::History, phase_default );
+        if ( output_plan.interval.configured )
+            output_plan.interval.cadence = output_schedule.effective( OutputChannel::Series );
     }
 
     // `--fft [every <X> [it|ps|s]]`. Bare --fft enables the filter at 1 it.
@@ -609,19 +762,30 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         PHOENIX::print::warn( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ) );
     }
 
-    if ( use_adaptive_timestep )
-        PHOENIX::print::info( "Adaptive timestep enabled" );
+    if ( use_adaptive_timestep ) {
+        // The tolerance decides both the proposed dt and the acceptance test, so
+        // print the value actually in force (and whether it is the default).
+        const bool tol_given = PHOENIX::CLIO::findInArgvLast( { "tol" }, argc, argv, "--" ) != -1;
+        PHOENIX::print::info( "Adaptive timestep enabled (tolerance "
+                              + PHOENIX::CLIO::to_str( tolerance )
+                              + ( tol_given ? "" : " [default; pass --tol to change]" ) + ")" );
+    }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "L", "gridlength", "xmax" }, argc, argv, "--" ) ) != -1 ) {
         ++index;
-        if ( index < argc ) p.L_x = parseQuantityArg( argv[index], Units::Dim::Length, "L_x" );
+        const bool have_x = index < argc && argv[index][0] != '-';
+        if ( have_x ) p.L_x = parseQuantityArg( argv[index], Units::Dim::Length, "L_x" );
         ++index;
-        if ( index < argc ) p.L_y = parseQuantityArg( argv[index], Units::Dim::Length, "L_y" );
+        if ( index < argc && argv[index][0] != '-' ) p.L_y = parseQuantityArg( argv[index], Units::Dim::Length, "L_y" );
+        else if ( have_x ) p.L_y = p.L_x; // one value = square domain
     }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "N", "gridsize" }, argc, argv, "--" ) ) != -1 ) {
-        p.N_c = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_c", ++index );
-        p.N_r = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_r", index );
+        ++index;
+        const bool have_x = index < argc && argv[index][0] != '-';
+        if ( have_x ) p.N_c = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_c", index );
+        if ( index < argc && argv[index][0] != '-' ) p.N_r = (int)PHOENIX::CLIO::getNextInput( argv, argc, "N_r", index );
+        else if ( have_x ) p.N_r = p.N_c; // one value = square grid
     }
     // We can also disable to SFML renderer by using the --nosfml flag.
     // -headless implies it (no window + linear console progress).
@@ -673,20 +837,39 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // (--imagTimeEnabled, cli_arg=false) toggles use_imaginary_time separately,
     // so turning the checkbox off can leave a non-zero amplitude in place.
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "imagTime" }, argc, argv, "--" ) ) != -1 ) {
-        use_imaginary_time = true;
-        imag_time_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "imag_time", ++index );
+        ++index;
+        // The amplitude is both the target norm and the switch, so a bare flag
+        // is meaningless. Do NOT consume the next token when it is another flag:
+        // the old code read it as the amplitude and either exited with a
+        // confusing parse error (pyphoenix appends --path) or silently used 0.
+        if ( index < argc && std::string( argv[index] )[0] != '-' ) {
+            use_imaginary_time = true;
+            imag_time_amplitude = PHOENIX::CLIO::getNextInput( argv, argc, "imag_time", index );
+        } else {
+            use_imaginary_time = false;
+            PHOENIX::print::warn( "--imagTime requires an amplitude (e.g. `--imagTime 1`); the flag is ignored." );
+        }
     }
 
     if ( ( index = PHOENIX::CLIO::findInArgvLast( { "fileout-precision", "fileoutPrecision" }, argc, argv, "--" ) ) != -1 )
         filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
 
-    history_matrix_output_increment = 1u;
-    history_matrix_start_x = 0;
-    history_matrix_start_y = 0;
-    history_matrix_end_x = p.N_c;
-    history_matrix_end_y = p.N_r;
-    do_output_history_matrix = false;
-    output_history_start_time = 0.0;
+    // `--output matrices` already parsed the same fields; only apply the
+    // defaults when the phase form did not configure history.
+    if ( !output_plan.matrices.configured ) {
+        history_matrix_output_increment = 1u;
+        history_matrix_start_x = 0;
+        history_matrix_start_y = 0;
+        history_matrix_end_x = p.N_c;
+        history_matrix_end_y = p.N_r;
+        do_output_history_matrix = false;
+        output_history_start_time = 0.0;
+    } else {
+        if ( history_matrix_end_x == 0 ) history_matrix_end_x = p.N_c;
+        if ( history_matrix_end_y == 0 ) history_matrix_end_y = p.N_r;
+        if ( history_matrix_output_increment == 0 ) history_matrix_output_increment = 1u;
+        do_output_history_matrix = true;
+    }
     // output_history_end_time is deliberately NOT reset here. Its default lives at
     // its declaration in system_parameters.hpp: the keyword block below writes it
     // directly, and applyParametersFromArgv() does not see it (cli_arg=false).
@@ -732,10 +915,18 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     } else if ( kw == "end" ) {
                         ++index;
                         output_history_end_time = parseQuantityArg( argv[index], Units::Dim::Time, "history end time" );
+                    } else if ( kw == "batch" ) {
+                        ++index;
+                        output_plan.batch = argv[index];
+                        ++index;
                     } else if ( isBlockSeparator( argv[index] ) ) {
                         ++index; // config-file line separator token
                     } else {
-                        PHOENIX::print::warn( "Unknown keyword '" + kw + "' in --historyMatrix block (expected zone/interval/time/end); ignored. Use `--output history every <X[unit]>` to set the cadence." );
+                        // Bare selectors for the history frames (same grammar as
+                        // `--output matrices <keys...>`); invalid names are
+                        // rejected by validateInputs().
+                        output_plan.matrices.configured = true;
+                        appendSelectionToken( output_plan.matrices.keys, kw );
                         ++index;
                     }
                 }
@@ -743,18 +934,56 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    p.periodic_boundary_x = false;
-    p.periodic_boundary_y = false;
+    // Per-axis boundary conditions: `--boundary <spec> [<spec>]`, where a spec
+    // is `zero`, `periodic` or `absorber <coefficient>`. ONE spec applies to
+    // both axes; two specs are x then y. `absorber` needs a coefficient in
+    // [0, 1]: 0 and 1 are lossless mirrors (Neumann/Dirichlet), intermediate values are lossy.
+    p.boundary_x = BoundarySpec{};
+    p.boundary_y = BoundarySpec{};
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--boundary", argc, argv ) ) != -1 ) {
-        auto boundary_x = PHOENIX::CLIO::getNextStringInput( argv, argc, "boundary_x", ++index );
-        auto boundary_y = PHOENIX::CLIO::getNextStringInput( argv, argc, "boundary_y", index );
-        if ( boundary_x == "periodic" ) {
-            p.periodic_boundary_x = true;
+        std::vector<BoundarySpec> specs;
+        const auto parseSpec = [&]( int& at ) -> BoundarySpec {
+            BoundarySpec s;
+            const std::string kind = std::string( argv[at] );
+            if ( kind == "periodic" ) {
+                s.kind = BoundaryKind::Periodic;
+                ++at;
+            } else if ( kind == "zero" ) {
+                s.kind = BoundaryKind::Zero;
+                ++at;
+            } else if ( kind == "absorber" ) {
+                s.kind = BoundaryKind::Absorber;
+                ++at;
+                if ( at >= argc || std::string( argv[at] )[0] == '-' ) {
+                    throw std::runtime_error( "--boundary absorber needs a coefficient in [0, 1] (e.g. `--boundary absorber 0.5 zero`)." );
+                }
+                char* endp = nullptr;
+                const Type::real c = (Type::real)std::strtod( argv[at], &endp );
+                if ( endp == argv[at] || *endp != '\0' || !std::isfinite( (double)c ) )
+                    throw std::runtime_error( "--boundary absorber coefficient '" + std::string( argv[at] ) + "' is not a number in [0, 1]." );
+                if ( c < 0.0 || c > 1.0 )
+                    throw std::runtime_error( "--boundary absorber coefficient must be in [0, 1], got " + std::to_string( (double)c ) + "." );
+                s.absorber = c;
+                ++at;
+            } else {
+                throw std::runtime_error( "Unknown boundary condition '" + kind + "' (expected zero, periodic, or absorber <coefficient>)." );
+            }
+            return s;
+        };
+        ++index;
+        while ( index < argc && specs.size() < 2 ) {
+            if ( isBlockSeparator( argv[index] ) ) { ++index; continue; }
+            if ( std::string( argv[index] )[0] == '-' ) break;
+            specs.push_back( parseSpec( index ) );
         }
-        if ( boundary_y == "periodic" ) {
-            p.periodic_boundary_y = true;
-        }
+        if ( specs.empty() )
+            throw std::runtime_error( "--boundary needs at least one condition (zero, periodic, or absorber <coefficient>)." );
+        p.boundary_x = specs[0];
+        p.boundary_y = specs.size() > 1 ? specs[1] : specs[0];
     }
+    // The cheap periodic flags the kernels/batching/GUI read are derived.
+    p.periodic_boundary_x = p.boundary_x.isPeriodic();
+    p.periodic_boundary_y = p.boundary_y.isPeriodic();
 
     p.t = 0.0;
 
@@ -781,9 +1010,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // --trackPoint  <matrix> <col> <row> tagname <label> [fft <on|off|ps>] [window <n>] [comp <c>] [peak <thr>] [maxtracks <n>] [tol <1/ps>] [gap <n>] [out <suffix>]
     // --trackCut    <matrix> <axis|0|1> <index> tagname <label> [sfft <on|off>] [tfft <on|off>] [window <n>] [comp <c>] [out <suffix>]
     // --matrixStats <matrix> tagname <label> [every <n>] [out <suffix>]
-    // --trackRadial <matrix> tagname <label> [center <cx> <cy>] [radius <r>] [bins <n>] [comp <c>] [every <n>] [out <suffix>]
     // --trackMode   <matrix> reference <file> tagname <label> [comp <c>] [every <n>] [out <suffix>]
-    // --trackEnergy <matrix> tagname <label> [system_energy on]
     //
     // Each flag may be repeated (one spec per instance), so the same grid can be
     // tracked at several pixels / cuts / matrices in a single run. The keyword
@@ -1032,16 +1259,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             }
             search = flag_idx + 1;
         }
-    }
-
-    // --trackEnergy: the energy functional is system-specific and is only
-    // available when the active system declares it (as `-- Observables --`
-    // entries). No built-in system does today, so this warns and is a no-op
-    // rather than pretending to compute a system-independent energy.
-    if ( PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "trackEnergy", "track-energy" }, argc, argv, "--" ) != -1 ) {
-        PHOENIX::print::warn( "--trackEnergy is available only when the active system declares an energy functional "
-                              "(as `-- Observables --` entries such as kinetic/potential/interaction/total); none is "
-                              "declared, so no energy CSV is written." );
     }
 
     // Headless analysis trackers sample on the measurement channels. With no
@@ -1351,16 +1568,38 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( std::string( argv[i] ) == "blocks" ) {
                     saw_keyword = true;
                     autotune.block_sizes.clear();
-                    for ( ++i; i < block_end && argv[i][0] != '-'; ++i ) {
-                        // End of the config line ends the list.
+                    // A candidate list is a run of positive integers (optionally
+                    // comma-separated). It ends at the first token that is not
+                    // one - in particular at a following keyword, which must be
+                    // re-dispatched by the outer loop rather than swallowed.
+                    ++i;
+                    while ( i < block_end ) {
                         if ( isBlockSeparator( argv[i] ) ) break;
-                        try {
-                            const int b = std::stoi( argv[i] );
-                            if ( b > 0 ) autotune.block_sizes.push_back( (Type::uint32)b );
-                        } catch ( const std::exception& ) {
-                            PHOENIX::print::warn( "Invalid --autotune block size '" + std::string( argv[i] ) + "' ignored" );
+                        const std::string tok = argv[i];
+                        if ( tok.empty() || tok[0] == '-' ) break;
+                        bool ok = !tok.empty();
+                        std::vector<Type::uint32> parsed;
+                        std::size_t start = 0;
+                        while ( ok && start <= tok.size() ) {
+                            const std::size_t comma = tok.find( ',', start );
+                            const std::string part = tok.substr( start, comma == std::string::npos ? std::string::npos : comma - start );
+                            std::size_t consumed = 0;
+                            try {
+                                const long v = std::stol( part, &consumed );
+                                if ( consumed != part.size() || v <= 0 || v > 65536 ) ok = false;
+                                else parsed.push_back( (Type::uint32)v );
+                            } catch ( const std::exception& ) {
+                                ok = false;
+                            }
+                            if ( comma == std::string::npos ) break;
+                            start = comma + 1;
                         }
+                        if ( !ok || parsed.empty() ) break;
+                        autotune.block_sizes.insert( autotune.block_sizes.end(), parsed.begin(), parsed.end() );
+                        ++i;
                     }
+                    if ( autotune.block_sizes.empty() )
+                        PHOENIX::print::warn( "--autotune blocks needs at least one positive size; using the default candidate list." );
                     continue;
                 }
                 if ( i == before ) {
@@ -1626,8 +1865,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     ss << "--tmax " << t_max << "\n";
     if ( !do_overwrite_dt )
         ss << "--tstep " << p.dt << "\n";
-    if ( fftScheduled() )
-        ss << "--fft every " << fft_cadence.value << cadenceUnitName( fft_cadence.unit ) << "\n";
+    if ( fftScheduled() ) {
+        ss << "--fft every " << fft_cadence.value << cadenceUnitName( fft_cadence.unit );
+        if ( fft_cadence.exact ) ss << " exactly";
+        if ( fft_cadence.once ) ss << " once";
+        ss << "\n";
+    }
     if ( use_adaptive_timestep ) {
         ss << "--rkvdt " << dt_min << " " << dt_max << "\n";
         ss << "--tol " << tolerance << "\n";
@@ -1715,6 +1958,27 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // is written when either the cadence or the keys differ from the default
     // (0.5 s, "mat,scalar"); the cadence is always spelled so the runstring
     // round-trips.
+    // Structured phases first: `--output initial/final/interval` lines reproduce
+    // the plan; the legacy machinery below still carries the measurement
+    // cadences. A phase line is only emitted when the phase was configured, so
+    // legacy runstrings serialize byte-identically.
+    if ( output_plan.initial.configured ) {
+        ss << "--output initial";
+        if ( output_plan.initial.hasKeys() ) ss << " " << joinComma( output_plan.initial.keys );
+        ss << "\n";
+    }
+    if ( output_plan.interval.configured ) {
+        const Cadence& ic = output_schedule.effective( OutputChannel::Series );
+        ss << "--output interval every " << ic.value << cadenceUnitName( ic.unit );
+        if ( ic.exact ) ss << " exactly";
+        if ( output_plan.interval.hasKeys() ) ss << " " << joinComma( output_plan.interval.keys );
+        ss << "\n";
+    }
+    if ( output_plan.final_rule.configured ) {
+        ss << "--output final";
+        if ( output_plan.final_rule.hasKeys() ) ss << " " << joinComma( output_plan.final_rule.keys );
+        ss << "\n";
+    }
     {
         const bool keys_default = ( joinComma( output_keys ) == "mat,scalar" );
         const Cadence& g = output_schedule.global;
@@ -1733,6 +1997,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         for ( int c = 0; c < kOutputChannelCount; ++c ) {
             const auto ch = static_cast<OutputChannel>( c );
             if ( !output_schedule.isOverridden( ch ) ) continue;
+            // The interval phase line above already carries the Series cadence.
+            if ( ch == OutputChannel::Series && output_plan.interval.configured ) continue;
             const Cadence& cad = output_schedule.effective( ch );
             ss << "--output " << outputChannelName( ch ) << " every " << cad.value
                << cadenceUnitName( cad.unit );
@@ -1758,12 +2024,21 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             hline += " time " + PHOENIX::CLIO::to_str( output_history_start_time );
         if ( output_history_end_time > 0.0 )
             hline += " end " + PHOENIX::CLIO::to_str( output_history_end_time );
+        if ( !output_plan.batch.empty() )
+            hline += " batch " + output_plan.batch;
+        if ( output_plan.matrices.hasKeys() )
+            hline += " " + joinComma( output_plan.matrices.keys );
         ss << hline << "\n";
     }
 
-    ss << "--boundary "
-       << ( p.periodic_boundary_x ? "periodic" : "zero" ) << " "
-       << ( p.periodic_boundary_y ? "periodic" : "zero" ) << "\n";
+    // Emit ONE spec when both axes match (the parser then applies it to both),
+    // so a single-spec launch round-trips exactly; otherwise x then y.
+    if ( p.boundary_x.kind == p.boundary_y.kind && p.boundary_x.absorber == p.boundary_y.absorber ) {
+        ss << "--boundary " << formatBoundarySpec( p.boundary_x ) << "\n";
+    } else {
+        ss << "--boundary " << formatBoundarySpec( p.boundary_x ) << " "
+           << formatBoundarySpec( p.boundary_y ) << "\n";
+    }
 
     // Random initialization. --initRandom carries the seed as its second argument
     // and is parsed AFTER the registry pass, so it wins over --seed; both are

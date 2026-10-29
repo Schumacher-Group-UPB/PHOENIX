@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "core/types.hpp"
@@ -67,14 +68,15 @@ bool fftScheduled( const PHOENIX::SystemParameters& system ) {
 
 } // namespace
 
-void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix, const std::string& prefix ) {
+void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix, const std::string& prefix, const std::vector<std::string>* keys ) {
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x * ( end_x - start_x ) / system.p.N_c, system.p.L_y * ( end_y - start_y ) / system.p.N_r, system.p.dx, system.p.dy, system.p.t );
     auto fft_header_information = PHOENIX::FileHandler::Header( -1.0 * ( end_x - start_x ) / system.p.N_c, -1.0 * ( end_y - start_y ) / system.p.N_r, 2.0 / system.p.N_c, 2.0 / system.p.N_r, system.p.t );
+    const std::vector<std::string>& selection = keys ? *keys : system.output_keys;
 
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
         if ( !guardAllows( system, slot ) ) continue;
-        if ( !System::selectedForRuntimeOutput( slot, system.output_keys ) ) continue;
+        if ( !System::selectedForRuntimeOutput( slot, selection ) ) continue;
 
         const std::string base = prefix + slot.output_name + suffix;
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
@@ -86,13 +88,31 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         if ( h.tagged ) {
             if ( slot.fft_scratch && !fftScheduled( system ) ) continue;
             if ( h.tagged->count() == 0 ) continue;
+            // On disk the spectrum is stored SHIFTED (DC centred), which is what
+            // the FFT-space header describes and what every display shows. The
+            // in-memory tagged buffer stays in native FFT order - applyFFTFilter
+            // and the GUI blit depend on it.
+            const auto shift = []( auto& buf, Type::uint32 nc, Type::uint32 nr ) {
+                using Elem = typename std::decay_t<decltype( buf )>::value_type;
+                Type::host_vector<Elem> out( buf.size() );
+                for ( Type::uint32 r = 0; r < nr; ++r ) {
+                    const Type::uint32 rs = ( r + nr / 2 ) % nr;
+                    for ( Type::uint32 c = 0; c < nc; ++c ) {
+                        const Type::uint32 cs = ( c + nc / 2 ) % nc;
+                        out[(std::size_t)rs * nc + cs] = buf[(std::size_t)r * nc + c];
+                    }
+                }
+                buf.swap( out );
+            };
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostComplex( buffer.data(), buffer.size() );
+                shift( buffer, system.p.N_c, system.p.N_r );
                 filehandler.queueComplexMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostReal( buffer.data(), buffer.size() );
+                shift( buffer, system.p.N_c, system.p.N_r );
                 filehandler.queueRealMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
             }
             continue;
@@ -137,15 +157,23 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
     }
 }
 
+void PHOENIX::Solver::outputIntervalMatrices() {
+    if ( !system.output_plan.interval.configured ) return;
+    const std::string prefix = filehandler.matricesOutputPrefix( "series" );
+    const std::string suffix = "_" + std::to_string( system.p.t );
+    outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, suffix, prefix, &system.intervalOutputKeys() );
+}
+
 void PHOENIX::Solver::outputInitialMatrices() {
     PHOENIX::print::info( "--------------------------- Outputting Initial Matrices ---------------------------", PHOENIX::print::Style::Bold );
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x, system.p.L_y, system.p.dx, system.p.dy, system.p.t );
+    const std::vector<std::string>& selection = system.initialOutputKeys();
 
     std::size_t selected = 0;
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
         if ( !guardAllows( system, slot ) ) continue;
-        if ( !System::selectedForInitialOutput( slot, system.output_keys ) ) continue;
+        if ( !System::selectedForInitialOutput( slot, selection ) ) continue;
         ++selected;
 
         MatrixContainer::SlotHandle h = matrix.handleFor( slot.name );
@@ -167,18 +195,34 @@ void PHOENIX::Solver::outputInitialMatrices() {
         const Envelope* env = initialEnvelopeFor( system, slot.name );
         if ( !hasInitialSource( slot, env ) ) continue;
 
-        // FFT filter masks live in a full-grid tagged buffer.
+        // FFT filter masks live in a full-grid tagged buffer. Stored shifted on
+        // disk (DC centred), like the runtime FFT output.
         if ( h.tagged ) {
             if ( !fftScheduled( system ) ) continue;
             if ( h.tagged->count() == 0 ) continue;
+            const auto shift = []( auto& buf, Type::uint32 nc, Type::uint32 nr ) {
+                using Elem = typename std::decay_t<decltype( buf )>::value_type;
+                Type::host_vector<Elem> out( buf.size() );
+                for ( Type::uint32 r = 0; r < nr; ++r ) {
+                    const Type::uint32 rs = ( r + nr / 2 ) % nr;
+                    for ( Type::uint32 c = 0; c < nc; ++c ) {
+                        const Type::uint32 cs = ( c + nc / 2 ) % nc;
+                        out[(std::size_t)rs * nc + cs] = buf[(std::size_t)r * nc + c];
+                    }
+                }
+                buf.swap( out );
+            };
+            auto fft_header = PHOENIX::FileHandler::Header( -1.0 * system.p.N_c / system.p.N_c, -1.0, 2.0 / system.p.N_c, 2.0 / system.p.N_r, system.p.t );
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostComplex( buffer.data(), buffer.size() );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, key );
+                shift( buffer, system.p.N_c, system.p.N_r );
+                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, fft_header, key );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostReal( buffer.data(), buffer.size() );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, key );
+                shift( buffer, system.p.N_c, system.p.N_r );
+                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, fft_header, key );
             }
             continue;
         }

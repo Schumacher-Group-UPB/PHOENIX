@@ -250,7 +250,8 @@ void EnvelopeEditorManager::renderLeftColumn( GuiContext& ctx, EnvelopeEditorPan
         attachTooltip( "How the spatial envelope is evaluated:\n"
                        "  auto   - cached matrix, or device-inline when a component moves\n"
                        "  cached - fill the matrix once (host/device), load it each step\n"
-                       "  device - recompute the envelope inside the physics kernel every step" );
+                       "  device - recompute the envelope inside the physics kernel every step\n"
+                       "A moving envelope cannot be cached: 'cached' + motion resolves to 'device'." );
     }
 
     {

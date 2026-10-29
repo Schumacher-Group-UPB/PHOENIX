@@ -650,6 +650,18 @@ void AnalysisEngine::compute( AnalysisBatch& batch ) const {
         const int N_c = (int)m.cols, N_r = (int)m.rows;
         if ( N_c <= 0 || N_r <= 0 ) continue;
 
+        // --trackMode comp <c>: transform the STATE field before projection. The
+        // reference is left untouched; `complex` (or an unknown token) keeps the raw
+        // field. Real transforms make the overlap real up to rounding (phase 0 / pi).
+        enum class ModeComp { Complex, Abs, Abs2, Re, Im };
+        const std::string& comp_tok = md.spec.comp;
+        const ModeComp mode_comp =
+              ( comp_tok == "abs" )                     ? ModeComp::Abs
+            : ( comp_tok == "abs2" )                    ? ModeComp::Abs2
+            : ( comp_tok == "re" || comp_tok == "real" ) ? ModeComp::Re
+            : ( comp_tok == "im" || comp_tok == "imag" ) ? ModeComp::Im
+                                                        : ModeComp::Complex;
+
         std::complex<double> overlap( 0.0, 0.0 );
         double self_norm = 0.0, ref_norm = 0.0;
         for ( int row = 0; row < N_r; ++row ) {
@@ -664,8 +676,16 @@ void AnalysisEngine::compute( AnalysisBatch& batch ) const {
 
                 const std::size_t idx = (std::size_t)row * (std::size_t)N_c + (std::size_t)col;
                 if ( idx >= m.elements() ) continue;
-                const std::complex<double> mv = m.complex ? std::complex<double>( m.cdata[idx] )
-                                                          : std::complex<double>( (double)m.rdata[idx], 0.0 );
+                const std::complex<double> mv_raw = m.complex ? std::complex<double>( m.cdata[idx] )
+                                                              : std::complex<double>( (double)m.rdata[idx], 0.0 );
+                std::complex<double> mv = mv_raw;
+                switch ( mode_comp ) {
+                    case ModeComp::Abs:  mv = std::complex<double>( std::abs( mv_raw ), 0.0 ); break;
+                    case ModeComp::Abs2: mv = std::complex<double>( std::norm( mv_raw ), 0.0 ); break;
+                    case ModeComp::Re:   mv = std::complex<double>( mv_raw.real(), 0.0 ); break;
+                    case ModeComp::Im:   mv = std::complex<double>( mv_raw.imag(), 0.0 ); break;
+                    case ModeComp::Complex: break;
+                }
                 overlap   += std::conj( mv ) * rv;
                 self_norm += std::norm( mv );
                 ref_norm  += std::norm( rv );
@@ -707,6 +727,7 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
         // Continuity association: nearest same-charge vortex within the tolerance
         // continues an existing trajectory, the rest start new trajectories.
         std::vector<char> taken( r.kept.size(), 0 );
+        std::vector<int>  ids( r.kept.size(), 0 ); ///< track id per kept vortex (CSV `track`)
         for ( auto& tr : s.tracks ) {
             int    best   = -1;
             double best_d = r.tol;
@@ -717,6 +738,7 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
             }
             if ( best < 0 ) continue;
             taken[(std::size_t)best] = 1;
+            ids[(std::size_t)best]   = tr.id;
             const Vortex& v = r.kept[(std::size_t)best];
             tr.last_x = v.x; tr.last_y = v.y; tr.last_t = t;
             tr.t.push_back( t ); tr.x.push_back( v.x ); tr.y.push_back( v.y );
@@ -730,6 +752,7 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
             tr.last_y   = r.kept[k].y;
             tr.last_t   = t;
             tr.t.push_back( t ); tr.x.push_back( r.kept[k].x ); tr.y.push_back( r.kept[k].y );
+            ids[k] = tr.id;
             s.tracks.push_back( std::move( tr ) );
         }
         // Bound the trajectory list so a noisy long run cannot grow it forever.
@@ -741,10 +764,15 @@ bool AnalysisEngine::commit( const AnalysisBatch& batch,
         }
 
         s.times.push_back( t );
-        s.total_charge.push_back( r.winding );
+        // Sum of the kept vortices' charges; `winding` below is the region-loop winding,
+        // so the two columns carry different information (they used to be identical).
+        int charge_sum = 0;
+        for ( const Vortex& v : r.kept ) charge_sum += v.charge;
+        s.total_charge.push_back( (double)charge_sum );
         s.vortex_count.push_back( (double)r.kept.size() );
         s.winding.push_back( r.winding );
         s.vortices.push_back( r.kept );
+        s.vortex_track_ids.push_back( std::move( ids ) );
         ++s.version;
     }
 
@@ -1039,15 +1067,22 @@ size_t AnalysisEngine::writeCut( const CutState& c, const std::string& dir ) con
     auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
 
     if ( !s.times.empty() ) {
+        // Write the selected component (abs/abs2/re/im/arg), matching the display.
+        bool do_abs2 = false;
+        const auto* frames = cutComponent( s, c.comp, &do_abs2 );
         std::vector<std::string> header{ "time_ps" };
         for ( int k = 0; k < s.slice_len; ++k ) header.push_back( "x_" + std::to_string( k ) );
         std::vector<std::vector<std::string>> rows;
         rows.reserve( s.times.size() );
+        const std::vector<float> empty_frame; ///< fallback if a component deque lags times
         for ( size_t r = 0; r < s.times.size(); ++r ) {
             std::vector<std::string> row{ fmt( s.times[r], "%g" ) };
-            const auto& fr = s.frames_abs[r];
-            for ( int k = 0; k < s.slice_len; ++k )
-                row.push_back( fmt( ( k < (int)fr.size() ) ? (double)fr[k] : 0.0, "%.6g" ) );
+            const auto& fr = ( r < frames->size() ) ? ( *frames )[r] : empty_frame;
+            for ( int k = 0; k < s.slice_len; ++k ) {
+                float v = ( k < (int)fr.size() ) ? fr[(std::size_t)k] : 0.f;
+                if ( do_abs2 ) v *= v;
+                row.push_back( fmt( (double)v, "%.6g" ) );
+            }
             rows.push_back( std::move( row ) );
         }
         const std::string fname = uniqueExportPath( dir, spec.matrix + "_" + spec.tag + "_kymograph.csv" );
@@ -1142,9 +1177,14 @@ size_t AnalysisEngine::writeTopologies( const std::string& dir ) const {
             std::vector<std::string> header{ "time_ps", "track", "x", "y", "charge" };
             std::vector<std::vector<std::string>> rows;
             for ( size_t i = 0; i < s.times.size(); ++i ) {
-                for ( const Vortex& v : s.vortices[i] )
-                    rows.push_back( { fmt( s.times[i], "%g" ), "", fmt( v.x, "%.10g" ),
-                                      fmt( v.y, "%.10g" ), std::to_string( v.charge ) } );
+                const std::vector<int>* ids = ( i < s.vortex_track_ids.size() ) ? &s.vortex_track_ids[i] : nullptr;
+                for ( size_t k = 0; k < s.vortices[i].size(); ++k ) {
+                    const Vortex& v = s.vortices[i][k];
+                    rows.push_back( { fmt( s.times[i], "%g" ),
+                                      ( ids && k < ids->size() ) ? std::to_string( ( *ids )[k] ) : std::string(),
+                                      fmt( v.x, "%.10g" ), fmt( v.y, "%.10g" ),
+                                      std::to_string( v.charge ) } );
+                }
             }
             if ( !rows.empty() ) {
                 const std::string fname = uniqueExportPath( dir, s.spec.matrix + "_" + s.spec.tag + "_vortices.csv" );
@@ -1160,6 +1200,8 @@ size_t AnalysisEngine::writeModes( const std::string& dir ) const {
     for ( const auto& md : modes_ ) {
         if ( md.runtime_only || md.times.empty() ) continue;
         auto fmt = []( double v, const char* f ) { char b[48]; std::snprintf( b, sizeof( b ), f, v ); return std::string( b ); };
+        // One row per sample: <T(psi)|ref>, where T is the --trackMode comp transform
+        // (identity for `complex`); population = |overlap|² / (||T(psi)||² ||ref||²).
         std::vector<std::string> header{ "time_ps", "overlap_re", "overlap_im", "abs", "phase", "population" };
         std::vector<std::vector<std::string>> rows;
         rows.reserve( md.times.size() );

@@ -45,13 +45,51 @@ halo_map : int32 & matrix
     #else
         const bool py = false;
     #endif
-    if ((!px && (C + dc < 0 || C + dc >= PHOENIX_GEOM_SUBGRIDS_COLUMNS)) ||
-        (!py && (R + dr < 0 || R + dr >= PHOENIX_GEOM_SUBGRIDS_ROWS)))
+    // Absorber: the ghost is (1 - coefficient) times the adjacent interior
+    // value. `PHOENIX_ABSORBER_*_PCT` is the coefficient in permille (integer so
+    // it can drive #if); `PHOENIX_ABSORBER_*` / `PHOENIX_ONE_*` are the same
+    // values spelled in the element's own scalar type (0.5f vs 0.5), because the
+    // generic complex operators only match an exactly-typed scalar.
+    #if PHOENIX_ABSORBER_X_PCT > 0 || PHOENIX_ABSORBER_Y_PCT > 0
+        // Geometry needed to find the cell ADJACENT to a boundary span (the halo
+        // map's `src_off` points at the periodic wrap source, which is the wrong
+        // side for a non-periodic wall).
+        var width = PHOENIX_GEOM_SUBGRID_N_C + 2 * PHOENIX_GEOM_SUBGRID_HALO;
+        var dst_row = dst_off / width;
+        var dst_col = dst_off % width;
+    #endif
+    if (!px && (C + dc < 0 || C + dc >= PHOENIX_GEOM_SUBGRIDS_COLUMNS))
     {
-        // Exact zero of the element type (self-subtraction, the codebase's
-        // established pattern — `= 0` does not convert to complex in Slang).
-        for (int k = 0; k < len; k++)
-            subgrids[subgrid][dst_off + k] = subgrids[subgrid][dst_off + k] - subgrids[subgrid][dst_off + k];
+        #if PHOENIX_ABSORBER_X_PCT > 0
+            var keep_x = PHOENIX_ONE_X - PHOENIX_ABSORBER_X;
+            // Nearest interior row/column, i.e. the boundary-adjacent cell. The
+            // ghost is a constant (1-coefficient) extension of it (a Robin /
+            // impedance wall), held fixed for the whole step.
+            var row_t = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO
+                       : (dr > 0 ? PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1 : dst_row);
+            var col_t = dc < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_C + PHOENIX_GEOM_SUBGRID_HALO - 1;
+            var src_idx = row_t * width + col_t;
+            for (int k = 0; k < len; k++)
+                subgrids[subgrid][dst_off + k] = subgrids[subgrid][src_idx] * keep_x;
+        #else
+            // Exact zero of the element type (self-subtraction, the codebase's
+            // established pattern — `= 0` does not convert to complex in Slang).
+            for (int k = 0; k < len; k++)
+                subgrids[subgrid][dst_off + k] = subgrids[subgrid][dst_off + k] - subgrids[subgrid][dst_off + k];
+        #endif
+    }
+    else if (!py && (R + dr < 0 || R + dr >= PHOENIX_GEOM_SUBGRIDS_ROWS))
+    {
+        #if PHOENIX_ABSORBER_Y_PCT > 0
+            var keep_y = PHOENIX_ONE_Y - PHOENIX_ABSORBER_Y;
+            var row_ty = dr < 0 ? PHOENIX_GEOM_SUBGRID_HALO : PHOENIX_GEOM_SUBGRID_N_R + PHOENIX_GEOM_SUBGRID_HALO - 1;
+            var src_idy = row_ty * width + dst_col;
+            for (int k = 0; k < len; k++)
+                subgrids[subgrid][dst_off + k] = subgrids[subgrid][src_idy + k] * keep_y;
+        #else
+            for (int k = 0; k < len; k++)
+                subgrids[subgrid][dst_off + k] = subgrids[subgrid][dst_off + k] - subgrids[subgrid][dst_off + k];
+        #endif
     }
     else
     {

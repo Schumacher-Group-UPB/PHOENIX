@@ -176,8 +176,14 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
             resetTimestamps();
 
         // Plan-head halo exchange for every active state component (any number).
+        // Fixed-ghost boundaries (reflecting `zero`) also need the RK buffer's
+        // halo zeroed: the stages no longer write it, so a stale ring from an
+        // earlier step would otherwise be read as the ghost sample.
+        const bool fixed_ghosts = fixedGhostHalos( system );
         for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
             synchronizeHalos( planStream(), c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
+            if ( fixed_ghosts )
+                synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
         }
 
         runContent();

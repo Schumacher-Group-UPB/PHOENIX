@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace PHOENIX::Units {
@@ -100,6 +101,99 @@ std::string trim( const std::string& s ) {
     while ( a < b && std::isspace( (unsigned char)s[a] ) ) ++a;
     while ( b > a && std::isspace( (unsigned char)s[b - 1] ) ) --b;
     return s.substr( a, b - a );
+}
+
+// k when `factor` is EXACTLY the double 10^k, else false. The comparison is
+// against the C library's own decimal parse of "1e<k>", so it accepts precisely
+// the values the SI table stores (1e-6, 1e-3, ...) and never a near-miss.
+bool powerOfTenExponent( double factor, int& k ) {
+    if ( !( factor > 0.0 ) || !std::isfinite( factor ) ) return false;
+    const double l = std::log10( factor );
+    const double r = std::round( l );
+    if ( std::fabs( l - r ) > 1e-9 ) return false;
+    const int cand = int( r );
+    const std::string literal = "1e" + std::to_string( cand );
+    if ( std::strtod( literal.c_str(), nullptr ) != factor ) return false;
+    k = cand;
+    return true;
+}
+
+// Shift the decimal point of a plain decimal literal by `shift` places and
+// convert the result exactly once. The shift is applied to the DECIMAL (the
+// digit string and the base-10 exponent) before any binary conversion, so
+// `0.02mm` (shift +3) becomes the integer 20 with no round-off. Returns false
+// for anything that is not a plain decimal literal (e.g. a hex float) and for
+// an out-of-range result; the caller then falls back to a floating multiply.
+bool shiftedDecimalToDouble( const std::string& literal, int shift, double& out ) {
+    std::size_t i = 0;
+    bool negative = false;
+    if ( i < literal.size() && ( literal[i] == '+' || literal[i] == '-' ) ) {
+        negative = ( literal[i] == '-' );
+        ++i;
+    }
+    std::string digits;
+    int  frac = 0; // digits after the decimal point
+    bool dot  = false;
+    for ( ; i < literal.size(); ++i ) {
+        const char c = literal[i];
+        if ( std::isdigit( (unsigned char)c ) ) {
+            digits += c;
+            if ( dot ) ++frac;
+        } else if ( c == '.' && !dot ) {
+            dot = true;
+        } else {
+            break;
+        }
+    }
+    if ( digits.empty() ) return false;
+    int exp10 = 0;
+    if ( i < literal.size() && ( literal[i] == 'e' || literal[i] == 'E' ) ) {
+        ++i;
+        int esign = 1;
+        if ( i < literal.size() && ( literal[i] == '+' || literal[i] == '-' ) ) {
+            if ( literal[i] == '-' ) esign = -1;
+            ++i;
+        }
+        if ( i >= literal.size() || !std::isdigit( (unsigned char)literal[i] ) ) return false;
+        long e = 0;
+        while ( i < literal.size() && std::isdigit( (unsigned char)literal[i] ) ) {
+            e = e * 10 + ( literal[i] - '0' );
+            if ( e > 100000 ) return false;
+            ++i;
+        }
+        exp10 = int( esign * e );
+    }
+    if ( i != literal.size() ) return false; // trailing garbage / hex float
+    const std::string shifted =
+        ( negative ? "-" : "" ) + digits + "e" + std::to_string( long( exp10 ) - frac + shift );
+    // strtod on a plain decimal is correctly rounded (both the MSVC UCRT and
+    // glibc guarantee it), and the shift above already happened in base 10.
+    const char* begin = shifted.c_str();
+    char*       end   = nullptr;
+    const double v = std::strtod( begin, &end );
+    if ( end != begin + shifted.size() || !std::isfinite( v ) ) return false;
+    out = v;
+    return true;
+}
+
+// The shortest decimal with <= 15 significant digits that is within a few ulps
+// of `v`. A non-power-of-ten ratio (0.0254 / 1e-6) lands a few ulps off the
+// clean value; snapping keeps `1in` at exactly 25400 mum without inventing
+// precision beyond what a double can hold.
+double snapToShortestDecimal( long double v ) {
+    const double d = double( v );
+    if ( !std::isfinite( d ) || d == 0.0 ) return d;
+    const long double tolerance =
+        4.0L * std::fabs( (long double)d ) * std::numeric_limits<double>::epsilon();
+    std::ostringstream ss;
+    for ( int sig = 1; sig <= 15; ++sig ) {
+        ss.str( std::string() );
+        ss.clear();
+        ss << std::setprecision( sig ) << d;
+        const double cand = std::strtod( ss.str().c_str(), nullptr );
+        if ( std::fabs( (long double)cand - v ) <= tolerance ) return cand;
+    }
+    return d;
 }
 
 // `1` alone (dimensionless) or a compound expression built from unit tokens.
@@ -315,7 +409,20 @@ bool parseQuantity( const UnitSystem& us, const std::string& text, const UnitExp
         return false;
     }
     const double factor = se.siFactor / expected.siFactor;
-    out = number * factor;
+    // Exact path for power-of-ten unit pairs: shift the decimal point of the
+    // literal magnitude by the difference of the two exponents and convert once,
+    // so `0.02mm` is exactly 20 and not 19.999999999999996. Otherwise multiply
+    // the ratio in long double and snap to the shortest decimal that is still
+    // within a few ulps: a factor like 0.0254 has no exact binary form, but the
+    // physical value (one inch) is a clean decimal.
+    int k_suffix = 0, k_expected = 0;
+    bool exact = false;
+    if ( powerOfTenExponent( se.siFactor, k_suffix ) && powerOfTenExponent( expected.siFactor, k_expected ) ) {
+        const std::string literal = t.substr( 0, (std::size_t)( end - begin ) );
+        exact = shiftedDecimalToDouble( literal, k_suffix - k_expected, out );
+    }
+    if ( !exact )
+        out = snapToShortestDecimal( (long double)number * ( (long double)se.siFactor / (long double)expected.siFactor ) );
     if ( conv ) {
         conv->applied = true;
         conv->input = text;

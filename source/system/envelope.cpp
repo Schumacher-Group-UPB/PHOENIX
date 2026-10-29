@@ -199,10 +199,29 @@ bool PHOENIX::Envelope::hasMove() const {
 }
 
 PHOENIX::Envelope::ComputeMode PHOENIX::Envelope::resolvedComputeMode() const {
-    if ( compute_mode == ComputeMode::Cached || compute_mode == ComputeMode::Device )
-        return compute_mode;
-    // Auto: a moving envelope cannot be cached, so it is computed on the device.
-    return hasMove() ? ComputeMode::Device : ComputeMode::Cached;
+    // Motion dominates the compute type: a moving envelope cannot be cached, so
+    // even an explicit `Cached` resolves to `Device` (an incompatible setting
+    // combination, see normalizeComputeMode()).
+    if ( hasMove() ) return ComputeMode::Device;
+    if ( compute_mode == ComputeMode::Device ) return ComputeMode::Device;
+    // Auto (and an explicit Cached) on a static envelope.
+    return ComputeMode::Cached;
+}
+
+void PHOENIX::Envelope::normalizeComputeMode( const std::string& slot, bool warn ) {
+    // Explicit `compute cached` + motion is an incompatible setting combination.
+    // The raw field is rewritten here so every consumer (emitter, solver, GUI)
+    // sees `device`; calling this again is a no-op, so the warning is printed
+    // once per offending slot. The GUI preview rebuilds call it with warn=false.
+    if ( compute_mode != ComputeMode::Cached || !hasMove() )
+        return;
+    compute_mode = ComputeMode::Device;
+    if ( !warn )
+        return;
+    const std::string label = slot.empty() ? std::string( "<envelope>" ) : ( "'" + slot + "'" );
+    PHOENIX::print::warn( "Envelope " + label + ": 'compute cached' and a moving envelope are INCOMPATIBLE settings. "
+                          "A moving envelope cannot be cached, so move wins over the compute type: using 'device' "
+                          "(inline). Remove 'compute cached' (or use 'compute auto') to silence this warning." );
 }
 
 // Minimal-buffer merge; see the header for the rule.
@@ -261,6 +280,24 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
         return o.str();
     };
     auto is_pure_add = [&]( int i ) { return behavior[i] == Behavior::Add; };
+
+    // A non-add term that follows another term cannot stack onto it in a moving
+    // envelope: every non-add term keeps its own layer (its own buffer/matrix),
+    // and a moving envelope's layers are recomputed/translated independently, so
+    // a multiply/adaptive/replace against the preceding term would silently do
+    // nothing. Downgrade it to `add` (the safest option: a GUI preview rebuild
+    // must not throw) and say so once, when logging is on.
+    if ( hasMove() ) {
+        for ( int i = 0; i < n_terms; i++ ) {
+            if ( i == 0 || is_pure_add( i ) ) continue;
+            if ( log )
+                PHOENIX::print::warn( "Envelope " + label + ": term " + std::to_string( i ) + " ('" + s_behavior[(std::size_t)i]
+                                      + "') cannot share a buffer with the preceding term in a moving envelope, so a "
+                                      "non-add behaviour cannot stack; treating it as 'add'." );
+            behavior[(std::size_t)i] = Behavior::Add;
+            s_behavior[(std::size_t)i] = "add";
+        }
+    }
 
     struct Layer {
         std::vector<int> terms;      // kept spatial/term indices (spatial summed)
@@ -479,6 +516,13 @@ void PHOENIX::Envelope::finalizeLayers( const std::string& name, bool log ) {
                 PHOENIX::print::info( "    <- terms {" + origins + "} collapsed into this buffer" );
         }
     }
+
+    // Motion dominates the compute type. Normalise here as well: this is the one
+    // point every rebuild passes through (CLI parse, runstring/snapshot rebuild,
+    // GUI preview/apply), including `rebuildEnvelope()` which does not go
+    // through SystemParameters::validateInputs(). Idempotent, so the validate
+    // choke point never re-warns.
+    normalizeComputeMode( name, log );
 }
 
 PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** argv, const std::string& key, const bool time ) {
@@ -792,6 +836,24 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::real* buffer, const int group,
 }
 
 void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int group, PHOENIX::Envelope::Polarization polarization, Dimensions dim, PHOENIX::Type::real default_value_if_no_mask, bool clear, PHOENIX::Type::real t ) {
+    // The first term written into a ZEROED buffer seeds the accumulator with a
+    // copy of its own contribution instead of combining with zero, so
+    // multiply/adaptive/complex have a defined left operand. For a per-layer
+    // call (group >= 0) that is the layer's first term; for an AllGroups call it
+    // is the slot's first term — later layers then combine against what the
+    // earlier layers accumulated and must NOT re-seed. Precomputed outside the
+    // pixel loop; term order and polarization do not vary per pixel.
+    std::vector<char> seeds_buffer( amp.size(), 0 );
+    for ( int c = 0; c < (int)amp.size(); c++ ) {
+        if ( group >= 0 && ( c >= (int)group_identifier.size() || group_identifier[c] != group ) )
+            continue;
+        if ( c >= (int)pol.size() )
+            continue;
+        if ( pol[c] != PHOENIX::Envelope::Polarization::Both and pol[c] != polarization and polarization != PHOENIX::Envelope::Polarization::Both )
+            continue;
+        seeds_buffer[(std::size_t)c] = 1;
+        break;
+    }
 #pragma omp parallel for schedule( static )
     for ( int row = 0; row < dim.N_r; row++ ) {
         for ( int col = 0; col < dim.N_c; col++ ) {
@@ -872,19 +934,34 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                 // Momentum phase: exp(i*(k0_x*(cx-x0) + k0_y*(cy-y0)))
                 PHOENIX::Type::complex momentum_phase = Math::exp( PHOENIX::Type::complex( 0.0, k0_x[c] * rx + k0_y[c] * ry ) );
 
-                // If the behaviour is adaptive, the amplitude is set to the current value of the buffer instead.
-                if ( behavior[c] & PHOENIX::Envelope::Behavior::Adaptive )
+                // If the behaviour is adaptive, the amplitude is set to the
+                // current value of the buffer instead. The term that seeds a
+                // zeroed buffer has no left operand yet, so it seeds (below)
+                // rather than scaling by the empty buffer.
+                const bool seeds_layer = seeds_buffer[(std::size_t)c] != 0;
+                if ( ( behavior[c] & PHOENIX::Envelope::Behavior::Adaptive ) && !( seeds_layer && clear ) )
                     amplitude = amp[c] * buffer[i];
                 if ( behavior[c] & PHOENIX::Envelope::Behavior::Complex )
                     amplitude = PHOENIX::Type::complex( 0.0, Math::real( amplitude ) );
 
                 PHOENIX::Type::complex contribution = amplitude * pre_fractor * exp_function * charge * momentum_phase;
-                if ( behavior[c] & PHOENIX::Envelope::Behavior::Add )
-                    buffer[i] = buffer[i] + contribution;
-                else if ( behavior[c] == PHOENIX::Envelope::Behavior::Multiply )
-                    buffer[i] = buffer[i] * contribution;
-                else if ( behavior[c] == PHOENIX::Envelope::Behavior::Replace )
+                // First term of the layer: a copy of its contribution, never a
+                // combination with the zero-initialised buffer. On a stacking
+                // (clear == false) pass the previous slot's value IS the left
+                // operand, so the term combines normally below instead.
+                // The flags are tested, not equality, so combined masks
+                // (add+complex, multiply+complex, adaptive+complex, ...) do not
+                // fall through; a bare adaptive/complex combines as `add`.
+                if ( seeds_layer && clear )
                     buffer[i] = contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Add )
+                    buffer[i] = buffer[i] + contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Multiply )
+                    buffer[i] = buffer[i] * contribution;
+                else if ( behavior[c] & PHOENIX::Envelope::Behavior::Replace )
+                    buffer[i] = contribution;
+                else
+                    buffer[i] = buffer[i] + contribution;
             }
             // If no mask has been applied, set the value to the default value.
             // This ensures the mask is always initialized. On an accumulating
@@ -976,7 +1053,8 @@ void PHOENIX::Envelope::updateTemporal( const PHOENIX::Type::real t ) {
             value = PHOENIX::Type::complex( 1.0, 0.0 );
         } else if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded ) {
             // Interpolate between the cached points (indexed by temporal component).
-            if ( j < (int)temporal_time_points.size() && temporal_time_points[(std::size_t)j].size() == 3 ) {
+            // prepareCache() guarantees at least the three `t real imag` columns.
+            if ( j < (int)temporal_time_points.size() && temporal_time_points[(std::size_t)j].size() >= 3 ) {
                 const auto& pts = temporal_time_points[(std::size_t)j];
                 if ( !pts[0].empty() ) {
                     if ( t > pts[0].back() ) {

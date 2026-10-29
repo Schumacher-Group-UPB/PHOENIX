@@ -6,6 +6,7 @@
 // covered. Exit code is non-zero on any failure.
 
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -246,6 +247,13 @@ int main() {
         check( !one.empty() && one[0] == ' ', "presentation sign is blank" );
         check( one.find( '\033' ) == std::string::npos, "presentation nocolor has no ANSI" );
 
+        // Result shares Presentation's layout (blank sign + gutter) but is not
+        // filtered by the loglevel.
+        const std::string res = print::format( print::Level::Result, "result line" );
+        check( res.find( "result line" ) != std::string::npos, "result keeps the message" );
+        check( res.find( "  | " ) != std::string::npos, "result keeps the gutter" );
+        check( !res.empty() && res[0] == ' ', "result sign is blank" );
+
         // Every line of a multi-line message carries the gutter.
         const std::string multi = print::format( print::Level::Info, "a\nb" );
         check( multi.find( "  | a" ) != std::string::npos && multi.find( "  | b" ) != std::string::npos,
@@ -257,6 +265,43 @@ int main() {
         check( gapped.find( "   | \n" ) != std::string::npos, "blank lines keep the gutter" );
 
         check( print::prefixWidth() >= 5, "prefixWidth covers sign + separator" );
+    }
+
+    // ---- 3.11: mute suppresses Presentation, keeps Result ----------------
+    {
+        CliConfig cfg;
+        cfg.color    = CliConfig::Color::Never;
+        cfg.progress = CliConfig::Progress::Off;
+        cfg.loglevel = CliConfig::LogLevel::Error; // --cli mute
+        print::configure( cfg );
+
+        std::ostringstream captured;
+        std::streambuf* prev_out = std::cout.rdbuf( captured.rdbuf() );
+        std::streambuf* prev_err = std::cerr.rdbuf( captured.rdbuf() );
+        print::print( "banner line" );
+        print::result( "final result" );
+        print::info( "info line" );
+        print::warn( "warning line" );
+        print::error( "error line" );
+        std::cout.rdbuf( prev_out );
+        std::cerr.rdbuf( prev_err );
+
+        check( captured.str().find( "banner line" ) == std::string::npos,
+               "mute suppresses presentation (banner/device report)" );
+        check( captured.str().find( "final result" ) != std::string::npos,
+               "mute keeps the final result section" );
+        check( captured.str().find( "info line" ) == std::string::npos, "mute suppresses info" );
+        check( captured.str().find( "error line" ) != std::string::npos, "mute keeps errors" );
+
+        // Presentation ranks as Info, so the default loglevel still shows it.
+        cfg.loglevel = CliConfig::LogLevel::Info;
+        print::configure( cfg );
+        std::ostringstream shown;
+        prev_out = std::cout.rdbuf( shown.rdbuf() );
+        print::print( "banner line" );
+        std::cout.rdbuf( prev_out );
+        check( shown.str().find( "banner line" ) != std::string::npos,
+               "default loglevel keeps presentation output" );
     }
 
     // ---- trace level + quiet scope ---------------------------------------

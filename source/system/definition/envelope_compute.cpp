@@ -67,13 +67,15 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
     // Per-layer inline decision. Explicit `device` inlines everything; explicit
     // `cached` reads everything (a moving layer is then frozen at t=0); `auto`
     // inlines exactly the moving layers and caches the static ones — the hybrid.
-    const Envelope::ComputeMode cm = env.compute_mode;
+    // Use the RESOLVED mode: `cached` on a moving slot resolves to device, so its
+    // moving layers are inlined instead of being frozen.
+    const Envelope::ComputeMode cm = env.resolvedComputeMode();
+    const bool all_inline = env.compute_mode == Envelope::ComputeMode::Device;
     for ( DSL::EnvLayerSpec& layer : out.layers ) {
         bool moving = false;
         for ( const DSL::EnvTermSpec& t : layer.terms )
             if ( t.move.kind != 0 ) { moving = true; break; }
-        layer.inline_layer = ( cm == Envelope::ComputeMode::Device )
-                             || ( cm == Envelope::ComputeMode::Auto && moving );
+        layer.inline_layer = all_inline || ( cm == Envelope::ComputeMode::Device && moving );
     }
     return true;
 }

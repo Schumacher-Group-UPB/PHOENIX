@@ -145,13 +145,22 @@ def extent(length) -> tuple:
 
 
 def axis(length, count: int) -> np.ndarray:
-    """1-D cell-centred coordinate axis for ``--L length`` on ``count`` points."""
-    return np.linspace(-length / 2, length / 2, count, endpoint=False)
+    """1-D coordinate axis for ``--L length`` on ``count`` points.
+
+    PHOENIX places its points *inclusively* from ``-L/2`` to ``+L/2``, so the
+    spacing is ``dx = L/(N-1)`` (not ``L/N``).
+    """
+    return np.linspace(-length / 2, length / 2, count)
 
 
 def k_axis(length, count: int) -> np.ndarray:
-    """1-D FFT-shifted wave-vector axis matching a PHOENIX ``*_fft`` matrix."""
-    return 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(count, d=length / count))
+    """1-D FFT-shifted wave-vector axis matching a PHOENIX ``*_fft`` matrix.
+
+    The FFT treats the sampled axis as periodic with length ``N * dx`` and
+    ``dx = L/(N-1)``, so the bin spacing is ``length/(count-1)`` - not
+    ``length/count``.
+    """
+    return 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(count, d=length / (count - 1)))
 
 
 def k_extent(length, count: int) -> tuple:
@@ -239,9 +248,11 @@ def phase(ax, psi, length, title="arg psi", floor: float = 1e-3, **kwargs):
 def kspace(ax, field, length, title="|FFT|^2", native: bool = True, shift: bool = False, **kwargs):
     """k-space of a native ``*_fft`` matrix (``native=True``) or of a real-space field.
 
-    PHOENIX stores ``*_fft`` (and ``fft_mask``) in **unshifted** FFT order - index
-    0 is the DC bin - so pass ``shift=True`` before using :func:`k_extent`, which
-    is built for a shifted (``fftshift``) array.
+    PHOENIX stores ``*_fft`` (and ``fft_mask``) **shifted**: the DC bin sits at
+    ``[N//2, N//2]``, already in the order :func:`k_extent` expects.  So for a
+    new file leave ``shift=False`` (the default, meaning "already shifted").
+    Only a file written by an old, unshifted PHOENIX needs ``shift=True``, which
+    applies ``np.fft.fftshift`` before the magnitude is formed.
     """
     if native:
         data = np.abs(np.fft.fftshift(field) if shift else field) ** 2

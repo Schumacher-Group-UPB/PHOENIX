@@ -3,6 +3,8 @@
 #include <vector>
 #include <iostream>
 #include <iomanip>
+#include <cstdlib>
+#include <cctype>
 #include <stdexcept>
 #include "misc/escape_sequences.hpp"
 #include "misc/commandline_io.hpp"
@@ -150,10 +152,35 @@ bool PHOENIX::CLIO::globMatch( const std::string& pattern, const std::string& te
     return p == pattern.size();
 }
 
+namespace {
+/** @brief True when @p s is a negative quantity ("-4", "-4.0ps", "-.5e2mum^2"). */
+bool isSignedNumber( const std::string& s ) {
+    if ( s.size() < 2 || s[0] != '-' ) return false;
+    const char* begin = s.c_str();
+    char*       end   = nullptr;
+    std::strtod( begin, &end );
+    if ( end == begin ) return false;
+    // A unit suffix may follow the number ("-4ps", "-0.1mum^2").
+    for ( const char* p = end; *p; ++p )
+        if ( !( std::isalpha( (unsigned char)*p ) || *p == '^' || std::isdigit( (unsigned char)*p ) ) ) return false;
+    return true;
+}
+} // namespace
+
 int PHOENIX::CLIO::keywordBlockEnd( int argc, char** argv, int begin ) {
     int i = begin;
-    // A bare "-" is a value (e.g. stdin), not the start of the next flag.
-    while ( i < argc && !( argv[i][0] == '-' && std::string( argv[i] ) != "-" ) ) i++;
+    // A dash-prefixed token is the next flag UNLESS it is a complete number: a
+    // signed value such as `center -4 -2`, `threshold -0.1` or
+    // `--benchmark from -5` must stay inside the block. A bare "-" is also a
+    // value (stdin). Without this rule a negative value silently truncates the
+    // block and drops every keyword that follows it.
+    const auto is_flag = []( const char* t ) {
+        const std::string s( t ? t : "" );
+        if ( s.empty() || s[0] != '-' ) return false;
+        if ( s == "-" ) return false;
+        return !isSignedNumber( s );
+    };
+    while ( i < argc && !is_flag( argv[i] ) ) i++;
     return i;
 }
 

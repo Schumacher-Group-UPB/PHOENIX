@@ -113,19 +113,35 @@ static void testQuantityScaling() {
 
     CHECK( parseQuantity( us, "1mm", lengthBase, out, err, &conv ), "1mm parses" );
     CHECK( near( out, 1000.0 ), "1mm -> 1000 mum" );
+    CHECK( out == 1000.0, "1mm -> exactly 1000 mum" );
     CHECK( conv.applied && conv.unitText == "mm" && near( conv.factor, 1000.0 ), "conversion recorded" );
 
     CHECK( parseQuantity( us, "0.5mm", lengthBase, out, err ), "0.5mm parses" );
     CHECK( near( out, 500.0 ), "0.5mm -> 500 mum" );
+    CHECK( out == 500.0, "0.5mm -> exactly 500 mum" );
+
+    // Power-of-ten prefixes are shifted on the DECIMAL: bit-exact, never a
+    // nearest-double product.
+    CHECK( parseQuantity( us, "0.02mm", lengthBase, out, err ), "0.02mm parses" );
+    CHECK( out == 20.0, "0.02mm -> exactly 20 mum" );
 
     CHECK( parseQuantity( us, "254mum", lengthBase, out, err ), "254mum parses" );
     CHECK( near( out, 254.0 ), "254mum -> 254 mum" );
+    CHECK( out == 254.0, "254mum -> exactly 254 mum" );
+
+    // A non-power-of-ten factor (0.0254 m) snaps to the clean decimal 25400.
+    CHECK( parseQuantity( us, "1in", lengthBase, out, err ), "1in parses" );
+    CHECK( out == 25400.0, "1in -> exactly 25400 mum" );
 
     CHECK( parseQuantity( us, "1ns", timeBase, out, err ), "1ns parses" );
     CHECK( near( out, 1000.0 ), "1ns -> 1000 ps" );
 
+    CHECK( parseQuantity( us, "0.03ns", timeBase, out, err ), "0.03ns parses" );
+    CHECK( out == 30.0, "0.03ns -> exactly 30 ps" );
+
     CHECK( parseQuantity( us, "1fs", timeBase, out, err ), "1fs parses" );
     CHECK( near( out, 1e-3 ), "1fs -> 0.001 ps" );
+    CHECK( out == 0.001, "1fs -> exactly 0.001 ps" );
 
     // Compound declared unit: a bare number is in it; a suffixed value scales.
     auto gcUnit = us.parse( "eV*mum^2", err );

@@ -116,7 +116,18 @@ struct ModeTrackSpec {
     std::string matrix;            ///< State matrix name.
     std::string reference_file;    ///< PHOENIX matrix file holding the reference mode.
     std::string tag;               ///< Output label.
-    std::string comp = "abs";      ///< Reserved component selector (accepted; projection is complex).
+    /**
+     * @brief Field transform applied to the state before projection.
+     *
+     * `abs` (the documented default) / `abs2` / `re` / `im` (and the `real`/`imag`
+     * aliases) first map the state to a real value, which is then projected onto the
+     * (unchanged) complex reference; any other token keeps the raw complex field (the
+     * behaviour before the selector was honoured). The state norm in the population
+     * uses the transformed value, so the population stays in [0, 1]. The reference is
+     * never transformed, and the reported overlap is <T(psi)|ref> with T the selected
+     * transform; for the real transforms it is real up to rounding, so `phase` is 0 or pi.
+     */
+    std::string comp = "abs";
     int every = 1;                 ///< Sample every N cadence hits.
     std::string out_suffix = "mode";
 };
@@ -134,7 +145,7 @@ struct TopologySeriesView {
     double center_x = 0.0, center_y = 0.0; ///< region centre (physical).
     double radius = 0.0;                   ///< region radius (0 = whole grid).
     const std::vector<double>* times        = nullptr; ///< sample times (ps).
-    const std::vector<double>* total_charge = nullptr; ///< net charge in the region.
+    const std::vector<double>* total_charge = nullptr; ///< sum of the kept vortices' charges.
     const std::vector<double>* vortex_count = nullptr; ///< vortex count in the region.
     const std::vector<double>* winding      = nullptr; ///< winding number of the region loop (0 when none).
     const std::vector<std::vector<Vortex>>* vortices = nullptr; ///< detected vortices per sample.
@@ -568,10 +579,17 @@ class AnalysisEngine {
         TopologyTrackSpec              spec;    ///< the spec this state was built from
         int                            counter = 0;
         std::vector<double>            times;         ///< sample times
-        std::vector<double>            total_charge;  ///< net charge in the region
+        std::vector<double>            total_charge;  ///< sum of the charges of the kept vortices
         std::vector<double>            vortex_count;  ///< vortices in the region
         std::vector<double>            winding;       ///< winding of the region loop (0 if none)
         std::vector<std::vector<Vortex>> vortices;    ///< detected vortices per sample
+        /**
+         * @brief Continuity track id of each vortex, parallel to `vortices`.
+         *
+         * `vortex_track_ids[i][k]` is the `VortexTrack::id` that `vortices[i][k]` was
+         * assigned to in commit(), so the per-vortex CSV can carry a real track column.
+         */
+        std::vector<std::vector<int>>  vortex_track_ids;
         std::vector<VortexTrack>       tracks;        ///< continuity-tracked trajectories
         int                            next_track_id = 1; ///< next trajectory id
         bool                           runtime_only = false; ///< GUI-added: never exported

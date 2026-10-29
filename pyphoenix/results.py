@@ -43,12 +43,15 @@ MANIFEST_NAME = "manifest.json"
 #: The per-run sidecar pyphoenix writes (the argv as typed, binary, timing).
 SIDECAR_NAME = "pyphoenix.json"
 
-#: Directories that never hold a run, pruned from every scan.
+#: Directories that never hold a run, pruned from every scan.  History/interval
+#: matrices live in ``matrices/<batch>/``; ``timeoutput`` is the legacy spelling
+#: of the same thing.
 _PRUNE = {
     ".git",
     ".ipynb_checkpoints",
     "__pycache__",
     "analysis",
+    "matrices",
     "node_modules",
     "snapshots",
     "timeoutput",
@@ -83,29 +86,49 @@ def _read_json(path: Path) -> dict:
 
 
 def _split_args(text: str) -> list[str]:
-    """Split a runstring into argv tokens, honouring simple quoting.
+    """Split a runstring into argv tokens, honouring the solver's quoting.
 
-    Deliberately not :mod:`shlex`: a Windows path inside quotes must keep its
-    backslashes, and shlex's POSIX mode would eat them.
+    Double-quoted segments stay one token (an empty ``""`` token is kept) and
+    inside them ``\\"`` / ``\\\\`` are unescaped, mirroring
+    ``CLIO::tokenizeConfigLine`` / ``CLIO::quoteArg`` so a spec line written by
+    pyphoenix reads back as the same argument list.
+
+    Deliberately not :mod:`shlex`: outside quotes a backslash is literal, so a
+    Windows path keeps all of its separators, and single quotes are accepted
+    only as plain quoting characters (no backslash escaping inside them).
     """
     out: list[str] = []
     token: list[str] = []
+    has = False
     quote: Optional[str] = None
-    for char in text:
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
         if quote is not None:
+            if quote == '"' and char == "\\" and index + 1 < length:
+                following = text[index + 1]
+                if following in '"\\':
+                    token.append(following)
+                    index += 2
+                    continue
             if char == quote:
                 quote = None
             else:
                 token.append(char)
         elif char in "\"'":
             quote = char
+            has = True
         elif char.isspace():
-            if token:
+            if has:
                 out.append("".join(token))
                 token = []
+                has = False
         else:
             token.append(char)
-    if token:
+            has = True
+        index += 1
+    if has:
         out.append("".join(token))
     return out
 
@@ -200,6 +223,22 @@ def _config_from_args(args: Sequence[str]) -> dict[str, list[str]]:
     }
 
 
+def _config_from_runstring(text: str, args: Sequence[str]) -> dict[str, list[str]]:
+    """Effective configuration: *args* spelling first, then the canonical runstring.
+
+    PHOENIX's ``toRunstring()`` expands what the solver actually resolved, so the
+    canonical text carries values that were never typed (``--N``, ``--L``,
+    ``--tmax``, ``--boundary``, the system defaults).  Merging it under the argv
+    keeps the keys the user typed exactly as typed while adding the resolved
+    configuration for everything else.  Merging never overwrites an argv key:
+    the argv that was launched is the authority.
+    """
+    merged = _config_from_args(args)
+    for key, values in _config_from_args(_split_args(text)).items():
+        merged.setdefault(key, values)
+    return merged
+
+
 def _normalised(value) -> tuple:
     """Comparison key: numbers by value, everything else case-insensitively."""
     number = _is_number(str(value))
@@ -219,6 +258,36 @@ def _value_equal(actual, wanted) -> bool:
 
 def _format_number(value: float) -> str:
     return ("%g" % value) if abs(value) < 1e6 else ("%.6g" % value)
+
+
+def _boundary_axes(boundary) -> list[str]:
+    """Boundary axis specs from whatever shape the manifest recorded.
+
+    Three spellings exist in the wild: the legacy ``["periodic", "periodic"]``,
+    a spec per axis such as ``["absorber 0.5", "zero"]``, and the same tokens
+    fully split as ``["absorber", "0.5", "zero"]``.  No shape is privileged: a
+    bare ``absorber`` followed by its coefficient is folded into one axis spec
+    so all three normalise to the same list (``["absorber 0.5", "zero"]``).
+    Unknown specs are passed through unchanged rather than guessed at.
+    """
+    if isinstance(boundary, str):
+        entries = [boundary]
+    elif isinstance(boundary, (list, tuple)):
+        entries = [str(item) for item in boundary]
+    else:
+        return []
+    axes: list[str] = []
+    index = 0
+    while index < len(entries):
+        item = entries[index].strip()
+        if item.lower() == "absorber" and index + 1 < len(entries):
+            axes.append((item + " " + entries[index + 1].strip()).strip())
+            index += 2
+            continue
+        if item:
+            axes.append(item)
+        index += 1
+    return axes
 
 
 def _clip(text: str, width: int = 34) -> str:
@@ -255,6 +324,20 @@ def _has_outputs(path: Path) -> bool:
         )
     except OSError:
         return False
+
+
+def _matrix_frame_files(directory: Path) -> list[Path]:
+    """Matrix files sitting directly in a history directory (not recursive)."""
+    try:
+        return [
+            path
+            for path in directory.iterdir()
+            if path.is_file()
+            and path.suffix.lower() in MATRIX_SUFFIXES
+            and path.name.lower() not in _TABLES
+        ]
+    except OSError:
+        return []
 
 
 def is_complete(path: PathLike) -> bool:
@@ -402,18 +485,29 @@ class Result:
 
     @property
     def args(self) -> list[str]:
-        """The argument list this run was launched with (empty when unknown)."""
+        """The argument list as typed/recorded (empty when unknown)."""
         return list(self._args)
 
     @property
     def config(self) -> dict[str, list[str]]:
-        """A dictionary *view* of :attr:`args` (``key -> raw values``).
+        """The *effective* configuration as ``key -> raw values``.
 
-        No defaults, no schema, no normalization: it exists so a scan can be
-        filtered by a flag or system parameter, nothing more.
+        The argv as launched (:attr:`args`) is the base, so what you typed keeps
+        its spelling and its text.  When PHOENIX's manifest carries a canonical
+        ``runstring``, the values it resolved are merged in for keys the argv
+        does not mention: the expanded system defaults, and the resolved
+        ``N``/``L``/``tmax``/``boundary`` even when they were not typed.  An argv
+        key is never overwritten by the runstring.
+
+        There is still no schema: values stay text, a scalar flag keeps the
+        last-wins rule, and a structured flag keeps all of its values.
         """
         if self._config is None:
-            self._config = _config_from_args(self._args)
+            runstring = self.manifest.get("runstring")
+            if isinstance(runstring, str) and runstring.strip():
+                self._config = _config_from_runstring(runstring, self._args)
+            else:
+                self._config = _config_from_args(self._args)
         return self._config
 
     def _config_values(self, key: str) -> list[str]:
@@ -452,8 +546,8 @@ class Result:
             add("N", value)
         for value in grid.get("L") or []:
             add("L", value)
-        for value in grid.get("boundary") or []:
-            add("boundary", value)
+        for axis in _boundary_axes(grid.get("boundary")):
+            add("boundary", axis)
         for key, value in self.batch.items():
             add(key, value)
         for key, value in self.launch.items():
@@ -642,26 +736,67 @@ class Result:
             and path.name.lower() not in _TABLES
         )
 
-    def _history_dir(self) -> Optional[Path]:
-        base = Path(self.path)
-        candidates = [base / "timeoutput"]
-        candidates.extend(sorted(base.glob("*timeoutput")))
-        for candidate in candidates:
-            if candidate.is_dir():
-                return candidate
-        return None
+    def _history_dirs(self) -> list[tuple[str, Path]]:
+        """``(batch, directory)`` pairs that may hold history frames.
 
-    def history_files(self, name: Optional[str] = None) -> list[Path]:
+        The current layout is ``<run>/matrices/<batch>/``; a run written without
+        a batch directory is reported as the batch ``"matrices"``.  Legacy
+        ``<run>/timeoutput`` and ``<run>*timeoutput`` (the old ``--outputName``
+        prefix form) are still read and reported under their directory name, so
+        runs written before the move keep working.  The pairs are sorted by
+        batch name.
+        """
+        base = Path(self.path)
+        found: list[tuple[str, Path]] = []
+        root = base / "matrices"
+        if root.is_dir():
+            try:
+                children = sorted(
+                    (child for child in root.iterdir() if child.is_dir()),
+                    key=lambda path: path.name.casefold(),
+                )
+            except OSError:
+                children = []
+            for child in children:
+                if child.name.startswith(".") or child.name in _PRUNE:
+                    continue
+                found.append((child.name, child))
+            found.append(("matrices", root))
+        legacy = {base / "timeoutput"}
+        legacy.update(base.glob("*timeoutput"))
+        for candidate in legacy:
+            if candidate.is_dir():
+                found.append((candidate.name, candidate))
+        found.sort(key=lambda item: item[0].casefold())
+        return found
+
+    def history_batches(self) -> list[str]:
+        """Batch names that hold history frames, in sorted order.
+
+        A batch is one invocation's ``matrices/<batch>/`` directory; a legacy run
+        reports its ``timeoutput`` directory name instead.  Pass one of these to
+        ``history_files(..., batch=...)`` to read a single invocation.
+        """
+        return [
+            batch
+            for batch, directory in self._history_dirs()
+            if _matrix_frame_files(directory)
+        ]
+
+    def history_files(
+        self, name: Optional[str] = None, batch: Optional[str] = None
+    ) -> list[Path]:
         """Matrix files written by ``--historyMatrix``, in time order.
 
-        Pass *name* (e.g. ``"psi"`` or ``"psi_plus"``) when more than one
-        matrix was selected for output; otherwise every history matrix is
-        returned.
-        """
-        directory = self._history_dir()
-        if directory is None:
-            return []
+        Frames live in ``<run>/matrices/<batch>/`` (or the legacy
+        ``<run>/timeoutput/``): batches are read in sorted order and, within a
+        batch, frames in time order.  Without *batch* every batch is included, so
+        a single-batch run reads exactly as before.
 
+        Pass *name* (e.g. ``"psi"`` or ``"psi_plus"``) when more than one matrix
+        was selected for output; otherwise every history matrix is returned.
+        :meth:`history_batches` lists the available batch names.
+        """
         def frame_time(path: Path) -> Optional[float]:
             try:
                 return float(path.stem.rsplit("_", 1)[-1])
@@ -675,19 +810,32 @@ class Result:
                 return True
             return path.stem.rsplit("_", 1)[0] == name
 
-        return sorted(
-            (path for path in directory.iterdir() if matches(path)),
-            key=lambda path: frame_time(path) if frame_time(path) is not None else float("inf"),
-        )
+        out: list[Path] = []
+        for batch_name, directory in self._history_dirs():
+            if batch is not None and batch_name != batch:
+                continue
+            out.extend(
+                sorted(
+                    (path for path in _matrix_frame_files(directory) if matches(path)),
+                    key=lambda path: (
+                        frame_time(path) if frame_time(path) is not None else float("inf")
+                    ),
+                )
+            )
+        return out
 
-    def history(self, name: Optional[str] = None) -> list[np.ndarray]:
-        """History frames as arrays (time order), optionally for one matrix."""
-        return [load_matrix(path) for path in self.history_files(name)]
+    def history(
+        self, name: Optional[str] = None, batch: Optional[str] = None
+    ) -> list[np.ndarray]:
+        """History frames as arrays (time order), optionally for one matrix/batch."""
+        return [load_matrix(path) for path in self.history_files(name, batch)]
 
-    def history_times(self, name: Optional[str] = None) -> list[Optional[float]]:
+    def history_times(
+        self, name: Optional[str] = None, batch: Optional[str] = None
+    ) -> list[Optional[float]]:
         """Frame times parsed from the history filenames."""
         times: list[Optional[float]] = []
-        for path in self.history_files(name):
+        for path in self.history_files(name, batch):
             try:
                 times.append(float(path.stem.rsplit("_", 1)[-1]))
             except ValueError:
@@ -718,12 +866,12 @@ class Result:
         if grid:
             size = grid.get("N") or []
             length = grid.get("L") or []
-            boundary = grid.get("boundary") or []
+            boundary = _boundary_axes(grid.get("boundary"))
             line = "  grid       %s" % " x ".join(str(value) for value in size)
             if length:
                 line += ", L = %s" % " x ".join(_format_number(float(value)) for value in length)
             if boundary:
-                line += ", %s" % "/".join(str(value) for value in boundary)
+                line += ", %s" % ", ".join(boundary)
             print(line)
         identity = []
         if self.precision:
@@ -759,10 +907,14 @@ class Result:
         history = self.history_files()
         if history:
             names = sorted({path.stem.rsplit("_", 1)[0] for path in history})
-            print("  history    %d frame(s): %s" % (len(history), ", ".join(names)))
+            batches = self.history_batches()
+            print(
+                "  history    %d frame(s) in %s: %s"
+                % (len(history), ", ".join(batches), ", ".join(names))
+            )
 
         if self.args:
-            print("  config")
+            print("  args")
             for line in textwrap.wrap(" ".join(self.args), 96):
                 print("    %s" % line)
 

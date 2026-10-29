@@ -99,11 +99,14 @@ struct KernelStats {
 /**
  * @brief The whole-step roofline.
  *
- * Derived from the per-kernel stats plus the measured device bandwidth. Every
- * field is 0 when it could not be determined.
+ * Derived from the per-kernel stats plus the device bandwidth recorded by the
+ * probe. `peak_gbs` is the MEASURED copy bandwidth, or an explicit
+ * `--benchmark peak` override (a datasheet figure); it is never the datasheet
+ * number the device report prints. Every field is 0 when it could not be
+ * determined.
  */
 struct Roofline {
-    double        peak_gbs = 0.0;        ///< Measured achievable bandwidth.
+    double        peak_gbs = 0.0;        ///< Measured (or overridden) achievable bandwidth.
     std::uint64_t bytes_per_step = 0;    ///< Sum over kernels of bytes x calls/step.
     double        step_us = 0.0;         ///< Summed kernel time for one step.
     double        theoretical_it_s = 0.0;///< bytes_per_step at peak_gbs.
@@ -147,12 +150,27 @@ struct Metadata {
     double      measured_it_s = 0.0;
     /** @brief One-time preparation cost excluded from @ref measured_it_s, in seconds. */
     double      preparation_s = 0.0;
+    /**
+     * @brief True when the roofline's bandwidth is an explicit `--benchmark peak`
+     *        (datasheet/override) rather than the startup measured copy probe.
+     *
+     * Exports label the `%measured_peak` column's basis with this, so a datasheet
+     * score is never mistaken for a measurement on this machine.
+     */
+    bool        peak_is_override = false;
 };
 
 /** @brief How to reduce the TimeIt instrumentation into stats. */
 struct AggregateOptions {
     std::string filter;          ///< Kernel-name glob, case-insensitive, '*' and '?' ("" = all).
-    int         warmup = 0;      ///< Discard the first N samples per kernel.
+    /**
+     * @brief Discard the first N samples per kernel.
+     *
+     * The LAST sample is always kept: a short run whose sample count is below
+     * @p warmup still produces a one-sample breakdown instead of dropping the
+     * kernel entirely.
+     */
+    int         warmup = 0;
     int         max_samples = 0; ///< Keep only the last N samples (0 = all remaining).
 };
 

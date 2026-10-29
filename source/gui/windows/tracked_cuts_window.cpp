@@ -230,14 +230,18 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                     header.push_back( fmt( x0 + ( c + 0.5 ) * dx, "%.6g" ) );
 
                 const int n = (int)tc.times.size();
+                bool do_abs2 = false;
+                const auto* frames = srcFor( tc, do_abs2 );
                 std::vector<std::vector<std::string>> rows;
                 rows.reserve( (size_t)n );
+                const std::vector<float> empty_frame; ///< fallback if a component deque lags times
                 for ( int r = 0; r < n; ++r ) {
                     std::vector<std::string> row{ fmt( (double)tc.times[r], "%g" ) };
+                    const auto& fr = ( r < (int)frames->size() ) ? ( *frames )[(size_t)r] : empty_frame;
                     for ( int c = 0; c < tc.slice_len; ++c ) {
-                        const double v = ( r < (int)tc.frames_abs.size() && c < (int)tc.frames_abs[r].size() )
-                                         ? (double)tc.frames_abs[r][c] : 0.0;
-                        row.push_back( fmt( v, "%g" ) );
+                        float v = ( c < (int)fr.size() ) ? fr[(size_t)c] : 0.f;
+                        if ( do_abs2 ) v *= v;
+                        row.push_back( fmt( (double)v, "%g" ) );
                     }
                     rows.push_back( std::move( row ) );
                 }
@@ -256,7 +260,7 @@ void TrackedCutsWindow::render( GuiContext& ctx ) {
                 last_export_ = "No tracked cut to export";
         }
         if ( ImGui::IsItemHovered() )
-            ImGui::SetTooltip( "Export each tracked cut to a CSV file (abs values, rows=time, cols=position)" );
+            ImGui::SetTooltip( "Export each tracked cut to a CSV file (selected component, rows=time, cols=position)" );
         ImGui::SameLine();
         if ( accentButton( ICON_FLOPPY "  Save PNG##kymo_png" ) ) {
             const std::string saved = saveWindowPng( ctx, "kymograph", "cuts", "heatmap", (double)sys.p.t );

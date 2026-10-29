@@ -6,7 +6,7 @@ One small notebook per feature. Each one takes a single flag (or a single,
 tightly related group of flags) from `PHOENIX --helpVerbose`, runs it on a grid
 small enough to finish in seconds, and plots **everything the solver wrote**:
 the matrices, `scalar.txt`, `times.txt`, every CSV in `analysis/`, the
-`timeoutput/` history frames and the recorded `manifest.json` identity.
+`matrices/<batch>/` history frames and the recorded `manifest.json` identity.
 
 They are the reference for *what a flag does and what it looks like*, not for
 research results - for those see [`../reproductions/`](../reproductions/README.md),
@@ -17,6 +17,7 @@ and for performance figures [`../benchmark/`](../benchmark/README.md).
 ./bin/PHOENIX -hv              # all sections, full text
 ./bin/PHOENIX -hv envelope     # one section
 ./bin/PHOENIX -hv tmax jit     # flags by name
+./bin/PHOENIX -hv gpscalar     # one system's own System section
 ./bin/PHOENIX -hv --markdown   # the same as a Markdown table
 ```
 
@@ -45,13 +46,13 @@ help text you were reading.
 | Notebook | Flags | What it shows |
 |---|---|---|
 | [`systems_overview`](01_system/systems_overview.ipynb) | `--system`, `-- Units --` suffixes | the three built-in systems (`nlse2d`, `gpscalar`, `gptetm`) side by side: components, reservoir, and unit-suffixed values such as `--L 1mm` |
-| [`custom_system_and_observables`](01_system/custom_system_and_observables.ipynb) | `--system ./file.system`, `-- Observables --` | author your own system file, declare observables, read `analysis/observable_*.csv`; why `--trackEnergy` writes nothing for the built-ins |
+| [`custom_system_and_observables`](01_system/custom_system_and_observables.ipynb) | `--system ./file.system`, `-- Observables --` | author your own system file, declare observables, read `analysis/observable_*.csv` (and a `scalar.txt` column) |
 
 ### 02 - Grid & geometry
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`grid_and_boundary`](02_grid/grid_and_boundary.ipynb) | `--N`, `--L`, `--boundary` | resolution and box size at fixed physics; periodic vs zero boundaries (wrapping vs reflection), and the norm drift each causes |
+| [`grid_and_boundary`](02_grid/grid_and_boundary.ipynb) | `--N`, `--L`, `--boundary` | resolution and box size at fixed physics; periodic wrapping vs a reflecting `zero` wall vs an `absorber <c>` impedance wall, and what each does to the norm |
 
 ### 03 - Time integration
 

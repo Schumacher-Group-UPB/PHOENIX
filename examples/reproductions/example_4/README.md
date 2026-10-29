@@ -77,9 +77,9 @@ from the requested number of samples, `(t_max - t_av)/samples_per_simulation`,
 and rounded to the time step. Frames are full-grid complex128 `.npy` files of
 about 1 MB each at $256^2$; the default campaign
 (15 amplitudes x 5 runs x ~200 frames) therefore writes roughly 15 GB under
-`runs/mc_NNN/timeoutput`. Finished simulations are skipped on a rerun and the
-ensemble averages are cached in `runs/analysis_cache.npz`; delete that file (or
-rerun with `skip_existing=False`) to force a fresh analysis.
+`runs/mc_NNN/matrices/batch_000`. Finished simulations are skipped on a rerun
+and the ensemble averages are cached in `runs/analysis_cache.npz`; delete that
+file (or rerun with `skip_existing=False`) to force a fresh analysis.
 
 PHOENIX performed $2250$ samples with GPU acceleration, requiring approximately 60 hours of computation. Each sample took 95 seconds on an NVIDIA RTX 4090 GPU. PHOENIX's computational efficiency allows for comprehensive statistical analyses and is extendable to quantum state tomography and density matrix reconstruction, as demonstrated in recent studies.
 

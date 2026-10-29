@@ -10,8 +10,16 @@ import pytest
 import pyphoenix as px
 
 
-def _manifest(*, created="2026-01-01T00:00:00Z", grid=(8, 8), outputs=("psi",), system="gpscalar"):
-    return {
+def _manifest(
+    *,
+    created="2026-01-01T00:00:00Z",
+    grid=(8, 8),
+    outputs=("psi",),
+    system="gpscalar",
+    boundary=("absorber 0.5", "zero"),
+    runstring=None,
+):
+    document = {
         "schema": 1,
         "phoenix_version": "test",
         "created": created,
@@ -21,7 +29,7 @@ def _manifest(*, created="2026-01-01T00:00:00Z", grid=(8, 8), outputs=("psi",), 
         "grid": {
             "N": list(grid),
             "L": [20.0, 20.0],
-            "boundary": ["periodic", "periodic"],
+            "boundary": [boundary] if isinstance(boundary, str) else list(boundary),
             "subgrids": [1, 1],
         },
         "iterator": "RK4",
@@ -34,6 +42,9 @@ def _manifest(*, created="2026-01-01T00:00:00Z", grid=(8, 8), outputs=("psi",), 
             "history": False,
         },
     }
+    if runstring is not None:
+        document["runstring"] = runstring
+    return document
 
 
 def _make_run(
@@ -46,12 +57,23 @@ def _make_run(
     manifest=True,
     launch=None,
     grid=(8, 8),
+    boundary=("absorber 0.5", "zero"),
+    runstring=None,
 ):
     path = root / name
     path.mkdir(parents=True)
     if manifest:
         (path / "manifest.json").write_text(
-            json.dumps(_manifest(created=created, outputs=outputs, grid=grid)), encoding="utf-8"
+            json.dumps(
+                _manifest(
+                    created=created,
+                    outputs=outputs,
+                    grid=grid,
+                    boundary=boundary,
+                    runstring=runstring,
+                )
+            ),
+            encoding="utf-8",
         )
     if outputs:
         np.save(path / "psi.npy", np.eye(2), allow_pickle=False)
@@ -225,6 +247,9 @@ def test_history_and_analysis_are_not_mistaken_for_runs(tmp_path):
     history = path / "timeoutput"
     history.mkdir()
     np.save(history / "psi_0.1.npy", np.eye(2), allow_pickle=False)
+    batch = path / "matrices" / "000"
+    batch.mkdir(parents=True)
+    np.save(batch / "psi_0.2.npy", np.eye(2), allow_pickle=False)
     analysis = path / "analysis"
     analysis.mkdir()
     (analysis / "psi_stats.csv").write_text("time_ps,max_abs\n0,1\n", encoding="utf-8")
@@ -356,7 +381,35 @@ def test_metadata_is_searchable_without_arguments(tmp_path):
     assert len(runs.get(seed=7)) == 1
     assert len(runs.get(N=64)) == 1
     assert len(runs.get(N=65)) == 0
-    assert len(runs.get(boundary="periodic")) == 1
+    assert len(runs.get(boundary="zero")) == 1
+    assert len(runs.get(boundary="absorber 0.5")) == 1
+    assert len(runs.get(boundary="periodic")) == 0
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        ["absorber 0.5", "zero"],
+        ["absorber", "0.5", "zero"],
+        ("absorber 0.5", "zero"),
+    ],
+)
+def test_boundary_specs_normalise_per_axis(tmp_path, boundary):
+    _make_run(tmp_path, "run_001", boundary=boundary)
+
+    result = px.results(tmp_path).one()
+    assert result.metadata["boundary"] == ["absorber 0.5", "zero"]
+    assert len(px.results(tmp_path).get(boundary="zero")) == 1
+    assert len(px.results(tmp_path).get(boundary="absorber 0.5")) == 1
+
+
+def test_boundary_tolerates_other_shapes(tmp_path):
+    _make_run(tmp_path, "legacy", boundary=["periodic", "periodic"])
+    _make_run(tmp_path, "single", boundary="zero")
+
+    runs = px.results(tmp_path)
+    assert runs.get("legacy").one().metadata["boundary"] == ["periodic", "periodic"]
+    assert runs.get("single").one().metadata["boundary"] == ["zero"]
 
 
 # ---------------------------------------------------------------------------
@@ -371,8 +424,8 @@ def test_result_loads_matrices_tables_analysis_and_history(tmp_path):
     analysis = path / "analysis"
     analysis.mkdir()
     (analysis / "psi_norm_stats.csv").write_text("time_ps,max_abs\n0,1\n", encoding="utf-8")
-    history = path / "timeoutput"
-    history.mkdir()
+    history = path / "matrices" / "000"
+    history.mkdir(parents=True)
     for time in ("0.200000", "0.100000"):
         np.save(history / ("psi_" + time + ".npy"), np.full((1, 1), float(time)),
                 allow_pickle=False)
@@ -387,9 +440,54 @@ def test_result_loads_matrices_tables_analysis_and_history(tmp_path):
     np.testing.assert_array_equal(result.load_table()["t"], [0.0])
     np.testing.assert_array_equal(result.load_analysis("psi_norm_stats")["max_abs"], [1.0])
     assert set(result.load_analysis()) == {"psi_norm_stats"}
+    assert result.history_batches() == ["000"]
     assert result.history_times("psi") == [0.1, 0.2]
     assert [float(frame[0, 0]) for frame in result.history("psi")] == [0.1, 0.2]
     assert len(result.history()) == 4
+
+
+def test_history_reads_every_batch_in_sorted_order(tmp_path):
+    path = _make_run(tmp_path, "results")
+    for batch, times in (("000", ("0.1",)), ("001", ("0.3", "0.2"))):
+        directory = path / "matrices" / batch
+        directory.mkdir(parents=True)
+        for time in times:
+            np.save(directory / ("psi_" + time + ".npy"), np.full((1, 1), float(time)),
+                    allow_pickle=False)
+
+    result = px.results(tmp_path).one()
+
+    assert result.history_batches() == ["000", "001"]
+    assert [frame.parent.name for frame in result.history_files("psi")] == ["000", "001", "001"]
+    assert result.history_times("psi") == [0.1, 0.2, 0.3]
+    assert result.history_times("psi", batch="001") == [0.2, 0.3]
+    assert result.history_times("psi", "001") == [0.2, 0.3]
+    assert result.history_times("psi", batch="002") == []
+
+
+def test_history_falls_back_to_legacy_timeoutput(tmp_path):
+    path = _make_run(tmp_path, "results")
+    legacy = path / "timeoutput"
+    legacy.mkdir()
+    for time in ("0.1", "0.2"):
+        np.save(legacy / ("psi_" + time + ".npy"), np.full((1, 1), float(time)),
+                allow_pickle=False)
+    prefixed = path / "run_timeoutput"
+    prefixed.mkdir()
+    np.save(prefixed / "psi_0.3.npy", np.full((1, 1), 0.3), allow_pickle=False)
+
+    result = px.results(tmp_path).one()
+
+    assert result.history_batches() == ["run_timeoutput", "timeoutput"]
+    assert result.history_times("psi", batch="timeoutput") == [0.1, 0.2]
+    assert result.history_times("psi", batch="run_timeoutput") == [0.3]
+    assert len(result.history_files()) == 3
+
+
+def test_history_without_frames_is_empty(tmp_path):
+    result = px.results(_make_run(tmp_path, "results")).one()
+    assert result.history_batches() == []
+    assert result.history_files() == []
 
 
 def test_load_does_not_fall_back_to_a_child_matrix(tmp_path):
@@ -437,6 +535,19 @@ def test_result_summary_reports_shapes_and_config(scan, capsys):
     assert "gpscalar" in output
     assert "2x2" in output
     assert "--tmax" in output
+    assert "absorber 0.5, zero" in output
+
+
+def test_result_summary_lists_history_batches(tmp_path, capsys):
+    path = _make_run(tmp_path, "results")
+    batch = path / "matrices" / "000"
+    batch.mkdir(parents=True)
+    np.save(batch / "psi_0.1.npy", np.eye(2), allow_pickle=False)
+
+    px.results(tmp_path).one().summary()
+    output = capsys.readouterr().out
+    assert "history" in output
+    assert "1 frame(s) in 000: psi" in output
 
 
 def test_to_dicts(scan):
@@ -469,6 +580,45 @@ def test_config_view_keeps_raw_cli_values(scan):
     assert config["--tmax"] == ["2000"]
     assert "-headless" in config
     assert config["--system"] == ["gpscalar"]
+    # These fixtures have no canonical runstring, so nothing is invented.
+    assert "--L" not in config
+
+
+def test_config_merges_the_canonical_runstring(tmp_path):
+    path = _make_run(
+        tmp_path,
+        "results",
+        runstring=(
+            '--system gpscalar g_c 6e-06 --N 64 --L 10 12 '
+            '--boundary "absorber 0.5" zero --tmax 500 --tstep 0.01'
+        ),
+    )
+    (path / "pyphoenix.json").write_text(
+        json.dumps(_sidecar(["--system", "gpscalar", "--tmax", "500"], path)),
+        encoding="utf-8",
+    )
+
+    result = px.results(tmp_path).one()
+
+    assert result.args == ["--system", "gpscalar", "--tmax", "500"]  # what was typed
+    assert result.config["--tmax"] == ["500"]        # argv wins over the runstring
+    assert result.config["--N"] == ["64"]            # resolved, never typed
+    assert result.config["--L"] == ["10", "12"]
+    assert result.config["--boundary"] == ["absorber 0.5", "zero"]
+    assert result.config["--tstep"] == ["0.01"]
+    assert result.config["g_c"] == ["6e-06"]         # system parameter from runstring
+    # The merged view is searchable, and metadata-style queries still work.
+    assert len(px.results(tmp_path).get(tstep="0.01")) == 1
+    assert len(px.results(tmp_path).get(boundary="zero")) == 1
+
+
+def test_config_without_a_sidecar_uses_the_runstring(tmp_path):
+    _make_run(tmp_path, "results", runstring="--system gpscalar --N 32 32 --tmax 1")
+
+    result = px.results(tmp_path).one()
+    assert result.args[:2] == ["--system", "gpscalar"]
+    assert result.config["--N"] == ["32", "32"]
+    assert result.config["--tmax"] == ["1"]
 
 
 def test_split_args_preserves_quoted_spaces_and_backslashes():
@@ -476,6 +626,29 @@ def test_split_args_preserves_quoted_spaces_and_backslashes():
 
     tokens = _split_args(r'--path "C:\my results" --name x')
     assert tokens == ["--path", r"C:\my results", "--name", "x"]
+
+
+def test_split_args_unescapes_quotes_and_backslashes():
+    from pyphoenix.results import _split_args
+
+    tokens = _split_args(r'--name "say \"hi\"" --path "C:\\tmp\\x" --empty ""')
+    assert tokens == ["--name", 'say "hi"', "--path", r"C:\tmp\x", "--empty", ""]
+
+
+def test_split_args_round_trips_the_spec_writer():
+    from pyphoenix.results import _split_args
+    from pyphoenix.runner import _quote_token
+
+    args = [
+        "--system", "gpscalar",
+        "--name", "two words",
+        "--tag", 'a"b',
+        "--note", "cost #3",
+        "--path", r"C:\my results",
+        "--empty", "",
+    ]
+    line = " ".join(_quote_token(token) for token in args)
+    assert _split_args(line) == args
 
 
 def test_repeated_scalar_flag_is_last_wins():

@@ -2,6 +2,8 @@
 
 #include "dsl/kernel_format.hpp"
 #include "harness.hpp"
+#include "misc/commandline_io.hpp"
+#include "system/filehandler.hpp"
 #include "misc/print.hpp"
 #include "system/phoenix_cli.hpp"
 #include "system/system_parameters.hpp"
@@ -29,18 +31,15 @@ namespace PHOENIX::BenchRuns {
 
 namespace {
 
-std::vector<std::string> tokenize( const std::string& line ) {
-    std::vector<std::string> out;
-    std::istringstream       iss( line );
-    std::string              tok;
-    while ( iss >> tok ) out.push_back( tok );
-    return out;
-}
-
 /**
  * @brief Drop any `--path <value>` from a spec line so the batch's own per-run
- *        directory wins (the parser resolves the FIRST --path, so appending one
- *        would not override a line that already carries one).
+ *        directory wins.
+ *
+ * The file handler resolves `--path`/`--workspace`/`--outputPath` with
+ * `findInArgvLast`, so an appended `--path` would override a line's own path.
+ * Removing it anyway keeps a spec line valid on its own (a copied line writes
+ * into the batch root, not into the directory of some earlier batch) and keeps
+ * the recorded argv independent of where the line was first used.
  */
 std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
     std::vector<std::string> out;
@@ -112,7 +111,10 @@ int run( const SystemParameters& system ) {
     std::vector<std::vector<std::string>> configs;
     std::string line;
     while ( std::getline( spec, line ) ) {
-        auto toks = tokenize( line );
+        // Same tokenizer as every other runstring source: double-quoted
+        // segments stay one token (`--name "two words"`), `\"`/`\\` are
+        // unescaped inside quotes, and `#` outside quotes starts a comment.
+        auto toks = PHOENIX::CLIO::tokenizeConfigLine( line );
         if ( toks.empty() || toks[0][0] == '#' ) continue;
         configs.push_back( std::move( toks ) );
     }
@@ -183,6 +185,11 @@ int run( const SystemParameters& system ) {
         for ( const auto& t : stripPath( toks ) ) args.push_back( t );
         args.push_back( "--path" );
         args.push_back( run_dir );
+        // Expand `--config <file>` per spec line, exactly as process argv is
+        // expanded in main(): the file supplies the base configuration and the
+        // line's own tokens win. Without this a spec line containing --config
+        // silently ran the built-in defaults.
+        args = PHOENIX::expandConfigTokens( std::move( args ) );
 
         std::vector<char*> argv;
         argv.reserve( args.size() );
@@ -243,3 +250,4 @@ int run( const SystemParameters& system ) {
 }
 
 } // namespace PHOENIX::BenchRuns
+

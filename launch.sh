@@ -15,24 +15,27 @@ system_parameters=(
     ############################ Basic Configuration ###########################
 
     ##-------------------------- Output Parameters ---------------------------##
-    #"--output <strings>"                                                   # Keywords of matrices to output to file
-    #                                                                       # You can also specify "none" to disable all output, or "max" or "scalar" to not output matrices
-    #"--output every <X> [it|ps|s] <strings>"                               # Global cadence + keys (it=iterations, ps=sim time, s=walltime)
-    #"--output <channel> every <X> [it|ps|s]"                               # Per-channel cadence: gui|points|cuts|stats|history (multiple --output flags accumulate)
-    #"--historyMatrix zone <sx> <ex> <sy> <ey> interval <incr> time <start> end <endT>"  # History region; cadence via `--output history every ...`
+    #"--output <tokens>"                                                   # Matrices/scalar to output; an explicit token list replaces the default `mat scalar`
+    #"--output every <X> [it|ps|s] <tokens>"                               # Legacy: global cadence + keys (it=iterations, ps=sim time, s=walltime)
+    #"--output <channel> every <X> [it|ps|s]"                              # Per-channel cadence: gui|points|cuts|stats|history|series (multiple --output flags accumulate)
+    #"--output initial|final <tokens>"                                     # Explicit t = 0 / end-of-run dump
+    #"--output interval [matrices] every <X> [exactly] <tokens>"           # Periodic full-matrix series -> matrices/<batch>/series/
+    #"--output matrices [every <X>] [zone ...] [interval n] [time t0] [end t1] [batch <name>] <tokens>"  # History frames -> matrices/<batch>/
+    #"--historyMatrix [zone ...] [interval <incr>] [batch <name>]"          # Alias for `--output matrices`
     #"--outMat Scaling"                                                     # Output all matrices every output cycle, but scale their dimensions by the given factor
     #-nosfml                                                                # Disable SFML output
 
     ##------------------------- Numeric Configuration ------------------------##
     # -- Grid Configuration -- #
-    #"--N <X> <Y>"                      # Single Direction Grid Resolution
+    #"--N <X> <Y>"                      # Grid points per axis; N points span -L/2..+L/2 inclusive (see manual_binaries.md)
     #"--L <mum> <mum>"                  # X-Range in mum. The grid is calculated from -xmax to xmax
-    #"--boundary <string> <string> "    # Periodic Boundary Conditions for x and y, can be either "periodic" or "zero"
+    #"--boundary <spec> [<spec>]"       # Per-axis boundary: zero (reflecting wall), periodic, or absorber <c>; one spec applies to both axes
     # -- Temporal Configuration -- #
     #"--tmax <ps>"                      # Evaluated Time in ps
     #"--tstep <ps>"                     # Time step. If omitted, the magic time step is used
     #"-rk45"                            # Use the RK45 solver
-    #"--tol <value>"                    # Tolerance for the RK45 Solver
+    #"--tol <value>"                    # Adaptive tolerance (default 1e-4; the value in force is printed at startup)
+    #"--dt-adaptive <trigger> <dt> ..." # Deterministic dt schedule, given as trigger/dt quantity pairs
     # -- Structure -- #
     #"-tetm"                            # Use TE/TM Splitting
     
@@ -136,17 +139,10 @@ if [ ! -f "${output_path}psi_minus.txt" ]; then
     splot '${output_path}psi_fft.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT Logscale';"
     
     # History Plot
-    gnuplot "-e" "set size square; 
-    set view map;
-    set term png size 500,500; 
-    stats '${output_path}history_psi.txt' nooutput; 
-    set xrange[STATS_min_x:STATS_max_x]; 
-    set yrange[STATS_min_y:STATS_max_y]; 
-    set output '${output_path}history.png'; 
-    set multiplot layout 1,1; 
-    set xlabel 'Output Ite';
-    set ylabel 'Cut Coordinate';
-    splot '${output_path}history_psi.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History';"
+    # History frames are now one file per time step under
+    # ${output_path}matrices/<batch>/<key>_<t>.<ext> (no single history_psi.txt),
+    # so the old single-file kymograph no longer applies.
+    echo "History frames: ${output_path}matrices/"
     
     # Initial Condition
     gnuplot "-e" "set size square; 
@@ -258,23 +254,10 @@ splot '${output_path}psi_minus_fft.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t '
 splot '${output_path}psi_minus_fft.txt' u 1:2:(log(sqrt(\$3*\$3+\$4*\$4))) w pm3d t 'FFT- Logscale';"
 
 # History Plot
-gnuplot "-e" "set size square; 
-set view map;
-set term png size 1000,500; 
-set output '${output_path}history.png'; 
-set multiplot layout 1,2; 
-stats '${output_path}history_psi_plus.txt' nooutput; 
-set xrange[STATS_min_x:STATS_max_x]; 
-set yrange[STATS_min_y:STATS_max_y]; 
-set xlabel 'Output Ite';
-set ylabel 'Cut Coordinate';
-splot '${output_path}history_psi_plus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History+';
-stats '${output_path}history_psi_minus.txt' nooutput; 
-set xrange[STATS_min_x:STATS_max_x]; 
-set yrange[STATS_min_y:STATS_max_y]; 
-set xlabel 'Output Ite';
-set ylabel 'Cut Coordinate';
-splot '${output_path}history_psi_minus.txt' u 1:2:(sqrt(\$3*\$3+\$4*\$4)) w pm3d t 'History-';"
+# History frames are now one file per time step under
+# ${output_path}matrices/<batch>/<key>_<t>.<ext> (no single history_* file),
+# so the old single-file kymograph no longer applies.
+echo "History frames: ${output_path}matrices/"
 
 # Initial Condition
 gnuplot "-e" "set size square; 

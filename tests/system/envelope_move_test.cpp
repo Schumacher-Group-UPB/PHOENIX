@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "system/envelope.hpp"
@@ -81,7 +82,24 @@ static void testAutoResolution() {
 
     Envelope forced = reparse( "pump", { "1", "add", "width", "2", "2", "move", "linear", "1", "0",
                                          "compute", "cached" } );
-    CHECK( forced.resolvedComputeMode() == Envelope::ComputeMode::Cached, "explicit cached overrides a move" );
+    // Explicit `cached` + motion is an incompatible combination: move wins, so
+    // the slot resolves to device (it cannot be cached) and the raw field is
+    // normalised at parse time (finalizeLayers -> normalizeComputeMode).
+    CHECK( forced.resolvedComputeMode() == Envelope::ComputeMode::Device, "move wins over an explicit cached" );
+    CHECK( forced.compute_mode == Envelope::ComputeMode::Device, "cached + move is normalised to device at parse" );
+    // Idempotent: a second call is a no-op (and never re-warns).
+    forced.normalizeComputeMode( "pump", /*warn=*/false );
+    CHECK( forced.compute_mode == Envelope::ComputeMode::Device, "normalisation is idempotent" );
+
+    // A static explicit cached is still cached and is not rewritten.
+    Envelope still = reparse( "pump", { "1", "add", "width", "2", "2", "compute", "cached" } );
+    CHECK( still.resolvedComputeMode() == Envelope::ComputeMode::Cached, "static cached stays cached" );
+    still.normalizeComputeMode( "pump", /*warn=*/false );
+    CHECK( still.compute_mode == Envelope::ComputeMode::Cached, "static cached is not rewritten" );
+
+    // Explicit device on a static envelope stays device.
+    Envelope dev = reparse( "pump", { "1", "add", "width", "2", "2", "compute", "device" } );
+    CHECK( dev.resolvedComputeMode() == Envelope::ComputeMode::Device, "explicit device on a static slot stays device" );
 }
 
 static void testRunstringRoundtrip() {
@@ -254,6 +272,93 @@ static void testStaticMovingSplit() {
     CHECK( s2.groupSize() == 1, "two static terms still merge" );
 }
 
+// ---------------------------------------------------------------------------
+// Behaviour chain: the first term of a layer SEEDS the accumulator with a copy
+// of its own contribution (never a combination with the zero buffer), later
+// terms combine against it (adaptive -> complex -> combine). A `replace` term
+// resets the accumulated value. Flags are tested, not equality, so combined
+// masks cannot fall through silently.
+// ---------------------------------------------------------------------------
+static Envelope makeBehaviourSlot( const std::vector<std::pair<Type::real, std::string>>& terms ) {
+    Envelope e;
+    for ( const auto& t : terms )
+        e.addSpacial( t.first, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", t.second, "none" );
+    e.finalizeLayers( std::string(), /*log=*/false );
+    return e;
+}
+
+// The centre pixel of the 5x5 local grid. `local` maps the centre to (0,0), so
+// a width-1 gaussian with noDivide is exactly its amplitude there.
+static Type::complex centreValue( Envelope& e, int group = Envelope::AllGroups ) {
+    const int N = 5;
+    const Envelope::Dimensions dim( N, N, 4.0, 4.0, 1.0, 1.0 );
+    std::vector<Type::complex> buf( (std::size_t)N * N, Type::complex( 0.0, 0.0 ) );
+    e.cache.resize( e.size() ); // calculate() clears the cache at the end of a call
+    e.calculate( buf.data(), group, Envelope::Polarization::Both, dim, 0.0, true, 0.0 );
+    return buf[(std::size_t)2 * N + 2];
+}
+
+static void testBehaviourChain() {
+    std::printf( "-- unit: behaviour chain --\n" );
+
+    // First terms: each behaviour seeds the layer with its own contribution.
+    Envelope mul = makeBehaviourSlot( { { 2.0, "multiply" } } );
+    CHECK( std::abs( centreValue( mul ) - Type::complex( 2.0, 0.0 ) ) < 1e-12,
+           "a first-term multiply seeds the layer (was multiplied by zero)" );
+
+    Envelope ads = makeBehaviourSlot( { { 2.0, "adaptive" } } );
+    CHECK( std::abs( centreValue( ads ) - Type::complex( 2.0, 0.0 ) ) < 1e-12,
+           "a first-term adaptive seeds the layer (was scaled by zero)" );
+
+    Envelope cplx = makeBehaviourSlot( { { 2.0, "complex" } } );
+    CHECK( std::abs( centreValue( cplx ) - Type::complex( 0.0, 2.0 ) ) < 1e-12,
+           "a first-term complex writes i*A (was never written)" );
+
+    // Later terms combine against the seeded value.
+    Envelope addc = makeBehaviourSlot( { { 3.0, "add" }, { 2.0, "add+complex" } } );
+    CHECK( std::abs( centreValue( addc ) - Type::complex( 3.0, 2.0 ) ) < 1e-12,
+           "add+complex adds i*Re(contribution)" );
+
+    Envelope rep = makeBehaviourSlot( { { 3.0, "add" }, { 5.0, "replace" } } );
+    CHECK( std::abs( centreValue( rep ) - Type::complex( 5.0, 0.0 ) ) < 1e-12,
+           "replace resets the accumulated value instead of adding" );
+
+    Envelope mulc = makeBehaviourSlot( { { 3.0, "add" }, { 2.0, "multiply+complex" } } );
+    CHECK( std::abs( centreValue( mulc ) - Type::complex( 0.0, 6.0 ) ) < 1e-12,
+           "multiply+complex multiplies by i*A instead of falling through" );
+
+    Envelope adc = makeBehaviourSlot( { { 3.0, "add" }, { 2.0, "adaptive+complex" } } );
+    CHECK( std::abs( centreValue( adc ) - Type::complex( 3.0, 6.0 ) ) < 1e-12,
+           "adaptive+complex scales by the accumulated value, then adds it as i*Re" );
+
+    // A per-layer (group) evaluation seeds the layer too: a lone multiply term
+    // on its own buffer equals its own contribution.
+    Envelope lone = makeBehaviourSlot( { { 4.0, "multiply" } } );
+    CHECK( std::abs( centreValue( lone, 0 ) - Type::complex( 4.0, 0.0 ) ) < 1e-12,
+           "a lone layer is seeded on the per-group path" );
+
+    // A non-add term that follows another term in a moving envelope cannot share
+    // a buffer; it is downgraded to `add` (and its stored behaviour string
+    // follows), rather than silently doing nothing.
+    Envelope dm;
+    dm.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    dm.addMove( Envelope::Move::Linear, 1.0, 0.0 ); // the slot moves
+    dm.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "multiply", "none" );
+    dm.finalizeLayers( std::string(), /*log=*/false );
+    CHECK( dm.behavior.size() == 2 && dm.behavior[1] == Envelope::Behavior::Add,
+           "a non-add term after another in a moving envelope is downgraded to add" );
+    CHECK( dm.s_behavior.size() == 2 && dm.s_behavior[1] == "add", "the downgrade is reflected in the runstring" );
+
+    // A static envelope keeps its non-add behaviour (the AllGroups/host path can
+    // combine it with the preceding term).
+    Envelope st;
+    st.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "add", "none" );
+    st.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "both", "multiply", "none" );
+    st.finalizeLayers( std::string(), /*log=*/false );
+    CHECK( st.behavior.size() == 2 && st.behavior[1] == Envelope::Behavior::Multiply,
+           "a static non-add term is left alone" );
+}
+
 static void testCacheAfterKeyword() {
     std::printf( "-- unit: cache_after keyword --\n" );
     Envelope e = reparse( "pump", { "1", "add", "width", "2", "2", "move", "linear", "1", "0", "cache_after", "5" } );
@@ -273,6 +378,7 @@ int main() {
     testCustomMove();
     testCustomMoveShift();
     testStaticMovingSplit();
+    testBehaviourChain();
     testCacheAfterKeyword();
 
     std::printf( "\n%d checks, %d failures\n", g_checks, g_failures );

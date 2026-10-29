@@ -218,6 +218,42 @@ static void testHybrid() {
     CHECK( pump_param, "hybrid keeps the matrix as a kernel parameter" );
 }
 
+static void testBehaviourChain() {
+    std::printf( "-- unit: behaviour chain emission --\n" );
+    // A single first term is a direct assignment; it must never combine with the
+    // unseeded `v` (which is what made multiply/adaptive no-ops).
+    EnvSlotSpec s = makeSpec();
+    s.layers[0].terms[0].behavior = 1; // add
+    std::string fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "v = ct;" ), "the first term assigns v directly (seeds the accumulator)" );
+    CHECK( !has( fn, "v = cadd(v, ct);" ), "the first term never combines with the unseeded buffer" );
+
+    // First-term adaptive must not read v before it is seeded.
+    s.layers[0].terms[0].behavior = 8 | 1; // adaptive+add
+    fn = emitEnvelopeFunction( s, makeGeo(), VectorType::Float64 );
+    CHECK( !has( fn, "cmul_scalar(v," ), "the first adaptive term does not read the unseeded buffer" );
+    CHECK( has( fn, "v = ct;" ), "the first adaptive term seeds the layer" );
+
+    // A second term with a COMBINED mask multiplies instead of falling through.
+    EnvSlotSpec two = makeSpec();
+    two.layers[0].terms[0].behavior = 1; // add
+    EnvTermSpec mul = two.layers[0].terms[0];
+    mul.behavior = 2 | 16; // multiply+complex
+    two.layers[0].terms.push_back( mul );
+    fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "v = cmul(v, ct);" ), "multiply+complex multiplies instead of falling through" );
+
+    // A later `add` combines with the seeded value.
+    two.layers[0].terms[1].behavior = 1;
+    fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "v = cadd(v, ct);" ), "a later add combines with the seeded value" );
+
+    // A bare adaptive/complex later term combines as add (no silent no-op).
+    two.layers[0].terms[1].behavior = 8 | 16;
+    fn = emitEnvelopeFunction( two, makeGeo(), VectorType::Float64 );
+    CHECK( has( fn, "v = cadd(v, ct);" ), "a bare adaptive+complex term combines as add" );
+}
+
 int main() {
     std::setvbuf( stdout, nullptr, _IONBF, 0 );
     try {
@@ -226,6 +262,7 @@ int main() {
         testHybrid();
         testInjection();
         testEmitKernelInlineAndCached();
+        testBehaviourChain();
     } catch ( const std::exception& e ) {
         ++g_failures;
         std::printf( "FAIL: uncaught exception: %s\n", e.what() );

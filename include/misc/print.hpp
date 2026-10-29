@@ -30,7 +30,14 @@ namespace PHOENIX::print {
  * path without a sign/colour prefix. `Presentation` is the in-between: it keeps
  * the log gutter (so the text aligns with every other line) but leaves the sign
  * blank, for banner / summary / table blocks that are deliberate output rather
- * than an event.
+ * than an event. Presentation ranks exactly like `Info`, so `--cli mute`
+ * (loglevel error) suppresses the banner, the device report and other
+ * presentation blocks.
+ *
+ * `Result` is the non-filtered counterpart of Presentation: it keeps the same
+ * blank-sign gutter but is never suppressed by the loglevel. Only the FINAL
+ * summary (the run result) uses it, so `--cli mute` still reports what the run
+ * produced while everything else is silent.
  *
  * Severity rubric (keep this consistent across the codebase):
  *   - Error   — an operation failed / the run cannot continue. `fatal()` uses this.
@@ -44,7 +51,7 @@ namespace PHOENIX::print {
  *               component, per kernel, per allocation. Very high volume; only
  *               emitted when explicitly requested with `--cli loglevel trace`.
  */
-enum class Level { Error, Warning, Info, Debug, Trace, Plain, Presentation };
+enum class Level { Error, Warning, Info, Debug, Trace, Plain, Presentation, Result };
 
 /** @brief Formatting modifiers, combinable with operator| and queried with has(). */
 enum class Style : unsigned {
@@ -182,11 +189,20 @@ void raw( const std::string& text );
 /**
  * @brief A presentation line/block: like info(), but with a BLANK sign.
  *
- * The text starts in the same column as every severity-tagged line. Never
- * filtered by verbosity (it carries the banner, summaries and tables, not an
- * event). Multi-line text gets the gutter on every line; empty lines stay empty.
+ * The text starts in the same column as every severity-tagged line. It ranks as
+ * Info, so `--cli mute` (or a low loglevel) suppresses it; the banner,
+ * capabilities and device report are Presentation. Multi-line text gets the
+ * gutter on every line; empty lines stay empty.
  */
 void print( const std::string& message, Style style = Style::None );
+
+/**
+ * @brief A result line/block: Presentation's layout, but never filtered.
+ *
+ * Same blank sign and gutter as print(), exempt from the loglevel. Only the
+ * final summary uses it, so `--cli mute` still shows what the run produced.
+ */
+void result( const std::string& message, Style style = Style::None );
 
 /**
  * @brief Visible width of the gutter every log/presentation line starts with.
@@ -229,8 +245,11 @@ struct Stats {
 /**
  * @brief Called from the solver thread on every output step.
  *
- * In Live mode this redraws the 5-line block at most once per `every` seconds;
- * in milestone modes it prints one line per crossed 10% step.
+ * In Live mode this redraws the 5-line block at most once per `every` seconds.
+ * Every non-Live rendering is time-gated by the same `every`; milestone text is
+ * additionally de-duplicated to one line per crossed 10% step (json/plain are a
+ * plain time series and are not decile-gated). One final 100% record is always
+ * emitted when t reaches t_max.
  */
 void progress( const Stats& stats );
 

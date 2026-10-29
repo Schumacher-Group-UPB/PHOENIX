@@ -227,11 +227,22 @@ class Solver : public PHOENIX::Bench::Sink {
      * Returns min(kMaxBatchSteps, steps until the nearest boundary) when batching
      * is safe, else 1. Boundaries: t_max, the next FFT-filter boundary (time or
      * iteration), the caller-set output boundary (time or iteration), and the next
-     * timeline event. Adaptive dt, stochastic regeneration, imaginary time, a
-     * t-referencing kernel body, multi-subgrid runs (halo rings are exchanged once
-     * per plan) and the benchmark pass all force 1.
+     * timeline event.
+     *
+     * Batching is disabled (returns 1), for a `--solver batch N` request too, by:
+     * `--solver batch nobatch`; a caller-forced fixed step (`force_fixed_time_step`,
+     * silent); a non-positive dt; adaptive time stepping actually engaged
+     * (`is_adaptive_ && use_adaptive_timestep` — a fixed-step DP45 can still
+     * batch); imaginary-time propagation; stochastic noise; an active benchmark;
+     * a dt schedule; a multi-subgrid layout (halo rings are exchanged once per
+     * plan); periodic or absorbing boundaries; a kernel body that references `t`; and an
+     * inline (moving) envelope. An explicit `batch N` that is refused this way
+     * warns once, naming the reason.
      */
     int computeBatchSteps( bool force_fixed_time_step );
+
+    /** @brief True once the "explicit batch cannot take effect" warning was emitted. */
+    bool batch_warning_emitted_ = false;
 
     /** @brief Boundary the latched batch length was chosen for (-1 = none yet). */
     double latched_batch_boundary_ = -1.0;
@@ -256,6 +267,14 @@ class Solver : public PHOENIX::Bench::Sink {
     std::chrono::steady_clock::time_point fft_cached_wall_{};
     /** @brief False until `fft_cached_wall_` has been seeded. */
     bool fft_wall_initialized_ = false;
+    /**
+     * @brief True once a `Cadence::once` FFT filter has been applied.
+     *
+     * A one-shot cadence applies at its first due step and never again; this
+     * latch (not `fft_cadence.enabled`) records that, so the configured cadence
+     * stays visible to the GUI/summary while the filter is no longer scheduled.
+     */
+    bool fft_once_applied_ = false;
 
     /** All compute matrices (device, plus host mirrors where persistence asks for them). */
     MatrixContainer matrix;
@@ -575,8 +594,18 @@ class Solver : public PHOENIX::Bench::Sink {
      * @param suffix         appended to each file name — how the history output
      *                       distinguishes its per-time snapshots.
      * @param prefix         prepended to each file name.
+     * @param keys           selection tokens; nullptr = the run's legacy
+     *                       `output_keys`. Phase rules pass their own list.
      */
-    void outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix = "", const std::string& prefix = "" );
+    void outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix = "", const std::string& prefix = "", const std::vector<std::string>* keys = nullptr );
+
+    /**
+     * @brief Write one periodic full-matrix snapshot (`--output interval`).
+     *
+     * Goes to `matrices/<batch>/series/` with a `_<t>` suffix, so it never
+     * overwrites the final `psi` file. Driven by the `series` output channel.
+     */
+    void outputIntervalMatrices();
 
     /**
      * @brief Write the initial-state, pump, pulse and potential matrices.

@@ -142,8 +142,10 @@ so the runstring was re-derived from its `--help`:
 | *(nothing to disable)* | `--gammaC 0 --gammaR 0 --R 0 --gr 0 --gc 1` |
 | `--runs <spec>` | *(none: one process per configuration)* |
 
-The two flags that make the physics comparable are `--boundary zero zero` and
-zeroing the damping, the pump and the reservoir coupling, which leaves
+The two ingredients that make the physics comparable are the zero boundary on
+both axes (`--boundary zero zero` for v0.3.2, which defaults to `zero periodic`;
+the current solver already defaults to `zero`) and zeroing the damping, the pump
+and the reservoir coupling, which leaves
 `i dpsi/dt = -1/2m lap(psi) + g|psi|^2 psi`. The timestep protocol is identical
 to the plain notebook: 640 steps of `dt = 0.01 ps` with output every 3.2 ps.
 
@@ -205,8 +207,9 @@ details decide whether the number means anything:
   boundary ends the plan and forces a re-record; the spec lines therefore write
   one scalar line per 10^6 iterations.
 * **Only the clean pass is used.** `--harness` also runs an instrumented pass
-  for the per-kernel breakdown; its per-step time is 2-10x the clean one and is
-  not comparable across backends.
+  for the per-kernel breakdown; its per-step time is 2-10x the clean one (the
+  live observer costs about **+128 % on CUDA** and ~+12 % on Vulkan) and is not
+  comparable across backends.
 
 ### Figure 5 - `--benchmark kernels`
 
@@ -223,6 +226,8 @@ always simulates). Three flags matter:
 * `--benchmark kernels ... nocold` - the optional cold column subtracts an
   L2-eviction sweep, and CUDA and Vulkan default to different sweep sizes
   (`flushmb`), so it is not used for a cross-backend line.
+* `--tmax 0` is accepted in this mode: it captures one step to learn the
+  launches and then does not simulate, which is exactly what the notebook wants.
 
 The per-step cost of a kernel family is `sum(hot_us * launches_per_step)` over
 its rows (the derivative kernel runs once per RK stage and once per subgrid, the
@@ -261,7 +266,12 @@ The paper's dashed (L2 cache) and dotted (memory) lines are measured bandwidths
 from Table 2 of the paper (`gpu-benches`). PHOENIX measures only the DRAM point
 (a 128 MB copy probe, reported at startup and in every benchmark report), so
 both lines in the notebook come from the `DEVICE_SPECS` table in the first code
-cell:
+cell, listed below. The solver keeps the datasheet and measured figures apart:
+the start-up banner prints the **datasheet** bandwidth, while the benchmark
+report prints the **measured copy** probe, and both are labelled. In the
+per-kernel cost export the denominator is explicit - the column is
+`pct_of_measured_peak` and the table header `%measured_peak` (formerly
+`pct_of_peak` / `%peak`).
 
 | value | RTX 3070 Ti | source |
 |---|---|---|
@@ -277,7 +287,7 @@ with a measured `gpu-benches` value if you have one. The fp64 throughput bound
 2 GUP/s on a consumer die: 1/64-rate double precision, not bandwidth.
 
 To benchmark another device, add an entry to `DEVICE_SPECS` under the name
-`--list-devices --json` reports. The notebook refuses to plot without one rather
+`--list-devices json` reports. The notebook refuses to plot without one rather
 than silently drawing the wrong bounds.
 
 ## Why the 3070 Ti never reaches the L2 bound
@@ -346,16 +356,16 @@ examples/benchmark/
   example_plain.ipynb  # plain headless runs (Fig. 4 cross-check)
   example_old.ipynb    # the same against the archived v0.3.2 binary
   runs/
-    harness/<mode>/<backend>/<batch>/<CxR>/benchmark_harness.csv  # Fig. 4 numbers
-    harness/<mode>/<backend>/<batch>/<CxR>/spec.txt               # the exact runstrings
+    harness/<mode>/<backend>/<batch>/<CxR>/benchmark_harness_v2.csv # Fig. 4 numbers (+ spec_index, config)
+    harness/<mode>/<backend>/<batch>/<CxR>/spec.txt                 # the exact runstrings
     harness/<mode>/<backend>/<batch>/<CxR>/benchmark_harness_*.txt  # full report
-    kernels/<mode>/<backend>/kernel_bench.csv                     # Fig. 5 numbers (append)
-    kernels/<mode>/<backend>/kernel_bench_*.txt                   # one report per grid
-    kernels/<mode>/<backend>/layout.json                          # layout of that sweep
-    plain/<mode>/<backend>/<batch>/<CxR>/cfg_NNN/                 # one plain run per config
-    plain/<mode>/<backend>/<batch>/<CxR>/plain_runs.csv           # parsed mus/it
-    old/<CxR>/N<n>/                                              # one v0.3.2 run per config
-    old/<CxR>/old_runs.csv                                        # parsed mus/it
+    kernels/<mode>/<backend>/kernel_bench.csv                       # Fig. 5 numbers (append)
+    kernels/<mode>/<backend>/kernel_bench_*.txt                     # one report per grid
+    kernels/<mode>/<backend>/layout.json                            # layout of that sweep
+    plain/<mode>/<backend>/<batch>/<CxR>/cfg_NNN/                   # one plain run per config
+    plain/<mode>/<backend>/<batch>/<CxR>/plain_runs.csv             # parsed mus/it
+    old/<CxR>/N<n>/                                                # one v0.3.2 run per config
+    old/<CxR>/old_runs.csv                                          # parsed mus/it
   assets/fig4_update_rate_sequential.png
   assets/fig4_update_rate_fused.png
   assets/fig5_kernels_sequential.png
@@ -372,10 +382,13 @@ examples/benchmark/
 
 ## Caveats
 
-1. Neither `benchmark_harness.csv` nor `kernel_bench.csv` records the backend -
+1. Neither `benchmark_harness_v2.csv` nor `kernel_bench.csv` records the backend -
    both append and both carry the same device name for CUDA and Vulkan. The
    notebook therefore uses one output directory per backend and never merges
-   them; keep that convention if you extend it.
+   them; keep that convention if you extend it. `benchmark_harness_v2.csv` does
+   add `spec_index` and `config` (the per-config runstring); its kernel
+   column prints `n/a` in the table when the instrumented pass recorded no
+   kernels (the `kernel_us_iter` CSV cell stays empty).
 2. `kernel_bench.csv` does not record the subgrid layout either, so the notebook
    stamps `layout.json` next to it and wipes the CSV when the layout changes.
 3. The kernel row labels (`K1`, `Sum for K1`, `FusedRK`, ...) come from the

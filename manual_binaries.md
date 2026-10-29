@@ -89,6 +89,151 @@ describes the source/Python workflow.
     * a web browser window should open. If this is not the case, manually copy the url shown in the terminal into a web browser and navigate to `PHOENIX-latest/examples`
     * in the subdirectories, e.g., `example_1` you can find jupyter notebooks to try out PHOENIX
 
+### Running PHOENIX from the command line
+
+`PHOENIX --help` lists the general syntax; `PHOENIX --helpVerbose` (`-hv`) adds the long
+descriptions, examples and defaults for every keyword. The notes below cover the behaviour
+that is easiest to get wrong.
+
+#### Grid and boundaries
+
+`--N <Nx> <Ny>` is the number of grid **points** per axis, not the number of cells. The points
+span `-L/2 .. +L/2` inclusively, so `dx = L/(N-1)` (and `dy = L_y/(Ny-1)`); the envelope
+`local` coordinate likewise uses `-1 + 2*i/(N-1)`. Consequence: the spacing of a `400`-point,
+`40 um` axis is `0.10025 um`, not `0.1 um`.
+
+`--boundary <spec> [<spec>]` selects the boundary of the x axis and, optionally, the y axis.
+A spec is `zero`, `periodic`, or `absorber <c>`. Give one spec to apply it to both axes, or
+two specs (x then y):
+
+```bash
+--boundary periodic                          # periodic on both axes
+--boundary periodic zero                     # periodic x, reflecting y
+--boundary absorber 0.25 zero                # lossy x wall, reflecting y
+--boundary absorber 0.25 absorber 1.0        # lossy x, Dirichlet-mirror y
+```
+
+`zero` (the default) is a true reflecting Dirichlet wall implemented with fixed zero ghost
+cells. On the sequential single-subgrid path it is norm-conserving: the historical halo update
+lost about 14 % of the norm per wall hit, and that is fixed. In fused mode and in
+multi-subgrid layouts the halo is still exchanged progressively, so a zero wall can absorb a
+small amount there. The wall sits one halo ring outside the nominal domain, so the effective
+cavity is `L + 2*halo*dx`; zero-boundary mode energies therefore differ slightly from a naive
+`L`-box estimate. `absorber <c>` (`0 <= c <= 1`) is a partially absorbing impedance (Robin) wall. Its ghost
+cell is `(1 - c)` times the boundary-adjacent interior value, held fixed for the step:
+`c = 0` is a Neumann mirror and `c = 1` a Dirichlet mirror (both lossless), and intermediate
+values are lossy with the strongest one-cell absorption around `c = 0.25`. It removes a few
+per mille per wall crossing and is not a volumetric sponge layer. An absorber axis is
+never batched, and any non-periodic axis disables plan batching because the halo has to be
+refreshed every step.
+
+#### Output phases and file layout
+
+The legacy form is unchanged: `--output [every <X>] [<channel> every <X>] <tokens...>`
+selects the initial and final dumps, the scalar series, and the cadence of the independent
+measurement channels (`gui`, `points`, `cuts`, `stats`, `history`, `series`). It never wrote
+a periodic matrix series.
+
+Four phase words add explicit control. A phase word is recognised only as the first token of
+a block, and blocks accumulate:
+
+```bash
+--output initial  [keys]                                      # dump at t = 0
+--output final    [keys]                                      # dump at the end
+--output interval [matrices] every <X> [exactly] [keys]       # periodic full-matrix series
+--output matrices [every <X>] [zone sx ex sy ey] [interval n]
+                  [time t0] [end t1] [batch <name>] [keys]    # history frames
+```
+
+* `initial` / `final` write the `initial_*` files and the end-of-run matrices. Their default
+  selection is `mat scalar`.
+* `interval` writes a real matrix movie: each due step writes `<key>_<t>.<ext>` into
+  `matrices/<batch>/series/`. The cadence may be omitted, in which case the global cadence
+  is used.
+* `matrices` writes history frames into `matrices/<batch>/`. The write cadence is the optional
+  `every <X>` or the `history` output channel. `zone` crops the region (end exclusive),
+  `interval n` subsamples every n-th grid cell, `time`/`end` gate the time window, and
+  `batch <name>` names the folder. `--historyMatrix` is a compatibility alias for this phase.
+
+An explicit key list **replaces** the default `mat scalar`, so `--output final psi` writes only
+`psi`. `mat` is the set of matrices flagged `& output` and includes the synthesized FFT child
+(`psi_fft`, `psi_plus_fft`, `psi_minus_fft`). `not fft*` removes that child as well: a glob
+without a leading wildcard also matches a whole `_`-delimited name segment. `all` selects every
+active grid matrix, and `scalar`/`max` select no matrix.
+
+History frames are named `<key>_<t>.<ext>` and are grouped per solver invocation in
+`matrices/<batch>/`: the next free `batch_000`, `batch_001`, ... or the name given by
+`batch <name>`. Frames are never deleted automatically - use a fresh `--path`, a different
+batch name, or pyphoenix's `clean=True`.
+
+FFT matrices written to disk are **shifted**: DC is at the centre of the array, matching the
+FFT-space header and every display. The in-memory FFT buffer stays in native order.
+
+`--fft [every <X>] [once]` schedules the mask filter; a bare `--fft` applies it every
+iteration. The mask is a **rate**, not a one-off: it is multiplied into the spectrum once per
+due step, so after N applications the surviving amplitude is `mask^N`. Add `once` to apply it
+a single time and then disable the schedule. The FFT child matrix is only written while the
+transform is scheduled.
+
+#### Adaptive stepping and run configuration
+
+* `--tol <t>` sets the adaptive-scheme tolerance. The default is `1e-4` and the value actually
+  in force is printed at startup (`Adaptive timestep enabled (tolerance ...)`), marked
+  `[default]` when `--tol` was not given. Values `<= 0` are rejected.
+* `--dt-adaptive` takes whitespace-separated `<trigger> <dt>` **quantity pairs**, both with
+  optional time units: `--dt-adaptive 5ps 0.005ps 12ps 0.02ps`. It is a deterministic
+  schedule, not error control; use `--solver <scheme> adaptive --tol <t>` for error control.
+* A bare `--imagTime` (no number) warns and is ignored: it does not consume the following
+  flag. The value is both the target norm and the switch.
+* `--autotune blocks <b> <b> ...` takes a run of candidate block sizes and stops at the next
+  keyword, so `--autotune blocks 128 256 warmup 5 reps 20` does not read `warmup`/`reps` as
+  block sizes.
+* `--config <file>` loads arguments from a file, may be repeated, and works inside `--runs`
+  and `--harness` spec lines. Spec lines are quote-aware: an argument may contain spaces,
+  `#`, quotes and backslashes (a Windows path reads back unchanged).
+
+#### Precision
+
+`--precision fp16` demotes every real buffer that declares fp16 and also demotes
+`complex64 -> complex32`. There is no complex-fp16 element type, so complex fields bottom out
+at complex32: `psi` is byte-identical between `--precision fp16` and `--precision fp32`. Real
+fp16 buffers do shrink.
+
+#### Console, JIT and benchmarks
+
+* `--cli progress json|plain every <s>` interprets `every` as **wall-clock seconds** and always
+  emits a final 100 % record.
+* `--cli logfile <path>` resolves a relative path against the workspace (`--path`), not the
+  process working directory.
+* `--cli mute` suppresses the banner and the device report but keeps errors and the final
+  result.
+* `--jit debug asm` on a warm cache writes only the `.slang` source and `index.txt` per kernel
+  plus a one-time warning; the `.cu`/`.ptx`/`.sass` dumps require an actual compile. Add
+  `--jit alwaysrecompile`, `--jit nocache`, or a fresh `--jit cache <dir>` to force them.
+* `--harness` writes `benchmark_harness_v2.csv`, which adds `spec_index` and `config` to the
+  old columns. The harness table prints `n/a` in its kernel column when the instrumented pass
+  recorded no kernels (the CSV leaves `kernel_us_iter` empty for that row).
+* The live `--benchmark` observer costs about **+128 % on CUDA** (versus ~+12 % on Vulkan).
+  Use `--benchmark kernels` for per-kernel numbers; it carries no observer overhead and
+  accepts `--tmax 0` (capture one step, do not simulate).
+* Benchmark CSV column `pct_of_peak` is now `pct_of_measured_peak`, and the table header
+  `%peak` is now `%measured_peak`: the denominator is the measured copy probe (or an explicit
+  `--benchmark peak` override), never the datasheet. The start-up banner prints the
+  **datasheet** bandwidth, the report prints the **measured copy** bandwidth, and both are
+  labelled.
+
+#### Devices, capabilities and timelines
+
+* `--list-devices [json|text]` enumerates the devices of **one** backend (selected with
+  `--backend`) and exits. `--list-devices json` replaces the old `--list-devices --json`;
+  a bare `--json` no longer exists. Use `--capabilities-json` for the list of backends,
+  precisions, RNG engines and systems.
+* `--timeline <file>` replays a recorded parameter-change timeline, and
+  `--timeline-offset <ps>` shifts every event; both are documented in `-hv`.
+* The old `--trackEnergy` flag is gone from the CLI and its help. System time series
+  (including energy) are declared under `-- Observables --` in the system document; there is
+  no generic CLI energy tracker.
+
 ### Running and reading results from Python (`pyphoenix`)
 
 `pyphoenix` is a thin launcher: pass the same argument list you would type in a terminal.
@@ -117,8 +262,15 @@ result = runs.latest()
 psi    = result.load("psi")               # (N_r, N_c) complex array
 scalar = result.load_table("scalar.txt")  # {column_name: ndarray}
 stats  = result.load_analysis("psi_norm_stats.csv")
-frames = result.history()                 # matrices written by --historyMatrix
+frames = result.history()                 # frames from matrices/<batch>/ (--historyMatrix)
 ```
+
+`result.args` is what you typed; `result.config` is the **effective** configuration (the argv
+plus PHOENIX's canonical runstring, which fills in the resolved system defaults and geometry).
+`result.summary()` prints the typed argv under an `args` footer, and `history_batches()` lists
+the per-invocation folders (`batch_000`, `batch_001`, ...) so `history(..., batch="001")` can
+read one invocation. pyphoenix always forces `--outputFileType npy`; the option cannot be
+overridden through the wrapper.
 
 Batches use PHOENIX's own `--runs` mode, one process for all configurations:
 

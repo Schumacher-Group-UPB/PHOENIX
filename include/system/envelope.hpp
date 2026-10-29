@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <bit>
+#include <stdexcept>
 
 #include "core/types.hpp"
 #include "misc/commandline_io.hpp"
@@ -109,7 +110,25 @@ class Envelope {
     };
     std::vector<Polarization> pol; ///< Polarization per component.
 
-    /** @brief How a component combines with the components already present. */
+    /**
+     * Combination behaviour of a spatial term.
+     *
+     * Terms of one layer are combined in declaration order. The first term
+     * combined into an empty accumulator seeds it with a copy of its own
+     * contribution (it never reads the not-yet-seeded buffer), so every
+     * behaviour has a defined left operand:
+     *
+     *   * `add`      — `v += c` (the first term: `v = c`);
+     *   * `multiply` — `v *= c` (the first term: `v = c`);
+     *   * `adaptive` — `c` is scaled by the current value; the first term of a
+     *                  layer is not scaled and seeds (`v = c`);
+     *   * `complex`  — replace `c` by `i*Re(c)` before combining;
+     *   * `replace`  — reset the accumulator to `c`.
+     *
+     * Flags combine in the order adaptive -> complex -> combine, so `add+complex`
+     * is `v += i*Re(c)` and `multiply+complex` is `v *= i*Re(c)`. A term with
+     * none of `add`/`multiply`/`replace` combines as `add`.
+     */
     enum class Behavior : Type::uint32 {
         Add = 1,
         Multiply = 1 << 1,
@@ -171,10 +190,14 @@ class Envelope {
      * @brief How the slot's spatial envelope is materialized on the device.
      *
      * `Auto` (the default) resolves to `Device` when any term moves over time
-     * (a moving envelope cannot be cached) and to `Cached` otherwise. `Cached`
-     * fills the device matrix once (host or device fill kernel) and the physics
-     * kernel loads it; `Device` inlines the envelope computation into the
-     * physics kernel every step. Explicit `Cached`/`Device` override `Auto`.
+     * (a moving envelope cannot be cached) and to `Cached` otherwise. `Device`
+     * inlines the envelope computation into the physics kernel every step;
+     * `Cached` fills the device matrix once (host or device fill kernel) and the
+     * physics kernel loads it.
+     *
+     * Motion dominates the compute type: `Cached` on an envelope that moves is
+     * an INCOMPATIBLE setting combination and resolves to `Device` (see
+     * `resolvedComputeMode()` and `normalizeComputeMode()`).
      */
     enum class ComputeMode : Type::uint32 { Auto = 0, Cached = 1, Device = 2 };
     static inline std::map<std::string, ComputeMode> ComputeModeFromString = { ///< Keyword -> ComputeMode.
@@ -226,8 +249,25 @@ class Envelope {
                   std::vector<Type::real> points = {}, const std::string& path = std::string() );
     /** @brief True when any spatial term declares a non-`None` movement. */
     bool hasMove() const;
-    /** @brief The effective compute mode (`Auto` resolves to `Device` iff a term moves). */
+    /**
+     * @brief The effective compute mode (`Device` whenever a term moves).
+     *
+     * Motion dominates the compute type: an explicit `Cached` on a moving
+     * envelope resolves to `Device` because a moving envelope cannot be cached.
+     */
     ComputeMode resolvedComputeMode() const;
+    /**
+     * @brief Normalise an incompatible `compute cached` + motion combination.
+     *
+     * Resolves `compute_mode` to `Device` when it is an explicit `Cached` and
+     * the envelope has motion, and (when @p warn) prints one prominent warning
+     * naming the slot. `finalizeLayers()` calls it for every parse/rebuild (CLI,
+     * runstring and snapshot rebuilds), `SystemParameters::validateInputs()` is
+     * the additional CLI/import choke point, and the GUI applies it after
+     * writing a panel back to its slot. A no-op otherwise, so calling it
+     * repeatedly never re-warns.
+     */
+    void normalizeComputeMode( const std::string& slot = std::string(), bool warn = true );
     /** @brief Fixed parameter arity of a movement kind. */
     static int moveArity( Move kind );
 
@@ -279,8 +319,14 @@ class Envelope {
                 continue;
             }
             temporal_time_points[c] = filehandler.loadListFromFile( load_path_temporal[c], "temporal" );
+            // `time load` needs exactly three columns (`t real imag`). Accepting
+            // any other count used to leave a constant unity drive in place, which
+            // silently ignores the file; make it a hard error instead.
             if ( temporal_time_points[c].size() != 3 ) {
-                PHOENIX::print::error( "Error: Temporal envelope must have 3 columns: time, real, imag. PHOENIX_ will most likely crash!", PHOENIX::print::Style::ColorText );
+                throw std::runtime_error(
+                    "Temporal envelope file '" + load_path_temporal[c] + "' must have exactly 3 columns: t real imag "
+                    "(time, real part, imaginary part); found " + std::to_string( temporal_time_points[c].size() )
+                    + " column(s). A time-loaded drive needs all three columns." );
             }
         }
         // Custom-move files: 3 columns (time, x, y), flattened into move_points.

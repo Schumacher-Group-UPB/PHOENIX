@@ -126,7 +126,9 @@ void Solver::updateEnvelopeMotion() {
         if ( !s.envelope ) continue;
         Envelope& env = *s.envelope;
         // Auto slots only, and only while something actually moves.
-        if ( env.compute_mode != Envelope::ComputeMode::Auto ) continue;
+        // Only `auto` participates in adaptive caching; an explicit mode (or one
+        // normalised to device because the slot moves) is already decided.
+        if ( env.resolvedComputeMode() != Envelope::ComputeMode::Auto ) continue;
         if ( !env.hasMove() || env.cache_after_steps <= 0 ) continue;
 
         const int ng = env.groupSize();
@@ -286,10 +288,14 @@ void Solver::benchFlush() {
 
     // The plan's timestamps are overwritten by every replay and reading them
     // needs a device sync, so the readback cadence IS the sampling rate; every
-    // other step is an untouched replay.
+    // other step is an untouched replay. Count SIMULATED steps, not calls: a
+    // batched iterate() advances `batch_steps_` steps, and counting calls would
+    // make `--benchmark every` wait many times too long (an empty breakdown on a
+    // short run).
     if ( bench_plan_pairs_ == 0 ) return;
     const int every = std::max( 1, system.benchmark.every );
-    if ( ++bench_since_read_ < (size_t)every ) return;
+    bench_since_read_ += (size_t)std::max( 1, batch_steps_ );
+    if ( bench_since_read_ < (size_t)every ) return;
     bench_since_read_ = 0;
 
     dispatcher_->synchronizeDevice();
@@ -346,21 +352,37 @@ bool Solver::anyEnvelopeInline() const {
 
 int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver batch nobatch / batch 0.
     if ( system.batch_mode == BatchMode::Off ) return 1;
+    // A caller-forced fixed step must land on an exact time: single step, and
+    // silent (it is an internal decision, not the user's batch request failing).
+    if ( force_fixed_time_step ) return 1;
+    // An explicit `--solver batch N` that cannot take effect would otherwise
+    // step one at a time with no explanation: say so once, naming the reason.
+    const bool explicit_batch = system.batch_mode == BatchMode::Fixed;
+    const auto refuse = [&]( const char* reason ) {
+        if ( explicit_batch && !batch_warning_emitted_ ) {
+            batch_warning_emitted_ = true;
+            PHOENIX::print::warn( "Batch size " + std::to_string( system.batch_steps ) +
+                                  " cannot take effect (" + reason + "); stepping one step at a time." );
+        }
+        return 1;
+    };
     // Anything with a per-step host action or a variable dt stays un-batched.
-    if ( is_adaptive_ || force_fixed_time_step ) return 1;
-    if ( system.p.dt <= 0 ) return 1;
-    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return 1;
-    if ( system.evaluateStochastic() ) return 1;
-    if ( system.benchmarkingActive() ) return 1;
-    if ( !system.dt_schedule.empty() ) return 1;
+    if ( is_adaptive_ && system.use_adaptive_timestep ) return refuse( "adaptive time stepping is on" );
+    if ( system.p.dt <= 0 ) return refuse( "the timestep is not positive" );
+    if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
+    if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );
+    if ( system.benchmarkingActive() ) return refuse( "benchmarking is active" );
+    if ( !system.dt_schedule.empty() ) return refuse( "a dt schedule is in use" );
     // Subgrid halo rings are exchanged once at the plan head, so only a
     // single-subgrid run can chain steps (the fused default is 1x1).
-    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return 1;
-    if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return 1;
-    if ( documentReferencesTime() ) return 1;
+    if ( system.p.subgrids_columns * system.p.subgrids_rows > 1 ) return refuse( "the run uses more than one subgrid" );
+    if ( system.p.periodic_boundary_x || system.p.periodic_boundary_y ) return refuse( "periodic boundaries are in use" );
+    if ( system.p.boundary_x.isAbsorber() || system.p.boundary_y.isAbsorber() )
+        return refuse( "an absorbing boundary must be applied every step" );
+    if ( documentReferencesTime() ) return refuse( "the kernel body references t" );
     // An inline (moving) envelope uses the batch-start `t` for its movement, so
     // only single steps keep the spatial movement exact. Resumes once cached.
-    if ( anyEnvelopeInline() ) return 1;
+    if ( anyEnvelopeInline() ) return refuse( "an inline (moving) envelope is active" );
 
     // Nearest boundary, in STEPS from the current state, across both time-valued
     // and iteration-valued boundaries. A time boundary may be landed (floor:
@@ -406,7 +428,8 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
 
     // FFT boundaries. The walltime unit is unknowable, so it sets none (the
     // filter is applied after a batch finishes, overshooting by <= one batch).
-    if ( system.fftScheduled() ) {
+    // A `once` filter that already fired is not a boundary any more.
+    if ( system.fftScheduled() && !fft_once_applied_ ) {
         if ( system.fft_cadence.unit == CadenceUnit::Picoseconds )
             consider_time( fft_cached_t_ + system.fft_cadence.value, true );
         else if ( system.fft_cadence.unit == CadenceUnit::Iterations )
@@ -505,8 +528,9 @@ bool Solver::iterate( bool force_fixed_time_step ) {
 
     // FFT filter cadence. The unit decides the trigger: iterations, sim time, or
     // wall-clock time. The walltime path seeds its marker on first use so a huge
-    // first (JIT-warm-up) step does not fire the filter retroactively.
-    if ( system.fftScheduled() ) {
+    // first (JIT-warm-up) step does not fire the filter retroactively. A `once`
+    // cadence fires at its first due step and is then latched off.
+    if ( system.fftScheduled() && !fft_once_applied_ ) {
         bool due = false;
         switch ( system.fft_cadence.unit ) {
             case CadenceUnit::Iterations:
@@ -527,6 +551,8 @@ bool Solver::iterate( bool force_fixed_time_step ) {
             fft_cached_iter_ = system.iteration;
             fft_cached_wall_ = std::chrono::steady_clock::now();
             applyFFTFilter( true );
+            // `once`: latch so the filter never re-applies later in the run.
+            if ( system.fft_cadence.once ) fft_once_applied_ = true;
         }
     }
 

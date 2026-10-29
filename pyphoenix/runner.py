@@ -7,15 +7,18 @@ would type in a terminal, split into a list::
 
 Two conveniences are applied to every launch:
 
-* ``--outputFileType npy`` is appended (and any user-supplied format flag is
-  replaced), because pyphoenix mode is NumPy-only;
+* ``--outputFileType npy`` is appended and any user-supplied format flag is
+  **removed**, because pyphoenix mode is NumPy-only.  This cannot be overridden
+  through the wrapper: for ``txt`` or ``.ash`` output, launch the PHOENIX binary
+  directly;
 * ``path=...`` can inject ``--path`` without hand-editing the list.
 
 A launch record (:class:`Run` / :class:`Batch`) only says what was started and
 where it wrote.  Reading the results is separate: see :func:`pyphoenix.results`.
 
 Batches use PHOENIX's own ``--runs <spec-file>`` mode, so all runs execute in
-one process and share the JIT cache.
+one process and share the JIT cache.  Spec lines are written with the solver's
+own quoting rules, so an argument may contain spaces, ``#`` or quotes.
 """
 
 from __future__ import annotations
@@ -92,6 +95,25 @@ def _prepare_args(args: Sequence[object], path: Optional[PathLike]) -> list[str]
         prepared.extend(["--path", os.fspath(path)])
     prepared.extend(["--outputFileType", "npy"])
     return prepared
+
+
+def _quote_token(token: str) -> str:
+    """Quote one spec token the way PHOENIX's ``CLIO::quoteArg`` does.
+
+    A token is left alone unless it is empty or contains whitespace, ``"``,
+    ``'`` or ``#`` (the solver's spec reader splits on whitespace and treats
+    ``#`` as a comment).  Inside the quotes ``\\`` and ``"`` are escaped, which
+    is what ``CLIO::tokenizeConfigLine`` unescapes again; the solver escapes a
+    backslash only when it would confuse the tokenizer, but both spellings read
+    back as the same token.  An unquoted backslash is kept verbatim so Windows
+    paths stay readable.
+    """
+    if token and not any(
+        char.isspace() or char in "\"'#" for char in token
+    ):
+        return token
+    escaped = token.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + escaped + '"'
 
 
 def _absolute(path: PathLike, cwd: Optional[PathLike]) -> str:
@@ -351,7 +373,10 @@ def run(
     """Launch PHOENIX with a regular command-line argument list.
 
     ``args`` must not contain the executable itself; it is prepended after the
-    binary is resolved.  ``--outputFileType npy`` is always enforced.
+    binary is resolved.  ``--outputFileType npy`` is always appended and any
+    ``--outputFileType``/``--of`` you pass is removed: pyphoenix mode is
+    NumPy-only and **cannot be overridden** through the wrapper (launch the
+    PHOENIX binary directly for ``txt``/``.ash`` output).
 
     With ``record=True`` (the default) the launched argv is written to
     ``<output>/pyphoenix.json`` before the process starts and updated when it
@@ -430,9 +455,11 @@ def run_batch(
 ) -> Batch:
     """Run many argument lists through PHOENIX's ``--runs`` batch mode.
 
-    PHOENIX reads one whitespace-tokenised runstring per line, so every
-    argument is required to be free of whitespace.  Each run is written to
-    ``<root>/<name>_000``, ``<root>/<name>_001``, and so on.
+    PHOENIX reads one runstring per spec line using its quote-aware tokenizer,
+    so arguments may contain spaces, ``#``, single quotes or double quotes.
+    Each token is quoted the way ``CLIO::quoteArg`` does it, except that a
+    literal newline is still rejected (a spec file is line-based).  Each run is
+    written to ``<root>/<name>_000``, ``<root>/<name>_001``, and so on.
 
     With ``skip_existing=True`` a line is not executed when the previous spec
     line at the same index is identical and ``<root>/<name>_NNN`` already holds
@@ -462,12 +489,12 @@ def run_batch(
     lines: list[str] = []
     for run_index, prepared in enumerate(prepared_runs):
         for token in prepared:
-            if any(char.isspace() for char in token):
+            if "\n" in token or "\r" in token:
                 raise ValueError(
-                    "PHOENIX --runs cannot represent whitespace in an argument "
+                    "PHOENIX --runs cannot represent a line break in an argument "
                     "(run %d, token %r)" % (run_index, token)
                 )
-        lines.append(" ".join(prepared))
+        lines.append(" ".join(_quote_token(token) for token in prepared))
 
     root_path = Path(_absolute(root, cwd))
     root_path.mkdir(parents=True, exist_ok=True)

@@ -112,7 +112,7 @@ struct Results {
     std::vector<Row> step;   ///< the kernels this configuration's step launches
     std::vector<Row> sweep;  ///< summation order sweep
     std::vector<Row> reduce; ///< reductions
-    double peak_gbs = 0.0;   ///< measured device bandwidth, the roofline for %peak
+    double peak_gbs = 0.0;   ///< measured-copy (or --benchmark peak override) bandwidth: the roofline for %measured_peak
     double cold_noise_floor_us = 0.0; ///< spread of the eviction sweep itself
     bool cold_available = false;      ///< whether the cold column was measured
     int captured_launches = 0;        ///< launches seen in the one captured step

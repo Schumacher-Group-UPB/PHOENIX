@@ -18,8 +18,15 @@ run = px.run([
 The wrapper adds only three conveniences:
 
 * it finds the PHOENIX executable,
-* it enforces `--outputFileType npy` (and can inject `--path`),
+* it forces `--outputFileType npy` (and can inject `--path`),
 * it reads the resulting matrices, tables and tracker CSVs.
+
+> **NumPy output cannot be changed through pyphoenix.** `px.run()`/`px.run_batch()`
+> always append `--outputFileType npy` and delete every `--outputFileType`/`--of`
+> token you pass, so the matrices on disk are always `.npy`. This is a hard rule
+> of the wrapper, not a default. To write legacy `.txt` or PHOENIX `.ash`
+> matrices, launch the `PHOENIX` binary directly (e.g. `subprocess.run([...])`)
+> instead of using pyphoenix.
 
 Launching and reading are **separate**.  `px.run()` returns a launch record
 (`Run`) that says what was started and where; it has no loader methods.  The
@@ -90,8 +97,8 @@ result.complete, result.skipped
 result.system, result.precision, result.backend, result.device, result.seed
 result.created, result.duration
 result.manifest                 # PHOENIX manifest.json as a dict
-result.args                     # the argument list (as typed / as recorded)
-result.config                   # dict view: {key: [raw values]}
+result.args                     # what you typed (as recorded)
+result.config                   # effective config: {key: [raw values]}
 
 result.load("psi")              # numpy array (.npy / .ash / legacy .txt)
 result.load("psi_fft")
@@ -102,7 +109,23 @@ result.load_analysis()          # every CSV in analysis/
 result.matrices()               # matrix files (scalar.txt/times.txt excluded)
 result.history("psi")           # frames from --historyMatrix, time order
 result.history_times("psi")
+result.history_batches()        # batch names, e.g. ["batch_000", "batch_001"]
+result.history("psi", batch="batch_001")
 ```
+
+`args` is **what you typed**; `config` is the **effective** configuration.  The
+argv is the base, and PHOENIX's canonical `runstring` fills in what it resolved
+for keys the argv does not mention — the expanded system defaults and the
+resolved `N`, `L`, `tmax` and `boundary`, even when you never typed them.  An
+argv key is never overwritten by the runstring.
+
+History frames are written to `<run>/matrices/<batch>/`, one batch per solver
+invocation.  `history_files()`/`history()`/`history_times()` read every batch in
+sorted order (within a batch, in time order), and `history_batches()` lists the
+batch names; pass `batch="batch_001"` to read one invocation.  Runs written before the
+move are still read from the legacy `<run>/timeoutput/` directory (reported as
+the batch `timeoutput`) or an old `--outputName`-prefixed
+`<run>/<name>_timeoutput/`.
 
 ### Selecting a run
 
@@ -127,17 +150,19 @@ runs.to_dataframe()                        # pandas (optional, clear error if ab
 
 How a config query is matched:
 
-* `config` is a view of the argv, not a schema: keys keep their spelling
-  (`"--tmax"` or `"tmax"` both work), values keep their text, defaults are never
-  invented.  A bare `<name> <value>` pair after `--system` is matched like a
-  flag.
+* `config` is not a schema: keys keep their spelling (`"--tmax"` or `"tmax"`
+  both work) and values keep their text.  A bare `<name> <value>` pair after
+  `--system` is matched like a flag.
 * Numbers compare by value, so `1`, `1.0` and `0.30000000000000004` vs `0.3`
   match.  Everything else compares case-insensitively.
 * A scalar flag repeated on the command line is last-wins (the solver's own
   precedence); a structured flag such as `--envelope` matches any of its values.
-* Keys that are not in the argv fall back to the run metadata recorded by
-  PHOENIX: `system`, `precision`, `backend`, `device`, `seed`, `iterator`, `N`,
-  `L`, `boundary`, plus `name`, `path`, `status`, `skipped`.
+* Keys that are in neither the argv nor the expanded runstring fall back to the
+  run metadata recorded by PHOENIX: `system`, `precision`, `backend`, `device`,
+  `seed`, `iterator`, `N`, `L`, `boundary`, plus `name`, `path`, `status`,
+  `skipped`.  Boundary specs are normalised per axis, so
+  `["absorber 0.5", "zero"]` and `["absorber", "0.5", "zero"]` both match
+  `boundary="zero"` and `boundary="absorber 0.5"`.
 * The argv comes from the pyphoenix sidecar when present, then the batch spec,
   then the `runstring` in PHOENIX's manifest (so CLI- and GUI-launched runs are
   searchable too).  A run with no recorded argv can still be matched by metadata.
@@ -169,8 +194,10 @@ for result in runs:
 Each run is written to `runs/scan_000`, `runs/scan_001`, …  The generated spec
 file is kept as `runs/scan.spec.txt`; PHOENIX writes a batch index
 `runs/scan.manifest.json` (per-run status, return code, timing and runstring).
-PHOENIX tokenises each spec line on whitespace, so batch arguments must not
-contain spaces.
+Spec lines are quoted exactly like PHOENIX's own runstrings: an argument may
+contain spaces, `#`, single or double quotes, and `\` (a Windows path reads back
+unchanged).  Only a literal newline is refused — a spec file is line-based, so
+there is no way to represent it.
 
 `run_batch` prints a progress line as PHOENIX starts each run, even with
 `quiet=True` (which only silences PHOENIX's own output), followed by a summary:
@@ -198,6 +225,11 @@ solver. Pass `clean=True` to remove each *executed* run directory before
 launching it; runs skipped by `skip_existing` are left untouched. The same
 option exists on `run(..., clean=True)` for a single run.
 
+History frames from successive runs land in separate directories
+(`runs/scan_000/matrices/000/`, `.../001/`, …) instead of piling up in one
+folder, so a stale `clean` is no longer needed just to tell two invocations
+apart. `result.history_batches()` lists them.
+
 ## Matrices in and out
 
 PHOENIX reads and writes row-major `float64` / `complex128` NumPy arrays with
@@ -208,8 +240,9 @@ px.save_matrix(potential, "potential.npy")   # array -> file PHOENIX can load
 psi = px.load_matrix("results/psi.npy")      # .npy / .ash / legacy .txt
 ```
 
-`save_matrix` only writes `.npy`; pyphoenix mode is NumPy-only.  `load_matrix`
-still accepts old `.txt` and `.ash` results.
+`save_matrix` only writes `.npy`; pyphoenix mode is NumPy-only (see the note at
+the top — the launch flag cannot be overridden).  `load_matrix` still accepts
+old `.txt` and `.ash` results.
 
 ## What is deliberately absent
 

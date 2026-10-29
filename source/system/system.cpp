@@ -40,7 +40,9 @@ PHOENIX::SystemParameters::SystemParameters() {
     output_schedule.global = { 0.5, CadenceUnit::Seconds, true };
     dt_max = 3;
     dt_min = 0.0001; // also dt_delta
-    tolerance = 1E-1;
+    // The adaptive default is deliberately strict: a loose tolerance changes the
+    // final state, so 1e-1 is not a safe default for production runs.
+    tolerance = 1E-4;
     do_overwrite_dt = true;
 
     // FFT filter off by default; enable with `--fft [every <X[unit]>]`.
@@ -207,6 +209,14 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         calculateAuto();
         evaluateDerivedFormulas();
         resolveTimestep();
+        // Help is a RESULT, not run logging: a muting console policy must never
+        // hide the reference the user explicitly asked for. Render it under a
+        // permissive verbosity (the progress policy stays as configured).
+        {
+            CliConfig help_cli = cli;
+            help_cli.loglevel = CliConfig::LogLevel::Trace;
+            PHOENIX::print::configure( help_cli );
+        }
         printHelp( options );
         exit( 0 );
     }

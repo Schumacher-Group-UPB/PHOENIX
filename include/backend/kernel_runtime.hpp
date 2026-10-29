@@ -51,6 +51,7 @@
  */
 
 #include <condition_variable>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -878,6 +879,16 @@ class KernelRuntime {
     void dumpKernelAsm( const Key& key, const DSL::DslKernel& meta,
                         const std::vector<AsmArtifact>& artifacts ) const;
 
+    /**
+     * @brief Warn once when a debug dump was suppressed by a JIT disk-cache hit.
+     *
+     * `.slang` and `index.txt` are written per distinct kernel either way, but
+     * `.cu` / `.ptx` / `.sass` (CUDA) and `.spvasm` (Vulkan) only exist when the
+     * kernel is actually compiled. The warning names the workaround instead of
+     * silently producing a partial dump or forcing a recompile.
+     */
+    void warnWarmCacheDumpOnce() const;
+
     Dispatcher& dispatcher_; ///< the dispatcher launches are submitted through
     DSL::JitToolchain toolchain_; ///< the probed toolchain identity
     /**
@@ -886,6 +897,7 @@ class KernelRuntime {
      */
     std::string work_base_;
     std::map<std::string, std::unique_ptr<CompiledKernel>> kernels_; ///< installed compiled kernels, keyed by identity
+    mutable std::atomic<bool> warm_dump_warned_{ false }; ///< one-shot latch for warnWarmCacheDumpOnce()
     /**
      * @brief Full keys of the kernels recorded into the last plan; their scalar
      *        buffers are re-synced on every replay (see syncPlanKernelScalars).

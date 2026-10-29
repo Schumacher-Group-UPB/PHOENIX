@@ -7,6 +7,13 @@
  *        (warmup + recorded reps, median per-step wall time) and emits a compact
  *        comparison report (console table + appendable CSV under `baselines/`).
  *
+ * The appendable summary is `benchmark_harness_v2.csv`: schema v2 added
+ * `spec_index` (the config's position in the spec file) and `config` (the
+ * per-run runstring as written). The version lives in the file name, so an
+ * older v1 file is never appended to with a different column set. An empty
+ * per-kernel breakdown is written as an EMPTY cell (and printed as `n/a`), never
+ * as a fake 0.000.
+ *
  * No acceptance thresholds — results are informational. The per-kernel
  * breakdown reuses the BenchmarkExport aggregation, so the harness stays thin:
  * it drives the solver, times each step, and reduces the existing TimeIt

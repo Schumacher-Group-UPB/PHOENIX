@@ -13,6 +13,7 @@
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
+#include "misc/kernel_cost.hpp"
 #include "misc/timeit.hpp"
 #include "solver/iterator_info.hpp"
 #include "system/definition/active_system.hpp"
@@ -390,6 +391,36 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         for ( HelpSection s : helpSectionOrder() )
             if ( sectionMatches( f, s ) ) whole_sections.insert( s );
 
+    // `-hv <system>` must select the System section: a filter that EQUALS the
+    // active document's name, the system name, or the source name/path (a glob
+    // is honoured, and the comparison is case-insensitive) names the system, not
+    // one of its parameters. Without this `-hv gpscalar` matched no topic.
+    {
+        const auto& doc = PHOENIX::System::activeDocument();
+        const std::string& source = PHOENIX::System::activeSystemSourceName();
+        std::vector<std::string> names = { doc.name, source };
+        if ( !source.empty() ) {
+            const std::size_t slash = source.find_last_of( "/\\" );
+            if ( slash != std::string::npos ) names.push_back( source.substr( slash + 1 ) );
+            const std::size_t dot = source.find_last_of( '.' );
+            if ( dot != std::string::npos && ( slash == std::string::npos || dot > slash ) )
+                names.push_back( source.substr( 0, dot ) );
+        }
+        const auto namesSystem = [&]( const std::string& f ) {
+            for ( const std::string& n : names ) {
+                if ( n.empty() ) continue;
+                if ( looksLikeGlob( f ) ) {
+                    if ( PHOENIX::CLIO::globMatch( f, n ) ) return true;
+                } else if ( lowerCopy( f ) == lowerCopy( n ) ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for ( const std::string& f : options.filters )
+            if ( namesSystem( f ) ) whole_sections.insert( HelpSection::System );
+    }
+
     const bool filtered = !options.filters.empty();
     const auto entrySelected = [&]( const ParameterDescriptor& d ) {
         if ( !filtered ) return true;
@@ -559,7 +590,8 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
         os << PHOENIX::print::unifyLength( d.name, text, d.unit, l, l, l, " " ) << "\n";
     }
 
-    os << "Boundary Condition: " << ( p.periodic_boundary_x ? "Periodic" : "Zero" ) << "(x):" << ( p.periodic_boundary_y ? "Periodic" : "Zero" ) << "(y)\n";
+    os << "Boundary Condition: " << formatBoundarySpec( p.boundary_x ) << " (x), "
+       << formatBoundarySpec( p.boundary_y ) << " (y)\n";
 
     // Envelopes (one per declared `& envelope` matrix).
     os << PHOENIX::print::centerString( " Envelope Functions ", content_width(), '-' ) << "\n";
@@ -597,7 +629,8 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
 
     os << "Calculated until t = " << p.t << "ps\n";
     if ( fftScheduled() )
-        os << "Applying FFT every " << formatCadence( fft_cadence ) << "\n";
+        os << "Applying FFT every " << formatCadence( fft_cadence )
+           << ( fft_cadence.once ? " (once, then disabled)" : "" ) << "\n";
     os << "Output variables and plots every " << formatCadence( output_schedule.global )
        << ( output_schedule.global.exact ? " exactly" : "" ) << "\n";
     for ( int c = 0; c < kOutputChannelCount; ++c ) {
@@ -616,10 +649,18 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     os << "Device kernels run with " << EscapeSequence::UNDERLINE << EscapeSequence::BLUE
        << DSL::precisionCeilingName( precision ) << EscapeSequence::RESET << " precision.\n";
 
-    // The active backend describes its own device. Nothing here knows what a
-    // "device" is beyond a name and some label/value pairs, which is why the
-    // Vulkan run reports Vulkan facts (API version, workgroup limits) rather
-    // than being forced into CUDA's shape.
+    // The result block is the run's outcome: `print::result` is unfiltered, so
+    // `--cli mute` still shows it.
+    PHOENIX::print::result( os.str() );
+    os.str( "" );
+    os.clear();
+
+    // The banner above and the device report below are PRESENTATION: they rank
+    // as Info, so `--cli mute` (loglevel error) suppresses them. The active
+    // backend describes its own device. Nothing here knows what a "device" is
+    // beyond a name and some label/value pairs, which is why the Vulkan run
+    // reports Vulkan facts (API version, workgroup limits) rather than being
+    // forced into CUDA's shape.
     const auto* caps = PHOENIX::BackendRegistry::find( backend );
     const auto& accent = *( caps ? caps->accent_color : &EscapeSequence::GREEN );
     const int device_index = PHOENIX::Compute::Device::selected( backend, cuda_device );
@@ -630,8 +671,21 @@ void PHOENIX::SystemParameters::printSummary( std::map<std::string, std::vector<
     for ( const auto& [label, value] : device_info.details )
         os << "  " << label << ": " << value << "\n";
 
-    os << EscapeSequence::BOLD << PHOENIX::print::fillLine( content_width(), '=' ) << EscapeSequence::RESET << "\n";
+    // The benchmark %peak basis is the measured copy bandwidth — unless an
+    // explicit --benchmark peak supplied a datasheet/override figure. Label the
+    // basis so it is never confused with the datasheet number above.
+    const double measured_gbs = PHOENIX::KernelCostStore::peakBandwidthGBs();
+    if ( measured_gbs > 0.0 ) {
+        const char* basis = benchmark.peak_gbs > 0.0 ? "datasheet/override" : "measured copy";
+        os << "  Memory bandwidth (" << basis << ", basis for benchmark %peak): "
+           << std::fixed << std::setprecision( 1 ) << measured_gbs << " GB/s\n";
+    }
+
     PHOENIX::print::print( os.str() );
+
+    // Close the block even when the device report above was suppressed.
+    PHOENIX::print::result(
+        EscapeSequence::BOLD + PHOENIX::print::fillLine( content_width(), '=' ) + EscapeSequence::RESET + "\n" );
 }
 
 void PHOENIX::SystemParameters::printCMD( double complete_duration, double complete_iterations, double t_start ) {

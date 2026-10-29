@@ -31,6 +31,27 @@
 namespace PHOENIX {
 
 /**
+ * @brief Whether the halo is fixed for the whole step (not evolved by the stages).
+ *
+ * With a reflecting `zero` boundary the ghost samples must stay zero at every
+ * RK stage. The historical implementation let each stage write into the halo
+ * band and dropped those values at the next plan head, which drains amplitude
+ * through the wall (about 14 % per wall hit). When the layout is a single
+ * subgrid and no axis is periodic, the stages are therefore launched over the
+ * interior only: the halo filled at plan head stays untouched for the whole
+ * step. `zero` fills it with 0 (Dirichlet); `absorber c` fills it with
+ * (1 - c) times the adjacent interior value, a Robin/impedance parameter
+ * (0 = Neumann mirror, 1 = Dirichlet mirror, intermediate = lossy).
+ * Multi-subgrid layouts still exchange interior halos progressively.
+ */
+inline bool fixedGhostHalos( const SystemParameters& system ) {
+    const auto& p = system.p;
+    if ( p.subgrids_columns * p.subgrids_rows > 1 ) return false;
+    if ( p.boundary_x.isPeriodic() || p.boundary_y.isPeriodic() ) return false;
+    return true;
+}
+
+/**
  * @brief Launch shape for the summation families. They process
  * kSummationElementsPerThread elements per thread (the vectorized skeleton
  * prologue is in effect), so the launch covers ceil(domain/ept) threads. The
@@ -125,7 +146,7 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "calculateK" );
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "calculateK" );
     const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
@@ -177,7 +198,7 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "intermediateSumK" );
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "intermediateSumK" );
     const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
@@ -221,7 +242,7 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = currentHaloFor( system.p.halo_size, Index, "finalSumK" );
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "finalSumK" );
     const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
@@ -414,3 +435,5 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
 }
 
 } // namespace PHOENIX
+
+

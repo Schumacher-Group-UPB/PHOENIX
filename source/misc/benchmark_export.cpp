@@ -69,6 +69,9 @@ Metadata collectMetadata( const SystemParameters& system ) {
     m.N_c              = (int)system.p.N_c;
     m.N_r              = (int)system.p.N_r;
     m.preparation_s    = TimeIt::preparationSeconds();
+    // True when `--benchmark peak` supplied the roofline bandwidth instead of the
+    // startup copy probe; the exports then label the basis datasheet/override.
+    m.peak_is_override = system.benchmark.peak_gbs > 0.0;
     // The rate the user is shown (control window, printCMD): iterations over the
     // steady-state wall window. The first output step (first-use JIT compile +
     // warm-up) is excluded and reported as preparation_s.
@@ -107,7 +110,10 @@ std::vector<KernelStats> aggregateKernels( const AggregateOptions& opts ) {
         if ( !opts.filter.empty() && !globMatch( opts.filter, key ) ) continue;
 
         const int n_total = (int)vec.size();
-        int start = std::min( opts.warmup, n_total );
+        // Never discard the LAST sample: with fewer samples than `warmup` (a
+        // short run), keeping at least the final one is what makes a breakdown
+        // exist at all — the old slice could leave n <= 0 and drop the kernel.
+        const int start = std::min( opts.warmup, std::max( 0, n_total - 1 ) );
         int n = n_total - start;
         if ( opts.max_samples > 0 ) n = std::min( n, opts.max_samples );
         int off = n_total - n;
@@ -239,6 +245,7 @@ bool exportToJson( const std::string& path, const Metadata& meta, const std::vec
     const Roofline rl = computeRoofline( kernels, meta.measured_it_s );
     doc["totals"]["roofline"] = {
         { "measured_peak_gbs",  rl.peak_gbs },
+        { "bandwidth_basis",    meta.peak_is_override ? "datasheet_override" : "measured_copy" },
         { "bytes_per_step",     rl.bytes_per_step },
         { "theoretical_it_s",   rl.theoretical_it_s },
         { "measured_it_s",      rl.measured_it_s },
@@ -261,8 +268,11 @@ bool exportToCsv( const std::string& path, const std::vector<KernelStats>& kerne
 
     // Cost columns are APPENDED: the original seven keep their positions so old
     // diffs, the harness's append-mode CSV and any external script still line up.
+    // `pct_of_measured_peak` says which bandwidth is the denominator: the
+    // MEASURED copy figure (or an explicit --benchmark peak override), never the
+    // datasheet number printed by the device report.
     f << "kernel,calls,mean_us,median_us,min_us,max_us,total_us,"
-         "read_bytes,write_bytes,achieved_gbs,pct_of_peak,loads,stores,fp_ops\n";
+         "read_bytes,write_bytes,achieved_gbs,pct_of_measured_peak,loads,stores,fp_ops\n";
     f << std::fixed << std::setprecision( 3 );
     const double peak = KernelCostStore::peakBandwidthGBs();
     for ( const auto& k : kernels ) {
@@ -336,8 +346,8 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
        << std::setw( 14 ) << "total_us"
        << std::setw( 12 ) << "MB/call"
        << std::setw( 10 ) << "GB/s"
-       << std::setw( 8 ) << "%peak" << "\n";
-    ss << std::string( 108, '-' ) << "\n";
+       << std::setw( 15 ) << "%measured_peak" << "\n";
+    ss << std::string( 115, '-' ) << "\n";
     const double peak = KernelCostStore::peakBandwidthGBs();
     for ( const auto& k : kernels ) {
         ss << std::left << std::setw( 20 ) << k.name
@@ -349,8 +359,8 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
            << std::setw( 14 ) << k.total_us
            << std::setw( 12 ) << std::setprecision( 2 ) << ( double( k.bytes() ) / ( 1024.0 * 1024.0 ) )
            << std::setw( 10 ) << std::setprecision( 1 ) << k.achievedGBs();
-        if ( peak > 0.0 ) ss << std::setw( 8 ) << std::setprecision( 0 ) << ( k.achievedGBs() / peak * 100.0 );
-        else ss << std::setw( 8 ) << "-";
+        if ( peak > 0.0 ) ss << std::setw( 14 ) << std::setprecision( 0 ) << ( k.achievedGBs() / peak * 100.0 );
+        else ss << std::setw( 15 ) << "-";
         ss << "\n";
     }
     double per_step = 0.0;
@@ -366,7 +376,10 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
         ss << "  traffic per step          : " << std::setprecision( 2 )
            << ( double( rl.bytes_per_step ) / ( 1024.0 * 1024.0 ) ) << " MB\n";
         if ( rl.peak_gbs > 0.0 ) {
-            ss << "  device bandwidth          : " << std::setprecision( 1 ) << rl.peak_gbs << " GB/s\n";
+            ss << "  device bandwidth ("
+               << ( meta.peak_is_override ? "datasheet/override" : "measured copy" ) << "): "
+               << std::setprecision( 1 ) << rl.peak_gbs
+               << " GB/s  (basis for %measured_peak)\n";
             ss << "  iterations/s  ideal/actual: " << std::setprecision( 0 ) << rl.theoretical_it_s
                << " / " << rl.measured_it_s << "   (" << std::setprecision( 1 )
                << ( rl.efficiency * 100.0 ) << "% of ideal)\n";
@@ -385,7 +398,7 @@ std::string textSummary( const Metadata& meta, const std::vector<KernelStats>& k
                 return a->achievedGBs() < b->achievedGBs();
             } );
             if ( !worst.empty() ) {
-                ss << "  furthest from peak        :";
+                ss << "  furthest from measured peak:";
                 for ( std::size_t i = 0; i < worst.size() && i < 3; ++i )
                     ss << " " << worst[i]->name << " (" << std::setprecision( 0 )
                        << ( worst[i]->achievedGBs() / rl.peak_gbs * 100.0 ) << "%)";

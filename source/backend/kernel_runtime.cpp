@@ -20,11 +20,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -763,6 +765,26 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
                              int( system.p.halo_size ) };
             cfg.flag_defines = { { "PHOENIX_PERIODIC_X", flagText( system.p.periodic_boundary_x ) },
                                  { "PHOENIX_PERIODIC_Y", flagText( system.p.periodic_boundary_y ) } };
+            // Absorber strength: integer permille for the #if gate, plus the same
+            // value spelled in the element's scalar type for the arithmetic.
+            {
+                const auto pct = []( Type::real c ) {
+                    const long v = std::lround( (double)c * 1000.0 );
+                    return std::to_string( v < 0 ? 0 : ( v > 1000 ? 1000 : v ) );
+                };
+                const bool dbl = ( ceiling() == DSL::PrecisionCeiling::FP64 );
+                const auto lit = [&]( Type::real c ) {
+                    std::ostringstream os;
+                    os << std::fixed << std::setprecision( 6 ) << (double)c << ( dbl ? "" : "f" );
+                    return os.str();
+                };
+                cfg.flag_defines["PHOENIX_ABSORBER_X_PCT"] = pct( system.p.boundary_x.absorber );
+                cfg.flag_defines["PHOENIX_ABSORBER_Y_PCT"] = pct( system.p.boundary_y.absorber );
+                cfg.flag_defines["PHOENIX_ABSORBER_X"] = lit( system.p.boundary_x.absorber );
+                cfg.flag_defines["PHOENIX_ABSORBER_Y"] = lit( system.p.boundary_y.absorber );
+                cfg.flag_defines["PHOENIX_ONE_X"] = dbl ? "1.0" : "1.0f";
+                cfg.flag_defines["PHOENIX_ONE_Y"] = dbl ? "1.0" : "1.0f";
+            }
             cfg.type_aliases = { { "$T", haloElemTypes( key.elem ) } };
             meta = DSL::emitKernel( kDslSource_halo_sync, cfg.kernel_name, cfg );
             break;
@@ -1042,6 +1064,8 @@ std::string KernelRuntime::emitContextFingerprint( const Key& /*key*/ ) const {
     fp += "|pb";
     fp += flagText( p.periodic_boundary_x );
     fp += flagText( p.periodic_boundary_y );
+    // Absorber strength is baked into halo_sync, so it must invalidate the memo.
+    fp += "|ab" + std::to_string( (double)p.boundary_x.absorber ) + ',' + std::to_string( (double)p.boundary_y.absorber );
     fp += "|hm" + std::to_string( solverHaloMapSize( solver_ ) );
     // Device-inline envelopes: a live parameter edit or a cached<->device toggle
     // changes the emitted helper, so the memoized emission must be discarded.
@@ -1253,8 +1277,12 @@ KernelRuntime::CompiledKernel& KernelRuntime::compileInline( const Key& key, Emi
                + ( system.jit.verbose ? " " + std::to_string( msSince( started ) ) + " ms" : "" ) );
     if ( want_cuda && !res.from_cache )
         dumpKernelCuda( key, em.meta, res.aux_source );
+    else if ( want_cuda && res.from_cache )
+        warnWarmCacheDumpOnce();
     if ( want_asm && !res.from_cache )
         dumpKernelAsm( key, em.meta, res.asm_artifacts );
+    else if ( want_asm && res.from_cache )
+        warnWarmCacheDumpOnce();
     auto ck = makeCompiledKernel( em.full_key, std::move( em.meta ), std::move( res.program ), res.cost );
     install( em.full_key, em.family_geo, std::move( ck ) );
     return *kernels_[em.full_key];
@@ -1498,7 +1526,9 @@ void KernelRuntime::workerMain( DSL::JitToolchain tool ) {
             CompileOutcome res = compileProgram( req.meta, tool, req.dump_asm );
             const auto elapsed_ms = msSince( started );
             if ( req.dump_cuda && !res.from_cache ) dumpKernelCuda( req.key, req.meta, res.aux_source );
+            else if ( req.dump_cuda && res.from_cache ) warnWarmCacheDumpOnce();
             if ( req.dump_asm && !res.from_cache ) dumpKernelAsm( req.key, req.meta, res.asm_artifacts );
+            else if ( req.dump_asm && res.from_cache ) warnWarmCacheDumpOnce();
             auto ck = makeCompiledKernel( req.full_key, std::move( req.meta ), std::move( res.program ), res.cost );
             std::string note = compileNote( req.key, req.baked )
                                + ( res.from_cache ? " [loaded from cache]" : "" )
@@ -1607,6 +1637,14 @@ void KernelRuntime::dumpKernelCuda( const Key& key, const DSL::DslKernel& meta, 
 // SPIR-V module. The backend renders the text (it owns the disassembler); this
 // only writes it, one file per artifact. Like the .cu dump it is skipped on a
 // disk-cache hit, where no compile happened.
+void KernelRuntime::warnWarmCacheDumpOnce() const {
+    if ( warm_dump_warned_.exchange( true ) ) return;
+    PHOENIX::print::warn( "--jit debug: the kernel came from the JIT disk cache, so only the .slang source and index.txt were written; "
+                          "the CUDA translation (.cu) and assembly (.ptx/.sass, or .spvasm on Vulkan) are only produced by an actual compile. "
+                          "Re-run with `--jit alwaysrecompile` (or `--jit nocache`, or a fresh `--jit cache <dir>`) to emit them. "
+                          "This warning is printed once per run." );
+}
+
 void KernelRuntime::dumpKernelAsm( const Key& key, const DSL::DslKernel& meta,
                                    const std::vector<AsmArtifact>& artifacts ) const {
     if ( artifacts.empty() || !debugSelects( key, meta ) ) return;
@@ -1910,3 +1948,5 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
 }
 
 } // namespace PHOENIX
+
+

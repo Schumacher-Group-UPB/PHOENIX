@@ -29,8 +29,9 @@ out_wf_minus : complex64 | complex32 & matrix
     var row = float(r);
     var col = float(c);
 
-    var k_x = 2.0 * 3.1415926535 * (col <= float(N_c / 2) ? col : -float(N_c) + col) / L_x;
-    var k_y = 2.0 * 3.1415926535 * (row <= float(N_r / 2) ? row : -float(N_r) + row) / L_y;
+    // Periodic length is N * dx (the grid spacing), not L_x/L_y.
+    var k_x = 2.0 * 3.1415926535 * (col <= float(N_c / 2) ? col : -float(N_c) + col) / (float(N_c) * dx);
+    var k_y = 2.0 * 3.1415926535 * (row <= float(N_r / 2) ? row : -float(N_r) + row) / (float(N_r) * dy);
     var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
 
     var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
