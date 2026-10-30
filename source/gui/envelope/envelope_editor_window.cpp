@@ -453,7 +453,7 @@ void EnvelopeEditorManager::renderComponentEditor( GuiContext& ctx, EnvelopeEdit
             ImGui::TableSetColumnIndex( 1 );
             bool first = true;
             if ( flagCheckbox( first, "Ring##fr",     c.flag_ring     ) ) markDirty();
-            if ( flagCheckbox( first, "NoDivide##fn", c.flag_noDivide ) ) markDirty();
+            if ( flagCheckbox( first, "Normalize##fn", c.flag_normalize ) ) markDirty();
             if ( flagCheckbox( first, "OuterExp##fo", c.flag_outerExp ) ) markDirty();
             if ( flagCheckbox( first, "Local##fl",    c.flag_local    ) ) markDirty();
             ImGui::EndTable();

@@ -414,7 +414,17 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
     const auto consider_time = [&]( double bt, bool is_fft ) {
         if ( bt <= t ) return;
         const long long s = steps_time( bt, is_fft );
-        if ( s < 1 ) return;
+        if ( s < 1 ) {
+            // The boundary is closer than one full step. Do NOT ignore it and
+            // batch to t_max: stop after this one step so the session can
+            // service the channel (overshooting by <= one step is the
+            // documented non-`exactly` behaviour).
+            if ( best_steps > 1 ) {
+                best_steps = 1; best_is_fft = is_fft; best_is_iter = false;
+                best_time = bt; best_iter = -1;
+            }
+            return;
+        }
         // Non-FFT boundaries win ties: they must be LANDED, not merely crossed.
         if ( s < best_steps || ( s == best_steps && best_is_fft && !is_fft ) ) {
             best_steps = s; best_is_fft = is_fft; best_is_iter = false;
@@ -433,7 +443,7 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
 
     // Landed time boundaries.
     if ( next_boundary_time_ > 0.0 ) consider_time( next_boundary_time_, false );
-    if ( auto ev = system.timeline.peek() ) consider_time( ev->sim_time - system.timeline.time_offset, false );
+    if ( auto ev = system.timeline.peek() ) consider_time( ev->sim_time + system.timeline.time_offset, false );
 
     // FFT boundaries. The walltime unit is unknowable, so it sets none (the
     // filter is applied after a batch finishes, overshooting by <= one batch).

@@ -97,6 +97,7 @@ inline bool parseExecutionMode( const std::string& s, ExecutionMode& out ) {
 struct HelpOptions {
     bool verbose = false;
     bool markdown = false;
+    bool json = false;
     std::vector<std::string> filters;
 };
 
@@ -280,7 +281,10 @@ class SystemParameters {
     /** @brief Correlation length for `--initRandom ... perlin` (base length unit). */
     Type::real init_noise_correlation_length = 1.0;
 
-    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0, history_matrix_output_increment = 1; ///< History-matrix region and subsampling.
+    Type::uint32 history_matrix_start_x = 0, history_matrix_start_y = 0, history_matrix_end_x = 0, history_matrix_end_y = 0;
+    Type::uint32 history_matrix_output_increment = 1;   ///< Legacy/GUI single subsample (sets both axes).
+    Type::uint32 history_matrix_output_increment_x = 1; ///< History x subsample (--output matrices downsample).
+    Type::uint32 history_matrix_output_increment_y = 1; ///< History y subsample.
     bool do_output_history_matrix = false;            ///< True when history matrices are written.
     Type::real output_history_start_time = 0.0;       ///< Only output history matrices after this time.
     /**
@@ -444,6 +448,8 @@ class SystemParameters {
     }
 
     std::string    timeline_filepath;  ///< Change-recording timeline file (--timeline).
+    Type::real     timeline_offset_override = 0; ///< CLI `--timeline ... offset` (survives file load).
+    bool           timeline_offset_override_set = false;
     ChangeTimeline timeline;           ///< Replay engine: events loaded from file.
 
     /**

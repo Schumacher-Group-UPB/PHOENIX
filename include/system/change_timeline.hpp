@@ -59,7 +59,7 @@ class ChangeTimeline {
 
     std::vector<TimelineEvent> events; ///< The recorded events, in chronological order.
     Metadata                   meta;   ///< Run metadata.
-    Type::real                 time_offset = 0;  ///< Subtracted from event t during replay.
+    Type::real                 time_offset = 0;  ///< Added to event t during replay.
 
     /** @brief Append an event to the list. */
     void record( EventCategory cat, const std::string& key, const std::string& value,

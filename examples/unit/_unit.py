@@ -205,7 +205,7 @@ def interval_times(result) -> tuple:
 
     ``times.txt`` has one row per **output sample**, not per solver iteration:
     ``Main-Loop`` is the wall time of that sample's interval.  With
-    ``--output every <n> it`` each row is exactly ``n`` steps, so
+    ``--output <WHAT> every <n> it`` each row is exactly ``n`` steps, so
     ``microseconds / n`` is the time per step and ``sample_index * n`` is the
     step number.
     """

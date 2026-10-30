@@ -608,7 +608,7 @@ class Solver : public PHOENIX::Bench::Sink {
      * @param keys           selection tokens; nullptr = the run's legacy
      *                       `output_keys`. Phase rules pass their own list.
      */
-    void outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix = "", const std::string& prefix = "", const std::vector<std::string>* keys = nullptr );
+    void outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment_x, const Type::uint32 increment_y, const std::string& suffix = "", const std::string& prefix = "", const std::vector<std::string>* keys = nullptr, const OutputRule* rule = nullptr );
 
     /**
      * @brief Write one periodic full-matrix snapshot (`--output interval`).

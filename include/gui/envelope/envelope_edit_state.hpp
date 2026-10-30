@@ -54,7 +54,7 @@ struct SpatialComponentEdit {
      *  the "gauss+ring+..." type string. */
     int  shape_idx     = 0;
     bool flag_ring     = false;
-    bool flag_noDivide = true;
+    bool flag_normalize = false;
     bool flag_outerExp = false;
     bool flag_local    = false;
     int behavior_idx = 0;     ///< index into kBehaviorNames (see envelope_model.hpp)

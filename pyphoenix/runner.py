@@ -7,10 +7,10 @@ would type in a terminal, split into a list::
 
 Two conveniences are applied to every launch:
 
-* ``--outputFileType npy`` is appended and any user-supplied format flag is
-  **removed**, because pyphoenix mode is NumPy-only.  This cannot be overridden
-  through the wrapper: for ``txt`` or ``.ash`` output, launch the PHOENIX binary
-  directly;
+* ``--output type npy`` is appended and any user-supplied legacy format flag
+  (``--outputFileType``/``--of``) is **removed**, because pyphoenix mode is
+  NumPy-only.  This cannot be overridden through the wrapper: for ``txt`` or
+  ``.ash`` output, launch the PHOENIX binary directly;
 * ``path=...`` can inject ``--path`` without hand-editing the list.
 
 A launch record (:class:`Run` / :class:`Batch`) only says what was started and
@@ -93,7 +93,7 @@ def _prepare_args(args: Sequence[object], path: Optional[PathLike]) -> list[str]
     if path is not None:
         prepared = _strip_flag(prepared, _PATH_FLAGS)
         prepared.extend(["--path", os.fspath(path)])
-    prepared.extend(["--outputFileType", "npy"])
+    prepared.extend(["--output", "type", "npy"])
     return prepared
 
 
@@ -373,8 +373,8 @@ def run(
     """Launch PHOENIX with a regular command-line argument list.
 
     ``args`` must not contain the executable itself; it is prepended after the
-    binary is resolved.  ``--outputFileType npy`` is always appended and any
-    ``--outputFileType``/``--of`` you pass is removed: pyphoenix mode is
+    binary is resolved.  ``--output type npy`` is always appended and any
+    legacy ``--outputFileType``/``--of`` you pass is removed: pyphoenix mode is
     NumPy-only and **cannot be overridden** through the wrapper (launch the
     PHOENIX binary directly for ``txt``/``.ash`` output).
 

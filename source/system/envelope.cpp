@@ -56,6 +56,12 @@ void PHOENIX::Envelope::addSpacial( PHOENIX::Type::real amp, PHOENIX::Type::real
     this->exponent.push_back( exponent );
     this->k0_x.push_back( k0_x );
     this->k0_y.push_back( k0_y );
+    // `noDivide` was removed when peak amplitude became the default. Do not let
+    // it fall through to the enum map's out_of_range: give the migration text.
+    if ( s_type.find( "noDivide" ) != std::string::npos )
+        throw std::runtime_error( "Envelope: the 'noDivide' type flag was removed. Peak amplitude is now the default; "
+                                  "pass 'normalize' in `type` to divide by sqrt(2*pi*wx*wy) if you need the old "
+                                  "divided behaviour." );
     this->s_type.push_back( s_type );
     auto type = _cast_string_list_to_enum<EnvType>( s_type, "+", TypeFromString );
     this->type.push_back( type );
@@ -577,6 +583,82 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
     PHOENIX::Envelope ret;
     const auto& key = all_keys.front();
 
+    // One temporal component. `iexp` is the default when the user gives only
+    // t0/sigma/freq; the positional form still names the kind explicitly.
+    struct TemporalSpec {
+        std::string type = "iexp";
+        PHOENIX::Type::real t0 = 0, sigma = 0, freq = 0;
+        std::string load_path;
+    };
+
+    // Parse one `time ...` clause. index points just after the `time` token.
+    // Accepted forms:
+    //   time <kind> <t0> <sigma> <freq>          (legacy positional)
+    //   time <kind> t0 <t> sigma <t> freq <f>    (mixed)
+    //   time t0 <t> sigma <t> freq <f>           (default kind iexp)
+    //   time type <kind> t0 <t> sigma <t> freq <f>
+    //   time load <file>
+    auto parse_temporal_clause = [&]( TemporalSpec& ts ) {
+        auto peek = [&]() -> std::string {
+            return ( index < argc && argv[index] ) ? std::string( argv[index] ) : std::string();
+        };
+        auto next = [&]() -> std::string {
+            return PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time", index );
+        };
+
+        const std::string first = peek();
+        if ( first == "load" ) {
+            ++index;
+            ts.load_path = next();
+            return;
+        }
+
+        // Optional leading kind. Keywords (t0/sigma/freq/type) are never kinds.
+        if ( !first.empty() && first[0] != '-' && TemporalFromString.count( first ) ) {
+            ts.type = first;
+            ++index;
+        }
+
+        bool saw_keyword = false;
+        while ( index < argc && argv[index] && argv[index][0] != '-' ) {
+            const std::string kw = argv[index];
+            if ( kw == "t0" ) {
+                ++index;
+                ts.t0 = readQuantity( argv, argc, key + "_t0", index, "ps" );
+                saw_keyword = true;
+            } else if ( kw == "sigma" ) {
+                ++index;
+                ts.sigma = readQuantity( argv, argc, key + "_sigma", index, "ps" );
+                saw_keyword = true;
+            } else if ( kw == "freq" ) {
+                ++index;
+                ts.freq = readQuantity( argv, argc, key + "_freq", index, "1/ps" );
+                saw_keyword = true;
+            } else if ( kw == "type" ) {
+                ++index;
+                ts.type = next();
+                saw_keyword = true;
+            } else {
+                break;
+            }
+        }
+
+        // No keyword form: read the positional triplet t0 sigma freq. This is
+        // also what `time` with a leading numeric token (default kind) does.
+        if ( !saw_keyword && index < argc && argv[index] && argv[index][0] != '-' ) {
+            ts.t0 = readQuantity( argv, argc, key + "_t0", index, "ps" );
+            ts.sigma = readQuantity( argv, argc, key + "_sigma", index, "ps" );
+            ts.freq = readQuantity( argv, argc, key + "_freq", index, "1/ps" );
+        }
+
+        if ( !TemporalFromString.count( ts.type ) && ts.type != "constant" )
+            throw std::runtime_error( "Envelope " + key + ": unknown temporal kind '" + ts.type
+                                      + "' (expected iexp, cos, gauss or constant)." );
+        if ( ts.type != "constant" && ts.sigma <= 0 )
+            throw std::runtime_error( "Envelope " + key + ": time " + ts.type
+                                      + " needs `sigma <width>` > 0 (or use `time constant`)." );
+    };
+
     while ( ( index = PHOENIX::CLIO::findInArgv( all_keys, argc, argv, index, "--" ) ) != -1 ) {
         PHOENIX::print::debug( "Parsing envelope '" + key + "'", PHOENIX::print::Style::Secondary );
         // If first argument is "load", save the next argument as the path to the file to load!
@@ -616,16 +698,11 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 pos_x = 0; pos_y = 0;
                 exponent = 1.0;
                 sm = "none";
-                stype = "gauss+noDivide";
+                stype = "gauss";
                 k0_x_val = 0.0; k0_y_val = 0.0;
 
                 // A spatial `add` may be followed by zero or more `time` clauses;
                 // all attach to this term/layer.
-                struct TemporalSpec {
-                    std::string type;
-                    PHOENIX::Type::real t0 = 0, sigma = 0, freq = 0;
-                    std::string load_path;
-                };
                 std::vector<TemporalSpec> temporals;
                 AdsMode t_ads_mode = AdsMode::None;
                 PHOENIX::Type::real t_ads_value = 0.0;
@@ -654,17 +731,10 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                         k0_x_val = readQuantity( argv, argc, key + "_k0_x", index, "1/mum" );
                         k0_y_val = readQuantity( argv, argc, key + "_k0_y", index, "1/mum" );
                     } else if ( kw == "time" ) {
-                        auto t_peek = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_peek", index );
                         TemporalSpec ts;
-                        if ( t_peek == "load" ) {
-                            ts.load_path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_time_path", index );
+                        parse_temporal_clause( ts );
+                        if ( !ts.load_path.empty() )
                             PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
-                        } else {
-                            ts.type = t_peek; // t_peek is the temporal type (iexp, cos, gauss, ...)
-                            ts.t0 = readQuantity( argv, argc, key + "_t0", index, "ps" );
-                            ts.sigma = readQuantity( argv, argc, key + "_sigma", index, "ps" );
-                            ts.freq = readQuantity( argv, argc, key + "_freq", index, "1/ps" );
-                        }
                         temporals.push_back( std::move( ts ) );
                     } else if ( kw == "ads" ) {
                         auto ads_str = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_ads", index );
@@ -816,19 +886,14 @@ PHOENIX::Envelope PHOENIX::Envelope::fromCommandlineArguments( int argc, char** 
                 break;
             }
             temporal_seen = true;
-            if ( PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_load", index ) == "load" ) {
-                auto path = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_path", index );
-                PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + path + "'", PHOENIX::print::Style::Secondary );
-                ret.addTemporal( path );
+            TemporalSpec ts;
+            parse_temporal_clause( ts );
+            if ( !ts.load_path.empty() ) {
+                PHOENIX::print::debug( "Queuing temporal envelope '" + key + "' to be loaded from file: '" + ts.load_path + "'", PHOENIX::print::Style::Secondary );
+                ret.addTemporal( ts.load_path );
             } else {
-                index--;
-                PHOENIX::Type::real t0, sigma, freq;
-                auto s_type = PHOENIX::CLIO::getNextStringInput( argv, argc, key + "_type", index );
-                t0 = PHOENIX::CLIO::getNextInput( argv, argc, key + "_t0", index );
-                sigma = PHOENIX::CLIO::getNextInput( argv, argc, key + "_sigma", index );
-                freq = PHOENIX::CLIO::getNextInput( argv, argc, key + "_freq", index );
-                ret.addTemporal( t0, sigma, freq, s_type );
-                PHOENIX::print::debug( "Added temporal component '" + s_type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
+                ret.addTemporal( ts.t0, ts.sigma, ts.freq, ts.type );
+                PHOENIX::print::debug( "Added temporal component '" + ts.type + "' to envelope '" + key + "'", PHOENIX::print::Style::Secondary );
             }
         }
         if ( !temporal_seen )
@@ -961,8 +1026,9 @@ void PHOENIX::Envelope::calculate( PHOENIX::Type::complex* buffer, const int gro
                     // Charge is e^(i*m*phi) where phi is the angle or r = [x,y]
                     charge = Math::exp( PHOENIX::Type::complex( 0.0, m[c] * std::atan2( rx, ry ) ) );
 
-                    // Default amplitude is A/sqrt(2pi)/w
-                    if ( not( T & PHOENIX::Envelope::EnvType::NoDivide ) )
+                    // Peak amplitude is the default. `normalize` opts into the
+                    // historical area-style division by sqrt(2*pi*wx*wy).
+                    if ( T & PHOENIX::Envelope::EnvType::Normalize )
                         amplitude = amplitude / Math::sqrt<PHOENIX::Type::real>( 2 * 3.1415 * width_x[c] * width_y[c] );
                 }
 
@@ -1239,7 +1305,7 @@ std::string PHOENIX::Envelope::toRunstring( const std::string& key, bool envelop
             if ( temporal[j] & PHOENIX::Envelope::Temporal::Loaded )
                 ss << " time load " << ( envelope_grammar ? PHOENIX::CLIO::quoteArg( load_path_temporal[j] ) : load_path_temporal[j] );
             else
-                ss << " time " << s_temp[j] << " " << t0[j] << " " << sigma[j] << " " << freq[j];
+                ss << " time " << s_temp[j] << " t0 " << t0[j] << " sigma " << sigma[j] << " freq " << freq[j];
         }
 
         ss << "\n";

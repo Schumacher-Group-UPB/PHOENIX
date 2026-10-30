@@ -29,32 +29,8 @@
                 [ValueParameter]@{ 
                     Keys = @("--output"); 
                     Name = "output"; 
-                    Description = "Output keys plus cadence clauses: 'every <X> [it|ps|s]' (global) and '<channel> every <X> [it|ps|s]' for gui|points|cuts|stats|history.";
+                    Description = "WHAT-first output: '<WHAT> every <X> [exactly]', '<channel> every <X>', 'type npy|ash|txt', 'precision <n>'.";
                 },
-                [ValueParameter]@{ 
-                    Keys = @("--outputFileType"); 
-                    Name = "outputFileType"; 
-                    Description = "Format of output files, e.g., 'npy'.";
-                    Source = [StaticSource]@{
-                        Name = "File mode";
-                        Description = "";
-                        Items = @(
-                            [SourceItem]@{
-                                Name = "txt";
-                                Description = "Uses human readable .txt format. Slow."
-                            },
-                            [SourceItem]@{
-                                Name = "npy";
-                                Description = "Uses binary numpy format."
-                            },
-                            [SourceItem]@{
-                                Name = "ash";
-                                Description = "Similar to npy, but stores aligned instead of interleaved real and imaginary parts."
-                            }
-                        )
-                    }
-                },
-
                 # Grid and Time Settings
                 [ValueParameter]@{ 
                     Keys = @("--N", "--gridsize"); 
@@ -72,24 +48,12 @@
                     Description = "Physical dimensions of the system.";
                 },
                 [ValueParameter]@{ 
-                    Keys = @("--tmax", "--tend"); 
-                    Name = "tmax"; 
-                    Description = "Maximum simulation time (ps).";
-                },
-                [ValueParameter]@{ 
-                    Keys = @("--tstep", "--dt"); 
-                    Name = "timestep"; 
-                    Description = "Simulation timestep (ps).";
+                    Keys = @("--time"); 
+                    Name = "time"; 
+                    Description = "End time, fixed step and optional schedule: '<END> [step <DT>] [at <T> step <DT> ...]'.";
                 },
 
                 # Iteration is configured through --solver above.
-
-                # History (write cadence is the `history` output channel, see --output)
-                [ValueParameter]@{ 
-                    Keys = @("--historyMatrix"); 
-                    Name = "historyMatrix"; 
-                    Description = "History-matrix region (zone/interval/time/end); cadence via --output history every ...";
-                },
 
                 # Physics Parameters
                 [ValueParameter]@{ 

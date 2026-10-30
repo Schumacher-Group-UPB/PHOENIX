@@ -34,7 +34,7 @@ static int g_checks = 0;
 // behaviour and local coordinates (so the grid centre is an exact sample).
 static Envelope makeEnvelope( Type::real amp ) {
     Envelope e;
-    e.addSpacial( amp, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( amp, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
     // `calculate` indexes the per-component cache; the file-handler overload
     // sizes it via prepareCache(), which the in-memory test skips.
@@ -155,9 +155,9 @@ static void testBuiltins() {
 static void testSameSpatialDifferentTime() {
     std::printf( "-- unit: same spatial / different time --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
 
@@ -177,9 +177,9 @@ static void testSameSpatialDifferentTime() {
 static void testDifferentSpatialSameTime() {
     std::printf( "-- unit: different spatial / same time --\n" );
     Envelope e;
-    e.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
 
@@ -196,18 +196,18 @@ static void testDifferentSpatialSameTime() {
 static void testBothDifferent() {
     std::printf( "-- unit: different spatial / different time --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    e.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     e.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     e.finalizeLayers( "test" );
     // Same spatial / different time collapses (see testSameSpatialDifferentTime).
     CHECK( e.groupSize() == 1, "same spatial / different time -> one buffer" );
 
     Envelope d;
-    d.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    d.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     d.addTemporal( 0.0, 1.0, 0.0, "gauss" );
-    d.addSpacial( 2.0, 2.0, 2.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    d.addSpacial( 2.0, 2.0, 2.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     d.addTemporal( 2.0, 1.0, 0.0, "gauss" );
     d.finalizeLayers( "test" );
     CHECK( d.groupSize() == 2, "different spatial / different time -> two buffers" );
@@ -245,8 +245,8 @@ static Envelope reparse( const std::string& slot, const std::string& runstring )
 static void testRunstringRoundtrip() {
     std::printf( "-- unit: per-layer runstring round-trip --\n" );
     const std::string src =
-        "--pulse 1 add width 1 1 pos 0 0 type gauss+noDivide time gauss 0 1 0 time gauss 2 1 0\n"
-        "--pulse 3 add width 1 1 pos 0 0 type gauss+noDivide time gauss 0 1 0 time gauss 2 1 0\n";
+        "--pulse 1 add width 1 1 pos 0 0 type gauss time gauss 0 1 0 time gauss 2 1 0\n"
+        "--pulse 3 add width 1 1 pos 0 0 type gauss time gauss 0 1 0 time gauss 2 1 0\n";
     Envelope a = reparse( "pulse", src );
     CHECK( a.groupSize() == 1, "layers sharing a temporal list merge into one buffer" );
     CHECK( a.size() == 2, "both spatial profiles are kept" );

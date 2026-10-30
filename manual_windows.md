@@ -146,18 +146,18 @@ You are now ready to run PHOENIX for the first time. Copy and execute the follow
 
 ```sh
 ./PHOENIX.exe --system gpscalar gamma_c 0.15 \
-  --envelope initial_state 0.1 add width 70 70 type gauss+noDivide \
-  --envelope pump 100 add width 4.5 4.5 type gauss+noDivide+ring \
-  --N 400 400 --L 40 40 --boundary zero --tmax 1000 --output every 5 ps --path output
+  --envelope initial_state 0.1 add width 70 70 type gauss \
+  --envelope pump 100 add width 4.5 4.5 type gauss+ring \
+  --N 400 400 --L 40 40 --boundary zero --time 1000 --output mat,scalar every 5ps --path output
 ```
 
 This command will:
 
 - Execute PHOENIX on a 400x400 grid with zero boundary conditions for a real-space grid of 40x40 micrometers.
-- Evolve the system for 1 ns (`--tmax`).
+- Evolve the system for 1 ns (`--time`).
 - Select the `gpscalar` system with `--system` and configure its `initial_state` and `pump` envelope slots with `--envelope` (a Gaussian initial state and a ring-shaped pump).
 - Set the polariton loss rate of the condensate to 0.15 (`gamma_c`).
-- Set the data output rate to every 5 picoseconds (`--output every 5 ps`) and specify the output directory (`--path output`).
+- Set the data output rate to every 5 picoseconds (`--output mat,scalar every 5ps`) and specify the output directory (`--path output`).
 
 For further details on the command syntax, use `./PHOENIX.exe[.o] --help`.
 

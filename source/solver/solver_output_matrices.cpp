@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <type_traits>
@@ -68,10 +69,14 @@ bool fftScheduled( const PHOENIX::SystemParameters& system ) {
 
 } // namespace
 
-void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment, const std::string& suffix, const std::string& prefix, const std::vector<std::string>* keys ) {
-    auto header_information = PHOENIX::FileHandler::Header( system.p.L_x * ( end_x - start_x ) / system.p.N_c, system.p.L_y * ( end_y - start_y ) / system.p.N_r, system.p.dx, system.p.dy, system.p.t );
-    auto fft_header_information = PHOENIX::FileHandler::Header( -1.0 * ( end_x - start_x ) / system.p.N_c, -1.0 * ( end_y - start_y ) / system.p.N_r, 2.0 / system.p.N_c, 2.0 / system.p.N_r, system.p.t );
+void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::uint32 end_x, const Type::uint32 start_y, const Type::uint32 end_y, const Type::uint32 increment_x, const Type::uint32 increment_y, const std::string& suffix, const std::string& prefix, const std::vector<std::string>* keys, const OutputRule* rule ) {
     const std::vector<std::string>& selection = keys ? *keys : system.output_keys;
+    // Per-output format/precision. Empty/-1 means "inherit the run-global
+    // --output type/precision"; a bare selection block is the legacy fallback.
+    const std::string item_format = ( rule && rule->format_set ) ? rule->format
+                                  : ( system.output_plan.legacy_format_set ? system.output_plan.legacy_format : std::string() );
+    const int         item_precision = ( rule && rule->precision_set ) ? rule->precision
+                                     : ( system.output_plan.legacy_precision_set ? system.output_plan.legacy_precision : -1 );
 
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
         if ( !slot.active ) continue;
@@ -104,16 +109,40 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
                 }
                 buf.swap( out );
             };
+            const Type::uint32 inc_x = increment_x == 0 ? 1u : increment_x;
+            const Type::uint32 inc_y = increment_y == 0 ? 1u : increment_y;
+            const Type::uint32 cx0 = std::min( start_x, system.p.N_c );
+            const Type::uint32 cx1 = std::min( end_x, system.p.N_c );
+            const Type::uint32 cy0 = std::min( start_y, system.p.N_r );
+            const Type::uint32 cy1 = std::min( end_y, system.p.N_r );
+            const Type::uint32 out_w = ( cx1 > cx0 ) ? ( cx1 - cx0 + inc_x - 1 ) / inc_x : 0u;
+            const Type::uint32 out_h = ( cy1 > cy0 ) ? ( cy1 - cy0 + inc_y - 1 ) / inc_y : 0u;
+            if ( out_w == 0 || out_h == 0 ) continue;
+            const PHOENIX::FileHandler::Header fft_header(
+                -1.0 * out_w / system.p.N_c, -1.0 * out_h / system.p.N_r,
+                2.0 / system.p.N_c, 2.0 / system.p.N_r, system.p.t );
+            const auto gather = [&]( auto& full, auto& compact ) {
+                using Elem = typename std::decay_t<decltype( compact )>::value_type;
+                compact.resize( (std::size_t)out_w * out_h );
+                for ( Type::uint32 r = 0; r < out_h; ++r )
+                    for ( Type::uint32 c = 0; c < out_w; ++c )
+                        compact[(std::size_t)r * out_w + c] =
+                            static_cast<Elem>( full[(std::size_t)( cy0 + r * inc_y ) * system.p.N_c + ( cx0 + c * inc_x )] );
+            };
             if ( h.tagged_complex ) {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostComplex( buffer.data(), buffer.size() );
                 shift( buffer, system.p.N_c, system.p.N_r );
-                filehandler.queueComplexMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
+                Type::host_vector<Type::complex> compact;
+                gather( buffer, compact );
+                filehandler.queueComplexMatrix( std::move( compact ), 0, out_w, 0, out_h, out_w, out_h, 1, fft_header, base, item_format, item_precision );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostReal( buffer.data(), buffer.size() );
                 shift( buffer, system.p.N_c, system.p.N_r );
-                filehandler.queueRealMatrix( std::move( buffer ), start_x, end_x, start_y, end_y, system.p.N_c, system.p.N_r, increment, fft_header_information, base );
+                Type::host_vector<Type::real> compact;
+                gather( buffer, compact );
+                filehandler.queueRealMatrix( std::move( compact ), 0, out_w, 0, out_h, out_w, out_h, 1, fft_header, base, item_format, item_precision );
             }
             continue;
         }
@@ -132,26 +161,30 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
         };
         const auto [cx0, cx1] = clamp( start_x, end_x, system.p.N_c );
         const auto [cy0, cy1] = clamp( start_y, end_y, system.p.N_r );
-        const Type::uint32 inc = increment == 0 ? 1u : increment;
-        const Type::uint32 out_w = ( cx1 > cx0 ) ? ( cx1 - cx0 + inc - 1 ) / inc : 0u;
-        const Type::uint32 out_h = ( cy1 > cy0 ) ? ( cy1 - cy0 + inc - 1 ) / inc : 0u;
+        const Type::uint32 inc_x = increment_x == 0 ? 1u : increment_x;
+        const Type::uint32 inc_y = increment_y == 0 ? 1u : increment_y;
+        const Type::uint32 out_w = ( cx1 > cx0 ) ? ( cx1 - cx0 + inc_x - 1 ) / inc_x : 0u;
+        const Type::uint32 out_h = ( cy1 > cy0 ) ? ( cy1 - cy0 + inc_y - 1 ) / inc_y : 0u;
         if ( out_w == 0 || out_h == 0 ) continue;
+        const PHOENIX::FileHandler::Header header_information(
+            out_w * system.p.dx * inc_x, out_h * system.p.dy * inc_y,
+            system.p.dx * inc_x, system.p.dy * inc_y, system.p.t );
 
         if ( h.complex_mat ) {
             const Type::uint32 groups = h.complex_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
-                Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
+                Type::host_vector<Type::complex> buffer = h.complex_mat->extractRegion( cx0, cy0, out_w, out_h, inc_x, inc_y, g );
                 if ( buffer.empty() ) continue;
-                filehandler.queueComplexMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
+                filehandler.queueComplexMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name, item_format, item_precision );
             }
         } else if ( h.real_mat ) {
             const Type::uint32 groups = h.real_mat->matrixCount();
             for ( Type::uint32 g = 0; g < groups; ++g ) {
                 const std::string name = g == 0 ? base : prefix + slot.output_name + "_" + std::to_string( g ) + suffix;
-                Type::host_vector<Type::real> buffer = h.real_mat->extractRegion( cx0, cy0, out_w, out_h, inc, inc, g );
+                Type::host_vector<Type::real> buffer = h.real_mat->extractRegion( cx0, cy0, out_w, out_h, inc_x, inc_y, g );
                 if ( buffer.empty() ) continue;
-                filehandler.queueRealMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name );
+                filehandler.queueRealMatrix( std::move( buffer ), 0, out_w, 0, out_h, out_w, out_h, 1, header_information, name, item_format, item_precision );
             }
         }
     }
@@ -161,13 +194,17 @@ void PHOENIX::Solver::outputIntervalMatrices() {
     if ( !system.output_plan.interval.configured ) return;
     const std::string prefix = filehandler.matricesOutputPrefix( "series" );
     const std::string suffix = "_" + std::to_string( system.p.t );
-    outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, suffix, prefix, &system.intervalOutputKeys() );
+    outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u, suffix, prefix, &system.intervalOutputKeys(), &system.output_plan.interval );
 }
 
 void PHOENIX::Solver::outputInitialMatrices() {
     PHOENIX::print::info( "--------------------------- Outputting Initial Matrices ---------------------------", PHOENIX::print::Style::Bold );
     auto header_information = PHOENIX::FileHandler::Header( system.p.L_x, system.p.L_y, system.p.dx, system.p.dy, system.p.t );
     const std::vector<std::string>& selection = system.initialOutputKeys();
+    const std::string item_format = system.output_plan.initial.format_set ? system.output_plan.initial.format
+                                  : ( system.output_plan.legacy_format_set ? system.output_plan.legacy_format : std::string() );
+    const int item_precision = system.output_plan.initial.precision_set ? system.output_plan.initial.precision
+                             : ( system.output_plan.legacy_precision_set ? system.output_plan.legacy_precision : -1 );
 
     std::size_t selected = 0;
     for ( const System::MatrixSlot& slot : matrix.registry().slots() ) {
@@ -185,7 +222,7 @@ void PHOENIX::Solver::outputInitialMatrices() {
         // truth, written under the `initial_<output-name>` name.
         if ( h.state && h.initial_host ) {
             Type::host_vector<Type::complex> buffer = *h.initial_host;
-            system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, header_information, "initial_" + key );
+            system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, header_information, "initial_" + key, item_format, item_precision );
             continue;
         }
 
@@ -217,12 +254,12 @@ void PHOENIX::Solver::outputInitialMatrices() {
                 Type::host_vector<Type::complex> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostComplex( buffer.data(), buffer.size() );
                 shift( buffer, system.p.N_c, system.p.N_r );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, fft_header, key );
+                system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, fft_header, key, item_format, item_precision );
             } else {
                 Type::host_vector<Type::real> buffer( system.p.N_c * system.p.N_r );
                 h.tagged->toHostReal( buffer.data(), buffer.size() );
                 shift( buffer, system.p.N_c, system.p.N_r );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, fft_header, key );
+                system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, fft_header, key, item_format, item_precision );
             }
             continue;
         }
@@ -238,10 +275,10 @@ void PHOENIX::Solver::outputInitialMatrices() {
 
             if ( h.complex_mat ) {
                 Type::host_vector<Type::complex> buffer = h.complex_mat->getFullMatrix( true, (Type::uint32)g );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, group_header, name );
+                system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, group_header, name, item_format, item_precision );
             } else if ( h.real_mat ) {
                 Type::host_vector<Type::real> buffer = h.real_mat->getFullMatrix( true, (Type::uint32)g );
-                system.filehandler.outputMatrixToFile( buffer.data(), system.p.N_c, system.p.N_r, group_header, name );
+                system.filehandler.outputMatrixToFile( buffer.data(), 0, system.p.N_c, 0, system.p.N_r, system.p.N_c, system.p.N_r, 1u, group_header, name, item_format, item_precision );
             }
         }
     }

@@ -18,11 +18,11 @@ run = px.run([
 The wrapper adds only three conveniences:
 
 * it finds the PHOENIX executable,
-* it forces `--outputFileType npy` (and can inject `--path`),
+* it forces `--output type npy` (and can inject `--path`),
 * it reads the resulting matrices, tables and tracker CSVs.
 
 > **NumPy output cannot be changed through pyphoenix.** `px.run()`/`px.run_batch()`
-> always append `--outputFileType npy` and delete every `--outputFileType`/`--of`
+> always append `--output type npy` and delete every legacy `--outputFileType`/`--of`
 > token you pass, so the matrices on disk are always `.npy`. This is a hard rule
 > of the wrapper, not a default. To write legacy `.txt` or PHOENIX `.ash`
 > matrices, launch the `PHOENIX` binary directly (e.g. `subprocess.run([...])`)

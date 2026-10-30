@@ -292,7 +292,7 @@ std::string envSpecSignature( const std::vector<DSL::EnvSlotSpec>& slots ) {
                 n( t.exponent ); n( t.k0_x ); n( t.k0_y );
                 s += 'm'; s += std::to_string( t.m );
                 s += t.ring ? '1' : '0';
-                s += t.no_divide ? '1' : '0';
+                s += t.normalize ? '1' : '0';
                 s += t.outer_exponent ? '1' : '0';
                 s += t.local ? '1' : '0';
                 s += 'b'; s += std::to_string( t.behavior );

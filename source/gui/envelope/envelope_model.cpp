@@ -32,7 +32,7 @@ int moveArity( int move_idx ) {
 std::string envTypeString( const SpatialComponentEdit& c ) {
     std::string s = kShapeNames[ std::max( 0, std::min( 8, c.shape_idx ) ) ];
     if ( c.flag_ring )     s += ( s.empty() ? "" : "+" ) + std::string( "ring" );
-    if ( c.flag_noDivide ) s += ( s.empty() ? "" : "+" ) + std::string( "noDivide" );
+    if ( c.flag_normalize ) s += ( s.empty() ? "" : "+" ) + std::string( "normalize" );
     if ( c.flag_outerExp ) s += ( s.empty() ? "" : "+" ) + std::string( "outerExponent" );
     if ( c.flag_local )    s += ( s.empty() ? "" : "+" ) + std::string( "local" );
     return s.empty() ? "gauss" : s;
@@ -107,7 +107,7 @@ void populatePanelFromEnvelope( EnvelopeEditorPanel& p, const EnvelopeDescriptor
         c.k0_y     = (float)env->k0_y[i];
         c.m        = env->m[i];
         c.flag_ring     = ( env->type[i] & Envelope::EnvType::Ring );
-        c.flag_noDivide = ( env->type[i] & Envelope::EnvType::NoDivide );
+        c.flag_normalize = ( env->type[i] & Envelope::EnvType::Normalize );
         c.flag_outerExp = ( env->type[i] & Envelope::EnvType::OuterExponent );
         c.flag_local    = ( env->type[i] & Envelope::EnvType::Local );
         if      ( env->type[i] & Envelope::EnvType::Sech )     c.shape_idx = 1;

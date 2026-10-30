@@ -15,12 +15,12 @@ reimplementing the analysis in NumPy:
 
 | Example | Native features |
 |---|---|
-| 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--historyMatrix` |
+| 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--output matrices` |
 | 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
-| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--historyMatrix`, `--runs` batch campaign |
-| 5 — linear response | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
-| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--historyMatrix` orbit window, `--runs` scans and ensembles |
+| 4 — Monte Carlo | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
+| 5 — linear response | `--fft` mask, `--output matrices` central strip, `--runs` probes |
+| 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
 
 ## Running a reproduction
 

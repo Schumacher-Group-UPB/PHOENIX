@@ -183,29 +183,47 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
 
     const int help_idx  = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-h", "--help" }, argc, argv );
     const int vhelp_idx = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-hv", "--helpVerbose" }, argc, argv );
-    const bool verbose_help = vhelp_idx != -1;
-    if ( help_idx != -1 || verbose_help ) {
-        const bool generate_markdown =
-            PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-mk", "--markdown" }, argc, argv ) != -1;
-
+    const int mk_idx    = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "-mk", "--markdown" }, argc, argv );
+    if ( help_idx != -1 || vhelp_idx != -1 || mk_idx != -1 ) {
         HelpOptions options;
-        options.verbose  = verbose_help;
-        options.markdown = generate_markdown;
-        // Optional topics after the help flag, up to the next dash-prefixed arg.
-        // Commas are accepted as separators (--help solver,output).
-        const int base = help_idx != -1 ? help_idx : vhelp_idx;
+        options.verbose  = vhelp_idx != -1;
+        options.markdown = mk_idx != -1;
+
+        // Optional topics and presentation tokens after the help flag, up to
+        // the next dash-prefixed arg. `verbose`, `markdown` and `json` are
+        // modifiers; everything else is a topic filter. Commas separate topics.
+        const int base = help_idx != -1 ? help_idx : ( vhelp_idx != -1 ? vhelp_idx : mk_idx );
         const int end  = PHOENIX::CLIO::keywordBlockEnd( argc, argv, base + 1 );
         for ( int i = base + 1; i < end; ++i ) {
             const std::string token = argv[i];
             std::size_t start = 0;
             for ( std::size_t c = 0; c <= token.size(); ++c ) {
                 if ( c == token.size() || token[c] == ',' ) {
-                    if ( c > start ) options.filters.push_back( token.substr( start, c - start ) );
+                    if ( c > start ) {
+                        const std::string part = token.substr( start, c - start );
+                        if ( part == "verbose" )       options.verbose = true;
+                        else if ( part == "markdown" ) options.markdown = true;
+                        else if ( part == "json" )     options.json = true;
+                        else                           options.filters.push_back( part );
+                    }
                     start = c + 1;
                 }
             }
         }
+        if ( options.markdown && options.json ) {
+            PHOENIX::print::error( "--help: choose either `markdown` or `json`, not both.", PHOENIX::print::Style::ColorText );
+            exit( 2 );
+        }
 
+        // Settling the grid/timestep logs a few info lines. A machine-readable
+        // JSON help document must contain JSON only, so run the calculations
+        // quietly and restore the permissive help verbosity afterwards.
+        {
+            CliConfig quiet_cli = cli;
+            quiet_cli.loglevel = CliConfig::LogLevel::Error;
+            quiet_cli.progress = CliConfig::Progress::Off;
+            PHOENIX::print::configure( quiet_cli );
+        }
         calculateAuto();
         evaluateDerivedFormulas();
         resolveTimestep();
@@ -215,6 +233,7 @@ PHOENIX::SystemParameters::SystemParameters( int argc, char** argv ) : SystemPar
         {
             CliConfig help_cli = cli;
             help_cli.loglevel = CliConfig::LogLevel::Trace;
+            if ( options.json || options.markdown ) help_cli.progress = CliConfig::Progress::Off;
             PHOENIX::print::configure( help_cli );
         }
         printHelp( options );

@@ -120,7 +120,7 @@ if not args.dryrun:
             rcmd=env["perf"]+" stat -e power/energy-pkg/ --per-socket -x \";\" -o perf.out "+rcmd
         if "likwid" in env:
             rcmd=env["likwid"]+" -m -g "+gv(data,comb[ic],"likwid_metrics")+" -C 0-"+str(gv(data,comb[ic],"threads")-1)+" -o likwid.json "+rcmd
-        rcmd+="../../../bins/"+bindir+"/bin/PHOENIX --system gpscalar gamma_c 0.01 g_c 6E-6 g_r 12E-6 --L 200 200 --tmax 1000 --initRandom 0.01 4242 100 --output every 1000 it psi --threads "+str(gv(data,comb[ic],"threads"))+" --path output --N "+str(gv(data,comb[ic],"grids"))+" "+str(gv(data,comb[ic],"grids"))+" --boundary zero zero --solver RK4 subgrid "+str(gv(data,comb[ic],"subgrids")[0])+" "+str(gv(data,comb[ic],"subgrids")[1])+" --precision "+(str(gv(data,comb[ic],"precisions")) if "precisions" in data else "fp32")+" > out 2> err"
+        rcmd+="../../../bins/"+bindir+"/bin/PHOENIX --system gpscalar gamma_c 0.01 g_c 6E-6 g_r 12E-6 --L 200 200 --time 1000 --initRandom 0.01 4242 100 --output psi every 1000 it --threads "+str(gv(data,comb[ic],"threads"))+" --path output --N "+str(gv(data,comb[ic],"grids"))+" "+str(gv(data,comb[ic],"grids"))+" --boundary zero zero --solver RK4 subgrid "+str(gv(data,comb[ic],"subgrids")[0])+" "+str(gv(data,comb[ic],"subgrids")[1])+" --precision "+(str(gv(data,comb[ic],"precisions")) if "precisions" in data else "fp32")+" > out 2> err"
         runscript+=rcmd+"\n"
         if "nvidia-smi" in env:
             runscript+="kill $nvpid\n"

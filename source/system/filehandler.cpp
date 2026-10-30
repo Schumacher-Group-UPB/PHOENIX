@@ -78,8 +78,13 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
     if ( ( index = PHOENIX::CLIO::findInArgvLast( "--name", argc, argv ) ) != -1 )
         outputName = PHOENIX::CLIO::getNextStringInput( argv, argc, "name", ++index );
 
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "of", "outputFileType" }, argc, argv, "--" ) ) != -1 ) {
+    // `--output type` is parsed earlier by SystemParameters and sets
+    // outputFiletypeExplicit. The old --outputFileType spelling is a deprecated
+    // alias and must not clobber the canonical value when both are present.
+    if ( !outputFiletypeExplicit &&
+         ( index = PHOENIX::CLIO::findInArgvLast( { "of", "outputFileType" }, argc, argv, "--" ) ) != -1 ) {
         outputFiletype = PHOENIX::CLIO::getNextStringInput( argv, argc, "outputFileType", ++index );
+        PHOENIX::print::warn( "--outputFileType is deprecated; use `--output type <fmt>`." );
     }
     // Normalise the long spellings to the on-disk extension and reject anything
     // we do not write (MATLAB is intentionally not a supported container). An
@@ -123,12 +128,12 @@ void PHOENIX::FileHandler::init( int argc, char** argv ) {
 
 void PHOENIX::FileHandler::resolveDefaultFiletype( bool repeated_output ) {
     if ( outputFiletypeExplicit ) {
-        PHOENIX::print::info( "Output format: " + outputFiletype + " (--outputFileType)" );
+        PHOENIX::print::info( "Output format: " + outputFiletype + " (--output type)" );
         return;
     }
     outputFiletype = repeated_output ? "ash" : "txt";
     PHOENIX::print::info( "Output format: " + outputFiletype
-                          + ( repeated_output ? " (binary default for history / --output every runs)"
+                          + ( repeated_output ? " (binary default for history / periodic-output runs)"
                                               : " (text default for one-shot dumps)" ) );
 }
 
@@ -168,23 +173,29 @@ void PHOENIX::FileHandler::waitForCompletion() {
     completionCondition.wait( lock, [this] { return matrixQueue.empty() && inflight == 0; } );
 }
 
-void PHOENIX::FileHandler::queueComplexMatrix( Type::host_vector<Type::complex> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
+void PHOENIX::FileHandler::queueComplexMatrix( Type::host_vector<Type::complex> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format, int precision ) {
     const std::size_t bytes = matrix.size() * sizeof( Type::complex );
     {
         std::unique_lock<std::mutex> lock( queueMutex );
         queueSpaceCondition.wait( lock, [this] { return stopWorker || matrixQueue.empty() || pendingBytes < kMaxPendingBytes; } );
-        matrixQueue.emplace( QueueItem<Type::complex>( std::move( matrix ), N_c, N_r, col_start, col_stop, row_start, row_stop, increment, header, out ) );
+        QueueItem<Type::complex> item( std::move( matrix ), N_c, N_r, col_start, col_stop, row_start, row_stop, increment, header, out );
+        item.format = format;
+        item.precision = precision;
+        matrixQueue.emplace( std::move( item ) );
         pendingBytes += bytes;
     }
     queueCondition.notify_all();
 }
 
-void PHOENIX::FileHandler::queueRealMatrix( Type::host_vector<Type::real> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
+void PHOENIX::FileHandler::queueRealMatrix( Type::host_vector<Type::real> matrix, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format, int precision ) {
     const std::size_t bytes = matrix.size() * sizeof( Type::real );
     {
         std::unique_lock<std::mutex> lock( queueMutex );
         queueSpaceCondition.wait( lock, [this] { return stopWorker || matrixQueue.empty() || pendingBytes < kMaxPendingBytes; } );
-        matrixQueue.emplace( QueueItem<Type::real>( std::move( matrix ), N_c, N_r, col_start, col_stop, row_start, row_stop, increment, header, out ) );
+        QueueItem<Type::real> item( std::move( matrix ), N_c, N_r, col_start, col_stop, row_start, row_stop, increment, header, out );
+        item.format = format;
+        item.precision = precision;
+        matrixQueue.emplace( std::move( item ) );
         pendingBytes += bytes;
     }
     queueCondition.notify_all();
@@ -218,9 +229,9 @@ void PHOENIX::FileHandler::processQueue() {
         }
 
         if ( isComplex ) {
-            outputMatrixToFile( complexItem.matrix.data(), complexItem.start_c, complexItem.end_c, complexItem.start_r, complexItem.end_r, complexItem.N_c, complexItem.N_r, complexItem.increment, complexItem.header, complexItem.fpath );
+            outputMatrixToFile( complexItem.matrix.data(), complexItem.start_c, complexItem.end_c, complexItem.start_r, complexItem.end_r, complexItem.N_c, complexItem.N_r, complexItem.increment, complexItem.header, complexItem.fpath, complexItem.format, complexItem.precision );
         } else {
-            outputMatrixToFile( realItem.matrix.data(), realItem.start_c, realItem.end_c, realItem.start_r, realItem.end_r, realItem.N_c, realItem.N_r, realItem.increment, realItem.header, realItem.fpath );
+            outputMatrixToFile( realItem.matrix.data(), realItem.start_c, realItem.end_c, realItem.start_r, realItem.end_r, realItem.N_c, realItem.N_r, realItem.increment, realItem.header, realItem.fpath, realItem.format, realItem.precision );
         }
 
         {
@@ -440,7 +451,7 @@ bool PHOENIX::FileHandler::loadMatrixFromFile( const std::string& filepath, Type
     return true;
 }
 
-void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
+void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name, const std::string& format, int precision ) {
     if ( !out.is_open() ) {
         recordFailure( name, "is not open" );
         return;
@@ -452,27 +463,29 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
     const std::size_t sub_rows = row_stop > row_start ? ( row_stop - row_start + increment - 1 ) / increment : 0;
     if ( sub_cols == 0 || sub_rows == 0 ) return;
 
-    Output::MatrixFormat format = Output::MatrixFormat::Txt;
-    Output::parseFormatToken( outputFiletype, format );
+    const std::string     fmt_name = format.empty() ? outputFiletype : format;
+    const int             prec     = precision >= 0 ? precision : fileout_precision;
+    Output::MatrixFormat  fmt      = Output::MatrixFormat::Txt;
+    Output::parseFormatToken( fmt_name, fmt );
     std::ostringstream header_text;
     header_text << header;
 
     std::vector<char> bytes;
-    if ( format == Output::MatrixFormat::Txt ) {
-        bytes = Output::serializeTextMatrixComplex( sub_rows, sub_cols, fileout_precision, header_text.str(),
+    if ( fmt == Output::MatrixFormat::Txt ) {
+        bytes = Output::serializeTextMatrixComplex( sub_rows, sub_cols, prec, header_text.str(),
                                                     [&]( std::size_t i, std::size_t j ) -> const Type::complex& {
                                                         return buffer[(std::size_t)( row_start + i * increment ) * N_c + ( col_start + j * increment )];
                                                     } );
     } else if ( increment == 1 && N_c == sub_cols ) {
         bytes = Output::serialize_binary_ptr( buffer + (std::size_t)row_start * N_c + col_start, sub_rows, sub_cols,
-                                              Output::magicFor( format ) );
+                                              Output::magicFor( fmt ) );
     } else {
         std::vector<Type::complex> compact;
         compact.reserve( sub_rows * sub_cols );
         for ( Type::uint32 i = row_start; i < row_stop; i += increment )
             for ( Type::uint32 j = col_start; j < col_stop; j += increment )
                 compact.push_back( buffer[(std::size_t)i * N_c + j] );
-        bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( format ) );
+        bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( fmt ) );
     }
     out.write( bytes.data(), (std::streamsize)bytes.size() );
     if ( !out ) {
@@ -483,15 +496,16 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type
     if ( out.fail() ) recordFailure( name, "close failed" );
 }
 
-void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
+void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format, int precision ) {
     // Hold the per-name lock across the whole write: this call closes the
     // stream, so a second writer with the same name must wait for it. The
     // reopen happens under the same lock, otherwise it would see the stream
     // open and hand the writer a closed stream moments later.
+    const std::string fmt = format.empty() ? outputFiletype : format;
     auto&                       entry = entryFor( out );
     std::lock_guard<std::mutex> lock( entry.mutex );
-    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
-    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, fmt );
+    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out, fmt, precision );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out ) {
     auto&                       entry = entryFor( out );
@@ -503,7 +517,7 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::complex* buffer, cons
     outputMatrixToFile( buffer, 0, N_c, 0, N_r, N_c, N_r, 1.0, header, out, name );
 }
 
-void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name ) {
+void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, std::ofstream& out, const std::string& name, const std::string& format, int precision ) {
     if ( !out.is_open() ) {
         recordFailure( name, "is not open" );
         return;
@@ -515,27 +529,29 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
     const std::size_t sub_rows = row_stop > row_start ? ( row_stop - row_start + increment - 1 ) / increment : 0;
     if ( sub_cols == 0 || sub_rows == 0 ) return;
 
-    Output::MatrixFormat format = Output::MatrixFormat::Txt;
-    Output::parseFormatToken( outputFiletype, format );
+    const std::string     fmt_name = format.empty() ? outputFiletype : format;
+    const int             prec     = precision >= 0 ? precision : fileout_precision;
+    Output::MatrixFormat  fmt      = Output::MatrixFormat::Txt;
+    Output::parseFormatToken( fmt_name, fmt );
     std::ostringstream header_text;
     header_text << header;
 
     std::vector<char> bytes;
-    if ( format == Output::MatrixFormat::Txt ) {
-        bytes = Output::serializeTextMatrixReal( sub_rows, sub_cols, fileout_precision, header_text.str(),
+    if ( fmt == Output::MatrixFormat::Txt ) {
+        bytes = Output::serializeTextMatrixReal( sub_rows, sub_cols, prec, header_text.str(),
                                                  [&]( std::size_t i, std::size_t j ) {
                                                      return buffer[(std::size_t)( row_start + i * increment ) * N_c + ( col_start + j * increment )];
                                                  } );
     } else if ( increment == 1 && N_c == sub_cols ) {
         bytes = Output::serialize_binary_ptr( buffer + (std::size_t)row_start * N_c + col_start, sub_rows, sub_cols,
-                                              Output::magicFor( format ) );
+                                              Output::magicFor( fmt ) );
     } else {
         std::vector<Type::real> compact;
         compact.reserve( sub_rows * sub_cols );
         for ( Type::uint32 i = row_start; i < row_stop; i += increment )
             for ( Type::uint32 j = col_start; j < col_stop; j += increment )
                 compact.push_back( buffer[(std::size_t)i * N_c + j] );
-        bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( format ) );
+        bytes = Output::serialize_binary_ptr( compact.data(), sub_rows, sub_cols, Output::magicFor( fmt ) );
     }
     out.write( bytes.data(), (std::streamsize)bytes.size() );
     if ( !out ) {
@@ -545,11 +561,12 @@ void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::u
     out.close();
     if ( out.fail() ) recordFailure( name, "close failed" );
 }
-void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out ) {
+void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, Type::uint32 col_start, Type::uint32 col_stop, Type::uint32 row_start, Type::uint32 row_stop, const Type::uint32 N_c, const Type::uint32 N_r, Type::uint32 increment, const Header& header, const std::string& out, const std::string& format, int precision ) {
+    const std::string fmt = format.empty() ? outputFiletype : format;
     auto&                       entry = entryFor( out );
     std::lock_guard<std::mutex> lock( entry.mutex );
-    if ( !entry.stream.is_open() ) openEntry( entry, out, outputFiletype );
-    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out );
+    if ( !entry.stream.is_open() ) openEntry( entry, out, fmt );
+    outputMatrixToFile( buffer, col_start, col_stop, row_start, row_stop, N_c, N_r, increment, header, entry.stream, out, fmt, precision );
 }
 void PHOENIX::FileHandler::outputMatrixToFile( const Type::real* buffer, const Type::uint32 N_c, const Type::uint32 N_r, const Header& header, const std::string& out ) {
     auto&                       entry = entryFor( out );

@@ -1,8 +1,8 @@
 """Read and write the files a PHOENIX run produces.
 
 Only file formats live here -- there is no physics and no configuration.  The
-wrapper always asks PHOENIX for ``--outputFileType npy`` and removes any format
-flag it is given: pyphoenix mode is NumPy-only and that **cannot be overridden**
+wrapper always asks PHOENIX for ``--output type npy`` and removes any legacy
+format flag it is given: pyphoenix mode is NumPy-only and that **cannot be overridden**
 (launch the PHOENIX binary directly for ``txt``/``.ash`` output).  So
 :func:`save_matrix` writes plain NumPy ``.npy`` files and :func:`load_matrix`
 reads them back.  Legacy ``.txt`` / ``.ash`` files are still accepted when

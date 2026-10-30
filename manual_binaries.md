@@ -127,39 +127,51 @@ per mille per wall crossing and is not a volumetric sponge layer. An absorber ax
 never batched, and any non-periodic axis disables plan batching because the halo has to be
 refreshed every step.
 
-#### Output phases and file layout
+#### Output: what, where, how often
 
-The legacy form is unchanged: `--output [every <X>] [<channel> every <X>] <tokens...>`
-selects the initial and final dumps, the scalar series, and the cadence of the independent
-measurement channels (`gui`, `points`, `cuts`, `stats`, `history`, `series`). It never wrote
-a periodic matrix series.
-
-Four phase words add explicit control. A phase word is recognised only as the first token of
-a block, and blocks accumulate:
+Every clause is WHAT-first:
 
 ```bash
---output initial  [keys]                                      # dump at t = 0
---output final    [keys]                                      # dump at the end
---output interval [matrices] every <X> [exactly] [keys]       # periodic full-matrix series
---output matrices [every <X>] [zone sx ex sy ey] [interval n]
-                  [time t0] [end t1] [batch <name>] [keys]    # history frames
+--output <WHAT> <params...>
 ```
 
-* `initial` / `final` write the `initial_*` files and the end-of-run matrices. Their default
-  selection is `mat scalar`.
-* `interval` writes a real matrix movie: each due step writes `<key>_<t>.<ext>` into
-  `matrices/<batch>/series/`. The cadence may be omitted, in which case the global cadence
-  is used.
-* `matrices` writes history frames into `matrices/<batch>/`. The write cadence is the optional
-  `every <X>` or the `history` output channel. `zone` crops the region (end exclusive),
-  `interval n` subsamples every n-th grid cell, `time`/`end` gate the time window, and
-  `batch <name>` names the folder. `--historyMatrix` is a compatibility alias for this phase.
+`WHAT` is a phase (`initial`, `final`, `interval`, `matrices`), a measurement channel
+(`gui`, `points`, `cuts`, `stats`, `history`, `series`), or a selection list (`psi,fft`,
+`all`, `mat`, `scalar`). `params` are `every <X[unit]> [exactly]`, `type <npy|ash|txt>`,
+`precision <int>`, and for `matrices` also `zone <sx> <ex> <sy> <ey>`, `interval <n>`,
+`downsample <nx> [ny]`, `time <t>`, `end <t>`, `batch <name>`.
+
+```bash
+--output initial psi type txt precision 4     # dump at t = 0
+--output final psi,fft type npy                # dump at the end
+--output interval every 5ps all                # periodic full-matrix series
+--output matrices every 10ps zone 0 100 0 100 downsample 2 4 \
+         time 5ps end 90ps batch scan_1 psi    # history frames
+--output all every 1ps exactly                 # global cadence + all matrices
+--output gui every 5ps points every 1ps        # per-channel cadence
+--output type npy                              # global format
+--output precision 6                           # global text precision
+```
+
+An explicit key list **replaces** the default `mat scalar`. `mat` is the set of matrices
+flagged `& output` and includes the synthesized FFT child (`psi_fft`, ...). `not fft*`
+removes it. `all` selects every active grid matrix; `scalar`/`max` select no matrix.
+
+`initial`/`final` use the default selection `mat scalar`. `interval` writes a real matrix
+movie into `matrices/<batch>/series/`; without `every` it uses `t_max/50 ps` with
+`exactly` (not the 0.5 s wall clock). `matrices` writes history frames into `matrices/<batch>/`: `zone` is
+end-exclusive, `interval n` is an alias for `downsample n n`, `downsample nx ny` subsamples
+x and y independently, `time`/`end` gate the window, and `batch <name>` names the folder.
+`--historyMatrix` is a deprecated alias.
+
+A cadence on a bare selection (`--output psi,fft every 5ps`) sets the **global measurement
+cadence** and the initial/final selection; it does **not** write a matrix movie. Use
+`--output interval every 5ps psi,fft` for that. `--output every 5ps ...` is now a syntax
+error: write `--output <WHAT> every 5ps`.
 
 An explicit key list **replaces** the default `mat scalar`, so `--output final psi` writes only
-`psi`. `mat` is the set of matrices flagged `& output` and includes the synthesized FFT child
-(`psi_fft`, `psi_plus_fft`, `psi_minus_fft`). `not fft*` removes that child as well: a glob
-without a leading wildcard also matches a whole `_`-delimited name segment. `all` selects every
-active grid matrix, and `scalar`/`max` select no matrix.
+`psi`. A `type`/`precision` after a WHAT overrides the global setting for that output only,
+e.g. `--output final psi,fft type npy precision 10`.
 
 History frames are named `<key>_<t>.<ext>` and are grouped per solver invocation in
 `matrices/<batch>/`: the next free `batch_000`, `batch_001`, ... or the name given by
@@ -183,9 +195,9 @@ transform is scheduled.
   implies `adaptive`.
 * The old standalone `--tol` and `--rkvdt` flags were removed; their GUI fields still edit the
   same values and serialize them into the grouped `--solver` line.
-* `--dt-adaptive` takes whitespace-separated `<trigger> <dt>` **quantity pairs**, both with
-  optional time units: `--dt-adaptive 5ps 0.005ps 12ps 0.02ps`. It is a deterministic
-  schedule, not error control; use `--solver <scheme> adaptive tol <t>` for error control.
+* `--time ... at <T> step <DT>` is the deterministic timestep schedule; repeat the pair:
+  `--time 100ps at 5ps step 0.005ps at 12ps step 0.02ps`. The old `--dt-adaptive` spelling
+  is a deprecated alias. Use `--solver <scheme> adaptive tol <t>` for error control.
 * A bare `--imagTime` (no number) warns and is ignored: it does not consume the following
   flag. The value is both the target norm and the switch.
 * `--autotune blocks <b> <b> ...` takes a run of candidate block sizes and stops at the next
@@ -218,7 +230,7 @@ fp16 buffers do shrink.
   recorded no kernels (the CSV leaves `kernel_us_iter` empty for that row).
 * The live `--benchmark` observer costs about **+128 % on CUDA** (versus ~+12 % on Vulkan).
   Use `--benchmark kernels` for per-kernel numbers; it carries no observer overhead and
-  accepts `--tmax 0` (capture one step, do not simulate).
+  accepts `--time 0` (capture one step, do not simulate).
 * Benchmark CSV column `pct_of_peak` is now `pct_of_measured_peak`, and the table header
   `%peak` is now `%measured_peak`: the denominator is the measured copy probe (or an explicit
   `--benchmark peak` override), never the datasheet. The start-up banner prints the
@@ -231,8 +243,9 @@ fp16 buffers do shrink.
   `--backend`) and exits. `--list-devices json` replaces the old `--list-devices --json`;
   a bare `--json` no longer exists. Use `--capabilities-json` for the list of backends,
   precisions, RNG engines and systems.
-* `--timeline <file>` replays a recorded parameter-change timeline, and
-  `--timeline-offset <ps>` shifts every event; both are documented in `-hv`.
+* `--timeline <file> [offset <ps>]` replays a recorded parameter-change timeline. The
+  offset is **added** to every event time (`event + offset`); negative offsets fire earlier.
+  The old `--timeline-offset` spelling is a deprecated alias.
 * The old `--trackEnergy` flag is gone from the CLI and its help. System time series
   (including energy) are declared under `-- Observables --` in the system document; there is
   no generic CLI energy tracker.
@@ -249,12 +262,12 @@ run = px.run([
     "-headless", "--precision", "fp64",
     "--system", "gpscalar", "gamma_c", 0.15,
     "--N", 256, 256, "--L", 20, 20,
-    "--tmax", 500, "--tstep", 0.01,
-    "--output", "every", 5, "ps", "psi", "scalar",
+    "--time", 500, "step", 0.01,
+    "--output", "psi,scalar", "every", "5ps",
 ], binary=binary, path="results")
 ```
 
-The wrapper appends `--outputFileType npy`, so every matrix is a plain NumPy file.
+The wrapper appends `--output type npy`, so every matrix is a plain NumPy file.
 `path="results"` injects `--path`; without it the solver's own default applies.
 
 Reading is a separate step, so it also works after a kernel restart:
@@ -265,14 +278,14 @@ result = runs.latest()
 psi    = result.load("psi")               # (N_r, N_c) complex array
 scalar = result.load_table("scalar.txt")  # {column_name: ndarray}
 stats  = result.load_analysis("psi_norm_stats.csv")
-frames = result.history()                 # frames from matrices/<batch>/ (--historyMatrix)
+frames = result.history()                 # frames from matrices/<batch>/ (--output matrices)
 ```
 
 `result.args` is what you typed; `result.config` is the **effective** configuration (the argv
 plus PHOENIX's canonical runstring, which fills in the resolved system defaults and geometry).
 `result.summary()` prints the typed argv under an `args` footer, and `history_batches()` lists
 the per-invocation folders (`batch_000`, `batch_001`, ...) so `history(..., batch="001")` can
-read one invocation. pyphoenix always forces `--outputFileType npy`; the option cannot be
+read one invocation. pyphoenix always forces `--output type npy`; the legacy format option cannot be
 overridden through the wrapper.
 
 Batches use PHOENIX's own `--runs` mode, one process for all configurations:

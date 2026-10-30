@@ -97,7 +97,7 @@ class Envelope {
      *
      * `Gauss` is the default radial profile. The other shape bits are mutually
      * exclusive (the first matching one in the order below wins); `Ring`,
-     * `OuterExponent`, `NoDivide` and `Local` are modifiers that may accompany a
+     * `OuterExponent`, `Normalize` and `Local` are modifiers that may accompany a
      * shape. Every shape is built from the same relative coordinates, so
      * `width`, `pos`, `exponent` and `momenta` keep their usual meaning.
      *
@@ -111,6 +111,11 @@ class Envelope {
      *   lattice  cos(2*pi*x/wx) * cos(2*pi*y/wy) (a periodic lattice)
      *   cross    exp(-(|x/wx| + |y/wy|))^exponent
      *
+     * The default amplitude is the PEAK amplitude (`amp` at the profile
+     * centre). `normalize` divides it by sqrt(2*pi*wx*wy), the historical
+     * area-style normalisation. `noDivide` is gone: peak amplitude is now the
+     * default and `normalize` is the opt-in opposite.
+     *
      * The removed `pol` keyword has no replacement: the slot name selects the
      * component (e.g. `initial_state_plus`).
      */
@@ -118,7 +123,7 @@ class Envelope {
         Gauss = 1,              ///< Gaussian envelope (default).
         OuterExponent = 1 << 1, ///< Exponent applies to the total envelope, not just the function argument.
         Ring = 1 << 2,          ///< Multiply the Gaussian by r^2 (a ring/donut).
-        NoDivide = 1 << 3,      ///< Amplitude is NOT divided by sqrt(2*pi)*w.
+        Normalize = 1 << 3,     ///< Divide the peak by sqrt(2*pi*wx*wy) (old `noDivide`-off behaviour).
         Local = 1 << 4,         ///< Grid is treated as -1..1 instead of -xmax..xmax.
         Sech = 1 << 5,          ///< Hyperbolic-secant profile (bright soliton shape).
         Lorentz = 1 << 6,       ///< Lorentzian/Cauchy profile.
@@ -265,7 +270,7 @@ class Envelope {
     };
     static inline std::map<std::string, EnvType> TypeFromString = { ///< Keyword -> EnvType.
         { "gauss", EnvType::Gauss }, { "outerExponent", EnvType::OuterExponent }, { "ring", EnvType::Ring },
-        { "noDivide", EnvType::NoDivide }, { "local", EnvType::Local },
+        { "normalize", EnvType::Normalize }, { "local", EnvType::Local },
         { "sech", EnvType::Sech }, { "lorentz", EnvType::Lorentz }, { "lorentzian", EnvType::Lorentz },
         { "disk", EnvType::Disk }, { "parabola", EnvType::Parabola }, { "sinc", EnvType::Sinc },
         { "exp", EnvType::Exp }, { "lattice", EnvType::Lattice }, { "cross", EnvType::Cross },

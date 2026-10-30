@@ -44,7 +44,7 @@ static EnvSlotSpec makeSpec() {
     t.x = 1;
     t.y = -2;
     t.exponent = 1;
-    t.no_divide = true;
+    t.normalize = false;
     t.ring = true;
     t.m = 2;
     t.k0_x = 0.3;

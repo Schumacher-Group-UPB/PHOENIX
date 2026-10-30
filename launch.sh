@@ -15,13 +15,14 @@ system_parameters=(
     ############################ Basic Configuration ###########################
 
     ##-------------------------- Output Parameters ---------------------------##
-    #"--output <tokens>"                                                   # Matrices/scalar to output; an explicit token list replaces the default `mat scalar`
-    #"--output every <X> [it|ps|s] <tokens>"                               # Legacy: global cadence + keys (it=iterations, ps=sim time, s=walltime)
-    #"--output <channel> every <X> [it|ps|s]"                              # Per-channel cadence: gui|points|cuts|stats|history|series (multiple --output flags accumulate)
-    #"--output initial|final <tokens>"                                     # Explicit t = 0 / end-of-run dump
-    #"--output interval [matrices] every <X> [exactly] <tokens>"           # Periodic full-matrix series -> matrices/<batch>/series/
-    #"--output matrices [every <X>] [zone ...] [interval n] [time t0] [end t1] [batch <name>] <tokens>"  # History frames -> matrices/<batch>/
-    #"--historyMatrix [zone ...] [interval <incr>] [batch <name>]"          # Alias for `--output matrices`
+    #"--output <WHAT> <params...>"                                         # WHAT-first and repeatable
+    #"--output <tokens> every <X> [it|ps|s] [exactly]"                     # Selection + global cadence
+    #"--output <channel> every <X> [it|ps|s]"                              # gui|points|cuts|stats|history|series
+    #"--output initial|final <tokens> [type T] [precision N]"              # Explicit t = 0 / end-of-run dump
+    #"--output interval every <X> [exactly] [tokens]"                      # Periodic full-matrix series
+    #"--output matrices every <X> [zone ...] [interval n|downsample nx ny] [time t0] [end t1] [batch <name>] <tokens>"
+    #"--output type npy|ash|txt"                                           # Global matrix format
+    #"--output precision <n>"                                              # Global .txt precision
     #"--outMat Scaling"                                                     # Output all matrices every output cycle, but scale their dimensions by the given factor
     #-nosfml                                                                # Disable SFML output
 
@@ -31,21 +32,20 @@ system_parameters=(
     #"--L <mum> <mum>"                  # X-Range in mum. The grid is calculated from -xmax to xmax
     #"--boundary <spec> [<spec>]"       # Per-axis boundary: zero (reflecting wall), periodic, or absorber <c>; one spec applies to both axes
     # -- Temporal Configuration -- #
-    #"--tmax <ps>"                      # Evaluated Time in ps
-    #"--tstep <ps>"                     # Time step. If omitted, the magic time step is used
+    #"--time <END> [step <ps>] [at <trigger> step <ps> ...]"  # End time + fixed/piecewise step (units allowed)
     #"-rk45"                            # Use the RK45 solver
     #"--solver <scheme> adaptive tol <value> min <dt> max <dt>"  # Adaptive error control (default tol 1e-4)
-    #"--dt-adaptive <trigger> <dt> ..." # Deterministic dt schedule, given as trigger/dt quantity pairs
     # -- Structure -- #
     #"-tetm"                            # Use TE/TM Splitting
     
     ############################## Mask Inputs #################################
 
     ##---------------------------- Mask Syntax -------------------------------##
-    #"--(mask) <Amplitude> <behaviour:add,multiply,replace,adaptive,complex> <Width X> <Width Y> <X> <Y> 
-    #          <polarization:plus,minus,both> <Exponent> <Charge or none> <gauss,outerExponent,ring,noDivide,local> # Matrix Mask
+    #"--envelope <slot> <Amplitude> <behaviour> width <wx> <wy> pos <x> <y>
+    #          exponent <n> charge <m> type <gauss|sech|lorentz|disk|parabola|sinc|exp|lattice|cross>+<ring|outerExponent|normalize|local>"
+    # Slot name selects the component (e.g. initial_state_plus); there is no `pol` token.
     # or:
-    #"--(mask) path/to/matrix.txt <Scaling Amplitude> <behaviour:add,multiply,replace,adaptive,complex> <polarization:plus,minus,both> # Matrix Mask 
+    #"--envelope <slot> load path/to/matrix.txt <Amplitude> <behaviour> # Loaded matrix mask
     #
     # Amplitude: float
     # Behaviour: add, multiply, replace, adaptive, complex
@@ -57,18 +57,12 @@ system_parameters=(
     # Width: float
     # X: float
     # Y: float
-    # Polarization: plus, minus, both
-    #   plus: Only apply the mask to the plus polarization
-    #   minus: Only apply the mask to the minus polarization
-    #   both: Apply the mask to both polarizations
     # Exponent: float
     # Charge: int, topological charge
     #   none or 0: No topological charge
-    # Type: gauss, outerExponent, ring, noDivide, local
-    #   gauss: Gaussian mask: A*exp(-([(x/w)^2]^exponent)
-    #   outerExponent: Gauss with exponent outside of exp: A*[exp(-(x/w)^2)]^exponent
-    #   ring: Ring mask: Gauss with Amplitude normalized over x
-    #   noDivide: Do not divide by the mask by width*sqrt(2pi)
+    # Type: gauss (default), sech, lorentz, disk, parabola, sinc, exp, lattice, cross
+    # Modifiers: ring, outerExponent, normalize (divide peak by sqrt(2*pi*wx*wy)), local
+    # Peak amplitude is the default; `noDivide` is gone.
 
     ##-------------------------- FFT Configuration ---------------------------##
     #"--fftMask <Amp> <Behaviour> <Width X> <Width Y> <X> <Y> <Pol> <Exponent> <M> <Type>"

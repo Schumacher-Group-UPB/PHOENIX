@@ -539,7 +539,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                 {
                     auto& tl = system.timeline;
                     while ( auto ev = tl.peek() ) {
-                        if ( system.p.t < ev->sim_time - tl.time_offset ) break;
+                        if ( system.p.t < ev->sim_time + tl.time_offset ) break;
                         // Live-recorded events were already applied when recorded
                         // (applied == true), so skip them but keep advancing so the
                         // cursor tracks replay position for reset().

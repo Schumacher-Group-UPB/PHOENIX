@@ -58,7 +58,7 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`timestep_and_adaptive`](03_time/timestep_and_adaptive.ipynb) | `--tstep`, `--solver ... adaptive tol/min/max`, `--dt-adaptive` | the magic timestep, what a too-large step does, and the adaptive step size chosen over time |
+| [`timestep_and_adaptive`](03_time/timestep_and_adaptive.ipynb) | `--time ... [step] [at ... step ...]`, `--solver ... adaptive tol/min/max` | the magic timestep, what a too-large step does, and the adaptive step size chosen over time |
 | [`imaginary_time`](03_time/imaginary_time.ipynb) | `--imagTime` | relaxation to the ground state, the convergence of `max|psi|`, and the same state evolving in real time afterwards |
 
 ### 04 - Solver & execution
@@ -87,7 +87,7 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`spatial_envelopes`](07_envelopes/spatial_envelopes.ipynb) | `--envelope ... width/pos/exponent/type/charge/momenta`, `load`, `fft_mask`, `--fft` | all nine shapes (gauss/sech/lorentz/disk/parabola/sinc/exp/lattice/cross) and the ring/outerExponent/noDivide/local modifiers, charge, momenta, a loaded matrix, and the k-space mask |
+| [`spatial_envelopes`](07_envelopes/spatial_envelopes.ipynb) | `--envelope ... width/pos/exponent/type/charge/momenta`, `load`, `fft_mask`, `--fft` | all nine shapes (gauss/sech/lorentz/disk/parabola/sinc/exp/lattice/cross) and the ring/outerExponent/normalize/local modifiers, charge, momenta, a loaded matrix, and the k-space mask |
 | [`temporal_and_behaviors`](07_envelopes/temporal_and_behaviors.ipynb) | `--envelope ... time/behavior/load` | `iexp`/`cos`/`gauss` drives, a loaded `t real imag` table, and every operator (`add`/`subtract`/`multiply`/`divide`/`replace`/`max`/`min`/`average`) plus the `adaptive`/`complex`/`conjugate`/`real`/`imag` modifiers |
 | [`moving_and_compute`](07_envelopes/moving_and_compute.ipynb) | `--envelope ... move/compute/cache_after` | linear/orbit/oscillate/rotate/custom movement with the tracked centroid, and cached vs device-computed slots |
 
@@ -96,7 +96,7 @@ help text you were reading.
 | Notebook | Flags | What it shows |
 |---|---|---|
 | [`output_selection`](08_output/output_selection.ipynb) | `--output`, `every ... exactly` | what each token writes, globs and `not`, the independent `gui/points/cuts/stats/history` channels, and `exactly` vs landing around the interval |
-| [`history_and_formats`](08_output/history_and_formats.ipynb) | `--historyMatrix`, `--outputFileType`, `--fileoutPrecision`, `--config` | history zones and subsampling, npy/txt/ash output, text precision, and layered config files |
+| [`history_and_formats`](08_output/history_and_formats.ipynb) | `--output matrices`, `--output type`, `--output precision`, `--config` | history zones and subsampling, npy/txt/ash output, text precision, and layered config files |
 
 ### 09 - Analysis
 
@@ -124,7 +124,7 @@ help text you were reading.
 2. Copy the first cell of an existing notebook (it walks up to the checkout and
    imports `_unit.py`) and keep the five-cell shape: *what the flag is* ->
    *run* -> *what landed on disk* -> *plots* -> *what to look for / gotchas*.
-3. Keep it small: 48x48 to 128x128, `--tmax` under ~100 ps, one run (or a
+3. Keep it small: 48x48 to 128x128, `--time` under ~100 ps, one run (or a
    handful through `U.batch`). If it needs a bespoke initial state, generate it
    with `px.save_matrix` and `load` it - that is itself a feature worth showing.
 4. Make every figure read from a file PHOENIX wrote; if you recompute something

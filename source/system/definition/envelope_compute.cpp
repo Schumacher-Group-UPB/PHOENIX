@@ -52,7 +52,7 @@ bool envelopeComputeSpec( const Envelope& env, const std::string& slot,
         t.k0_y = env.k0_y[std::size_t( i )];
         t.m = env.m[std::size_t( i )];
         t.ring = env.type[std::size_t( i )] & Envelope::EnvType::Ring;
-        t.no_divide = env.type[std::size_t( i )] & Envelope::EnvType::NoDivide;
+        t.normalize = env.type[std::size_t( i )] & Envelope::EnvType::Normalize;
         t.outer_exponent = env.type[std::size_t( i )] & Envelope::EnvType::OuterExponent;
         t.local = env.type[std::size_t( i )] & Envelope::EnvType::Local;
         if ( env.type[std::size_t( i )] & Envelope::EnvType::Sech )          t.shape = 1;

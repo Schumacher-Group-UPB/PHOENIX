@@ -1,4 +1,5 @@
 #include <cctype>
+#include <cstdio>
 #include <ctime>
 #include <iomanip>
 #include <algorithm>
@@ -144,6 +145,17 @@ std::string defaultText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemP
     }
     if ( value.empty() ) return "";
     return "Default is '" + value + "'" + ( d.unit ? d.unit : "" );
+}
+
+std::string defaultRawText( const PHOENIX::ParameterDescriptor& d, PHOENIX::SystemParameters& sys ) {
+    std::string t = defaultText( d, sys );
+    const std::string prefix = "Default is '";
+    if ( t.rfind( prefix, 0 ) == 0 ) {
+        t.erase( 0, prefix.size() );
+        const std::size_t q = t.rfind( '\'' );
+        if ( q != std::string::npos ) t.erase( q );
+    }
+    return t;
 }
 
 // Annotations that only matter to someone editing at runtime.
@@ -360,6 +372,55 @@ void renderEntry( std::ostringstream& os, const PHOENIX::ParameterDescriptor& d,
     }
 }
 
+std::string json_escape( const std::string& in ) {
+    std::string out;
+    out.reserve( in.size() + 8 );
+    for ( const char c : in ) {
+        switch ( c ) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if ( (unsigned char)c < 0x20 ) {
+                    char buf[8];
+                    std::snprintf( buf, sizeof( buf ), "\\u%04x", (unsigned char)c );
+                    out += buf;
+                } else {
+                    out += c;
+                }
+        }
+    }
+    return out;
+}
+std::string json_string( const std::string& in ) { return "\"" + json_escape( in ) + "\""; }
+std::vector<std::string> split_words( const char* text ) {
+    std::vector<std::string> out;
+    if ( !text ) return out;
+    std::istringstream iss( text );
+    std::string word;
+    while ( iss >> word ) out.push_back( word );
+    return out;
+}
+std::vector<std::string> split_lines( const char* text ) {
+    std::vector<std::string> out;
+    if ( !text ) return out;
+    std::istringstream iss( text );
+    std::string line;
+    while ( std::getline( iss, line ) ) out.push_back( line );
+    return out;
+}
+const char* param_type_name( PHOENIX::ParamType t ) {
+    switch ( t ) {
+        case PHOENIX::ParamType::Real:   return "real";
+        case PHOENIX::ParamType::Int:    return "int";
+        case PHOENIX::ParamType::Bool:   return "bool";
+        case PHOENIX::ParamType::String: return "string";
+    }
+    return "string";
+}
+
 } // namespace
 
 void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
@@ -430,10 +491,120 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         return false;
     };
 
+    if ( options.json ) {
+        std::ostringstream os;
+        os << "{\n  \"schema\": 1,\n";
+        os << "  \"usage\": " << json_string( "PHOENIX --system <name> [<param> <value> ...] [--time <END> [step <DT>] [at <T> step <DT>] ...] [--solver ...] [--output <WHAT> <params>]... [--path <dir>]" ) << ",\n";
+        os << "  \"topics\": [";
+        {
+            bool first = true;
+            for ( HelpSection s : helpSectionOrder() ) {
+                if ( !first ) os << ", ";
+                os << json_string( helpSectionKey( s ) );
+                first = false;
+            }
+        }
+        os << "],\n  \"parameters\": [\n";
+        bool first_param = true;
+        for ( const auto* d : entries ) {
+            if ( !entrySelected( *d ) ) continue;
+            if ( !first_param ) os << ",\n";
+            first_param = false;
+            os << "    {\n";
+            os << "      \"key\": " << json_string( d->cli_key ? d->cli_key : "" ) << ",\n";
+            os << "      \"display_name\": " << json_string( d->display_name ? d->display_name : "" ) << ",\n";
+            os << "      \"section\": " << json_string( helpSectionKey( helpSectionOf( *d ) ) ) << ",\n";
+            os << "      \"signature\": " << json_string( inputSignature( *d ) ) << ",\n";
+            os << "      \"type\": " << json_string( param_type_name( d->type ) ) << ",\n";
+            os << "      \"unit\": " << json_string( d->unit ? d->unit : "" ) << ",\n";
+            os << "      \"default\": " << json_string( defaultRawText( *d, *this ) ) << ",\n";
+            os << "      \"repeat\": " << json_string( d->multi_value ? "multi" : "single" ) << ",\n";
+            os << "      \"runtime_updatable\": " << ( d->runtime_updatable ? "true" : "false" ) << ",\n";
+            os << "      \"requires_restart\": " << ( d->requires_restart ? "true" : "false" ) << ",\n";
+            os << "      \"structural\": " << ( d->structural ? "true" : "false" ) << ",\n";
+            os << "      \"launch_directive\": " << ( d->launch_directive ? "true" : "false" ) << ",\n";
+            os << "      \"aliases\": [";
+            {
+                const auto aliases = split_words( d->aliases );
+                bool first = true;
+                for ( const auto& a : aliases ) {
+                    if ( !first ) os << ", ";
+                    const std::string full = ( a.rfind( "--", 0 ) == 0 || a.rfind( "-", 0 ) == 0 ) ? a : "--" + a;
+                    os << json_string( full );
+                    first = false;
+                }
+            }
+            os << "],\n";
+            os << "      \"choices\": [";
+            {
+                const auto choices = split_words( d->choices );
+                bool first = true;
+                for ( const auto& c : choices ) {
+                    if ( !first ) os << ", ";
+                    os << json_string( c );
+                    first = false;
+                }
+            }
+            os << "],\n";
+            os << "      \"min\": ";
+            if ( d->min ) os << *d->min; else os << "null";
+            os << ",\n      \"max\": ";
+            if ( d->max ) os << *d->max; else os << "null";
+            os << ",\n";
+            os << "      \"description\": " << json_string( d->tooltip ? d->tooltip : ( d->display_name ? d->display_name : "" ) ) << ",\n";
+            os << "      \"details\": " << json_string( d->details ? d->details : "" ) << ",\n";
+            os << "      \"examples\": [";
+            {
+                const auto examples = split_lines( d->examples );
+                bool first = true;
+                for ( const auto& e : examples ) {
+                    if ( !first ) os << ", ";
+                    os << json_string( e );
+                    first = false;
+                }
+            }
+            os << "]\n    }";
+        }
+        os << "\n  ],\n";
+        os << "  \"deprecated\": [\n";
+        const std::pair<const char*, const char*> deprecated[] = {
+            { "--tmax",              "--time <END>" },
+            { "--tend",              "--time <END>" },
+            { "--tstep",             "--time ... step <DT>" },
+            { "--dt",                "--time ... step <DT>" },
+            { "--dt-adaptive",       "--time at <T> step <DT>" },
+            { "--tstep-adaptive",    "--time at <T> step <DT>" },
+            { "--timeline-offset",   "--timeline <FILE> offset <OFFSET>" },
+            { "--historyMatrix",     "--output matrices ..." },
+            { "--hM / --hm",         "--output matrices ..." },
+            { "--outputFileType",    "--output type <npy|ash|txt>" },
+            { "--of",                "--output type <npy|ash|txt>" },
+            { "--fileoutPrecision",  "--output precision <int>" },
+            { "--output every X WHAT", "--output WHAT every X" },
+            { "noDivide",            "omit it (peak amplitude is now the default); use `normalize` for the old division" },
+            { "pol",                 "omit it; the envelope slot name selects the component" }
+        };
+        bool first_dep = true;
+        for ( const auto& [old_key, replacement] : deprecated ) {
+            if ( !first_dep ) os << ",\n";
+            first_dep = false;
+            os << "    { \"key\": " << json_string( old_key )
+               << ", \"replacement\": " << json_string( replacement ) << " }";
+        }
+        os << "\n  ]\n}\n";
+        PHOENIX::print::raw( os.str() );
+        return;
+    }
+
     if ( markdown ) {
         std::ostringstream os;
         os << "# PHOENIX command line reference\n\n";
         os << "Generated from `ParameterRegistry` (include/system/parameter_registry.hpp).\n\n";
+        os << "> Deprecated: `--tmax`/`--tstep`/`--dt-adaptive` -> `--time`; "
+              "`--timeline-offset` -> `--timeline ... offset`; `--historyMatrix` -> "
+              "`--output matrices`; `--outputFileType`/`--fileoutPrecision` -> "
+              "`--output type`/`--output precision`; envelope `noDivide` -> omit "
+              "(peak is default) or `normalize`.\n\n";
         bool any = false;
         for ( HelpSection sec : helpSectionOrder() ) {
             std::vector<const ParameterDescriptor*> rows;
@@ -466,12 +637,18 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
     if ( !verbose )
-        os << "Pass " << EscapeSequence::BOLD << "--helpVerbose" << EscapeSequence::RESET
-           << " (or -hv) for long descriptions and examples, " << EscapeSequence::BOLD << "--markdown"
-           << EscapeSequence::RESET << " (or -mk) for a Markdown table.\n";
+        os << "Pass " << EscapeSequence::BOLD << "--help verbose" << EscapeSequence::RESET
+           << " (or -hv) for long descriptions and examples, " << EscapeSequence::BOLD << "--help markdown"
+           << EscapeSequence::RESET << " (or -mk) for a Markdown table, or " << EscapeSequence::BOLD
+           << "--help json" << EscapeSequence::RESET << " for a machine-readable registry.\n";
 
     os << EscapeSequence::BOLD << "USAGE" << EscapeSequence::RESET
        << "  PHOENIX --system <name> [<param> <value> ...] [options]\n";
+    os << "         [--time <END> [step <DT>] [at <T> step <DT>] ...]\n";
+    os << "         [--solver <scheme> [fused|auto] [adaptive [tol T] [min dt] [max dt]] ...]\n";
+    os << "         [--output <WHAT> <params...>]...   (repeatable; see --help output)\n";
+    os << "         [--path <dir>]\n";
+    os << "         e.g. --time 1000 step 0.01 --output all every 1ps exactly\n";
     os << "Filter this reference with " << EscapeSequence::BOLD << "--help <topic>" << EscapeSequence::RESET
        << ", e.g. " << EscapeSequence::BOLD << "--help solver" << EscapeSequence::RESET << " or "
        << EscapeSequence::BOLD << "--help output envelope" << EscapeSequence::RESET << ".\n";
@@ -485,6 +662,9 @@ void PHOENIX::SystemParameters::printHelp( const HelpOptions& options ) {
         }
         os << ".\n";
     }
+    os << "Deprecated: --tmax/--tstep/--dt-adaptive -> --time; --timeline-offset -> --timeline ... offset; "
+          "--historyMatrix -> --output matrices; --outputFileType/--fileoutPrecision -> --output type/precision; "
+          "envelope noDivide -> omit (peak is default) or use normalize.\n";
     os << PHOENIX::print::fillLine( width, major_seperator ) << "\n";
 
     bool printed_any = false;

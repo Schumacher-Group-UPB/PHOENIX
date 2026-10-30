@@ -106,8 +106,22 @@ std::string composeSystemSwitchRunstring( const SystemParameters& sys,
         const auto        end = line.find_first_of( " \t\r" );
         const std::string tok = line.substr( 0, end == std::string::npos ? line.size() : end );
         bool              drop = false;
-        for ( const char* k : kSystemSpecific )
-            if ( tok == k ) { drop = true; break; }
+        for ( const char* k : kSystemSpecific ) {
+            if ( tok == k ) {
+                drop = true;
+                // `--output type/precision/global` are run-wide, not
+                // system-specific selections; keep them across a system switch.
+                if ( tok == std::string( "--output" ) ) {
+                    const std::size_t p = line.find_first_not_of( " \t", end == std::string::npos ? line.size() : end );
+                    if ( p != std::string::npos ) {
+                        const std::size_t q = line.find_first_of( " \t\r", p );
+                        const std::string second = line.substr( p, q == std::string::npos ? std::string::npos : q - p );
+                        if ( second == "type" || second == "precision" || second == "global" ) drop = false;
+                    }
+                }
+                break;
+            }
+        }
         if ( !drop ) base += line + "\n";
     }
 
@@ -192,11 +206,11 @@ LaunchCandidate prepareLaunch( const std::string& runstring ) {
                               ") must divide N_r (" + std::to_string( p.N_r ) + ")." );
 
     if ( !( sys->t_max > 0 ) && !sys->benchmark.kernels.enabled )
-        out.errors.push_back( "--tmax must be greater than 0." );
+        out.errors.push_back( "--time END must be greater than 0." );
     if ( !( p.dt > 0 ) )
-        out.errors.push_back( "--tstep (\xCE\x94t) must be greater than 0." );
+        out.errors.push_back( "--time step (\xCE\x94t) must be greater than 0." );
     if ( sys->output_schedule.global.enabled && !( sys->output_schedule.global.value > 0 ) )
-        out.errors.push_back( "--output every must be greater than 0." );
+        out.errors.push_back( "--output cadence must be greater than 0." );
     for ( int c = 0; c < PHOENIX::kOutputChannelCount; ++c ) {
         const auto ch = static_cast<PHOENIX::OutputChannel>( c );
         if ( !sys->output_schedule.isOverridden( ch ) ) continue;

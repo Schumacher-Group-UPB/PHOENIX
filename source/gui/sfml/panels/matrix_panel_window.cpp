@@ -322,7 +322,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         { ScopedDisabled lock( p.is_result );
           (void)toggleChip( p.history_region_pick ? "Cancel Pick##hr_pick" : "Pick Region##hr_pick",
                             p.history_region_pick, accent ); }
-        attachTooltip( "Drag on the image to select the sub-rectangle that --historyMatrix records.\n"
+        attachTooltip( "Drag on the image to select the sub-rectangle that --output matrices records.\n"
                        "The selection is used for history output and the History panel." );
 
         ImGui::SameLine();

@@ -144,7 +144,7 @@ std::string emitLayerBody( const EnvLayerSpec& layer, const EnvGeometry& geo,
                          : ( R + "(1.0)" ) )
           << ";\n";
         o << "            " << C << " ampl = " << C << "(" << R << "(" << num( term.amp ) << "));\n";
-        if ( !term.no_divide ) {
+        if ( term.normalize ) {
             const double denom = std::sqrt( 2.0 * 3.1415 * term.width_x * term.width_y );
             o << "            ampl = cdiv_scalar(ampl, " << R << "(" << num( denom ) << "));\n";
         }

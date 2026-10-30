@@ -527,7 +527,7 @@ void ControlWindow::renderOutput( GuiContext& ctx, bool save_clicked, bool open 
     // not exist yet), so a raised flag implies one is live.
     if ( save_clicked ) {
         ScopedSolverPause pause( ctx.solver_ctl );
-        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, "_manual" );
+        ctx.solver().outputMatrices( 0, sys.p.N_c, 0, sys.p.N_r, 1, 1, "_manual" );
     }
 
     if ( !open ) return;

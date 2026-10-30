@@ -91,8 +91,8 @@ configuration:
 ```
 --system nlse2d --N <n> <n> --L 20 20 --precision <fp32|fp64> --backend <cuda|vulkan>
 --solver RK4 <sequential|fused> subgrid <c> <r> <batch auto|nobatch>
--headless --cli less --tstep 0.01 --tmax 6.4
---output every 320 it exactly scalar
+-headless --cli less --time 6.4 step 0.01
+--output scalar every 320it exactly
 ```
 
 The solver then reports its own steady-state rate at the end of the run:
@@ -136,7 +136,7 @@ so the runstring was re-derived from its `--help`:
 | `--system nlse2d` | *(none - one built-in polariton model, configured by flags)* |
 | `--precision fp32`, `--backend cuda` | *(build-time: single precision, CUDA only)* |
 | `--solver RK4 sequential subgrid C R batch auto` | `--iterator RK4 --subgrids C R` |
-| `--output every 320 it exactly scalar` | `--outEvery 3.2 --output scalar` |
+| `--output scalar every 320it exactly` | `--outEvery 3.2 --output scalar` |
 | `-headless` | `-nosfml` |
 | *(default: zero boundaries)* | `--boundary zero zero` (its default is `zero periodic`) |
 | *(nothing to disable)* | `--gammaC 0 --gammaR 0 --R 0 --gr 0 --gc 1` |
@@ -226,7 +226,7 @@ always simulates). Three flags matter:
 * `--benchmark kernels ... nocold` - the optional cold column subtracts an
   L2-eviction sweep, and CUDA and Vulkan default to different sweep sizes
   (`flushmb`), so it is not used for a cross-backend line.
-* `--tmax 0` is accepted in this mode: it captures one step to learn the
+* `--time 0` is accepted in this mode: it captures one step to learn the
   launches and then does not simulate, which is exactly what the notebook wants.
 
 The per-step cost of a kernel family is `sum(hot_us * launches_per_step)` over
@@ -403,7 +403,7 @@ examples/benchmark/
 5. A fused figure is only as good as the fallback check: the report does not say
    which tile was used, so the notebook can detect "fused fell back to
    sequential" (no `FusedRK` row) but not "fused used an unusual tile".
-6. The plain-run notebook fixes `--tstep 0.01` and measures a 640-step window
+6. The plain-run notebook fixes `--time ... step 0.01` and measures a 640-step window
    (320 preparation + 320 measured). The per-step cost does not depend on `dt`
    for this system - the kernels are identical - but the number of measured
    steps sets how much submission jitter is averaged. Raise `MEASURED_STEPS`

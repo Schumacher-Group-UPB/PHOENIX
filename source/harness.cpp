@@ -50,6 +50,8 @@ int runSimulation( SystemParameters& system, const ProjectDirective& project ) {
 
     if ( !system.timeline_filepath.empty() ) {
         if ( system.timeline.loadFromFile( system.timeline_filepath ) ) {
+            if ( system.timeline_offset_override_set )
+                system.timeline.time_offset = system.timeline_offset_override;
             PHOENIX::print::info( "Timeline loaded: " + std::to_string( system.timeline.eventCount() )
                 + " events from " + system.timeline_filepath );
         } else {

@@ -14,6 +14,7 @@
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/filehandler.hpp"
+#include "misc/matrix_io.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
 #include "misc/escape_sequences.hpp"
@@ -244,7 +245,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // Hard-removed cadence flags. Both were replaced by the unit-aware grammar;
     // no compatibility shim (old runstrings are an accepted breaking change).
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "outEvery" }, argc, argv, 0, "--" ) != -1 )
-        throw std::runtime_error( "--outEvery has been replaced. Use `--output every <X[unit]> <globs>` (e.g. `--output every 5ps all`)." );
+        throw std::runtime_error( "--outEvery has been replaced. Use `--output <WHAT> every <X[unit]>` (e.g. `--output all every 5ps`)." );
     if ( PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "fftEvery" }, argc, argv, 0, "--" ) != -1 )
         throw std::runtime_error( "--fftEvery has been replaced. Use `--fft every <X[unit]>` (e.g. `--fft every 10it`)." );
 
@@ -400,37 +401,126 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         return i;
     };
 
-    // `--output` grammar. Two forms share the flag:
+    // --time <END> [end|stop <END>] [step <DT>] [at <T> step <DT>]...
+    // is the canonical time block. --tmax/--tstep/--dt-adaptive are deprecated
+    // aliases (still emitted by the GUI/timeline, parsed here for old runstrings).
+    // Parse BEFORE --output: an unconfigured output phase uses t_max/50.
+    {
+        int  time_blocks = 0;
+        int  search = 0;
+        while ( ( search = PHOENIX::CLIO::findInArgv( std::vector<std::string>{ "time" }, argc, argv, search, "--" ) ) != -1 ) {
+            ++time_blocks;
+            const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, search + 1 );
+            int i = search + 1;
+            bool any = false;
+            bool canonical_end = false; // one END per block; later blocks overwrite
+            while ( i < block_end ) {
+                if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+                const std::string tok = argv[i];
+                if ( tok == "end" || tok == "stop" ) {
+                    if ( canonical_end ) throw std::runtime_error( "--time: give END only once per block (positional or end/stop)." );
+                    if ( i + 1 >= block_end ) throw std::runtime_error( "--time " + tok + " needs a time value." );
+                    t_max = parseQuantityArg( argv[i + 1], Units::Dim::Time, "--time end" );
+                    canonical_end = true;
+                    any = true;
+                    i += 2;
+                } else if ( tok == "step" ) {
+                    if ( i + 1 >= block_end ) throw std::runtime_error( "--time step needs a time value." );
+                    p.dt = parseQuantityArg( argv[i + 1], Units::Dim::Time, "--time step" );
+                    do_overwrite_dt = false;
+                    any = true;
+                    i += 2;
+                } else if ( tok == "at" ) {
+                    if ( i + 3 >= block_end ) throw std::runtime_error( "--time at needs `<T> step <DT>`." );
+                    const Type::real trig = parseQuantityArg( argv[i + 1], Units::Dim::Time, "--time at trigger" );
+                    if ( std::string( argv[i + 2] ) != "step" )
+                        throw std::runtime_error( "--time at <T> must be followed by `step <DT>`." );
+                    const Type::real dtv = parseQuantityArg( argv[i + 3], Units::Dim::Time, "--time at step" );
+                    dt_schedule.emplace_back( trig, dtv );
+                    any = true;
+                    i += 4;
+                } else if ( tok == "start" ) {
+                    throw std::runtime_error( "--time has no `start` clause: PHOENIX always begins at t = 0. "
+                                              "Use --timeline ... offset to align a recording instead." );
+                } else if ( !tok.empty() && tok[0] == '-' ) {
+                    break;
+                } else {
+                    if ( canonical_end ) throw std::runtime_error( "--time: give END only once per block (positional or end/stop)." );
+                    t_max = parseQuantityArg( tok, Units::Dim::Time, "--time END" );
+                    canonical_end = true;
+                    any = true;
+                    ++i;
+                }
+            }
+            if ( !any ) throw std::runtime_error( "--time needs an END, step or at clause." );
+            search = block_end;
+        }
+
+        // Deprecated aliases. A canonical --time value wins; an old alias is
+        // still accepted (with one warning) so existing runstrings and the GUI
+        // relaunch path keep working.
+        int ai = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "tmax", "tend" }, argc, argv, "--" );
+        if ( ai != -1 && time_blocks == 0 ) {
+            if ( ai + 1 < argc ) {
+                t_max = parseQuantityArg( argv[ai + 1], Units::Dim::Time, "--tmax" );
+                PHOENIX::print::warn( "--tmax is deprecated; use `--time <END>`." );
+            }
+        }
+        ai = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "tstep", "dt" }, argc, argv, "--" );
+        if ( ai != -1 && time_blocks == 0 ) {
+            if ( ai + 1 < argc ) {
+                p.dt = parseQuantityArg( argv[ai + 1], Units::Dim::Time, "--tstep" );
+                do_overwrite_dt = false;
+                PHOENIX::print::warn( "--tstep is deprecated; use `--time ... step <DT>`." );
+            }
+        }
+        ai = PHOENIX::CLIO::findInArgvLast( std::vector<std::string>{ "dt-adaptive", "tstep-adaptive" }, argc, argv, "--" );
+        if ( ai != -1 ) {
+            int i = ai + 1;
+            while ( i + 1 < argc && argv[i][0] != '-' ) {
+                const Type::real trig = parseQuantityArg( argv[i], Units::Dim::Time, "dt-adaptive trigger" );
+                const Type::real dtv  = parseQuantityArg( argv[i + 1], Units::Dim::Time, "dt-adaptive delta" );
+                dt_schedule.emplace_back( trig, dtv );
+                i += 2;
+            }
+            PHOENIX::print::warn( "--dt-adaptive is deprecated; use `--time at <T> step <DT>`." );
+        }
+        if ( !dt_schedule.empty() )
+            std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+    }
+
+    // Deprecated global output precision alias. Parsed before --output so the
+    // canonical `--output precision <n>` wins when both are present.
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "fileout-precision", "fileoutPrecision" }, argc, argv, "--" ) ) != -1 ) {
+        if ( index + 1 < argc ) {
+            filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileoutPrecision", ++index );
+            PHOENIX::print::warn( "--fileoutPrecision is deprecated; use `--output precision <n>`." );
+        }
+    }
+
+    // `--output` grammar. Clauses accumulate:
     //
-    //  legacy   : [every <X[unit]> [exactly]] [<channel> every <X> ...] <keys...>
-    //             sets the global/per-channel measurement cadence and the
-    //             selection used by the start-up and end-of-run dumps.
-    //  phases   : --output initial  [<keys...>]
-    //             --output final    [<keys...>]
-    //             --output interval [matrices] every <X> [<keys...>]
-    //             --output matrices [every <X>] [zone ...] [interval n]
-    //                               [time <t>] [end <t>] [batch <name>] [<keys...>]
-    //             A phase word is only recognised as the FIRST token of a block,
-    //             so legacy runstrings (which can name a matrix `initial`) keep
-    //             working. Blocks without a phase word behave exactly as before.
-    // Multiple --output flags accumulate. The generic registry pass skips
-    // --output (multi_value), so it is parsed here.
+    //   --output <WHAT> <params...>
+    //
+    // WHAT is a phase (initial, final, interval, matrices), a measurement
+    // channel (gui, points, cuts, stats, history, series), or a selection list
+    // (psi,fft / all / mat / scalar). Params are `every <X>`, `type <fmt>` and
+    // `precision <n>`; `matrices` additionally accepts zone/interval/
+    // downsample/time/end/batch. A clause whose FIRST token is `type`,
+    // `precision` or `global` sets the global format/precision.
+    //
+    // The old leading-cadence order (`--output every 5ps all`) is REJECTED:
+    // write `--output all every 5ps` instead.
     bool output_cadence_given = false; ///< whether `--output ... every` set the global cadence
     {
         // Re-establish the defaults so a repeated init() cannot accumulate keys
-        // or stale channel overrides. An explicit token list replaces the
-        // default; an absent/empty one falls back to it after the loop.
+        // or stale channel overrides.
         output_schedule = OutputSchedule{};
         output_keys.clear();
         output_plan = OutputPlan{};
         output_cadence_explicit = false;
 
-        const auto is_cadence_start = []( const char* t ) {
-            const std::string s( t ? t : "" );
-            return s == "every" || ( !s.empty() && ( std::isdigit( (unsigned char)s[0] ) || s[0] == '.' ) );
-        };
-        // Append one token (optionally comma-separated) to a selection list.
-        const auto add_keys = []( const std::string& tok, std::vector<std::string>& dst ) {
+        auto add_keys = []( const std::string& tok, std::vector<std::string>& dst ) {
             std::string cur;
             for ( const char c : tok ) {
                 if ( c == ',' || std::isspace( (unsigned char)c ) ) {
@@ -441,6 +531,19 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             }
             if ( !cur.empty() ) dst.push_back( cur );
         };
+        auto normalize_format = []( const std::string& raw ) -> std::string {
+            PHOENIX::Output::MatrixFormat fmt;
+            if ( !PHOENIX::Output::parseFormatToken( raw, fmt ) )
+                throw std::runtime_error( "--output type: unknown format '" + raw + "' (expected npy, ash or txt)." );
+            return PHOENIX::Output::extensionFor( fmt );
+        };
+        auto parse_precision = []( const std::string& raw ) -> int {
+            char* end = nullptr;
+            const long v = std::strtol( raw.c_str(), &end, 10 );
+            if ( end == raw.c_str() || *end != '\0' || v < -1 || v > 1000000 )
+                throw std::runtime_error( "--output precision: expected an integer >= -1, got '" + raw + "'." );
+            return (int)v;
+        };
 
         int search = 0;
         for ( ;; ) {
@@ -450,132 +553,205 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, oi + 1 );
             int i = oi + 1;
             while ( i < block_end && isBlockSeparator( argv[i] ) ) ++i;
+            if ( i >= block_end ) { search = block_end; continue; }
 
-            // --- phase form -------------------------------------------------
-            if ( i < block_end ) {
-                const std::string phase = argv[i];
-                if ( phase == "initial" || phase == "final" || phase == "interval" || phase == "matrices" ) {
-                    output_plan.legacy = false;
-                    ++i;
-                    if ( phase == "initial" || phase == "final" ) {
-                        OutputRule& rule = ( phase == "initial" ) ? output_plan.initial : output_plan.final_rule;
-                        rule.configured = true;
-                        for ( ; i < block_end; ++i )
-                            if ( !isBlockSeparator( argv[i] ) ) add_keys( argv[i], rule.keys );
-                    } else if ( phase == "interval" ) {
-                        output_plan.interval.configured = true;
-                        if ( i < block_end && std::string( argv[i] ) == "matrices" ) ++i;
-                        bool have_cadence = false;
-                        Cadence parsed{};
-                        if ( i < block_end && is_cadence_start( argv[i] ) ) {
-                            const int after = parseCadenceClause( i, block_end, "--output interval", have_cadence, parsed );
-                            i = ( after <= i ) ? i + 1 : after;
-                        }
-                        if ( have_cadence ) {
-                            output_plan.interval.cadence = parsed;
-                            output_schedule.set( OutputChannel::Series, parsed );
-                        }
-                        for ( ; i < block_end; ++i )
-                            if ( !isBlockSeparator( argv[i] ) ) add_keys( argv[i], output_plan.interval.keys );
-                    } else { // matrices (history)
-                        output_plan.matrices.configured = true;
-                        do_output_history_matrix = true;
-                        for ( ; i < block_end; ) {
-                            if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
-                            const std::string kw = argv[i];
-                            if ( kw == "every" ) {
-                                bool have_cadence = false;
-                                Cadence parsed{};
-                                const int after = parseCadenceClause( i, block_end, "--output matrices", have_cadence, parsed );
-                                if ( have_cadence ) {
-                                    output_plan.matrices.cadence = parsed;
-                                    output_schedule.set( OutputChannel::History, parsed );
-                                }
-                                i = ( after <= i ) ? i + 1 : after;
-                            } else if ( kw == "zone" && i + 4 < block_end ) {
-                                history_matrix_start_x = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 1] ) );
-                                history_matrix_end_x   = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 2] ) );
-                                history_matrix_start_y = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 3] ) );
-                                history_matrix_end_y   = ( Type::uint32 )std::max( 0, std::atoi( argv[i + 4] ) );
-                                i += 5;
-                            } else if ( kw == "interval" && i + 1 < block_end ) {
-                                history_matrix_output_increment = ( Type::uint32 )std::max( 1, std::atoi( argv[i + 1] ) );
-                                i += 2;
-                            } else if ( kw == "time" && i + 1 < block_end ) {
-                                output_history_start_time = ( Type::real )std::atof( argv[i + 1] );
-                                i += 2;
-                            } else if ( kw == "end" && i + 1 < block_end ) {
-                                output_history_end_time = ( Type::real )std::atof( argv[i + 1] );
-                                i += 2;
-                            } else if ( kw == "batch" && i + 1 < block_end ) {
-                                output_plan.batch = argv[i + 1];
-                                i += 2;
-                            } else {
-                                add_keys( kw, output_plan.matrices.keys );
-                                ++i;
-                            }
-                        }
+            const std::string first = argv[i];
+
+            // --- global settings -------------------------------------------
+            if ( first == "global" || first == "type" || first == "precision" ) {
+                if ( first == "global" ) ++i;
+                while ( i < block_end ) {
+                    if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+                    const std::string kw = argv[i];
+                    if ( kw == "type" ) {
+                        ++i;
+                        while ( i < block_end && isBlockSeparator( argv[i] ) ) ++i;
+                        if ( i >= block_end ) throw std::runtime_error( "--output type needs a format (npy, ash, txt)." );
+                        filehandler.outputFiletype = normalize_format( argv[i] );
+                        filehandler.outputFiletypeExplicit = true;
+                        ++i;
+                    } else if ( kw == "precision" ) {
+                        ++i;
+                        while ( i < block_end && isBlockSeparator( argv[i] ) ) ++i;
+                        if ( i >= block_end ) throw std::runtime_error( "--output precision needs an integer." );
+                        filehandler.fileout_precision = parse_precision( argv[i] );
+                        ++i;
+                    } else {
+                        throw std::runtime_error( "--output global accepts only `type` and `precision`; got '" + kw + "'." );
                     }
-                    search = oi + 1;
-                    continue;
                 }
+                search = block_end;
+                continue;
             }
 
-            // --- legacy form ------------------------------------------------
-            for ( ; i < block_end; ) {
+            // The old leading-cadence order is a syntax error, not a silent
+            // reinterpretation of `every`/`5ps` as matrix names.
+            if ( first == "every" || ( !first.empty() && ( std::isdigit( (unsigned char)first[0] ) || first[0] == '.' ) ) )
+                throw std::runtime_error( "--output has moved the cadence after WHAT. "
+                                          "Use `--output <WHAT> every <X>` (e.g. `--output all every 5ps`)." );
+
+            OutputRule* rule = nullptr;
+            bool        is_channel = false;
+            OutputChannel channel = OutputChannel::Gui;
+            if ( first == "initial" ) {
+                rule = &output_plan.initial; rule->configured = true; output_plan.legacy = false; ++i;
+            } else if ( first == "final" ) {
+                rule = &output_plan.final_rule; rule->configured = true; output_plan.legacy = false; ++i;
+            } else if ( first == "interval" ) {
+                rule = &output_plan.interval; rule->configured = true; output_plan.legacy = false; ++i;
+            } else if ( first == "matrices" ) {
+                rule = &output_plan.matrices; rule->configured = true; output_plan.legacy = false;
+                do_output_history_matrix = true; ++i;
+            } else if ( parseOutputChannel( first, channel ) ) {
+                is_channel = true; ++i;
+            }
+
+            auto next_non_sep = [&]( int j ) {
+                while ( j < block_end && isBlockSeparator( argv[j] ) ) ++j;
+                return j;
+            };
+            auto read_int = [&]( const char* what ) -> int {
+                i = next_non_sep( i );
+                if ( i >= block_end ) throw std::runtime_error( std::string( "--output matrices " ) + what + " needs a value." );
+                char* end = nullptr;
+                const long v = std::strtol( argv[i], &end, 10 );
+                if ( end == argv[i] || *end != '\0' || v < 0 )
+                    throw std::runtime_error( std::string( "--output matrices " ) + what + " expects a non-negative integer." );
+                ++i;
+                return (int)v;
+            };
+
+            while ( i < block_end ) {
                 if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
                 const std::string tok = argv[i];
 
-                // A declared system parameter may follow --output; consume the
-                // pair instead of treating both tokens as matrix names (2.7).
-                {
-                    const System::SystemDocument& doc = System::activeDocument();
-                    const int pi = doc.findParameter( tok );
-                    if ( pi >= 0 && i + 1 < block_end ) {
-                        const System::ParameterDecl& decl = doc.params[(std::size_t)pi];
-                        setSystemValue( decl.name, parseSystemParameterValue( decl, argv[i + 1] ) );
-                        i += 2;
-                        continue;
+                // A new channel can follow a channel cadence in the same block.
+                if ( is_channel ) {
+                    OutputChannel next_ch;
+                    if ( parseOutputChannel( tok, next_ch ) ) { channel = next_ch; ++i; continue; }
+                }
+                // In the legacy selection form a channel token followed by
+                // `every` starts a channel override; otherwise it is a key.
+                if ( !rule && !is_channel ) {
+                    OutputChannel possible;
+                    if ( parseOutputChannel( tok, possible ) ) {
+                        const int j = next_non_sep( i + 1 );
+                        if ( j < block_end && std::string( argv[j] ) == "every" ) {
+                            is_channel = true; channel = possible; ++i; continue;
+                        }
                     }
                 }
 
-                // Global cadence clause.
-                if ( is_cadence_start( argv[i] ) ) {
+                if ( tok == "every" ) {
                     bool found = false; Cadence parsed{};
                     const int after = parseCadenceClause( i, block_end, "--output", found, parsed );
-                    if ( found ) { output_schedule.global = parsed; output_cadence_given = true; output_cadence_explicit = true; }
-                    if ( after <= i ) ++i; else i = after;
+                    if ( !found ) throw std::runtime_error( "--output every needs a cadence." );
+                    if ( is_channel ) output_schedule.set( channel, parsed );
+                    else if ( rule == &output_plan.matrices ) {
+                        rule->cadence = parsed;
+                        output_schedule.set( OutputChannel::History, parsed );
+                    } else if ( rule == &output_plan.interval ) {
+                        rule->cadence = parsed;
+                        output_schedule.set( OutputChannel::Series, parsed );
+                    } else if ( rule ) {
+                        rule->cadence = parsed;
+                    } else {
+                        output_schedule.global = parsed; output_cadence_given = true; output_cadence_explicit = true;
+                    }
+                    i = ( after <= i ) ? i + 1 : after;
+                    continue;
+                }
+                if ( tok == "exactly" )
+                    throw std::runtime_error( "--output `exactly` must follow an `every <X>` cadence." );
+
+                if ( tok == "type" || tok == "precision" ) {
+                    if ( is_channel )
+                        throw std::runtime_error( "--output type/precision applies to matrix outputs, not a measurement channel." );
+                    ++i;
+                    i = next_non_sep( i );
+                    if ( i >= block_end )
+                        throw std::runtime_error( "--output " + tok + " needs a value." );
+                    const std::string val = argv[i++];
+                    if ( tok == "type" ) {
+                        const std::string fmt = normalize_format( val );
+                        if ( rule ) { rule->format = fmt; rule->format_set = true; }
+                        else { output_plan.legacy_format = fmt; output_plan.legacy_format_set = true; }
+                    } else {
+                        const int p = parse_precision( val );
+                        if ( rule ) { rule->precision = p; rule->precision_set = true; }
+                        else { output_plan.legacy_precision = p; output_plan.legacy_precision_set = true; }
+                    }
                     continue;
                 }
 
-                // Per-channel cadence clause: <channel> every <X> [unit].
-                OutputChannel ch;
-                if ( parseOutputChannel( tok, ch ) ) {
-                    int j = i + 1;
-                    while ( j < block_end && isBlockSeparator( argv[j] ) ) ++j;
-                    if ( j < block_end && is_cadence_start( argv[j] ) ) {
-                        bool found = false; Cadence parsed{};
-                        const int after = parseCadenceClause( j, block_end, "--output", found, parsed );
-                        if ( found ) output_schedule.set( ch, parsed );
-                        i = ( after <= j ) ? j + 1 : after;
+                if ( rule == &output_plan.matrices ) {
+                    if ( tok == "zone" ) {
+                        ++i;
+                        history_matrix_start_x = (Type::uint32)read_int( "zone start x" );
+                        history_matrix_end_x   = (Type::uint32)read_int( "zone end x" );
+                        history_matrix_start_y = (Type::uint32)read_int( "zone start y" );
+                        history_matrix_end_y   = (Type::uint32)read_int( "zone end y" );
+                        continue;
+                    }
+                    if ( tok == "interval" || tok == "downsample" ) {
+                        ++i;
+                        const int nx = read_int( tok == "interval" ? "interval" : "downsample x" );
+                        int ny = nx;
+                        const int j = next_non_sep( i );
+                        if ( j < block_end && argv[j][0] != '-' ) {
+                            char* end = nullptr;
+                            const long v = std::strtol( argv[j], &end, 10 );
+                            if ( end != argv[j] && *end == '\0' && v >= 0 ) { ny = (int)v; i = j + 1; }
+                        }
+                        history_matrix_output_increment_x = (Type::uint32)std::max( 1, nx );
+                        history_matrix_output_increment_y = (Type::uint32)std::max( 1, ny );
+                        history_matrix_output_increment = history_matrix_output_increment_x;
+                        continue;
+                    }
+                    if ( tok == "time" || tok == "end" ) {
+                        ++i;
+                        i = next_non_sep( i );
+                        if ( i >= block_end ) throw std::runtime_error( "--output matrices " + tok + " needs a time value." );
+                        const Type::real v = parseQuantityArg( argv[i], Units::Dim::Time, ("--output matrices " + tok).c_str() );
+                        if ( v < Type::real( 0 ) )
+                            throw std::runtime_error( "--output matrices " + tok + " must be >= 0." );
+                        if ( tok == "time" ) output_history_start_time = v;
+                        else                  output_history_end_time = v;
+                        ++i;
+                        continue;
+                    }
+                    if ( tok == "batch" ) {
+                        ++i;
+                        i = next_non_sep( i );
+                        if ( i >= block_end ) throw std::runtime_error( "--output matrices batch needs a name." );
+                        output_plan.batch = argv[i++];
                         continue;
                     }
                 }
 
-                add_keys( tok, output_keys );
+                // `interval matrices every ...` is accepted as the old spelling.
+                if ( rule == &output_plan.interval && tok == "matrices" ) { ++i; continue; }
+
+                if ( is_channel )
+                    throw std::runtime_error( "--output channel '" + tok + "' is not a channel keyword; use `every <X>` after a channel." );
+
+                if ( rule ) add_keys( tok, rule->keys );
+                else        add_keys( tok, output_keys );
                 ++i;
             }
-            search = oi + 1;
+            search = block_end;
         }
+
         if ( output_keys.empty() )
             output_keys = { "mat", "scalar" };
         // A phase without an explicit cadence gets a SIMULATION-time default
-        // (t_max/50), not the wall-clock global: a fast run would otherwise
-        // finish before the first 0.5 s tick and write no frames at all.
-        const Cadence phase_default{ (Type::real)std::max( 0.01, (double)t_max / 50.0 ), CadenceUnit::Picoseconds, true };
+        // (t_max/50), not the wall-clock global.
+        Cadence phase_default{ (Type::real)std::max( 0.01, (double)t_max / 50.0 ), CadenceUnit::Picoseconds, true };
+        phase_default.exact = true;
         if ( output_plan.interval.configured && !output_schedule.isOverridden( OutputChannel::Series ) )
             output_schedule.set( OutputChannel::Series, phase_default );
-        if ( output_plan.matrices.configured && !output_schedule.isOverridden( OutputChannel::History ) )
+        if ( ( output_plan.matrices.configured || do_output_history_matrix ) &&
+             !output_schedule.isOverridden( OutputChannel::History ) )
             output_schedule.set( OutputChannel::History, phase_default );
         if ( output_plan.interval.configured )
             output_plan.interval.cadence = output_schedule.effective( OutputChannel::Series );
@@ -802,12 +978,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    // --tstep additionally disables the magic-timestep overwrite in calculateAuto().
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "tstep", "dt" }, argc, argv, "--" ) ) != -1 ) {
-        do_overwrite_dt = false;
-        PHOENIX::print::warn( "Overwritten (initial) dt to " + PHOENIX::CLIO::to_str( p.dt ) );
-    }
-
     if ( use_adaptive_timestep ) {
         // The tolerance decides both the proposed dt and the acceptance test, so
         // print the value actually in force (and whether it is the default).
@@ -841,17 +1011,6 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         disableRender = false;
 #endif
 
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "dt-adaptive", "tstep-adaptive" }, argc, argv, "--" ) ) != -1 ) {
-        ++index;
-        while ( index + 1 < argc && argv[index][0] != '-' ) {
-            const Type::real trig = parseQuantityArg( argv[index], Units::Dim::Time, "dt-adaptive trigger" );
-            const Type::real dtv  = parseQuantityArg( argv[index + 1], Units::Dim::Time, "dt-adaptive delta" );
-            dt_schedule.emplace_back( trig, dtv );
-            index += 2;
-        }
-        std::sort( dt_schedule.begin(), dt_schedule.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
-        PHOENIX::print::info( "Loaded dt schedule with " + std::to_string( dt_schedule.size() ) + " entries" );
-    }
     // --initRandom <amp> [<seed>|random] [uniform|gauss|perlin] [corr <length>]
     // is the initial-state draw only. It never enables the per-step stochastic
     // term (that is the system's `stochastic_amplitude`).
@@ -989,13 +1148,12 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "fileout-precision", "fileoutPrecision" }, argc, argv, "--" ) ) != -1 )
-        filehandler.fileout_precision = (int)PHOENIX::CLIO::getNextInput( argv, argc, "fileout_precision", ++index );
-
     // `--output matrices` already parsed the same fields; only apply the
     // defaults when the phase form did not configure history.
     if ( !output_plan.matrices.configured ) {
         history_matrix_output_increment = 1u;
+        history_matrix_output_increment_x = 1u;
+        history_matrix_output_increment_y = 1u;
         history_matrix_start_x = 0;
         history_matrix_start_y = 0;
         history_matrix_end_x = p.N_c;
@@ -1005,7 +1163,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     } else {
         if ( history_matrix_end_x == 0 ) history_matrix_end_x = p.N_c;
         if ( history_matrix_end_y == 0 ) history_matrix_end_y = p.N_r;
-        if ( history_matrix_output_increment == 0 ) history_matrix_output_increment = 1u;
+        if ( history_matrix_output_increment_x == 0 ) history_matrix_output_increment_x = 1u;
+        if ( history_matrix_output_increment_y == 0 ) history_matrix_output_increment_y = 1u;
+        history_matrix_output_increment = history_matrix_output_increment_x;
         do_output_history_matrix = true;
     }
     // output_history_end_time is deliberately NOT reset here. Its default lives at
@@ -1022,8 +1182,15 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // channel (`--output history every <X> [it|ps|s]`).
     // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
     // Presence of the flag alone enables history output.
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( { "historyMatrix", "hM", "hm" }, argc, argv, "--" ) ) != -1 ) {
+    if ( !output_plan.matrices.configured &&
+         ( index = PHOENIX::CLIO::findInArgvLast( { "historyMatrix", "hM", "hm" }, argc, argv, "--" ) ) != -1 ) {
+        PHOENIX::print::warn( "--historyMatrix is deprecated; use `--output matrices ...`." );
         do_output_history_matrix = true;
+        if ( !output_schedule.isOverridden( OutputChannel::History ) ) {
+            Cadence legacy_history{ (Type::real)std::max( 0.01, (double)t_max / 50.0 ), CadenceUnit::Picoseconds, true };
+            legacy_history.exact = true;
+            output_schedule.set( OutputChannel::History, legacy_history );
+        }
         if ( ++index < argc ) {
             const std::string first = argv[index];
             if ( std::isdigit( (unsigned char)first[0] ) ) {
@@ -1033,6 +1200,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 history_matrix_start_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_start_y", index );
                 history_matrix_end_y = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_end_y", index );
                 history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
+                history_matrix_output_increment_x = history_matrix_output_increment;
+                history_matrix_output_increment_y = history_matrix_output_increment;
             } else {
                 // Keyword form; the block runs until the next dash-prefixed token.
                 const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, index );
@@ -1047,6 +1216,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     } else if ( kw == "interval" ) {
                         ++index;
                         history_matrix_output_increment = (Type::uint32)PHOENIX::CLIO::getNextInput( argv, argc, "history_matrix_output_increment", index );
+                history_matrix_output_increment_x = history_matrix_output_increment;
+                history_matrix_output_increment_y = history_matrix_output_increment;
                     } else if ( kw == "time" ) {
                         ++index;
                         output_history_start_time = parseQuantityArg( argv[index], Units::Dim::Time, "history start time" );
@@ -1881,11 +2052,38 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         }
     }
 
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--timeline", argc, argv ) ) != -1 )
+    // --timeline <FILE> [offset <OFFSET>]. The offset is a time quantity and is
+    // ADDED to every event time during replay. --timeline-offset is a
+    // deprecated alias (GUI/timeline key).
+    bool timeline_offset_given = false;
+    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--timeline", argc, argv ) ) != -1 ) {
         timeline_filepath = PHOENIX::CLIO::getNextStringInput( argv, argc, "timeline", ++index );
-
-    if ( ( index = PHOENIX::CLIO::findInArgvLast( "--timeline-offset", argc, argv ) ) != -1 )
-        timeline.time_offset = PHOENIX::CLIO::getNextInput( argv, argc, "timeline-offset", ++index );
+        const int block_end = PHOENIX::CLIO::keywordBlockEnd( argc, argv, index );
+        int i = index;
+        while ( i < block_end ) {
+            if ( isBlockSeparator( argv[i] ) ) { ++i; continue; }
+            const std::string tok = argv[i];
+            if ( tok == "offset" ) {
+                if ( i + 1 >= block_end ) throw std::runtime_error( "--timeline offset needs a time value." );
+                timeline.time_offset = parseQuantityArg( argv[i + 1], Units::Dim::Time, "--timeline offset" );
+                timeline_offset_override = timeline.time_offset;
+                timeline_offset_override_set = true;
+                timeline_offset_given = true;
+                i += 2;
+            } else if ( !tok.empty() && tok[0] == '-' ) {
+                break;
+            } else {
+                throw std::runtime_error( "--timeline: unexpected token '" + tok
+                                          + "'. Use `--timeline <FILE> [offset <OFFSET>]`." );
+            }
+        }
+    }
+    if ( !timeline_offset_given && ( index = PHOENIX::CLIO::findInArgvLast( "--timeline-offset", argc, argv ) ) != -1 ) {
+        timeline.time_offset = parseQuantityArg( argv[index + 1], Units::Dim::Time, "--timeline-offset" );
+        timeline_offset_override = timeline.time_offset;
+        timeline_offset_override_set = true;
+        PHOENIX::print::warn( "--timeline-offset is deprecated; use `--timeline <FILE> offset <OFFSET>`." );
+    }
 
     // Backend preflight: an auto-selected CUDA backend falls back to Vulkan when
     // the CUDA runtime is missing, so a single cuda+vulkan binary works on a
@@ -2002,19 +2200,16 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     ss << "--N " << p.N_c << " " << p.N_r << "\n";
     ss << "--L " << p.L_x << " " << p.L_y << "\n";
 
-    ss << "--tmax " << t_max << "\n";
+    ss << "--time " << t_max;
     if ( !do_overwrite_dt )
-        ss << "--tstep " << p.dt << "\n";
+        ss << " step " << base_dt;
+    for ( const auto& [t, dt] : dt_schedule )
+        ss << " at " << t << " step " << dt;
+    ss << "\n";
     if ( fftScheduled() ) {
         ss << "--fft every " << fft_cadence.value << cadenceUnitName( fft_cadence.unit );
         if ( fft_cadence.exact ) ss << " exactly";
         if ( fft_cadence.once ) ss << " once";
-        ss << "\n";
-    }
-    if ( !dt_schedule.empty() ) {
-        ss << "--dt-adaptive";
-        for ( const auto& [t, dt] : dt_schedule )
-            ss << " " << t << " " << dt;
         ss << "\n";
     }
     // Scheme + execution strategy + adaptive + the launch-shape overrides that
@@ -2087,25 +2282,23 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--path " << PHOENIX::CLIO::quoteArg( filehandler.workspacePath ) << "\n";
     if ( !filehandler.outputName.empty() )
         ss << "--name " << PHOENIX::CLIO::quoteArg( filehandler.outputName ) << "\n";
-    // FileHandler normalises the alias spellings (phoenix/numpy/text) and falls
-    // back to 'txt' when the flag is absent, so 'txt' is the value that needs no
-    // flag. MATLAB is not a supported container.
-    if ( filehandler.outputFiletype != "txt" )
-        ss << "--outputFileType " << filehandler.outputFiletype << "\n";
+    // Global format/precision. `--output type` is emitted only when the user
+    // pinned it (outputFiletypeExplicit); an implicit ash/txt run-mode default
+    // must not freeze on relaunch.
+    if ( filehandler.outputFiletypeExplicit )
+        ss << "--output type " << filehandler.outputFiletype << "\n";
     if ( filehandler.fileout_precision != -1 )
-        ss << "--fileoutPrecision " << filehandler.fileout_precision << "\n";
-    // `--output` carries the global cadence + key list; each per-channel override
-    // is emitted as its own `--output <channel> every ...` line. The global line
-    // is written when either the cadence or the keys differ from the default
-    // (0.5 s, "mat,scalar"); the cadence is always spelled so the runstring
-    // round-trips.
-    // Structured phases first: `--output initial/final/interval` lines reproduce
-    // the plan; the legacy machinery below still carries the measurement
-    // cadences. A phase line is only emitted when the phase was configured, so
-    // legacy runstrings serialize byte-identically.
+        ss << "--output precision " << filehandler.fileout_precision << "\n";
+    auto append_rule_fmt = [&]( const OutputRule& r ) {
+        if ( r.format_set ) ss << " type " << r.format;
+        if ( r.precision_set ) ss << " precision " << r.precision;
+    };
+    // Structured phases. Every line is WHAT-first and ends with optional
+    // per-output type/precision, which the parser binds to that phase.
     if ( output_plan.initial.configured ) {
         ss << "--output initial";
         if ( output_plan.initial.hasKeys() ) ss << " " << joinComma( output_plan.initial.keys );
+        append_rule_fmt( output_plan.initial );
         ss << "\n";
     }
     if ( output_plan.interval.configured ) {
@@ -2113,11 +2306,13 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         ss << "--output interval every " << ic.value << cadenceUnitName( ic.unit );
         if ( ic.exact ) ss << " exactly";
         if ( output_plan.interval.hasKeys() ) ss << " " << joinComma( output_plan.interval.keys );
+        append_rule_fmt( output_plan.interval );
         ss << "\n";
     }
     if ( output_plan.final_rule.configured ) {
         ss << "--output final";
         if ( output_plan.final_rule.hasKeys() ) ss << " " << joinComma( output_plan.final_rule.keys );
+        append_rule_fmt( output_plan.final_rule );
         ss << "\n";
     }
     {
@@ -2127,40 +2322,49 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
                                      g.unit == CadenceUnit::Seconds &&
                                      g.value == 0.5 &&
                                      !g.exact;
-        if ( !output_keys.empty() && ( !keys_default || !cadence_default ) ) {
-            ss << "--output every " << g.value << cadenceUnitName( g.unit );
-            if ( g.exact )
-                ss << " exactly";
-            if ( !keys_default )
-                ss << " " << joinComma( output_keys );
+        const bool legacy_fmt = output_plan.legacy_format_set || output_plan.legacy_precision_set;
+        if ( !output_keys.empty() && ( !keys_default || !cadence_default || legacy_fmt ) ) {
+            ss << "--output ";
+            if ( !keys_default ) ss << joinComma( output_keys ) << " ";
+            else                 ss << "mat,scalar ";
+            ss << "every " << g.value << cadenceUnitName( g.unit );
+            if ( g.exact ) ss << " exactly";
+            if ( output_plan.legacy_format_set ) ss << " type " << output_plan.legacy_format;
+            if ( output_plan.legacy_precision_set ) ss << " precision " << output_plan.legacy_precision;
             ss << "\n";
         }
         for ( int c = 0; c < kOutputChannelCount; ++c ) {
             const auto ch = static_cast<OutputChannel>( c );
             if ( !output_schedule.isOverridden( ch ) ) continue;
-            // The interval phase line above already carries the Series cadence.
+            // The phase lines above already carry their own cadence.
             if ( ch == OutputChannel::Series && output_plan.interval.configured ) continue;
+            if ( ch == OutputChannel::History && ( output_plan.matrices.configured || do_output_history_matrix ) ) continue;
             const Cadence& cad = output_schedule.effective( ch );
             ss << "--output " << outputChannelName( ch ) << " every " << cad.value
                << cadenceUnitName( cad.unit );
-            if ( cad.exact )
-                ss << " exactly";
+            if ( cad.exact ) ss << " exactly";
             ss << "\n";
         }
     }
 
-    // History matrix: one merged keyword line. Emitted while output is on; any
-    // non-default piece is spelled explicitly so a relaunch reproduces the exact
-    // region. The cadence lives on the `history` output channel
-    // (`--output history every ...`), so no scheduling keys are emitted here.
+    // History matrices: one WHAT-first line. `downsample` is the canonical
+    // spelling; `interval` remains an accepted alias. A separate x/y pair is
+    // emitted only when the two axes differ.
     if ( do_output_history_matrix ) {
-        std::string hline = "--historyMatrix";
+        std::string hline = "--output matrices";
+        const Cadence& hc = output_schedule.effective( OutputChannel::History );
+        hline += " every " + PHOENIX::CLIO::to_str( hc.value ) + cadenceUnitName( hc.unit );
+        if ( hc.exact ) hline += " exactly";
+        const Type::uint32 inc_x = history_matrix_output_increment_x == 0 ? 1u : history_matrix_output_increment_x;
+        const Type::uint32 inc_y = history_matrix_output_increment_y == 0 ? 1u : history_matrix_output_increment_y;
         if ( history_matrix_start_x != 0 || history_matrix_end_x != p.N_c ||
              history_matrix_start_y != 0 || history_matrix_end_y != p.N_r )
             hline += " zone " + std::to_string( history_matrix_start_x ) + " " + std::to_string( history_matrix_end_x )
                    + " " + std::to_string( history_matrix_start_y ) + " " + std::to_string( history_matrix_end_y );
-        if ( history_matrix_output_increment != 1u )
-            hline += " interval " + std::to_string( history_matrix_output_increment );
+        if ( inc_x != 1u || inc_y != 1u ) {
+            hline += " downsample " + std::to_string( inc_x );
+            if ( inc_x != inc_y ) hline += " " + std::to_string( inc_y );
+        }
         if ( output_history_start_time > 0.0 )
             hline += " time " + PHOENIX::CLIO::to_str( output_history_start_time );
         if ( output_history_end_time > 0.0 )
@@ -2169,6 +2373,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             hline += " batch " + output_plan.batch;
         if ( output_plan.matrices.hasKeys() )
             hline += " " + joinComma( output_plan.matrices.keys );
+        if ( output_plan.matrices.format_set ) hline += " type " + output_plan.matrices.format;
+        if ( output_plan.matrices.precision_set ) hline += " precision " + std::to_string( output_plan.matrices.precision );
         ss << hline << "\n";
     }
 
@@ -2323,11 +2529,12 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         }
     }
 
-    if ( !timeline_filepath.empty() )
-        ss << "--timeline " << PHOENIX::CLIO::quoteArg( timeline_filepath ) << "\n";
-
-    if ( timeline.time_offset != Type::real( 0 ) )
-        ss << "--timeline-offset " << timeline.time_offset << "\n";
+    if ( !timeline_filepath.empty() ) {
+        ss << "--timeline " << PHOENIX::CLIO::quoteArg( timeline_filepath );
+        if ( timeline.time_offset != Type::real( 0 ) )
+            ss << " offset " << timeline.time_offset;
+        ss << "\n";
+    }
 
     return ss.str();
 }

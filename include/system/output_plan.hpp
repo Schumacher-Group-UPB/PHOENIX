@@ -38,6 +38,13 @@ struct OutputRule {
     std::vector<std::string> keys;        ///< selection tokens; empty = inherit the legacy selection
     Cadence cadence{ 0.0, CadenceUnit::Picoseconds, true }; ///< Interval/Matrices only
 
+    /** @brief Per-output format override (canonical extension: npy/ash/txt). Empty = inherit global. */
+    std::string format;
+    bool        format_set = false;
+    /** @brief Per-output text precision override; -1 = inherit global. */
+    int  precision = -1;
+    bool precision_set = false;
+
     bool hasKeys() const { return !keys.empty(); }
 };
 
@@ -49,6 +56,12 @@ struct OutputPlan {
     OutputRule final_rule;   ///< `--output final`
     OutputRule matrices;     ///< `--output matrices` (history)
     std::string batch;       ///< `matrices/<batch>/`; empty = auto (`batch_000`, `batch_001`, ...)
+
+    /** @brief Format/precision for a bare selection block (no phase word). */
+    std::string legacy_format;
+    bool        legacy_format_set = false;
+    int         legacy_precision = -1;
+    bool        legacy_precision_set = false;
 
     /** @brief True when any phase word was used. */
     bool hasPhases() const {

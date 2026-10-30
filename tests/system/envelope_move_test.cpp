@@ -47,7 +47,7 @@ static Envelope reparse( const std::string& slot, const std::vector<std::string>
 
 static void testParseMoveAndCompute() {
     std::printf( "-- unit: parse move + compute --\n" );
-    Envelope e = reparse( "pump", { "100", "add", "width", "4", "4", "type", "gauss+noDivide",
+    Envelope e = reparse( "pump", { "100", "add", "width", "4", "4", "type", "gauss",
                                     "move", "linear", "1.5", "-0.5", "compute", "device" } );
     CHECK( e.size() == 1, "one spatial term parsed" );
     CHECK( e.move_kind.size() == 1, "move vector aligned with the terms" );
@@ -104,7 +104,7 @@ static void testAutoResolution() {
 
 static void testRunstringRoundtrip() {
     std::printf( "-- unit: move/compute runstring round-trip --\n" );
-    Envelope a = reparse( "pump", { "100", "add", "width", "4", "4", "type", "gauss+noDivide",
+    Envelope a = reparse( "pump", { "100", "add", "width", "4", "4", "type", "gauss",
                                     "move", "orbit", "2.5", "0.125", "compute", "device" } );
     const std::string r1 = a.toRunstring( "pump", /*envelope_grammar=*/true );
     // Rebuild a token list from the runstring and reparse it.
@@ -139,13 +139,13 @@ static void testLinearMoveShift() {
     const Envelope::Dimensions dim( N, N, L, L, d, d );
 
     Envelope stat;
-    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     stat.addTemporal( 0.0, 0.0, 0.0, "constant" );
     stat.finalizeLayers();
     stat.cache.resize( stat.size() );
 
     Envelope mov;
-    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     mov.addMove( Envelope::Move::Linear, 2.0, 0.0 );
     mov.addTemporal( 0.0, 0.0, 0.0, "constant" );
     mov.finalizeLayers();
@@ -226,13 +226,13 @@ static void testCustomMoveShift() {
     const Envelope::Dimensions dim( N, N, 8.0, 8.0, 1.0, 1.0 );
 
     Envelope stat;
-    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    stat.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     stat.addTemporal( 0.0, 0.0, 0.0, "constant" );
     stat.finalizeLayers();
     stat.cache.resize( stat.size() );
 
     Envelope mov;
-    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    mov.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     // points: t=0 -> (0,0); t=1 -> (2,0). At t=0.5 -> offset (1,0) = +1 cell.
     mov.addMove( Envelope::Move::Custom, 0, 0, 0, 0, { 0.0, 0.0, 0.0, 1.0, 2.0, 0.0 } );
     mov.addTemporal( 0.0, 0.0, 0.0, "constant" );
@@ -254,9 +254,9 @@ static void testCustomMoveShift() {
 static void testStaticMovingSplit() {
     std::printf( "-- unit: static/moving layers do not merge --\n" );
     Envelope e;
-    e.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    e.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
-    e.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    e.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss", "add", "none" );
     e.addMove( Envelope::Move::Linear, 0.5, 0.0 );
     e.addTemporal( 0.0, 0.0, 0.0, "constant" );
     e.finalizeLayers( std::string(), /*log=*/false );
@@ -264,9 +264,9 @@ static void testStaticMovingSplit() {
 
     // Two static terms with the same temporal DO merge (unchanged behaviour).
     Envelope s2;
-    s2.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    s2.addSpacial( 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, "gauss", "add", "none" );
     s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
-    s2.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss+noDivide", "add", "none" );
+    s2.addSpacial( 0.5, 3.0, 3.0, 5.0, 0.0, 1.0, "gauss", "add", "none" );
     s2.addTemporal( 0.0, 0.0, 0.0, "constant" );
     s2.finalizeLayers( std::string(), /*log=*/false );
     CHECK( s2.groupSize() == 1, "two static terms still merge" );
@@ -282,13 +282,13 @@ static void testStaticMovingSplit() {
 static Envelope makeBehaviourSlot( const std::vector<std::pair<Type::real, std::string>>& terms ) {
     Envelope e;
     for ( const auto& t : terms )
-        e.addSpacial( t.first, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", t.second, "none" );
+        e.addSpacial( t.first, 1.0, 1.0, 0.0, 0.0, 1.0, "local", t.second, "none" );
     e.finalizeLayers( std::string(), /*log=*/false );
     return e;
 }
 
 // The centre pixel of the 5x5 local grid. `local` maps the centre to (0,0), so
-// a width-1 gaussian with noDivide is exactly its amplitude there.
+// a width-1 gaussian is exactly its amplitude there (peak amplitude is the default).
 static Type::complex centreValue( Envelope& e, int group = Envelope::AllGroups ) {
     const int N = 5;
     const Envelope::Dimensions dim( N, N, 4.0, 4.0, 1.0, 1.0 );
@@ -340,9 +340,9 @@ static void testBehaviourChain() {
     // A non-add term is NOT downgraded in a moving envelope: the whole slot is
     // one ordered chain, so A * B is really A*B even when a term moves.
     Envelope dm;
-    dm.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    dm.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     dm.addMove( Envelope::Move::Linear, 1.0, 0.0 ); // the slot moves
-    dm.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "multiply", "none" );
+    dm.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "multiply", "none" );
     dm.finalizeLayers( std::string(), /*log=*/false );
     CHECK( dm.behavior.size() == 2 && dm.behavior[1] == Envelope::Behavior::Multiply,
            "a moving non-add term keeps its operator" );
@@ -353,8 +353,8 @@ static void testBehaviourChain() {
     // The additive fast path is untouched: pure-add terms still get their own
     // layers and are summed by the kernel.
     Envelope st;
-    st.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
-    st.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local+noDivide", "add", "none" );
+    st.addSpacial( 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
+    st.addSpacial( 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, "local", "add", "none" );
     st.finalizeLayers( std::string(), /*log=*/false );
     CHECK( st.groupSize() == 1 && !st.isChain(), "pure add terms still merge into one additive layer" );
 

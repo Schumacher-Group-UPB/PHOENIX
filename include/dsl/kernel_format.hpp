@@ -321,7 +321,7 @@ struct EnvMoveSpec {
 struct EnvTermSpec {
     double amp = 0, width_x = 0, width_y = 0, x = 0, y = 0, exponent = 1, k0_x = 0, k0_y = 0;
     int m = 0;                                  ///< topological charge.
-    bool ring = false, no_divide = false, outer_exponent = false, local = false;
+    bool ring = false, normalize = false, outer_exponent = false, local = false;
     int  shape = 0;                             ///< 0 gauss, 1 sech, 2 lorentz, 3 disk, 4 parabola, 5 sinc, 6 exp, 7 lattice, 8 cross.
     int behavior = 1;                           ///< bitmask: Add=1,Multiply=2,Replace=4,Adaptive=8,Complex=16.
     EnvMoveSpec move;                           ///< movement over time.

@@ -36,9 +36,9 @@ profiles are configured per declared envelope slot with `--envelope`:
 
 ```bash
 ./bin/PHOENIX --system gpscalar gamma_c 0.15 \
-  --envelope initial_state 0.1 add width 70 70 type gauss+noDivide \
-  --envelope pump 100 add width 4.5 4.5 type gauss+noDivide+ring \
-  --N 400 400 --L 40 40 --boundary zero --tmax 1000 --output every 5 ps --path output
+  --envelope initial_state 0.1 add width 70 70 type gauss \
+  --envelope pump 100 add width 4.5 4.5 type gauss+ring \
+  --N 400 400 --L 40 40 --boundary zero --time 1000 --output mat,scalar every 5ps --path output
 ```
 
 `--system gpscalar` / `--system gptetm` select the two built-in exciton-polariton systems;
@@ -73,7 +73,7 @@ import pyphoenix as px
 
 px.run([
     "-headless", "--system", "gpscalar", "--N", 256, 256, "--L", 20, 20,
-    "--tmax", 500, "--output", "every", 5, "ps", "psi", "scalar",
+    "--time", 500, "--output", "psi,scalar", "every", "5ps",
 ], path="results")
 
 runs = px.results("results")     # scans the directory, nothing is simulated
