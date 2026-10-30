@@ -341,14 +341,14 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
     const double sum_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( sum, sm, 0, sshape, "autotune", 0, s ); },
                                             tuningOptions( sys ) ).median_us;
 
-    // The halo_sync kernel bakes the map length into its source (emitKernel
-    // reads matrix.halo_map.size()), so the candidate's map must be installed
-    // BEFORE kernelSync. initializeHaloMap overwrites it later in
+    // The halo_sync kernel bakes the copy-list length into its source
+    // (emitKernel reads matrix.halo_map.size()), so the candidate's list must be
+    // installed BEFORE kernelSync. initializeHaloMap overwrites it later in
     // Solver::initialize, so no stale state survives.
     double halo_us = 0.0;
-    const std::vector<int> halo_map = buildHaloMap( sys.p.subgrid_N_r, sys.p.subgrid_N_c, halo );
+    const std::vector<int> halo_map = buildHaloCopies( sys.p.subgrid_N_r, sys.p.subgrid_N_c, halo, c.cols, c.rows );
     if ( !halo_map.empty() ) {
-        // Upload the candidate's halo map so the timed halo kernel sees the
+        // Upload the candidate's copy list so the timed halo kernel sees the
         // right geometry; initializeHaloMap overwrites it again later.
         solver_.matrix.halo_map_host = halo_map;
         solver_.matrix.halo_map.ensure( solver_.dispatcher(), DSL::VectorType::Int32, halo_map.size(), "halo_map" );
@@ -372,8 +372,9 @@ Autotuner::StepTiming Autotuner::timeCandidate( const Candidate& c ) {
         hm.emplace( "subgrids", DSL::SlangBuffer{ address_of( sbuf ), S } );
         hm.emplace( "halo_map", DSL::SlangBuffer{ solver_.matrix.halo_map.devicePtr(), halo_map.size() } );
 
-        const Type::uint32 halo_entries = Type::uint32( halo_map.size() / kHaloMapStride );
-        const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries * S );
+        // One thread per copied element: the list already spans every subgrid.
+        const Type::uint32 halo_entries = Type::uint32( halo_map.size() / kHaloCopyStride );
+        const LaunchShape hshape = defaultLaunchShape( sys.block_size, halo_entries );
         halo_us = disp.timeBatched( [&]( StreamHandle s ) { jit.launch( halo_key, hm, 0, hshape, "autotune", 0, s ); },
                                     tuningOptions( sys ) ).median_us;
     }
@@ -916,10 +917,12 @@ void Autotuner::applyExecutionMode() {
 
     const bool forced_tile = sys.fused_tile_explicit && sys.execution_mode == ExecutionMode::Fused;
 
-    // `auto` without the autotuner has no measurement to act on.
+    // `auto` without the autotuner has no measurement to act on: fall back to the
+    // DEFAULT mode (fused), not to the slower baseline, so `auto` with no
+    // `--autotune` behaves like leaving the mode out entirely.
     if ( !sys.autotune.enabled && sys.execution_mode == ExecutionMode::Auto ) {
-        PHOENIX::print::info( "Auto execution without --autotune: using sequential.", PHOENIX::print::Style::Secondary );
-        sys.execution_mode = ExecutionMode::Sequential;
+        PHOENIX::print::info( "Auto execution without --autotune: using the default (fused).", PHOENIX::print::Style::Secondary );
+        sys.execution_mode = ExecutionMode::Fused;
         return;
     }
 

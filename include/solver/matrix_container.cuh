@@ -309,11 +309,14 @@ struct MatrixContainer {
 
         attachFftToComponents();
 
-        // The exact span count is 2*subgrid_N_r + 6*halo (buildHaloMap's
-        // row-span form), not a full-grid perimeter.
-        const Type::uint32 subgrid_N_r_ = Type::uint32( N_r ) / subgrids_rows;
-        const Type::uint32 halo_span_count = haloMapSpanCount( subgrid_N_r_, halo_size );
-        halo_map_host.assign( size_t( halo_span_count ) * kHaloMapStride, 0 );
+        // The exact copy-list size: one entry per copied element, expanded
+        // across the whole subgrid layout (see buildHaloCopies). Computed from
+        // the same span loops, so allocation and content cannot drift.
+        const Type::uint32 subgrid_N_r_ = Type::uint32( N_r ) / Type::uint32( subgrids_rows );
+        const Type::uint32 subgrid_N_c_ = Type::uint32( N_c ) / Type::uint32( subgrids_columns );
+        const Type::uint32 halo_copies = haloCopyCount( subgrid_N_r_, subgrid_N_c_, Type::uint32( halo_size ),
+                                                        Type::uint32( subgrids_columns ), Type::uint32( subgrids_rows ) );
+        halo_map_host.assign( size_t( halo_copies ) * kHaloCopyStride, 0 );
         halo_map.construct( dispatcher, DSL::VectorType::Int32, halo_map_host.size(), "halo_map",
                             BufferPersistence::PersistentDevice );
     }

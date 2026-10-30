@@ -213,9 +213,14 @@ class SystemParameters {
      *
      * Selected with `--solver <scheme> [sequential|fused] [adaptive]`; the mode
      * and `adaptive` keywords may follow the scheme in any order. Defaults to
-     * sequential, so every legacy runstring/project is unaffected.
+     * FUSED: for a fixed-step scheme the whole plan then runs as one tiled
+     * kernel per subgrid, which moves ~4 field passes per step instead of ~23
+     * and launches 2 kernels instead of 8. It degrades automatically and
+     * silently to the sequential path where it cannot apply (SSFM, adaptive
+     * stepping, no tile fitting shared memory) — see SolverFactory::create.
      */
-    ExecutionMode execution_mode = ExecutionMode::Sequential;
+    ExecutionMode execution_mode = ExecutionMode::Fused;
+    bool execution_mode_explicit = false; ///< true when the mode came from the CLI/project (gates the fallback note)
     bool use_adaptive_timestep = false; ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
     /**

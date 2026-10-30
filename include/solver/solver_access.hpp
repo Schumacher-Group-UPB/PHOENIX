@@ -27,8 +27,9 @@ class Solver;
  *          the --jit configuration. By far the dominant dependency. */
 SystemParameters& solverSystem( Solver& solver );
 
-/** @return matrix.halo_map.size(); the halo_sync kernel bakes the map length
- *          into its source, so it is part of the kernel's codegen identity. */
+/** @return matrix.halo_map_host.size(); the halo_sync kernel bakes the copy-list
+ *          length into its source, so it is part of the kernel's codegen
+ *          identity AND its launch domain (one thread per copied element). */
 std::size_t solverHaloMapSize( const Solver& solver );
 
 /** @return the temporal-envelope amplitude counts served to the kernels as the

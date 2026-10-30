@@ -179,11 +179,18 @@ void Dispatcher::solverSequence( bool with_graph, const SequenceContent& content
         // Fixed-ghost boundaries (reflecting `zero`) also need the RK buffer's
         // halo zeroed: the stages no longer write it, so a stale ring from an
         // earlier step would otherwise be read as the ghost sample.
+        //
+        // A STATIC halo (single subgrid + `zero` on both axes) is skipped here:
+        // it is filled once by Solver::initialize and nothing in a step can write
+        // it, so re-exchanging it every plan is pure overhead — it was the single
+        // most expensive kernel in the step for those runs. See staticGhostHalos().
         const bool fixed_ghosts = fixedGhostHalos( system );
-        for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
-            synchronizeHalos( planStream(), c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
-            if ( fixed_ghosts )
-                synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+        if ( !staticGhostHalos( system ) ) {
+            for ( const MatrixContainer::StateComponent& c : solver_.matrix.components() ) {
+                synchronizeHalos( planStream(), c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
+                if ( fixed_ghosts )
+                    synchronizeHalos( planStream(), c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+            }
         }
 
         runContent();

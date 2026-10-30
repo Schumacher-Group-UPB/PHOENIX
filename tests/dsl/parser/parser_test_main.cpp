@@ -55,6 +55,7 @@
 #include "backend/device_arguments.hpp"
 #include "backend/reduce_types.hpp"
 #include "solver/iterator/step_plan.hpp"
+#include "solver/subgrid_geometry.hpp"
 #include "system/definition/system_document.hpp"
 #include "system/definition/kernel_binding.hpp"
 #include "systems_gen.hpp"
@@ -2300,6 +2301,17 @@ static void roundTripHalo( const Device& dev ) {
     const int S = subgrids_columns * subgrids_rows;   // 6
     const std::vector<int> map = buildHaloMapHost( subgrid_cols, subgrid_rows, halo );
     const int halo_num = (int)map.size() / 4;
+    // The DEVICE map is the per-element expansion the production code uploads;
+    // `map` (the span form) stays the reference's input, so the A/B below proves
+    // the expansion + kernel together still match the span semantics.
+    const std::vector<int> copies = PHOENIX::buildHaloCopies( subgrid_rows, subgrid_cols, halo,
+                                                              subgrids_columns, subgrids_rows );
+    const int copy_num = (int)copies.size() / PHOENIX::kHaloCopyStride;
+    {
+        int span_elems = 0;
+        for ( int e = 0; e < halo_num; ++e ) span_elems += map[e * 4 + 3];
+        CHECK( copy_num == span_elems * S, "halo copy list covers every span element of every subgrid" );
+    }
 
     // Inputs: full grid filled with a linear pattern; subgrids filled with a
     // per-subgrid pattern so any misplaced copy is immediately visible.
@@ -2328,7 +2340,7 @@ static void roundTripHalo( const Device& dev ) {
         readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_to_subgrid.dsl" ), "halo_to_subgrid", cfg );
 
     cfg.kernel_name = "halo_sync";
-    cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
+    cfg.geometry = { copy_num, 1, 0, 0, copy_num, subgrid_cols, subgrid_rows, subgrids_columns, subgrids_rows, halo };
     cfg.flag_defines = { { "PHOENIX_PERIODIC_X", "0" }, { "PHOENIX_PERIODIC_Y", "0" } };
     const PHOENIX::DSL::DslKernel kSyncNp = PHOENIX::DSL::emitKernel(
         readFile( std::string( PHOENIX_KERNELS_DIR ) + "/halo_sync.dsl" ), "halo_sync", cfg );
@@ -2358,7 +2370,7 @@ static void roundTripHalo( const Device& dev ) {
     cudaCheck( cudaMalloc( &ptrsB_dev, S * sizeof( void* ) ), "cudaMalloc ptrs B" );
     cudaCheck( cudaMalloc( &full_dev, full_n * sizeof( C2 ) ), "cudaMalloc full" );
     cudaCheck( cudaMalloc( &full_out_dev, full_n * sizeof( C2 ) ), "cudaMalloc full out" );
-    cudaCheck( cudaMalloc( &map_dev, map.size() * sizeof( int ) ), "cudaMalloc halo map" );
+    cudaCheck( cudaMalloc( &map_dev, copies.size() * sizeof( int ) ), "cudaMalloc halo map" );
 
     // Phase 1 (toSubgrids) on set B.
     auto devB = makeSubgrids();
@@ -2387,7 +2399,7 @@ static void roundTripHalo( const Device& dev ) {
         // Copy set B (interiors filled) back to device, sync, read back.
         for ( int g = 0; g < S; ++g )
             cudaCheck( cudaMemcpy( subB_dev[g], devB[g].data(), padded * sizeof( C2 ), cudaMemcpyHostToDevice ), "re-upload subgrid B" );
-        cudaCheck( cudaMemcpy( map_dev, map.data(), map.size() * sizeof( int ), cudaMemcpyHostToDevice ), "copy map" );
+        cudaCheck( cudaMemcpy( map_dev, copies.data(), copies.size() * sizeof( int ), cudaMemcpyHostToDevice ), "copy map" );
 
         std::vector<std::vector<C2>> ref = devB;
         refSyncHalos( ref, map, subgrids_columns, subgrids_rows, subgrid_cols, subgrid_rows, halo, periodic, periodic );
@@ -2396,7 +2408,7 @@ static void roundTripHalo( const Device& dev ) {
         const CompiledKernel& ckSync = periodic ? ckSyncP : ckSyncNp;
         const PHOENIX::DSL::DslKernel& kSync = periodic ? kSyncP : kSyncNp;
         auto plan2 = makeLaunchPlan( kSync, { { "subgrids", ptrsB_dev }, { "halo_map", map_dev } }, 0, {}, owned2 );
-        launch( ckSync.module, ckSync.entry.c_str(), ( halo_num * S + 255 ) / 256, plan2.pointers() );
+        launch( ckSync.module, ckSync.entry.c_str(), ( copy_num + 255 ) / 256, plan2.pointers() );
 
         cudaCheck( cudaDeviceSynchronize(), "sync halo_sync" );
         std::vector<std::vector<C2>> dev_synced( S, std::vector<C2>( padded ) );

@@ -97,9 +97,14 @@ class SolverFactory {
             const auto info = registry_.find( key );
             const bool adaptive_scheme = info != registry_.end() && info->second.info.is_adaptive;
             if ( key == "SSFM" || ( adaptive_scheme && system.use_adaptive_timestep ) ) {
+                // Fused is the DEFAULT mode, so this fallback is the normal path
+                // for SSFM and adaptive runs. Say which path actually runs (the
+                // parse-time banner only echoes what was requested).
                 if ( system.execution_mode == ExecutionMode::Fused )
-                    PHOENIX::print::warn( "Fused execution is fixed-step only; running '" + key
-                                          + "' on the sequential path." );
+                    PHOENIX::print::info(
+                        std::string( "Execution: sequential path (" ) +
+                        ( key == "SSFM" ? "SSFM is a global spectral method" : "adaptive stepping is variable-step" ) +
+                        "; fused needs a fixed-step plan)." );
                 system.execution_mode = ExecutionMode::Sequential;
             }
         }

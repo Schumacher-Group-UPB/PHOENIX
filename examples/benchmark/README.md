@@ -239,10 +239,10 @@ report's row labels:
 | sequential | derivative | `K1`, `K2`, `K3`, `K4` | 3 reads + 1 write = 32 B |
 | sequential | two-term sum | `Sum for K1`, `Sum for K2`, `Sum for K3` | 2 + 1 = 24 B |
 | sequential | five-term sum | `Sum for K4` | 5 + 1 = 48 B |
-| sequential | all kernels | every step row (incl. `Synchronization`) | 23 + 8 = 248 B |
+| sequential | all kernels | every step row (incl. the halo exchange, where the layout has one) | 23 + 8 = 248 B |
 | fused | fused RK | `FusedRK` | 1 + 1 = 16 B |
 | fused | fused snapshot | `FusedRK snapshot` | 1 + 1 = 16 B |
-| fused | all kernels | every step row (incl. `Synchronization`) | 2 + 2 = 32 B |
+| fused | all kernels | every step row (incl. the halo exchange, where the layout has one) | 2 + 2 = 32 B |
 
 The fused byte figures are the compulsory floor and ignore the halo overlap
 between tiles, the same convention the paper uses for the derivative kernel's

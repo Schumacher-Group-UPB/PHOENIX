@@ -340,6 +340,14 @@ Results measure( Solver& solver_ref, SystemParameters& system ) {
                 Captured c = *sum_template; // copy: bindings and shape are reused as-is
                 c.key.weights.assign( size_t( n ), 1.0 );
                 c.key.stage = n;
+                // Re-declare the K binding for the order being measured. The
+                // captured template was bound for the run's own order (one stage
+                // for an RK4 intermediate sum), so leaving it would have the
+                // higher orders index past their declared range — and the byte
+                // count would keep reporting the template's traffic.
+                const size_t stage_stride = size_t( system.p.subgrid_N2_with_halo );
+                auto kbind = c.matrices.find( "k" );
+                if ( kbind != c.matrices.end() ) kbind->second.count = size_t( n ) * stage_stride;
                 c.prefix = "sum_order";
                 c.label_index = Type::uint32( n );
                 // The cost store is keyed by prefix+label_index, which is what
@@ -557,6 +565,17 @@ void appendCsv( const std::string& out_dir, const std::string& run_id, const Res
 
 int run( SystemParameters& system ) {
     PHOENIX::print::warn( "Isolated kernel benchmark — does not simulate; results are discarded." );
+
+    // Plan batching must be OFF here: with `--solver batch auto` the captured
+    // "step" is a whole PLAN (up to 16 steps), so `n/step` would report the plan
+    // length and every per-step total would be off by that factor. The launch
+    // count is the measurement's denominator, so it is forced rather than left
+    // to a flag the user has to remember.
+    if ( system.batch_mode != BatchMode::Off ) {
+        PHOENIX::print::info( "Kernel benchmark: plan batching disabled for the measurement (one plan = one step)." );
+        system.batch_mode = BatchMode::Off;
+        system.batch_steps = 1;
+    }
 
     std::string out_dir = system.benchmark.path.empty() ? system.filehandler.outputPath + "benchmarks/" : system.benchmark.path;
     if ( !out_dir.empty() && out_dir.back() != '/' && out_dir.back() != '\\' ) out_dir += '/';

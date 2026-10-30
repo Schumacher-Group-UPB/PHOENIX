@@ -52,6 +52,33 @@ inline bool fixedGhostHalos( const SystemParameters& system ) {
 }
 
 /**
+ * @brief Whether the ghost halo can never change during a run.
+ *
+ * With a single subgrid and a `zero` (Dirichlet) boundary on both axes the halo
+ * band is identically zero for the whole run: `fixedGhostHalos()` launches every
+ * stage over the interior only, so nothing ever writes the ring, and `zero`
+ * means the ring's value is a constant. Filling it once at setup is therefore
+ * equivalent to re-filling it before every step — and re-filling it was pure
+ * overhead: the exchange is a ~O(N) copy with very little parallelism, and on
+ * the RTX 3070 Ti it cost 12 us at 128^2, 41 us at 512^2 (x2 launches per step,
+ * current + RK buffer) — up to two thirds of a step and ~72 % of a fused step.
+ *
+ * An `absorber` boundary is NOT static: its ghost is (1-c) times the ADJACENT
+ * INTERIOR cell, which the step updates. Periodicity and multi-subgrid layouts
+ * move interior data between subgrids and are likewise not static.
+ *
+ * @param system  the run configuration.
+ * @return        true when the halo may be filled once and left alone.
+ */
+inline bool staticGhostHalos( const SystemParameters& system ) {
+    const auto& p = system.p;
+    if ( p.subgrids_columns * p.subgrids_rows > 1 ) return false;
+    if ( p.boundary_x.isPeriodic() || p.boundary_y.isPeriodic() ) return false;
+    if ( p.boundary_x.isAbsorber() || p.boundary_y.isAbsorber() ) return false;
+    return p.boundary_x.isZero() && p.boundary_y.isZero();
+}
+
+/**
  * @brief Launch shape for the summation families. They process
  * kSummationElementsPerThread elements per thread (the vectorized skeleton
  * prologue is in effect), so the launch covers ceil(domain/ept) threads. The
@@ -412,16 +439,22 @@ inline void Dispatcher::synchronizeHalos( StreamHandle stream, void** subgrids, 
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 halo_map_size = Type::uint32( matrix.halo_map_host.size() ) / kHaloMapStride;
+    const Type::uint32 copy_count = Type::uint32( matrix.halo_map_host.size() ) / kHaloCopyStride;
     // Nothing to exchange: an iterator with halo_size 0 (SSFM) builds an empty
-    // halo map. Returning here is not just an optimization — the halo_sync
-    // kernel bakes the map length and the padded subgrid width into its source,
-    // so emitting it with a zero-sized map produces `x / 0` and slangc rejects
-    // the kernel outright.
-    if ( halo_map_size == 0 ) return;
+    // copy list. Returning here is not just an optimization — the halo_sync
+    // kernel bakes the copy-list length into its source, so emitting it with a
+    // zero-sized list produces `x / 0` and slangc rejects the kernel outright.
+    //
+    // NOTE: this does NOT test staticGhostHalos(). A static `zero` halo is
+    // filled once at setup and thereafter skipped at the PLAN HEAD only
+    // (dispatcher.cpp); setup/upload/structural-change callers must still run
+    // the exchange, because they are what fills those rings in the first place.
+    if ( copy_count == 0 ) return;
 
     const Type::uint32 S = system.p.subgrids_columns * system.p.subgrids_rows;
-    const LaunchShape shape = defaultLaunchShape( system.block_size, halo_map_size * S );
+    // One thread per copied element: the list is already expanded across every
+    // subgrid, so the domain is the entry count (not entry count x subgrids).
+    const LaunchShape shape = defaultLaunchShape( system.block_size, copy_count );
 
     // The DSL halo_sync kernel, one launch per matrix.
     KernelRuntime::Key key;

@@ -757,9 +757,11 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             break;
         }
         case Family::HaloSync: {
-            const int S = int( system.p.subgrids_columns ) * int( system.p.subgrids_rows );
-            const int halo_num = int( solverHaloMapSize( solver_ ) / kHaloMapStride );
-            cfg.geometry = { halo_num * S, 1, 0, 0, halo_num * S,
+            // The map is already expanded to one entry per copied ELEMENT across
+            // every subgrid (buildHaloCopies), so its entry count IS the launch
+            // domain — one thread per element, no subgrid multiplier.
+            const int halo_num = int( solverHaloMapSize( solver_ ) / kHaloCopyStride );
+            cfg.geometry = { halo_num, 1, 0, 0, halo_num,
                              int( system.p.subgrid_N_c ), int( system.p.subgrid_N_r ),
                              int( system.p.subgrids_columns ), int( system.p.subgrids_rows ),
                              int( system.p.halo_size ) };
@@ -1822,7 +1824,7 @@ DSL::KernelArgList& KernelRuntime::arglist( CompiledKernel& ck, const MatrixBind
 // This is COMPULSORY traffic — one pass over each bound array. A stencil that
 // reads five neighbours still moves the array once from DRAM if the cache does
 // its job, so this is the floor on traffic and therefore the ceiling on speed.
-void KernelRuntime::recordLaunchCost( const std::string& name, CompiledKernel& ck,
+void KernelRuntime::recordLaunchCost( const std::string& name, const Key& key, CompiledKernel& ck,
                                       const DSL::KernelArgList& al, const LaunchShape& shape ) const {
     KernelCostStore::Cost cost = ck.cost; // static op counts from the compile
 
@@ -1830,6 +1832,17 @@ void KernelRuntime::recordLaunchCost( const std::string& name, CompiledKernel& c
     // the logical element count — by less than one block, which does not move
     // an arithmetic-intensity figure.
     cost.elements = std::uint64_t( shape.gx ) * shape.bx * shape.gy * shape.by * shape.gz * shape.bz;
+
+    // A summation binds the WHOLE K array (`weights.size()` stages) so the same
+    // kernel can serve any order, but the emitter skips zero-weight terms at
+    // codegen — an RK4 intermediate sum reads exactly ONE stage while its binding
+    // spans `weights.size()`. Charging the full binding made the report claim
+    // more traffic than the kernel can possibly move (Sum for K2 and K3 showed
+    // 8.25/10.31 MB for a 6.19 MB copy, i.e. "721/900 GB/s" on a 518 GB/s
+    // device), so scale the K binding by the stages the body really reads.
+    std::size_t used_stages = 0;
+    for ( double w : key.weights )
+        if ( w != 0.0 ) ++used_stages;
 
     for ( const auto& nb : al.named() ) {
         // A raw device address (the Ptr<Ptr<T>> subgrid array): 8 bytes of
@@ -1859,7 +1872,12 @@ void KernelRuntime::recordLaunchCost( const std::string& name, CompiledKernel& c
         // (DeviceMatrix::binding does), else the type the kernel resolved to.
         const std::size_t elem = nb.buffer.actual_elem_bytes ? nb.buffer.actual_elem_bytes
                                                              : DSL::vectorTypeSize( decl->selected );
-        const std::uint64_t bytes = std::uint64_t( nb.buffer.count ) * elem;
+        std::uint64_t count = std::uint64_t( nb.buffer.count );
+        // The K array is bound for the whole `weights.size()` order; only the
+        // non-zero terms are in the emitted body (see the note above).
+        if ( nb.name == "k" && !key.weights.empty() && used_stages < key.weights.size() )
+            count = count / key.weights.size() * used_stages;
+        const std::uint64_t bytes = count * elem;
 
         // An RWStructuredBuffer is the write side. Kernels that read AND write
         // the same buffer through one binding are counted as writes only, which
@@ -1933,7 +1951,7 @@ void KernelRuntime::launch( const Key& key, const MatrixBindings& matrices, Type
     if ( !ck.cost_published ) {
         std::string name( prefix );
         if ( label_index ) name += std::to_string( label_index );
-        recordLaunchCost( name, ck, al, shape );
+        recordLaunchCost( name, key, ck, al, shape );
     }
 
     if ( PHOENIX::Bench::active() ) {

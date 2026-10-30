@@ -216,7 +216,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
 
     // Defaults that CLI parsing may override (see applyParametersFromArgv below).
     iterator = "RK4";
-    execution_mode = ExecutionMode::Sequential;
+    execution_mode = ExecutionMode::Fused;
+    execution_mode_explicit = false;
     use_adaptive_timestep = false;
     imag_time_amplitude = 0.0;
     use_imaginary_time = false;
@@ -849,7 +850,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         };
 
         if ( solver_idx != -1 ) {
-            execution_mode        = ExecutionMode::Sequential;
+            execution_mode        = ExecutionMode::Fused;
+            execution_mode_explicit = false;
             use_adaptive_timestep = false;
 
             if ( solver_idx + 1 < argc && is_value_token( argv[solver_idx + 1] ) )
@@ -947,9 +949,10 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     }
                 } else {
                     ExecutionMode mode;
-                    if ( parseExecutionMode( kw, mode ) )
+                    if ( parseExecutionMode( kw, mode ) ) {
                         execution_mode = mode;
-                    else
+                        execution_mode_explicit = true;
+                    } else
                         PHOENIX::print::warn( "Unknown --solver keyword '" + kw + "'; ignored." );
                 }
             }

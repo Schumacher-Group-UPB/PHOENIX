@@ -51,11 +51,14 @@ std::string weightLiteral( double w ) {
 // innermost. Weight n is positional -- it always multiplies stage n, so callers
 // select a later stage by padding with leading zeros (see the contract on
 // DispatcherCUDA::intermediateSumK); skipping the zeros here makes that free.
-std::string sumTerms( const std::vector<double>& weights ) {
+//
+// `wprefix` is the binding name of the weights ("w" for the classic one-element
+// kernel, "phx_w" when the multi-element path hoisted them into registers).
+std::string sumTerms( const std::vector<double>& weights, const std::string& wprefix ) {
     std::vector<std::string> terms;
     for ( std::size_t n = 0; n < weights.size(); ++n )
         if ( weights[n] != 0.0 )
-            terms.push_back( "w" + std::to_string( n ) + " * k[i + " + std::to_string( n ) + " * stage_stride]" );
+            terms.push_back( wprefix + std::to_string( n ) + " * k[i + " + std::to_string( n ) + " * stage_stride]" );
     if ( terms.empty() ) return "k[i] - k[i]"; // exact zero (no weight -> res = 0)
     std::string out = terms.back();
     for ( std::size_t t = terms.size() - 1; t-- > 0; )
@@ -63,10 +66,10 @@ std::string sumTerms( const std::vector<double>& weights ) {
     return out;
 }
 
-std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string& rhs ) {
+std::string dtUpdate( bool complex_dt, const std::string& lhs, const std::string& rhs, const std::string& dt_name ) {
     if ( complex_dt )
-        return lhs + " = " + rhs + " + cmi_conjugate(dt * res);\n";
-    return lhs + " = " + rhs + " + dt * res;\n";
+        return lhs + " = " + rhs + " + cmi_conjugate(" + dt_name + " * res);\n";
+    return lhs + " = " + rhs + " + " + dt_name + " * res;\n";
 }
 
 bool isIdentStartCh( unsigned char c ) { return std::isalpha( c ) || c == '_'; }
@@ -290,26 +293,34 @@ std::string hookSnippet( const SummationOptions& o ) {
 // The per-element body: the weighted K-sum and the mode's update, using `i` as
 // the (already resolved) element index. This is the whole body for the classic
 // one-element-per-thread kernel; the multi-element path calls it inside a loop.
-std::string coreBody( const SummationOptions& o ) {
+//
+// With `hoisted` the multi-element path has already read `dt` and the Butcher
+// weights into registers (`phx_dt`, `phx_w0`, ...), and the body uses those.
+// That matters on the un-baked path, where the scalars live in a device buffer:
+// the loop's store may alias it, so the compiler reloads them for every element
+// (a repeated LDG of the same address in SASS) unless the value is a local.
+std::string coreBody( const SummationOptions& o, bool hoisted = false ) {
     const std::size_t n = o.weights.size();
+    const std::string dt_name = hoisted ? "phx_dt" : "dt";
+    const std::string wp = hoisted ? "phx_w" : "w";
     std::string b;
     b += "    var res = ";
-    b += sumTerms( o.weights );
+    b += sumTerms( o.weights, wp );
     b += ";\n";
 
     switch ( o.mode ) {
         case SummationMode::SumToInput:
-            b += dtUpdate( o.complex_dt, "out[i]", "in[i]" );
+            b += dtUpdate( o.complex_dt, "out[i]", "in[i]", dt_name );
             break;
         case SummationMode::AddToInput:
-            b += dtUpdate( o.complex_dt, "io[i]", "io[i]" );
+            b += dtUpdate( o.complex_dt, "io[i]", "io[i]", dt_name );
             break;
         case SummationMode::Error:
             // cabs2 is the prelude's complex |z|^2.
             if ( o.reset )
-                b += "    rk_error[i] = cabs2(dt * res);\n";
+                b += "    rk_error[i] = cabs2(" + dt_name + " * res);\n";
             else
-                b += "    rk_error[i] = rk_error[i] + cabs2(dt * res);\n";
+                b += "    rk_error[i] = rk_error[i] + cabs2(" + dt_name + " * res);\n";
             break;
     }
 
@@ -320,8 +331,8 @@ std::string coreBody( const SummationOptions& o ) {
     if ( o.mode != SummationMode::Error ) {
         const std::string hook = hookSnippet( o );
         if ( !hook.empty() ) {
-            b += "    var w_sum = w0";
-            for ( std::size_t k = 1; k < n; ++k ) b += " + w" + std::to_string( k );
+            b += "    var w_sum = " + wp + "0";
+            for ( std::size_t k = 1; k < n; ++k ) b += " + " + wp + std::to_string( k );
             b += ";\n";
             b += hook;
         }
@@ -334,11 +345,23 @@ std::string coreBody( const SummationOptions& o ) {
 // but NOT `i`, and this loop maps each flat domain index to the padded subgrid
 // index itself. The per-element arithmetic is untouched, so the result is
 // identical to the one-element kernel.
+//
+// The scalars are hoisted into locals before the loop (see coreBody): on the
+// un-baked path they are device-buffer reads that the compiler otherwise repeats
+// for every element, because the loop's store may alias the scalar buffer. This
+// is the one summation codegen change that showed up as a real cost in SASS; the
+// kernels are otherwise at the memory roof for any grid that is not
+// launch-latency bound.
 std::string buildBody( const SummationOptions& o ) {
     if ( o.elements_per_thread <= 1 ) return coreBody( o );
 
     std::string b;
     b += "    var phx_W = PHOENIX_GEOM_N_C + 2 * PHOENIX_GEOM_CH;\n";
+    // Scalar hoists: see coreBody's note.
+    b += "    var phx_dt = dt;\n";
+    for ( std::size_t k = 0; k < o.weights.size(); ++k )
+        b += "    var phx_w" + std::to_string( k ) + " = w" + std::to_string( k ) + ";\n";
+
     b += "    for (int phx_e = 0; phx_e < PHOENIX_EPT; ++phx_e)\n";
     b += "    {\n";
     b += "        var phx_t = phx_tidx * PHOENIX_EPT + phx_e;\n";
@@ -347,7 +370,7 @@ std::string buildBody( const SummationOptions& o ) {
     b += "        var phx_c = phx_t % phx_W;\n";
     b += "        var i = row_stride * (phx_r + PHOENIX_GEOM_HALO - PHOENIX_GEOM_CH)"
          " + (PHOENIX_GEOM_HALO - PHOENIX_GEOM_CH) + phx_c;\n";
-    b += coreBody( o );
+    b += coreBody( o, /*hoisted=*/true );
     b += "    }\n";
     return b;
 }

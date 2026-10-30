@@ -281,6 +281,21 @@ void Solver::initializeMatricesFromSystem() {
         c.current->setTo( *c.initial );
         c.current->hostToDeviceSync();
         dispatcher().synchronizeHalos( 0, c.current->getSubgridDevicePtrs(), c.current->deviceElemType() );
+        // The RK buffer is read by the stages (so its ghost ring is read too) but
+        // is otherwise only ever filled by the plan-head exchange. With a STATIC
+        // halo that exchange is skipped (see staticGhostHalos), so the ring has to
+        // be filled here once — that is what makes the skip equivalent.
+        //
+        // Deliberately ONLY for a static halo: for every other boundary the plan
+        // head refills the ring every step from whatever the buffer held at the
+        // plan head (its last intermediate), which is the behaviour those runs
+        // have always had. Seeding the buffer here too would change the first
+        // step's ghost sample — and therefore an absorber run's results.
+        if ( c.buffer && staticGhostHalos( system ) ) {
+            c.buffer->setTo( *c.initial );
+            c.buffer->hostToDeviceSync();
+            dispatcher().synchronizeHalos( 0, c.buffer->getSubgridDevicePtrs(), c.buffer->deviceElemType() );
+        }
     }
 }
 
@@ -510,14 +525,20 @@ void Solver::refreshChainEnvelopes() {
 void Solver::initializeHaloMap() {
     PHOENIX::print::info( "Initializing Halo Map..." );
 
-    // The cross-subgrid copy map (4 ints per span) is pure geometry, built by
-    // the shared helper so the autotuner can rebuild it per candidate layout.
-    const std::vector<int> halo_map =
-        buildHaloMap( system.p.subgrid_N_r, system.p.subgrid_N_c, system.p.halo_size );
-    PHOENIX::print::debug( "Designated number of halo spans: " + std::to_string( halo_map.size() / kHaloMapStride ), PHOENIX::print::Style::Secondary );
+    // The cross-subgrid copy list (4 ints per copied element) is pure geometry,
+    // built by the shared helper so the autotuner can rebuild it per candidate
+    // layout. The span form (buildHaloMap) is the readable description; this
+    // expansion is what the device kernel consumes (see buildHaloCopies).
+    const std::vector<int> halo_copies = buildHaloCopies( system.p.subgrid_N_r, system.p.subgrid_N_c,
+                                                          system.p.halo_size, system.p.subgrids_columns,
+                                                          system.p.subgrids_rows );
+    PHOENIX::print::debug( "Designated number of halo copy elements: "
+                               + std::to_string( halo_copies.size() / kHaloCopyStride ),
+                           PHOENIX::print::Style::Secondary );
     // Host copy first (its size drives the launch geometry), then upload.
-    matrix.halo_map_host = halo_map;
-    matrix.halo_map.fromHost( halo_map.data(), halo_map.size() * sizeof( int ) );
+    matrix.halo_map_host = halo_copies;
+    matrix.halo_map.ensure( dispatcher(), DSL::VectorType::Int32, halo_copies.size(), "halo_map" );
+    matrix.halo_map.fromHost( halo_copies.data(), halo_copies.size() * sizeof( int ) );
 }
 
 bool Solver::ensureMatrix( const std::string& name, int groups ) {

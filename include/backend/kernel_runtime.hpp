@@ -750,9 +750,14 @@ class KernelRuntime {
     /**
      * @brief Compute the bytes one launch moves from the bound arglist and publish
      * them, with the compile's static op counts, to the KernelCostStore. Only
-     * called while benchmarking is active.
+     * called once per compiled variant (the answer cannot change while it lives).
+     *
+     * @param key  the launch key: a summation's Butcher weights decide how many
+     *             bound K stages the emitted body actually reads (the emitter
+     *             compiles zero-weight terms out), so the traffic figure must
+     *             charge only those.
      */
-    void recordLaunchCost( const std::string& name, CompiledKernel& ck,
+    void recordLaunchCost( const std::string& name, const Key& key, CompiledKernel& ck,
                            const DSL::KernelArgList& al, const LaunchShape& shape ) const;
 
     /**

@@ -13,6 +13,10 @@
  * subgrid layouts and must re-derive geometry + rebuild the halo map per
  * candidate to time the halo-sync kernel representatively.
  *
+ *   - buildHaloCopies: the SPAN list expanded into one entry per copied
+ *     ELEMENT. This is what the halo_sync kernel consumes; the span form stays
+ *     the readable/host-testable description of the exchange.
+ *
  * Host-compiler-safe (no CUDA API); nvcc and host TUs may both include it.
  */
 
@@ -127,6 +131,90 @@ inline constexpr int kHaloMapStride = 4;
  */
 inline Type::uint32 haloMapSpanCount( Type::uint32 subgrid_N_r, Type::uint32 halo_size ) {
     return 2 * subgrid_N_r + 6 * halo_size;
+}
+
+/** @brief Ints per halo copy entry (element form); the device-side sibling of
+ *         kHaloMapStride. */
+inline constexpr int kHaloCopyStride = 4;
+
+/**
+ * @brief Elements ONE subgrid's halo exchange copies (the sum of the span lens).
+ * @param spans  a flattened span list, as returned by buildHaloMap.
+ * @return       the element count.
+ */
+inline Type::uint32 haloMapElementCount( const std::vector<int>& spans ) {
+    Type::uint32 n = 0;
+    for ( std::size_t s = 0; s + kHaloMapStride <= spans.size(); s += kHaloMapStride )
+        if ( spans[s + 3] > 0 ) n += Type::uint32( spans[s + 3] );
+    return n;
+}
+
+/**
+ * @brief Copy-list entry count for a geometry and layout (all subgrids).
+ * @param subgrid_N_r  rows per subgrid.
+ * @param subgrid_N_c  columns per subgrid.
+ * @param halo_size    halo rings per subgrid.
+ * @param subgrids_columns  subgrid layout columns.
+ * @param subgrids_rows     subgrid layout rows.
+ * @return             entries in the buffer halo_map must hold (times kHaloCopyStride).
+ */
+inline Type::uint32 haloCopyCount( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size,
+                                   Type::uint32 subgrids_columns, Type::uint32 subgrids_rows ) {
+    const Type::uint32 layout = ( subgrids_columns ? subgrids_columns : 1 ) * ( subgrids_rows ? subgrids_rows : 1 );
+    return haloMapElementCount( buildHaloMap( subgrid_N_r, subgrid_N_c, halo_size ) ) * layout;
+}
+
+/**
+ * @brief The halo map expanded into ONE ENTRY PER COPIED ELEMENT.
+ *
+ * The span form (buildHaloMap) describes the exchange the way a human reasons
+ * about it: one contiguous run per padded row of an edge/corner band, shared by
+ * all subgrids. That shape forces the device kernel into "one thread per SPAN,
+ * loop over the run", which leaves the GPU almost entirely idle — a halo of a
+ * 512^2 subgrid is ~1k spans for ~8k elements, i.e. 1k threads on 48 SMs, each
+ * running a serial copy loop.
+ *
+ * This expansion keeps the exact same semantics but stores one entry per
+ * element, so the kernel becomes "one thread per element" with no loop:
+ *
+ *   entry = { dir, src_off, dst_off, sg }
+ *
+ * with `dir = (dr+1)*3 + (dc+1)` as in the span form, the offsets already
+ * advanced by the element's index within its span, and `sg` the TARGET subgrid
+ * (the map is shared, so the same span list is replicated for every subgrid).
+ * The kernel still resolves the source subgrid from (sg, dir) and still applies
+ * the wall/absorber rules itself — the boundary semantics stay in one place
+ * (kernels/dsl/halo_sync.dsl).
+ *
+ * @param subgrid_N_r  rows per subgrid.
+ * @param subgrid_N_c  columns per subgrid.
+ * @param halo_size    halo rings per subgrid.
+ * @param subgrids_columns  subgrid layout columns.
+ * @param subgrids_rows     subgrid layout rows.
+ * @return             the flattened copy list.
+ */
+inline std::vector<int> buildHaloCopies( Type::uint32 subgrid_N_r, Type::uint32 subgrid_N_c, Type::uint32 halo_size,
+                                         Type::uint32 subgrids_columns, Type::uint32 subgrids_rows ) {
+    const std::vector<int> spans = buildHaloMap( subgrid_N_r, subgrid_N_c, halo_size );
+    const Type::uint32 layout = ( subgrids_columns ? subgrids_columns : 1 ) * ( subgrids_rows ? subgrids_rows : 1 );
+
+    std::vector<int> copies;
+    copies.reserve( size_t( haloMapElementCount( spans ) ) * layout * kHaloCopyStride );
+    for ( Type::uint32 sg = 0; sg < layout; ++sg ) {
+        for ( std::size_t s = 0; s + kHaloMapStride <= spans.size(); s += kHaloMapStride ) {
+            const int dir = spans[s];
+            const int src0 = spans[s + 1];
+            const int dst0 = spans[s + 2];
+            const int len = spans[s + 3];
+            for ( int k = 0; k < len; ++k ) {
+                copies.push_back( dir );
+                copies.push_back( src0 + k );
+                copies.push_back( dst0 + k );
+                copies.push_back( int( sg ) );
+            }
+        }
+    }
+    return copies;
 }
 
 } // namespace PHOENIX
