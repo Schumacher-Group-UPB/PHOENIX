@@ -115,8 +115,10 @@ void Solver::initialize() {
     PHOENIX::print::print( "Butcher Tableau:\n" + butcher_tableau_ );
 
     initializeMatricesFromSystem();
-    // Writes everything when --output was not passed.
-    outputInitialMatrices();
+    // Writes everything when --output was not passed. `--output initial never`
+    // (and the master `--output never`) skip the dump entirely.
+    if ( system.initialOutputEnabled() )
+        outputInitialMatrices();
 
     // Eagerly compile the standard GPE variant on the JIT worker. The geometry
     // is only defined once the lines above ran, so prewarm has to live here

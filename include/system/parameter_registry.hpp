@@ -1004,7 +1004,7 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
         // Output
         { .cli_key = "--output",
           .display_name = "Output: what, where, how often",
-          .tooltip = "--output <WHAT> <params...>: phases (initial/final/interval/matrices), channels (gui/points/cuts/stats/history/series), selections (psi,fft), or global type/precision",
+          .tooltip = "What gets written and how often, one decision per clause: matrix phases (initial, final, interval, matrices), measurement-channel cadences (gui, points, cuts, stats, history, series), a matrix selection, or `never` to switch an output off. Repeatable; every clause is WHAT-first.",
           .category = ParamCategory::Output,
           .type = ParamType::String,
           .runtime_updatable = true,
@@ -1012,9 +1012,67 @@ inline const std::vector<ParameterDescriptor>& generalParameters() {
           .set = []( S& s, const ParamValue& v ) { s.output_keys = splitComma( std::get<std::string>( v ) ); },
           .multi_value = true,
           .aliases = "output fileoutput FO",
-          .arg_signature = "<WHAT> <params...>; WHAT = initial|final|interval|matrices|gui|points|cuts|stats|history|series|<selection>; params = every <X[unit]> [exactly], type <npy|ash|txt>, precision <int>, and for matrices zone <sx> <ex> <sy> <ey>, interval <n>, downsample <nx> [ny], time <t>, end <t>, batch <name>",
-          .details = "Selects WHAT is written, where, and how often. Every clause is WHAT-first; the old leading-cadence order (`--output every 5ps all`) is a hard syntax error. Clauses accumulate; a phase word is recognised only as the first token of a clause, so `--output all initial` still selects a matrix named initial.\nGLOBAL: `--output type <npy|ash|txt>` and `--output precision <int>` (or `--output global type ... precision ...`) set the run-wide matrix format and text precision. A later global clause wins. Per-output `type`/`precision` after a WHAT override the global value for that clause only.\nPHASES:\n  initial [keys] [type T] [precision N]   dump at t=0 (initial_* files).\n  final   [keys] [type T] [precision N]   dump at the end.\n  interval every <X> [exactly] [keys] [type T] [precision N]   periodic full-matrix series in matrices/<batch>/series/.\n  matrices every <X> [exactly] [zone sx ex sy ey] [interval n | downsample nx [ny]] [time t] [end t] [batch name] [keys] [type T] [precision N]   history frames in matrices/<batch>/. `zone` is end-exclusive; `interval n` is an alias for `downsample n n`; `downsample nx ny` subsamples x and y independently; `time`/`end` gate the window.\nCHANNELS: `--output gui every 5ps`, `points`, `cuts`, `stats`, `history`, `series`. A channel only sets a cadence; `matrices` is the phase that enables history, `history` is only its cadence. A cadence on a bare selection (`--output psi,fft every 5ps`) sets the GLOBAL measurement cadence and the initial/final selection; it does NOT write a matrix movie. Use `--output interval every 5ps psi,fft` for that.\nSELECTION: declared matrix names, on-disk names, or globs. Keywords: all, mat, scalar, max; a token may be negated (`all not fft*`). An explicit list replaces the default (`mat scalar`). RESERVED first tokens: global, type, precision. RESERVED inside a clause: every, exactly, zone, interval, downsample, time, end, batch, not. A matrix with one of those names must be selected via all/mat/a glob/not.\nCADENCE: magnitude+unit is one token (`5ps`, `10it`, `0.5walltime`); time units mean SIMULATION time; `exactly` makes the integrator land on the boundary (and is meaningful only for ps cadences). `once` is FFT-only and is ignored for output channels. Default global cadence is 0.5walltime. `--fft` is separate and schedules the FFT mask, while `--output ... fft` selects the FFT child matrix.\nDEPRECATED: `--historyMatrix` maps to `--output matrices`; `--outputFileType` to `--output type`; `--fileoutPrecision` to `--output precision`.",
-          .examples = "--output all every 1ps exactly\n--output final psi,fft type npy precision 10\n--output initial psi type txt precision 4\n--output interval every 5ps all\n--output matrices every 10ps zone 0 100 0 100 downsample 2 4 time 5ps end 90ps batch scan_1 psi,n\n--output gui every 5ps points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--output type npy\n--output precision 6\n--output psi,fft",
+          .arg_signature = "<WHAT> <params...>; WHAT = initial|final|interval|matrices|gui|points|cuts|stats|history|series|<selection>|never; params = every <X[unit]> [exactly], type <npy|ash|txt>, precision <int>, zone <sx> <ex> <sy> <ey>, downsample <nx> [ny], time <t>, end <t>, batch <name>",
+          .details =
+              "Selects what is written and how often. One clause per --output; clauses accumulate, and "
+              "every clause is WHAT-first (the old leading cadence `--output every 5ps all` is a hard "
+              "syntax error).\n"
+              "INTENTS - the leading WHAT decides what the clause means:\n"
+              "initial [keys] [type T] [precision N] - one dump at t=0 (initial_<name>.*)\n"
+              "final [keys] [type T] [precision N] - one dump at the end (<name>.*)\n"
+              "interval [every <X> [exactly]] [keys] - full-matrix movie (matrices/<batch>/series/)\n"
+              "matrices [every <X>] [zone sx ex sy ey] [downsample nx [ny]] [time t] [end t] "
+              "[batch name] [keys] - history frames (matrices/<batch>/; the old --historyMatrix). "
+              "`interval n` is still accepted as an alias for `downsample n n`\n"
+              "gui|points|cuts|stats|history|series [every <X>] - measurement cadences. `history` is "
+              "the clock of `matrices`, `series` the clock of `interval`\n"
+              "<selection> [every <X>] - which matrices the phases write, plus the global "
+              "measurement cadence\n"
+              "type T | precision N | global ... - run-wide file format and text precision\n"
+              "DEFAULTS - the selection is `mat scalar`; the initial and final dumps are ON (they "
+              "follow the selection); interval and matrices are OFF unless named; the global cadence "
+              "is 0.5walltime (WALL clock, so a short run samples rarely - use `every <X>ps` for "
+              "simulation time). A phase without `every` uses t_max/50 ps, `exactly`.\n"
+              "TURNING OUTPUT OFF - the one word `never` switches off whatever it follows, and it "
+              "must be the last token of its clause:\n"
+              "--output never - write NO files at all (no matrices, no scalar series, no times.txt, "
+              "no manifest.json); analysis trackers are not sampled either. It cannot be undone by a "
+              "later clause, so give it alone. --benchmark and --jit debug reports are separate "
+              "flags and are not affected.\n"
+              "--output mat never - matrix files off, scalar series kept (== --output scalar)\n"
+              "--output scalar never - scalar series off, matrix files kept (== --output mat)\n"
+              "--output initial never - no t=0 dump\n"
+              "--output final never - no end-of-run dump\n"
+              "--output matrices never - no history frames\n"
+              "--output interval never - no full-matrix movie\n"
+              "--output <channel> never - silence gui/points/cuts/stats/history/series\n"
+              "`not <pat>` is the OTHER word: it excludes one matrix from a selection (`--output all "
+              "not fft*`). A list that starts with `not` subtracts from the inherited/default "
+              "selection instead of replacing it.\n"
+              "SELECTION - declared matrix names, on-disk names, or globs (`*`/`?`); keywords all, "
+              "mat, scalar, max. An explicit list replaces the default. RESERVED first tokens: "
+              "global, type, precision, never. RESERVED inside a clause: every, exactly, zone, "
+              "downsample, time, end, batch, not, never. A matrix with one of those names must be "
+              "selected via all/mat/a glob.\n"
+              "CADENCE - magnitude+unit is one token (`5ps`, `10it`, `0.5walltime`); time units mean "
+              "SIMULATION time; `exactly` lands the integrator on each ps boundary.\n"
+              "DEPRECATED - `--historyMatrix` -> `--output matrices`; `--outputFileType` -> "
+              "`--output type`; `--fileoutPrecision` -> `--output precision`.",
+          .examples = "--output never\n--output mat never\n--output scalar never\n--output initial never\n--output initial psi type txt precision 4\n--output final psi,fft type npy precision 10\n--output all every 1ps exactly\n--output all not fft*\n--output interval every 5ps all\n--output matrices every 10ps zone 0 100 0 100 downsample 2 4 time 5ps end 90ps batch scan_1 psi,n\n--output gui every 5ps points every 1ps cuts every 2ps stats every 1it history every 10ps series every 2ps\n--output type npy\n--output precision 6\n--output psi,fft",
+          .sub_rows =
+              "never\tWrite no output files at all (no times.txt / manifest.json either)\n"
+              "mat never\tMatrix files off, scalar series only (== --output scalar)\n"
+              "scalar never\tScalar series off, matrix files only (== --output mat)\n"
+              "initial never\tNo t=0 dump\n"
+              "final never\tNo end-of-run dump\n"
+              "matrices never\tNo history frames\n"
+              "interval never\tNo full-matrix movie\n"
+              "<channel> never\tSilence gui, points, cuts, stats, history or series\n"
+              "matrices every <X>\tHistory frames, matrices/<batch>/ (old --historyMatrix)\n"
+              "interval every <X>\tMatrix movie, matrices/<batch>/series/\n"
+              "<channel> every <X>\tMeasurement cadence (default: the global cadence)\n"
+              "<selection>\tNames, on-disk names, globs, all, mat, scalar; `not <pat>` excludes a matrix\n"
+              "type / precision\tGlobal file format (npy/ash/txt) and text precision",
           .default_text = "mat,scalar" },
 
         { .cli_key = "--outputCadence",

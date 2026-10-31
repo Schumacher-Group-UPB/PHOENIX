@@ -59,7 +59,7 @@ void PHOENIX::Solver::cacheValues() {
 }
 
 void PHOENIX::Solver::cacheToFiles() {
-    if ( not system.doOutput( "all", "max", "scalar" ) )
+    if ( not system.scalarOutputSelected() )
         return;
 
     auto& file_max = filehandler.getFile( "scalar", "txt" );
@@ -110,7 +110,7 @@ void PHOENIX::Solver::syncDisplayMatrices() {
 void PHOENIX::Solver::cacheMatrices() {
     // The write cadence is the `history` output channel, driven by the session;
     // this only applies the start/end time gate and writes.
-    if ( not system.do_output_history_matrix )
+    if ( not system.historyOutputEnabled() )
         return;
     if ( system.p.t < system.output_history_start_time )
         return;

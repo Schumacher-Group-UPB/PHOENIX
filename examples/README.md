@@ -44,7 +44,7 @@ psi = runs.latest().load("psi")
   History frames are grouped per solver invocation in `matrices/<batch>/`
   (`batch_000`, `batch_001`, ...), and the periodic `--output interval` matrix
   series lands in `matrices/<batch>/series/`.
-* pyphoenix always requests NumPy output (`--outputFileType npy`), so matrices
+* pyphoenix always requests NumPy output (`--output type npy`), so matrices
   are loaded with `result.load("psi")` and generated input matrices are written
   with `px.save_matrix(array, "potential.npy")`.
 
@@ -54,12 +54,12 @@ reimplementing it in NumPy. Per-notebook coverage:
 | Track | Native features exercised |
 |---|---|
 | `unit/` | the whole command line, one feature per notebook - see the [index](unit/README.md) |
-| `reproductions/example_1` | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--historyMatrix` |
+| `reproductions/example_1` | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--output matrices` |
 | `reproductions/example_2` | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | `reproductions/example_3` | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
-| `reproductions/example_4` | `--fft`, `--matrixStats`, `--historyMatrix`, `--runs` batch campaign |
-| `reproductions/example_5` | `--fft` mask, `--historyMatrix` central strip, `--runs` probes |
-| `reproductions/example_6` | `--trackTopology` core tracks, `--historyMatrix` orbit window, `--runs` scans and ensembles |
+| `reproductions/example_4` | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
+| `reproductions/example_5` | `--fft` mask, `--output matrices` central strip, `--runs` probes |
+| `reproductions/example_6` | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
 | `benchmark/` | `--harness` step timing, `--benchmark kernels` isolated kernel timing |
 
 ## Reproductions

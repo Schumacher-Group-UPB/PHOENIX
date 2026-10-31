@@ -47,6 +47,8 @@ bool writeRunManifest( const SystemParameters& system, const Solver* solver,
                        const std::string& dir, bool final ) {
     try {
         if ( dir.empty() ) return false;
+        // `--output never`: no files at all, so the run's provenance file goes too.
+        if ( system.outputDisabled() ) return false;
         std::string base = dir;
         if ( base.back() != '/' && base.back() != '\\' ) base += '/';
 

@@ -136,9 +136,9 @@ Every clause is WHAT-first:
 ```
 
 `WHAT` is a phase (`initial`, `final`, `interval`, `matrices`), a measurement channel
-(`gui`, `points`, `cuts`, `stats`, `history`, `series`), or a selection list (`psi,fft`,
-`all`, `mat`, `scalar`). `params` are `every <X[unit]> [exactly]`, `type <npy|ash|txt>`,
-`precision <int>`, and for `matrices` also `zone <sx> <ex> <sy> <ey>`, `interval <n>`,
+(`gui`, `points`, `cuts`, `stats`, `history`, `series`), a selection list (`psi,fft`,
+`all`, `mat`, `scalar`), or the off switch `never`. `params` are `every <X[unit]> [exactly]`,
+`type <npy|ash|txt>`, `precision <int>`, and for `matrices` also `zone <sx> <ex> <sy> <ey>`,
 `downsample <nx> [ny]`, `time <t>`, `end <t>`, `batch <name>`.
 
 ```bash
@@ -153,25 +153,48 @@ Every clause is WHAT-first:
 --output precision 6                           # global text precision
 ```
 
-An explicit key list **replaces** the default `mat scalar`. `mat` is the set of matrices
-flagged `& output` and includes the synthesized FFT child (`psi_fft`, ...). `not fft*`
-removes it. `all` selects every active grid matrix; `scalar`/`max` select no matrix.
+An explicit key list **replaces** the default `mat scalar`, so `--output final psi` writes only
+`psi` and `--output mat` drops `scalar.txt`. `mat` is the set of matrices flagged `& output`
+and includes the synthesized FFT child (`psi_fft`, ...); `all` selects every active grid
+matrix; `scalar`/`max` select no matrix (they are the scalar series). A clause whose list
+starts with `not` subtracts from the inherited/default selection instead of replacing it:
+`--output not fft*` is "the default minus the FFT buffers", and `--output final not pump`
+is the final dump minus `pump`.
 
-`initial`/`final` use the default selection `mat scalar`. `interval` writes a real matrix
+`initial`/`final` use the default selection `mat scalar`. `interval` writes a full-matrix
 movie into `matrices/<batch>/series/`; without `every` it uses `t_max/50 ps` with
-`exactly` (not the 0.5 s wall clock). `matrices` writes history frames into `matrices/<batch>/`: `zone` is
-end-exclusive, `interval n` is an alias for `downsample n n`, `downsample nx ny` subsamples
-x and y independently, `time`/`end` gate the window, and `batch <name>` names the folder.
+`exactly` (not the 0.5 s wall clock). `matrices` writes history frames into
+`matrices/<batch>/`: `zone` is end-exclusive, `downsample nx ny` subsamples x and y
+independently, `time`/`end` gate the window, and `batch <name>` names the folder.
 `--historyMatrix` is a deprecated alias.
 
 A cadence on a bare selection (`--output psi,fft every 5ps`) sets the **global measurement
 cadence** and the initial/final selection; it does **not** write a matrix movie. Use
 `--output interval every 5ps psi,fft` for that. `--output every 5ps ...` is now a syntax
-error: write `--output <WHAT> every 5ps`.
+error: write `--output <WHAT> every 5ps`. A `type`/`precision` after a WHAT overrides the
+global setting for that output only, e.g. `--output final psi,fft type npy precision 10`.
 
-An explicit key list **replaces** the default `mat scalar`, so `--output final psi` writes only
-`psi`. A `type`/`precision` after a WHAT overrides the global setting for that output only,
-e.g. `--output final psi,fft type npy precision 10`.
+**Turning output off.** `never` switches off whatever it follows, and it must be the last
+token of its clause:
+
+```bash
+--output never              # write NO files at all (no matrices, scalar series, times.txt or
+                            # manifest.json; analysis trackers are not sampled). It cannot be
+                            # undone by a later clause, so give it alone. --benchmark and
+                            # --jit debug reports are separate flags and are unaffected.
+--output mat never          # matrix files off, scalar series kept   (== --output scalar)
+--output scalar never       # scalar series off, matrix files kept   (== --output mat)
+--output initial never      # no t=0 dump
+--output final never        # no end-of-run dump
+--output matrices never     # no history frames
+--output interval never     # no matrix movie
+--output stats never        # stats channel off, which also silences scalar.txt
+--output <channel> never    # gui | points | cuts | stats | history | series
+```
+
+`not <pat>` is the other word: it excludes one matrix from a selection, while `never`
+switches a whole output off. `--output initial psi never` is refused with a hint: write
+`--output initial never` or `--output initial all not psi`.
 
 History frames are named `<key>_<t>.<ext>` and are grouped per solver invocation in
 `matrices/<batch>/`: the next free `batch_000`, `batch_001`, ... or the name given by

@@ -25,6 +25,7 @@
  * working.
  */
 
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -202,6 +203,9 @@ class MatrixRegistry {
  * re-adds them. The two predicates differ only in which keywords apply (the
  * runtime pass ignores `initial`; the startup pass treats `mat`/`all`/`initial`
  * alike). The caller filters inactive and guard-off slots before calling them.
+ *
+ * `never` is the switch-off marker: it deselects everything after it, so the
+ * single-token list `{ "never" }` written by `--output never` selects nothing.
  */
 struct OutputToken {
     std::string pattern;  ///< Name or glob to match.
@@ -225,6 +229,17 @@ bool outputPatternMatches( const MatrixSlot& slot, const std::string& pattern );
 
 /** @brief True when `key` is a reserved `--output` keyword rather than a matrix name. */
 bool isOutputKeyword( const std::string& key );
+
+/**
+ * @brief True when a *pseudo* output (`scalar`, and the `all`/`max` aliases that
+ *        imply it) is selected by @p keys, honouring `not` and `never`.
+ *
+ * The pseudo-keywords select no matrix, so the slot predicates above cannot
+ * answer for them. This is the same left-to-right evaluation over a token
+ * identity instead of a slot: `all not scalar` is false, `mat` is false,
+ * `scalar` is true, `{ "never" }` is false.
+ */
+bool selectionSelects( const std::vector<std::string>& keys, std::initializer_list<const char*> aliases );
 /** @brief True when `slot` is selected by `keys` for per-step runtime output. */
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys );
 /** @brief True when `slot` is selected by `keys` for the startup initial dump. */

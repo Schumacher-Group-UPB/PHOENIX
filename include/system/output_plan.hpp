@@ -35,6 +35,7 @@ namespace PHOENIX {
 /** @brief One configured output phase. */
 struct OutputRule {
     bool configured = false;              ///< the user named this phase
+    bool enabled = true;                  ///< false = `--output <phase> never`
     std::vector<std::string> keys;        ///< selection tokens; empty = inherit the legacy selection
     Cadence cadence{ 0.0, CadenceUnit::Picoseconds, true }; ///< Interval/Matrices only
 

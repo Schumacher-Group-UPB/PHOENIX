@@ -95,7 +95,7 @@ help text you were reading.
 
 | Notebook | Flags | What it shows |
 |---|---|---|
-| [`output_selection`](08_output/output_selection.ipynb) | `--output`, `every ... exactly` | what each token writes, globs and `not`, the independent `gui/points/cuts/stats/history` channels, and `exactly` vs landing around the interval |
+| [`output_selection`](08_output/output_selection.ipynb) | `--output`, `every ... exactly`, `never` | what each token writes, globs and `not`, turning an output off with `never`, the independent `gui/points/cuts/stats/history/series` channels, and `exactly` vs landing around the interval |
 | [`history_and_formats`](08_output/history_and_formats.ipynb) | `--output matrices`, `--output type`, `--output precision`, `--config` | history zones and subsampling, npy/txt/ash output, text precision, and layered config files |
 
 ### 09 - Analysis

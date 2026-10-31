@@ -11,8 +11,9 @@ void PHOENIX::Solver::finalize() {
     PHOENIX::print::trace( "Solver::finalize begin" );
     PHOENIX::print::info( "Outputting asynchronously... " );
     filehandler.waitForCompletion();
-    outputMatrices( 0 /*start*/, system.p.N_c /*end*/, 0 /*start*/, system.p.N_r /*end*/, 1u, 1u,
-                    "", "", &system.finalOutputKeys(), &system.output_plan.final_rule );
+    if ( system.finalOutputEnabled() )
+        outputMatrices( 0 /*start*/, system.p.N_c /*end*/, 0 /*start*/, system.p.N_r /*end*/, 1u, 1u,
+                        "", "", &system.finalOutputKeys(), &system.output_plan.final_rule );
     PHOENIX::print::info( "Caching to Files... " );
     cacheToFiles();
     // The matrix dump above is queued; wait for it so the run's files (and any

@@ -165,6 +165,18 @@ static void testEnvelopeCliSurface() {
     CHECK( find( all, "--fft" ) != nullptr, "--fft descriptor exists" );
     CHECK( find( all, "--output" ) != nullptr, "--output descriptor exists" );
 
+    // The off switch is the part users could not find before: keep it in the
+    // tooltip (plain help + markdown) and in the sub-row table (terminal).
+    {
+        const auto* out = find( all, "--output" );
+        CHECK( out && out->tooltip && std::string( out->tooltip ).find( "never" ) != std::string::npos,
+               "--output help mentions `never`" );
+        CHECK( out && out->sub_rows && std::string( out->sub_rows ).find( "mat never" ) != std::string::npos,
+               "--output help has the `never` switch-off table" );
+        CHECK( out && out->arg_signature && std::string( out->arg_signature ).find( "never" ) != std::string::npos,
+               "--output signature lists `never`" );
+    }
+
     const char* legacy[] = { "--pump",      "--pulse",       "--potential",  "--fftMask",
                              "--initialState", "--initialReservoir", "--mask",
                              "--outEvery", "--fftEvery" };

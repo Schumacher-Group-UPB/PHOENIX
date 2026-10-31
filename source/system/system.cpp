@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 #include "system/system_parameters.hpp"
+#include "system/definition/matrix_registry.hpp"
 #include "system/filehandler.hpp"
 #include "system/device_query.hpp"
 #include "solver/subgrid_geometry.hpp"
@@ -54,9 +55,22 @@ PHOENIX::SystemParameters::SystemParameters() {
     iterator = "rk4";
 
     output_keys = { "mat", "scalar" };
+    output_disabled = false;
 
     randomly_initialize_system = false;
     random_system_amplitude = 1.0;
+}
+
+bool PHOENIX::SystemParameters::scalarOutputSelected() const {
+    if ( output_disabled ) return false;
+    // `--output stats never` is that channel's off switch, and the scalar series
+    // is the file half of the stats channel, so it goes quiet with it (the
+    // selection alone would still flush scalar.txt at the end of the run).
+    if ( !output_schedule.effective( OutputChannel::Stats ).enabled ) return false;
+    // `all` implies the series (it selects everything, including scalar), and
+    // `max` is the legacy spelling of the reduction series. `not` wins, so
+    // `all not scalar` and `not all` both switch scalar.txt off.
+    return System::selectionSelects( output_keys, { "scalar", "max", "all" } );
 }
 
 std::tuple<size_t, size_t> find_auto_subgridsize( size_t total_rows, size_t total_cols,

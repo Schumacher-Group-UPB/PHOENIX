@@ -191,7 +191,7 @@ void PHOENIX::Solver::outputMatrices( const Type::uint32 start_x, const Type::ui
 }
 
 void PHOENIX::Solver::outputIntervalMatrices() {
-    if ( !system.output_plan.interval.configured ) return;
+    if ( !system.intervalOutputEnabled() ) return;
     const std::string prefix = filehandler.matricesOutputPrefix( "series" );
     const std::string suffix = "_" + std::to_string( system.p.t );
     outputMatrices( 0, system.p.N_c, 0, system.p.N_r, 1u, 1u, suffix, prefix, &system.intervalOutputKeys(), &system.output_plan.interval );

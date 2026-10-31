@@ -228,6 +228,24 @@ static void testOutputSelection() {
     CHECK( has( selected( gp, { "not", "fft*", "all" }, false ), "fft_mask" ),
            "a later `all` re-adds what an earlier `not` removed" );
 
+    // `never` is the switch-off marker: it deselects everything after it, so the
+    // single-token list written by `--output never` selects nothing in either pass.
+    CHECK( isOutputKeyword( "never" ), "`never` is a reserved keyword" );
+    CHECK( selected( gp, { "never" }, false ).empty(), "`never` selects nothing" );
+    CHECK( selected( gp, { "never" }, /*initial=*/true ).empty(), "`never` also silences the initial dump" );
+    CHECK( selected( gp, { "all", "never" }, false ).empty(), "`never` clears an earlier `all`" );
+
+    // The pseudo-keywords (scalar/max/all) go through the same left-to-right
+    // evaluation. A raw vector search ignored `not`, so `all not scalar` and
+    // `not all` used to keep scalar.txt alive.
+    const std::initializer_list<const char*> scalar_aliases = { "scalar", "max", "all" };
+    CHECK( selectionSelects( { "mat", "scalar" }, scalar_aliases ), "scalar is selected by default" );
+    CHECK( !selectionSelects( { "all", "not", "scalar" }, scalar_aliases ), "`all not scalar` deselects scalar" );
+    CHECK( !selectionSelects( { "not", "all" }, scalar_aliases ), "`not all` deselects scalar" );
+    CHECK( selectionSelects( { "all" }, scalar_aliases ), "`all` implies the scalar series" );
+    CHECK( !selectionSelects( { "never" }, scalar_aliases ), "`never` deselects the scalar series" );
+    CHECK( !selectionSelects( { "mat" }, scalar_aliases ), "`mat` alone does not select the scalar series" );
+
     // Globs match the declared name.
     const std::vector<std::string> amp_only = selected( gp, { "*_amp" }, false );
     CHECK( amp_only.size() == 6 && has( amp_only, "pump_amp" ) && has( amp_only, "pulse_amp" )

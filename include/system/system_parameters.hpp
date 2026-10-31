@@ -479,6 +479,7 @@ class SystemParameters {
     std::map<std::string, std::string> initial_envelopes_;
 
     std::vector<std::string> output_keys; ///< Requested output keys.
+    bool output_disabled = false;         ///< `--output never`: write no files at all.
 
     /**
      * @brief Generic per-system parameter store: the single store for every
@@ -549,13 +550,30 @@ class SystemParameters {
     ~SystemParameters() = default;
 
     /**
-     * @brief True when any of `args` is a requested output key.
-     * @tparam Args  key types comparable against std::string.
+     * @brief True when the scalar series (`scalar.txt`) is selected.
+     *
+     * `scalar`, `max` and `all` are the pseudo-selection tokens that imply the
+     * series; `not` is honoured, so `all not scalar` and `not all` are false.
      */
-    template <typename... Args>
-    bool doOutput( const Args&... args ) {
-        return ( ( std::find( output_keys.begin(), output_keys.end(), args ) != output_keys.end() ) || ... );
+    bool scalarOutputSelected() const;
+
+    /** @brief True when `--output never` was given: write no files at all. */
+    bool outputDisabled() const { return output_disabled; }
+
+    /** @brief True when the start-up dump runs (not `--output initial never` / `--output never`). */
+    bool initialOutputEnabled() const {
+        return !output_disabled && ( !output_plan.initial.configured || output_plan.initial.enabled );
     }
+    /** @brief True when the end-of-run dump runs (not `--output final never` / `--output never`). */
+    bool finalOutputEnabled() const {
+        return !output_disabled && ( !output_plan.final_rule.configured || output_plan.final_rule.enabled );
+    }
+    /** @brief True when the periodic full-matrix series runs. */
+    bool intervalOutputEnabled() const {
+        return !output_disabled && output_plan.interval.configured && output_plan.interval.enabled;
+    }
+    /** @brief True when history frames are written (`--output matrices` and not `never`). */
+    bool historyOutputEnabled() const { return !output_disabled && do_output_history_matrix; }
 
     /**
      * @brief True when the FFT filter is scheduled (`--fft` given).

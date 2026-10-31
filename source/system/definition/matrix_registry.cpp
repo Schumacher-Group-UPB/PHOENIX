@@ -145,7 +145,8 @@ std::vector<int> MatrixRegistry::stateComponentsInGroup( const std::string& grou
 }
 
 bool isOutputKeyword( const std::string& key ) {
-    return key == "mat" || key == "scalar" || key == "all" || key == "max" || key == "initial";
+    return key == "mat" || key == "scalar" || key == "all" || key == "max" || key == "initial"
+        || key == "never";
 }
 
 bool isGlobPattern( const std::string& pattern ) {
@@ -214,12 +215,28 @@ bool tokenMatches( const MatrixSlot& slot, const OutputToken& token, bool initia
 
 bool select( const MatrixSlot& slot, const std::vector<std::string>& keys, bool initial_pass ) {
     bool selected = false;
-    for ( const OutputToken& token : parseOutputTokens( keys ) )
+    for ( const OutputToken& token : parseOutputTokens( keys ) ) {
+        // `never` is not a pattern: it deselects whatever came before it. It is
+        // the stored form of `--output never` (and of a `<phase> never` list),
+        // so a later include can still re-add a matrix.
+        if ( token.pattern == "never" ) { selected = false; continue; }
         if ( tokenMatches( slot, token, initial_pass ) ) selected = !token.exclude;
+    }
     return selected;
 }
 
 } // namespace
+
+bool selectionSelects( const std::vector<std::string>& keys, std::initializer_list<const char*> aliases ) {
+    bool selected = false;
+    for ( const OutputToken& token : parseOutputTokens( keys ) ) {
+        if ( token.pattern == "never" ) { selected = false; continue; }
+        for ( const char* alias : aliases ) {
+            if ( alias && token.pattern == alias ) { selected = !token.exclude; break; }
+        }
+    }
+    return selected;
+}
 
 bool selectedForRuntimeOutput( const MatrixSlot& slot, const std::vector<std::string>& keys ) {
     return select( slot, keys, /*initial_pass=*/false );

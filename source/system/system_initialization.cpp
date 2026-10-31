@@ -518,6 +518,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         // or stale channel overrides.
         output_schedule = OutputSchedule{};
         output_keys.clear();
+        output_disabled = false;
         output_plan = OutputPlan{};
         output_cadence_explicit = false;
 
@@ -544,6 +545,47 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( end == raw.c_str() || *end != '\0' || v < -1 || v > 1000000 )
                 throw std::runtime_error( "--output precision: expected an integer >= -1, got '" + raw + "'." );
             return (int)v;
+        };
+
+        // --- the OFF switch ---------------------------------------------------
+        // `never` is the off spelling for whatever it follows, and it must be
+        // the LAST token of its clause:
+        //   --output never                  no output files at all
+        //   --output <phase> never          that phase off
+        //   --output <channel> never        that channel off
+        //   --output <selection...> never   subtract from the selection
+        // `not` and `never` are deliberately different words: `not <pat>`
+        // excludes one matrix from a list, `never` switches a whole output off.
+        const std::vector<std::string> default_selection = { "mat", "scalar" };
+        const auto off_cadence = [] { return Cadence{ 0.0, CadenceUnit::Seconds, false }; };
+        const auto phase_rule = [&]( const std::string& w ) -> OutputRule* {
+            if ( w == "initial" )  return &output_plan.initial;
+            if ( w == "final" )    return &output_plan.final_rule;
+            if ( w == "interval" ) return &output_plan.interval;
+            if ( w == "matrices" ) return &output_plan.matrices;
+            return nullptr;
+        };
+        const auto disable_channel = [&]( OutputChannel ch ) { output_schedule.set( ch, off_cadence() ); };
+        const auto disable_phase = [&]( OutputRule& rule ) {
+            output_plan.legacy = false;
+            rule.configured = true;
+            rule.enabled = false;
+            if ( &rule == &output_plan.matrices ) do_output_history_matrix = false;
+        };
+        // Plain `--output never`: every file-producing output off. The GUI
+        // download channel keeps its cadence on purpose: it is not a file, and a
+        // rendered run must still draw (see `--output gui never` to stop it).
+        const auto disable_everything = [&] {
+            output_disabled = true;
+            output_keys = { "never" };
+            do_output_history_matrix = false;
+            output_plan.initial.configured = true;    output_plan.initial.enabled = false;
+            output_plan.final_rule.configured = true; output_plan.final_rule.enabled = false;
+            output_plan.interval.configured = false;
+            output_plan.matrices.configured = false;
+            for ( OutputChannel ch : { OutputChannel::Points, OutputChannel::Cuts, OutputChannel::Stats,
+                                       OutputChannel::History, OutputChannel::Series } )
+                disable_channel( ch );
         };
 
         int search = 0;
@@ -591,17 +633,71 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 throw std::runtime_error( "--output has moved the cadence after WHAT. "
                                           "Use `--output <WHAT> every <X>` (e.g. `--output all every 5ps`)." );
 
+            // --- `never`: the off switch, handled as one clause ---------------
+            // Recognised only as the LAST token, so `--output never` (alone)
+            // switches everything off and `<what> never` switches one output off.
+            int last = block_end - 1;
+            while ( last > i && isBlockSeparator( argv[last] ) ) --last;
+            if ( first == "never" || ( last > i && std::string( argv[last] ) == "never" ) ) {
+                std::vector<std::string> words;
+                for ( int j = i; j < block_end; ++j ) {
+                    if ( isBlockSeparator( argv[j] ) ) continue;
+                    if ( std::string( argv[j] ) == "never" ) continue;
+                    words.push_back( argv[j] );
+                }
+                if ( words.empty() ) {
+                    disable_everything();
+                } else {
+                    // `--output <selection...> never`: subtract from the default
+                    // selection. A keyword that IS one of the inherited tokens
+                    // (`mat`, `scalar`) is simply removed, so the common spellings
+                    // normalise to their exact equivalents: `mat never` becomes
+                    // the scalar-only selection, and the runstring echo says so.
+                    const auto subtract = [&]( const std::vector<std::string>& names ) {
+                        if ( output_keys.empty() ) output_keys = default_selection;
+                        for ( const std::string& w : names ) {
+                            auto it = std::find( output_keys.begin(), output_keys.end(), w );
+                            if ( it != output_keys.end() ) { output_keys.erase( it ); }
+                            else { output_keys.push_back( "not" ); output_keys.push_back( w ); }
+                        }
+                    };
+                    OutputRule*   nrule  = phase_rule( words[0] );
+                    OutputChannel nchan{};
+                    const bool    is_ch  = parseOutputChannel( words[0], nchan );
+                    if ( words.size() > 1 ) {
+                        if ( nrule || is_ch )
+                            throw std::runtime_error(
+                                "--output " + words[0] + ": `never` must directly follow the output it "
+                                "switches off, so give it its own clause (`--output " + words[0] +
+                                " never`, or `--output stats never` for a channel). To exclude a single "
+                                "matrix from an output, use `not`: `--output " + words[0] +
+                                " all not <name>`." );
+                        subtract( words );
+                    } else if ( nrule ) {
+                        disable_phase( *nrule );
+                    } else if ( is_ch ) {
+                        disable_channel( nchan );
+                    } else {
+                        // `--output mat never`: keep the default selection minus
+                        // this token, i.e. the scalar series only.
+                        subtract( words );
+                    }
+                }
+                search = block_end;
+                continue;
+            }
+
             OutputRule* rule = nullptr;
             bool        is_channel = false;
             OutputChannel channel = OutputChannel::Gui;
             if ( first == "initial" ) {
-                rule = &output_plan.initial; rule->configured = true; output_plan.legacy = false; ++i;
+                rule = &output_plan.initial; rule->configured = true; rule->enabled = true; output_plan.legacy = false; ++i;
             } else if ( first == "final" ) {
-                rule = &output_plan.final_rule; rule->configured = true; output_plan.legacy = false; ++i;
+                rule = &output_plan.final_rule; rule->configured = true; rule->enabled = true; output_plan.legacy = false; ++i;
             } else if ( first == "interval" ) {
-                rule = &output_plan.interval; rule->configured = true; output_plan.legacy = false; ++i;
+                rule = &output_plan.interval; rule->configured = true; rule->enabled = true; output_plan.legacy = false; ++i;
             } else if ( first == "matrices" ) {
-                rule = &output_plan.matrices; rule->configured = true; output_plan.legacy = false;
+                rule = &output_plan.matrices; rule->configured = true; rule->enabled = true; output_plan.legacy = false;
                 do_output_history_matrix = true; ++i;
             } else if ( parseOutputChannel( first, channel ) ) {
                 is_channel = true; ++i;
@@ -736,6 +832,22 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( is_channel )
                     throw std::runtime_error( "--output channel '" + tok + "' is not a channel keyword; use `every <X>` after a channel." );
 
+                // `never` was already handled as a whole clause above; reaching
+                // here means it was not the last token.
+                if ( tok == "never" )
+                    throw std::runtime_error( "--output `never` must be the last token of its clause "
+                                              "(`--output <WHAT> never`, or `never` alone)." );
+
+                // A clause that only excludes subtracts from what it would
+                // otherwise inherit, instead of replacing that with a list that
+                // selects nothing: `--output not fft*` is "the default minus the
+                // FFT buffers", and `--output final not pump` is "the final dump
+                // minus pump".
+                if ( tok == "not" ) {
+                    std::vector<std::string>& dst = rule ? rule->keys : output_keys;
+                    if ( dst.empty() ) dst = default_selection;
+                }
+
                 if ( rule ) add_keys( tok, rule->keys );
                 else        add_keys( tok, output_keys );
                 ++i;
@@ -749,12 +861,13 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
         // (t_max/50), not the wall-clock global.
         Cadence phase_default{ (Type::real)std::max( 0.01, (double)t_max / 50.0 ), CadenceUnit::Picoseconds, true };
         phase_default.exact = true;
-        if ( output_plan.interval.configured && !output_schedule.isOverridden( OutputChannel::Series ) )
+        if ( output_plan.interval.configured && output_plan.interval.enabled &&
+             !output_schedule.isOverridden( OutputChannel::Series ) )
             output_schedule.set( OutputChannel::Series, phase_default );
-        if ( ( output_plan.matrices.configured || do_output_history_matrix ) &&
+        if ( output_plan.matrices.configured && output_plan.matrices.enabled &&
              !output_schedule.isOverridden( OutputChannel::History ) )
             output_schedule.set( OutputChannel::History, phase_default );
-        if ( output_plan.interval.configured )
+        if ( output_plan.interval.configured && output_plan.interval.enabled )
             output_plan.interval.cadence = output_schedule.effective( OutputChannel::Series );
     }
 
@@ -1152,8 +1265,9 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     }
 
     // `--output matrices` already parsed the same fields; only apply the
-    // defaults when the phase form did not configure history.
-    if ( !output_plan.matrices.configured ) {
+    // defaults when the phase form did not configure history (or switched it
+    // off with `--output matrices never`).
+    if ( !output_plan.matrices.configured || !output_plan.matrices.enabled ) {
         history_matrix_output_increment = 1u;
         history_matrix_output_increment_x = 1u;
         history_matrix_output_increment_y = 1u;
@@ -1185,7 +1299,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     // channel (`--output history every <X> [it|ps|s]`).
     // The positional form (<sx> <ex> <sy> <ey> <incr>) is also accepted.
     // Presence of the flag alone enables history output.
-    if ( !output_plan.matrices.configured &&
+    if ( !output_plan.matrices.configured && output_plan.matrices.enabled &&
          ( index = PHOENIX::CLIO::findInArgvLast( { "historyMatrix", "hM", "hm" }, argc, argv, "--" ) ) != -1 ) {
         PHOENIX::print::warn( "--historyMatrix is deprecated; use `--output matrices ...`." );
         do_output_history_matrix = true;
@@ -2297,27 +2411,46 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
         if ( r.precision_set ) ss << " precision " << r.precision;
     };
     // Structured phases. Every line is WHAT-first and ends with optional
-    // per-output type/precision, which the parser binds to that phase.
-    if ( output_plan.initial.configured ) {
-        ss << "--output initial";
-        if ( output_plan.initial.hasKeys() ) ss << " " << joinComma( output_plan.initial.keys );
-        append_rule_fmt( output_plan.initial );
-        ss << "\n";
+    // per-output type/precision, which the parser binds to that phase. A phase
+    // switched off with `never` is emitted as `<phase> never`, and the master
+    // switch as a single `--output never`, so a relaunch reproduces the state.
+    if ( output_disabled ) {
+        ss << "--output never\n";
+    } else {
+        if ( output_plan.initial.configured ) {
+            if ( !output_plan.initial.enabled ) {
+                ss << "--output initial never\n";
+            } else {
+                ss << "--output initial";
+                if ( output_plan.initial.hasKeys() ) ss << " " << joinComma( output_plan.initial.keys );
+                append_rule_fmt( output_plan.initial );
+                ss << "\n";
+            }
+        }
+        if ( output_plan.interval.configured ) {
+            if ( !output_plan.interval.enabled ) {
+                ss << "--output interval never\n";
+            } else {
+                const Cadence& ic = output_schedule.effective( OutputChannel::Series );
+                ss << "--output interval every " << ic.value << cadenceUnitName( ic.unit );
+                if ( ic.exact ) ss << " exactly";
+                if ( output_plan.interval.hasKeys() ) ss << " " << joinComma( output_plan.interval.keys );
+                append_rule_fmt( output_plan.interval );
+                ss << "\n";
+            }
+        }
+        if ( output_plan.final_rule.configured ) {
+            if ( !output_plan.final_rule.enabled ) {
+                ss << "--output final never\n";
+            } else {
+                ss << "--output final";
+                if ( output_plan.final_rule.hasKeys() ) ss << " " << joinComma( output_plan.final_rule.keys );
+                append_rule_fmt( output_plan.final_rule );
+                ss << "\n";
+            }
+        }
     }
-    if ( output_plan.interval.configured ) {
-        const Cadence& ic = output_schedule.effective( OutputChannel::Series );
-        ss << "--output interval every " << ic.value << cadenceUnitName( ic.unit );
-        if ( ic.exact ) ss << " exactly";
-        if ( output_plan.interval.hasKeys() ) ss << " " << joinComma( output_plan.interval.keys );
-        append_rule_fmt( output_plan.interval );
-        ss << "\n";
-    }
-    if ( output_plan.final_rule.configured ) {
-        ss << "--output final";
-        if ( output_plan.final_rule.hasKeys() ) ss << " " << joinComma( output_plan.final_rule.keys );
-        append_rule_fmt( output_plan.final_rule );
-        ss << "\n";
-    }
+    if ( !output_disabled )
     {
         const bool keys_default = ( joinComma( output_keys ) == "mat,scalar" );
         const Cadence& g = output_schedule.global;
@@ -2343,6 +2476,10 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             if ( ch == OutputChannel::Series && output_plan.interval.configured ) continue;
             if ( ch == OutputChannel::History && ( output_plan.matrices.configured || do_output_history_matrix ) ) continue;
             const Cadence& cad = output_schedule.effective( ch );
+            if ( !cad.enabled ) {
+                ss << "--output " << outputChannelName( ch ) << " never\n";
+                continue;
+            }
             ss << "--output " << outputChannelName( ch ) << " every " << cad.value
                << cadenceUnitName( cad.unit );
             if ( cad.exact ) ss << " exactly";
@@ -2353,7 +2490,7 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // History matrices: one WHAT-first line. `downsample` is the canonical
     // spelling; `interval` remains an accepted alias. A separate x/y pair is
     // emitted only when the two axes differ.
-    if ( do_output_history_matrix ) {
+    if ( !output_disabled && do_output_history_matrix ) {
         std::string hline = "--output matrices";
         const Cadence& hc = output_schedule.effective( OutputChannel::History );
         hline += " every " + PHOENIX::CLIO::to_str( hc.value ) + cadenceUnitName( hc.unit );

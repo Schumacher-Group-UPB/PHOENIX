@@ -588,7 +588,7 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                         // cacheValues() runs device reductions + a readback and
                         // only feeds scalar.txt; skip it unless the scalar series
                         // is actually being written.
-                        if ( system.doOutput( "all", "max", "scalar" ) )
+                        if ( system.scalarOutputSelected() )
                             solver.cacheValues();
                         // No-op when no stats are registered (e.g. GUI-only tracks).
                         analysis_.sampleStats( system.p.t );
@@ -808,7 +808,7 @@ void SimulationSession::finish() {
     // Headless analysis: write every accumulated series / spectrum / kymograph /
     // stats table to <outputPath>/analysis/. Runs after finalize so the solver is
     // still alive but idle; the engine only reads the matrices it already synced.
-    if ( system_.analysis_requested ) {
+    if ( system_.analysis_requested && !system_.outputDisabled() ) {
         const size_t written = analysis_.finish( system_.filehandler.outputPath );
         if ( written > 0 )
             PHOENIX::print::info( "Analysis exported: " + std::to_string( written ) + " file(s) to "
@@ -820,7 +820,9 @@ void SimulationSession::finish() {
     RunManifest::writeRunManifest( system_, solver_.get(), system_.filehandler.outputPath, true );
 
     system_.printSummary( PHOENIX::TimeIt::getTimes(), PHOENIX::TimeIt::getTimesTotal() );
-    PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );
+    // `--output never` means no files at all, times.txt included.
+    if ( !system_.outputDisabled() )
+        PHOENIX::TimeIt::toFile( system_.filehandler.getFile( "times", "txt" ) );
 
     // End-of-run .phoenix project save. The solver is still alive so the
     // live matrices + RNG position can be gathered; the run thread has joined.
