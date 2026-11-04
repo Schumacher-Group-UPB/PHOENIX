@@ -45,6 +45,16 @@ struct SolverThreadState {
     std::atomic<double> display_t         { 0.0 };
     std::atomic<size_t> display_iteration { 0   };
     std::atomic<double> display_elapsed   { 0.0 };
+
+    /**
+     * @brief Bumped once every time the host display mirrors were refreshed
+     * (i.e. immediately after syncDisplayMatrices()). Unlike display_iteration,
+     * which advances whenever ANY output channel is serviced, this changes only
+     * when the pixels the panels read actually changed — so the GUI can rebuild
+     * a panel texture once per published frame instead of once per rendered
+     * frame.
+     */
+    std::atomic<size_t> display_mirror_serial { 0 };
 };
 
 } // namespace PHOENIX

@@ -31,7 +31,11 @@ void PanelManager::add( GuiContext& ctx, int initial_selected ) {
     p.title         = label + "##view_" + std::to_string( id );
     p.saved_dock_id = ctx.dock.default_dock_id;              // auto-dock into the right-side node
     p.subsample_3d  = std::max( 1, std::max( W, H ) / 200 ); // ≈100×100 initial display
-    p.image.init( W, H );
+    p.image.init( W, H, p.subsample_3d );
+    // Paint from the current host mirror at once, even if the solver is paused
+    // (the per-tick gate would otherwise leave a fresh panel black until the
+    // next published frame).
+    p.needs_redraw = true;
 
     panels.push_back( std::move( p ) );
 }
@@ -59,9 +63,12 @@ bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state 
     p.title         = ctx.matrices[idx].label + "##view_" + std::to_string( state.panel_id );
     p.saved_dock_id = 0; // let the restored imgui.ini re-dock by window ID
     p.subsample_3d  = std::max( 1, std::max( W, H ) / 200 );
-    p.image.init( W, H );
 
+    // The restored state carries its own stride, so size the texture AFTER it is
+    // applied, then paint once from the current mirror.
     applyPanelLayoutState( p, state );
+    p.image.init( W, H, std::max( 1, p.subsample_3d ) );
+    p.needs_redraw = true;
 
     panels.push_back( std::move( p ) );
     return true;
@@ -115,8 +122,21 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
     const auto& desc = ctx.matrices[p.selected];
     if ( !desc.available ) return;
 
-    const int cadence = std::max( 1, p.download_every );
-    if ( p.download_counter++ % cadence != 0 ) return;
+    // The solver publishes host pixels once per output tick; the GUI renders at
+    // vsync. Rebuild the texture only when the published frame changed, or when
+    // a control asked for a one-shot refresh. Without this gate a 4096² panel
+    // re-colorized 16.7M pixels and re-uploaded 200 MB of vertices every frame.
+    const bool fresh_data = ( ctx.frame.mirror_serial != p.last_mirror_serial );
+    if ( !fresh_data && !p.needs_redraw ) return;
+
+    // `download_every` now decimates published frames rather than rendered
+    // frames: skip a tick's worth of texture rebuilds, but keep the counter and
+    // the serial in step so a skipped frame is not reconsidered next frame.
+    if ( fresh_data ) {
+        p.last_mirror_serial = ctx.frame.mirror_serial;
+        const int cadence    = std::max( 1, p.download_every );
+        if ( p.download_counter++ % cadence != 0 && !p.needs_redraw ) return;
+    }
 
     // A full refresh supersedes any pending one-shot request.
     p.needs_redraw = false;
@@ -148,8 +168,9 @@ void PanelManager::refreshResultIfDirty( GuiContext& ctx, MatrixPanel& p ) {
     // After a relaunch at a different --N the image may have been sized for a
     // different run, so pin it to what was actually captured.
     if ( p.result_N_c <= 0 || p.result_N_r <= 0 ) return;
-    if ( p.image.width != p.result_N_c || p.image.height != p.result_N_r )
-        p.image.init( p.result_N_c, p.result_N_r );
+    const int stride = std::max( 1, p.subsample_3d );
+    if ( p.image.width != p.result_N_c || p.image.height != p.result_N_r || p.image.stride != stride )
+        p.image.init( p.result_N_c, p.result_N_r, stride );
 
     // Same transform + colormap pipeline as the live path, run over data the
     // panel OWNS. No display lock: no solver thread can be writing this copy.

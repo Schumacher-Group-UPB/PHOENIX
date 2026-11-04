@@ -381,7 +381,10 @@ void endToolbarGroup() {
 
 bool draggableSplitterV( const char* id, float& pane_h, float min_h, float max_h, bool pane_below ) {
     const float thickness = 6.f;
-    ImGui::InvisibleButton( id ? id : "##vsplit", ImVec2( ImGui::GetContentRegionAvail().x, thickness ) );
+    // Clamped: ImGui asserts on a zero-size item and the content width is 0 for a
+    // frame when the host pane is squeezed shut.
+    ImGui::InvisibleButton( id ? id : "##vsplit",
+                            ImVec2( std::max( 1.f, ImGui::GetContentRegionAvail().x ), thickness ) );
     const bool active = ImGui::IsItemActive();
     if ( ImGui::IsItemHovered() || active ) ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeNS );
     if ( active ) pane_h += ( pane_below ? -1.f : 1.f ) * ImGui::GetIO().MouseDelta.y;

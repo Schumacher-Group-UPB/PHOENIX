@@ -54,7 +54,7 @@ void HistoryViewerWindow::exportPng( GuiContext& ctx ) {
     const std::string path = uniqueExportPath(
         exportDir( sys, ExportKind::Screenshot ),
         exportFileName( "history", loaded_.key, (double)loaded_.t, "frame", "png" ) );
-    status_ = frame_panel_.image.tex->getTexture().copyToImage().saveToFile( path )
+    status_ = frame_panel_.image.tex->copyToImage().saveToFile( path )
         ? ( "Saved: " + path )
         : ( "ERROR: could not write " + path );
 }

@@ -324,7 +324,8 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         dl->AddRectFilled( cursor0, ImVec2( cursor0.x + avail.x, cursor0.y + avail.y ),
                            ImGui::GetColorU32( ImGuiCol_WindowBg ) );
 
-    ImGui::InvisibleButton( "##canvas", ImVec2( avail.x, full_h ) );
+    // ImGui asserts on a zero-size item; a squeezed pane can report avail.x == 0.
+    ImGui::InvisibleButton( "##canvas", ImVec2( std::max( 1.f, avail.x ), full_h ) );
     const bool is_hovered = ImGui::IsItemHovered();
     const bool is_active  = ImGui::IsItemActive();
 

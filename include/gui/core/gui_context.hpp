@@ -115,6 +115,13 @@ struct FrameStats {
     double simulation_time = 0; ///< current simulation time.
     double elapsed_time    = 0; ///< wall-clock time since the run started.
     size_t iterations      = 0; ///< completed solver iterations.
+    /**
+     * @brief Serial of the host display mirrors (bumped once per refresh).
+     *
+     * Panel textures are rebuilt only when this changes, so a 144 Hz GUI does
+     * not re-colorize and re-upload an unchanged N×N matrix on every frame.
+     */
+    size_t mirror_serial   = 0;
 };
 
 /**

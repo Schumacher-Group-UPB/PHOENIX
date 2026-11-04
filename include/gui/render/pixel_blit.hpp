@@ -47,9 +47,14 @@ struct BlitRange {
 
 /**
  * @brief Colorize `data` (count elements, complex or real) into `img` using `cp`.
- * `img` must already be sized W×H; its width/height define the source grid.
- * `count` must be >= W*H. Returns the BlitRange (or .valid == false when nothing
- * was drawn, e.g. an empty image or a short buffer).
+ *
+ * `img.width`/`img.height` define the SOURCE grid, so `count` must be >= W*H.
+ * The texture is `ceil(W/stride)` × `ceil(H/stride)` texels: one colormap
+ * colour per sampled cell, nothing is written per source pixel. `img` is
+ * re-allocated when its sampling does not match `opt.stride`.
+ *
+ * Returns the BlitRange (or .valid == false when nothing was drawn, e.g. an
+ * empty image or a short buffer).
  */
 template <typename T>
 BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
@@ -64,6 +69,11 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     const int  cols_s   = ( W + stride - 1 ) / stride;
     const int  rows_s   = ( H + stride - 1 ) / stride;
 
+    // Sample grid must match the requested stride; resize only when it drifted
+    // (a Stride edit, or the first blit after the panel was created).
+    if ( img.stride != stride || img.tex_w != cols_s || img.tex_h != rows_s )
+        img.init( W, H, stride );
+
     auto rawVal = [&]( int i ) -> double {
         if constexpr ( std::is_same_v<T, Type::complex> )
             return complexComponent( data[i], opt.display_mode );
@@ -73,27 +83,36 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     auto displayVal = [&]( int i ) -> double {
         return displayValue( rawVal( i ), opt.log_scale, is_phase );
     };
-    // Source index of the strided sample shown at display tile (ri, ci).
+    // Source index of the strided sample shown at texel (ri, ci).
     auto sampleIdx = [&]( int ri, int ci ) -> int {
         return fftShiftIndex( std::min( ri * stride, H - 1 ), std::min( ci * stride, W - 1 ),
                               W, H, opt.fft_shift );
     };
 
-    // Colormap range (strided scan, display-transformed).
-    const auto [vmin, vmax] = computeValueRange(
-        (size_t)rows_s * cols_s,
-        [&]( size_t i ) { return displayVal( sampleIdx( (int)( i / cols_s ), (int)( i % cols_s ) ) ); },
-        { is_phase, opt.use_manual_range, opt.manual_min, opt.manual_max, opt.log_scale } );
-
-    // RAW (non-log) component range for history / result publish.
+    // One pass over the samples collects the RAW (non-log) component range for
+    // history / result publish, and — whenever the colormap range is auto —
+    // the display-transformed range as well.
     double hmax = -std::numeric_limits<double>::max();
     double hmin =  std::numeric_limits<double>::max();
-    for ( int ri = 0; ri < rows_s; ri++ ) {
-        for ( int ci = 0; ci < cols_s; ci++ ) {
-            const double v = rawVal( sampleIdx( ri, ci ) );
-            if ( v > hmax ) hmax = v;
-            if ( v < hmin ) hmin = v;
-        }
+    auto sampledDisplay = [&]( size_t i ) {
+        const double raw = rawVal( sampleIdx( (int)( i / cols_s ), (int)( i % cols_s ) ) );
+        if ( raw > hmax ) hmax = raw;
+        if ( raw < hmin ) hmin = raw;
+        return displayValue( raw, opt.log_scale, is_phase );
+    };
+    const auto [vmin, vmax] = computeValueRange(
+        (size_t)rows_s * (size_t)cols_s, sampledDisplay,
+        { is_phase, opt.use_manual_range, opt.manual_min, opt.manual_max, opt.log_scale } );
+
+    // Phase / manual ranges come from the options, not the data, so the scan
+    // above never ran: take the raw range in a short loop of its own.
+    if ( is_phase || opt.use_manual_range ) {
+        for ( int ri = 0; ri < rows_s; ri++ )
+            for ( int ci = 0; ci < cols_s; ci++ ) {
+                const double raw = rawVal( sampleIdx( ri, ci ) );
+                if ( raw > hmax ) hmax = raw;
+                if ( raw < hmin ) hmin = raw;
+            }
     }
 
     range.vmin = vmin;
@@ -102,23 +121,17 @@ BlitRange pixelBlit( PixelImage& img, const T* data, std::size_t count,
     range.raw_max = hmax;
     range.valid   = true;
 
-    // Write colormap pixels, block-filling so each sampled value covers a
-    // stride×stride tile.
+    // One colormap colour per SAMPLED cell. The texture is exactly cols_s ×
+    // rows_s texels, so this is (W/s)*(H/s) writes instead of W*H block fills;
+    // nearest-neighbour magnification covers the cells a texel stands for.
     const double rng   = vmax - vmin;
     const double scale = ( rng > 0.0 && std::isfinite( rng ) ) ? 1.0 / rng : 0.0;
     for ( int ri = 0; ri < rows_s; ri++ ) {
-        const int row0 = ri * stride;
-        const int row1 = std::min( row0 + stride, H );
         for ( int ci = 0; ci < cols_s; ci++ ) {
-            const int col0 = ci * stride;
-            const int col1 = std::min( col0 + stride, W );
             const double t  = ( displayVal( sampleIdx( ri, ci ) ) - vmin ) * scale;
             const double tc = std::max( 0.0, std::min( 1.0, t ) );
             auto& col = cp.getColor( tc );
-            const sf::Color sfcol( col.r, col.g, col.b );
-            for ( int r = row0; r < row1; r++ )
-                for ( int c = col0; c < col1; c++ )
-                    img.pix[r * W + c].color = sfcol;
+            img.setColor( ri * cols_s + ci, col.r, col.g, col.b );
         }
     }
 

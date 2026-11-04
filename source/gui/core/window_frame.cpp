@@ -2,6 +2,7 @@
 
 #ifdef SFML_RENDER
 
+#include <algorithm>
 #include <vector>
 
 #include "imgui.h"
@@ -83,7 +84,11 @@ bool iconButtonAt( const char* id, const ImRect& rect, const ImRect& clip, Glyph
     ImGui::PushClipRect( clip.Min, clip.Max, false ); // also sets w->ClipRect, so ItemAdd passes
     ImGui::SetCursorScreenPos( rect.Min );
     ImGui::PushID( id );
-    const bool clicked = ImGui::InvisibleButton( "##btn", rect.GetSize() );
+    // ImGui asserts on a zero-size item; a collapsed/hidden window can hand in a
+    // degenerate title-bar rect.
+    const ImVec2 bsz = rect.GetSize();
+    const bool clicked = ImGui::InvisibleButton(
+        "##btn", ImVec2( std::max( 1.f, bsz.x ), std::max( 1.f, bsz.y ) ) );
     const bool hovered = ImGui::IsItemHovered();
     ImGui::PopID();
     drawGlyph( w->DrawList, rect, hovered, glyph );

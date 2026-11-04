@@ -144,6 +144,11 @@ void drawLinePreviewInset( GuiContext& ctx, const MatrixPanel& p,
 void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
     auto& sys = ctx.system();
 
+    // A docked/restored window can report a zero-width content region for a
+    // frame. ImGui asserts on a zero-size InvisibleButton and there is nothing
+    // to draw at that size, so bail out instead of feeding it a degenerate rect.
+    if ( avail.x < 1.f ) return;
+
     const float full_w = avail.x;
     const float full_h = std::max( 10.f, avail.y );
     // When axes are shown, reserve space outside the image for the ticks and

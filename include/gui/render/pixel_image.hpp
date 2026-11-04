@@ -4,9 +4,11 @@
 
 /**
  * @file pixel_image.hpp
- * @brief A CPU-writable pixel grid backed by an SFML render texture.
+ * @brief A CPU-writable RGBA grid backed by an SFML texture.
  */
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -16,16 +18,31 @@
 namespace PHOENIX::Gui {
 
 /**
- * @brief A CPU-writable pixel grid backed by an SFML render texture, displayable
- * inside ImGui. Used by the matrix panels and the envelope preview.
+ * @brief A CPU-writable pixel grid backed by an SFML texture, displayable inside
+ * ImGui. Used by the matrix panels, the envelope preview and the snapshot
+ * comparison window.
+ *
+ * The texture may hold FEWER texels than the source grid: `width`/`height` are
+ * the source-grid dimensions (the geometry every panel's UV, hit-test and
+ * overlay math is expressed in), while `tex_w`/`tex_h` are the sampled
+ * dimensions actually uploaded. One texel then covers `stride`×`stride` source
+ * cells, and the blit writes only that many pixels instead of block-filling the
+ * full grid — which is what makes the display-side subsampling real.
+ *
+ * Upload is a single `sf::Texture::update()` (one texture transfer with 4 bytes
+ * per texel) instead of a point cloud of one vertex per source pixel, which at
+ * 4096² was 200 MB of vertex data per upload.
  */
 struct PixelImage {
-    std::unique_ptr<sf::RenderTexture> tex;    ///< GPU texture the pixels are uploaded to.
-    std::vector<sf::Vertex>            pix;    ///< one vertex per pixel, carrying its color.
-    int                                width  = 0; ///< image width in pixels.
-    int                                height = 0; ///< image height in pixels.
+    std::unique_ptr<sf::Texture> tex;    ///< GPU texture the pixels are uploaded to.
+    std::vector<std::uint8_t>    pixels; ///< RGBA texels, tex_w*tex_h*4 bytes.
+    int                          width  = 0; ///< SOURCE grid width (columns).
+    int                          height = 0; ///< SOURCE grid height (rows).
+    int                          tex_w  = 0; ///< sampled texture width.
+    int                          tex_h  = 0; ///< sampled texture height.
+    int                          stride = 1; ///< source cells covered by one texel.
 
-    /** @brief Move-only: owns a unique_ptr<sf::RenderTexture>. Explicit for clarity. */
+    /** @brief Move-only: owns a unique_ptr<sf::Texture>. Explicit for clarity. */
     PixelImage() = default;
     PixelImage( const PixelImage& ) = delete;
     PixelImage& operator=( const PixelImage& ) = delete;
@@ -33,39 +50,62 @@ struct PixelImage {
     PixelImage& operator=( PixelImage&& ) noexcept = default;
     ~PixelImage() = default;
 
-    /** @brief Whether the image has a live texture and a non-zero size. */
-    [[nodiscard]] bool valid() const { return tex != nullptr && width > 0 && height > 0; }
+    /** @brief Whether the image has a live texture and a non-zero sampled size. */
+    [[nodiscard]] bool valid() const { return tex != nullptr && tex_w > 0 && tex_h > 0; }
 
-    /** @brief (Re)allocate the texture and the vertex grid, one point per pixel. */
-    void init( int w, int h ) {
+    /**
+     * @brief (Re)allocate the texture for a source grid of @p w × @p h sampled
+     *        with @p s.
+     *
+     * `width`/`height` keep the SOURCE dimensions; only the texture shrinks, by
+     * `ceil(w/s)` × `ceil(h/s)`. Pass the same stride a blit will use so
+     * pixelBlit() never has to reallocate behind the caller's back.
+     */
+    void init( int w, int h, int s = 1 ) {
+        stride = std::max( 1, s );
         if ( w <= 0 || h <= 0 ) {
             tex = nullptr;
-            pix.clear();
-            width = height = 0;
+            pixels.clear();
+            width = height = tex_w = tex_h = 0;
             return;
         }
-        width  = w;
+        width = w;
         height = h;
-        tex    = std::make_unique<sf::RenderTexture>();
-        (void)tex->resize( { (unsigned)w, (unsigned)h } );
-        pix.resize( (size_t)w * h );
-        for ( int r = 0; r < h; r++ )
-            for ( int c = 0; c < w; c++ )
-                pix[r * w + c] = sf::Vertex( sf::Vector2f( c + 0.5f, r + 0.5f ), sf::Color::Black );
+        tex_w = ( w + stride - 1 ) / stride;
+        tex_h = ( h + stride - 1 ) / stride;
+
+        // Opaque black background: texels the blit never samples (ragged last
+        // block of a non-dividing grid) read as empty rather than transparent.
+        pixels.assign( (size_t)tex_w * (size_t)tex_h * 4u, 0u );
+        for ( size_t i = 3; i < pixels.size(); i += 4 ) pixels[i] = 255u;
+
+        tex = std::make_unique<sf::Texture>();
+        (void)tex->resize( { (unsigned)tex_w, (unsigned)tex_h } );
+        // Nearest-neighbour magnification: a sampled texel must read as one
+        // flat block of cells, exactly like the old block-filled image.
+        tex->setSmooth( false );
     }
 
-    /** @brief Upload the vertex colors to the texture. */
+    /** @brief Write one texel (index in the sampled grid, row-major tex_w wide). */
+    void setColor( int i, int r, int g, int b ) {
+        const size_t off = (size_t)i * 4u;
+        if ( i < 0 || off + 3 >= pixels.size() ) return;
+        pixels[off + 0] = (std::uint8_t)std::clamp( r, 0, 255 );
+        pixels[off + 1] = (std::uint8_t)std::clamp( g, 0, 255 );
+        pixels[off + 2] = (std::uint8_t)std::clamp( b, 0, 255 );
+        pixels[off + 3] = 255u;
+    }
+
+    /** @brief Upload the RGBA texels to the texture (one transfer). */
     void upload() {
         if ( !valid() ) return;
-        tex->clear( sf::Color::Black );
-        tex->draw( pix.data(), (size_t)width * height, sf::PrimitiveType::Points );
-        tex->display();
+        tex->update( pixels.data() );
     }
 
     /** @brief ImTextureID encoding matches imgui-SFML's internal memcpy technique. */
     ImTextureID imguiTextureId() const {
         if ( !valid() ) return 0;
-        const unsigned int gl_handle = tex->getTexture().getNativeHandle();
+        const unsigned int gl_handle = tex->getNativeHandle();
         ImTextureID        tex_id    = 0;
         std::memcpy( &tex_id, &gl_handle, sizeof( unsigned int ) );
         return tex_id;

@@ -293,12 +293,13 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
         { ScopedDisabled lock( p.is_result );
           (void)inlineInt( "DL rate", "##dl", &p.download_every, 1, 32, 75.f ); }
         p.download_every = std::max( 1, p.download_every );
-        attachTooltip( "How often the device buffer is downloaded to the host for display \xe2\x80\x94 1 = every frame" );
+        attachTooltip( "Redraw this panel every Nth published frame \xe2\x80\x94 1 = every solver output tick" );
 
         if ( p.view_mode != MatrixPanel::ViewMode::LineCut ) {
             ImGui::SameLine();
             (void)inlineInt( "Stride", "##3ds", &p.subsample_3d, 1, 64, 75.f );
-            attachTooltip( "Subsampling stride - display every N-th pixel (1 = full, higher = faster)" );
+            attachTooltip( "Display every N-th row/column: the panel texture is built at 1/N resolution\n"
+                           "(1 = full detail, higher = smaller texture and faster redraw)" );
         }
         if ( p.view_mode == MatrixPanel::ViewMode::LineCut ) {
             ImGui::SameLine();
@@ -435,7 +436,7 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
                 path = uniqueExportPath(
                     exportDir( sys, ExportKind::Screenshot ),
                     exportFileName( "matrix", matrix_label, t_stamp, "image", "png" ) );
-                ok = p.image.tex->getTexture().copyToImage().saveToFile( path );
+                ok = p.image.tex->copyToImage().saveToFile( path );
             } else {
                 // Line-cut and 3D have no RenderTexture, so the whole window is
                 // captured instead — the shared plot-panel fallback.

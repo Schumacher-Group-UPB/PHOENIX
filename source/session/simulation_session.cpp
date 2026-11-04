@@ -580,7 +580,13 @@ void SimulationSession::solverThreadFunc( int cuda_device ) {
                     // Fixed order so a later channel reads fresh data: gui ->
                     // stats -> points -> cuts -> history.
                     if ( channel_due( PHOENIX::OutputChannel::Gui, now_active ) ) {
-                        if ( !system.disableRender ) solver.syncDisplayMatrices();
+                        if ( !system.disableRender ) {
+                            solver.syncDisplayMatrices();
+                            // Tell the GUI the host mirrors now hold a new
+                            // frame, so it rebuilds each panel texture once
+                            // here instead of on every rendered frame.
+                            st.display_mirror_serial.fetch_add( 1, std::memory_order_release );
+                        }
                         advance_channel( PHOENIX::OutputChannel::Gui, now_active );
                         serviced_any = true;
                     }

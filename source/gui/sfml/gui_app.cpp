@@ -1051,7 +1051,8 @@ class GuiApp {
         // follow it without the caller having to know.
         {
             auto& st   = session_->threadState();
-            ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load() };
+            ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load(),
+                           st.display_mirror_serial.load( std::memory_order_acquire ) };
         }
 
         // Update texture data and tracked series (skip when paused).

@@ -88,7 +88,7 @@ void EnvelopeEditorManager::rebuildPreview( GuiContext& ctx, EnvelopeEditorPanel
             const double t = ( displayVal( i ) - vmin ) * scale;
             const double tc = std::max( 0.0, std::min( 1.0, t ) );
             auto& col = cp.getColor( tc );
-            p.preview.pix[i].color = sf::Color( col.r, col.g, col.b );
+            p.preview.setColor( i, col.r, col.g, col.b );
         }
     };
 

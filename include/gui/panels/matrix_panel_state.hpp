@@ -54,8 +54,19 @@ struct MatrixPanel {
 
     int subsample_3d = 4; ///< 3D surface: render every Nth point per axis (stride)
 
-    int download_every   = 1; ///< blit every N updatePanel calls
-    int download_counter = 0; ///< updatePanel call counter.
+    int download_every   = 1; ///< blit every N published frames (see mirror_serial)
+    int download_counter = 0; ///< published-frame counter for the cadence above.
+
+    /**
+     * @brief Host display-mirror serial this panel's texture was built from.
+     *
+     * update() compares it against GuiContext::frame.mirror_serial: the solver
+     * publishes new host pixels at its output cadence (≥ 100 ms), while the GUI
+     * renders at vsync. Re-colorizing and re-uploading the texture on every
+     * rendered frame was pure waste and dominated the frame time of large
+     * grids, so the texture is rebuilt only when the data behind it changed.
+     */
+    std::size_t last_mirror_serial = 0;
 
     /** @brief Per-panel colormap: -1 = auto (viko for phase, vik for amplitude). */
     int colormap_idx = -1;
