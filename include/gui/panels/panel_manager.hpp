@@ -87,8 +87,9 @@ class PanelManager {
     /** @brief Refresh one panel's texture from the synced host data. */
     void update( GuiContext& ctx, MatrixPanel& p );
 
-    /** @brief Shared live-panel blit: lock the display mirror and colorize. */
-    void blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc );
+    /** @brief Shared live-panel blit: lock the display mirror and colorize.
+     *  @return false when the solver held the display mutex (nothing was drawn). */
+    bool blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc );
 
     /**
      * @brief Transform + colormap pipeline. Takes a plain host pointer so the live

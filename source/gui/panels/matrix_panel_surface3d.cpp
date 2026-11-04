@@ -1,6 +1,7 @@
 #ifdef SFML_RENDER
 
 #include <algorithm>
+#include <mutex>
 #include <vector>
 #include "implot3d.h"
 #include "implot3d_internal.h" // ImPlot3D::GetCurrentPlot / ImPlot3DPlot (camera reset)
@@ -92,7 +93,10 @@ void renderMatrixPanelSurface3D( GuiContext& ctx, MatrixPanel& p ) {
                 rdata = p.result_real.data();
             }
         } else {
-            auto lock = ctx.solver_ctl.displayLock();
+            // Non-blocking: while the solver is publishing a frame, skip this
+            // draw and keep the last surface instead of freezing the GUI.
+            std::unique_lock<std::mutex> lock;
+            if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
             const auto& desc = ctx.matrices[p.selected];
             if ( is_cmplx && desc.complex_mat ) {
                 const auto& hd = desc.complex_mat->getDisplayData();

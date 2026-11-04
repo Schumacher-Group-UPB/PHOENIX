@@ -58,6 +58,22 @@ class SolverControl {
      */
     void attachThreadState( SolverThreadState* st ) { st_ = st; }
 
+    /**
+     * @brief Tell the control whether the session's worker thread is live.
+     *
+     * A session has a solver BEFORE it has a worker: a launch builds and
+     * initializes the solver, runs the per-session registry rebuild, and only
+     * then starts the thread. During that window there is nothing to park and
+     * `solver_actually_paused` will never be set — pauseForUpdate() therefore
+     * treats "no live thread" as "safe to mutate, nothing to wait for".
+     */
+    void setThreadRunning( bool running ) {
+        thread_running_ = running;
+        if ( !running ) pause_confirmed_ = false;
+    }
+    /** @brief Whether the session's worker thread is currently live. */
+    [[nodiscard]] bool threadRunning() const { return thread_running_; }
+
     /** @brief The attached thread state, or nullptr. */
     SolverThreadState* threadState() { return st_; }
 
@@ -92,6 +108,15 @@ class SolverControl {
         // timeout on every edit after a stop, since solver_actually_paused is
         // left false by the thread that exited.
         if ( !solver_ ) return false;
+        // Build phase: the solver exists but its worker thread has not been
+        // started yet (applyLaunch: initializeSolver -> onSessionLaunched ->
+        // startThread). Nothing is iterating, so a mutation is safe and there is
+        // nothing to wait for; the spin below would otherwise burn its full
+        // kMaxWaitMs budget on every launch (and leave paused_ stuck true).
+        if ( !thread_running_ ) {
+            pause_confirmed_ = true;
+            return false;
+        }
         const bool was_paused = paused_;
         if ( !was_paused ) {
             paused_ = true;
@@ -131,10 +156,48 @@ class SolverControl {
      * @brief Lock guarding the host display matrices (written by the solver thread in
      * syncDisplayMatrices/cacheValues/cacheMatrices). Returns an unlocked guard
      * when no solver thread is attached, so callers can use one code path.
+     *
+     * BLOCKING — only for callers that must see a consistent frame (snapshot
+     * capture, project save, or a mutation already parked by ScopedSolverPause).
+     * Per-frame display reads on the render thread use lockDisplay() below.
      */
     std::unique_lock<std::mutex> displayLock() {
         if ( !st_ ) return {};
         return std::unique_lock<std::mutex>( st_->display_mutex );
+    }
+
+    /**
+     * @brief Non-blocking display lock for per-frame reads on the RENDER thread.
+     *
+     * The solver thread holds display_mutex across syncDisplayMatrices() plus the
+     * analysis sampling, which is tens of milliseconds on a large grid and can be
+     * far longer on the first published pass after a launch. The GUI must never
+     * wait there — a frozen frame is exactly the "Phoenix stopped responding"
+     * symptom — so this tries for @p timeout and reports failure instead.
+     *
+     * Usage:
+     * @code
+     *   std::unique_lock<std::mutex> lock;
+     *   if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // skip this frame
+     * @endcode
+     *
+     * @return true when @p lock is held (or when there is no thread state, i.e.
+     *         nothing can be writing the mirrors and reading is safe).
+     */
+    bool lockDisplay( std::unique_lock<std::mutex>& lock,
+                      std::chrono::milliseconds timeout = std::chrono::milliseconds( 1 ) ) {
+        if ( !st_ ) return true;
+        lock = std::unique_lock<std::mutex>( st_->display_mutex, std::defer_lock );
+        if ( lock.try_lock() ) return true;
+        // A std::mutex has no timed lock, so bound the wait by hand. The budget is
+        // tiny (1 ms by default): the point is to absorb a boundary that is about
+        // to release, not to wait for a whole publish pass.
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while ( std::chrono::steady_clock::now() < deadline ) {
+            std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
+            if ( lock.try_lock() ) return true;
+        }
+        return false;
     }
 
     /**
@@ -189,6 +252,7 @@ class SolverControl {
     Solver*            solver_ = nullptr; ///< null while a session has no solver
     SolverThreadState* st_     = nullptr; ///< attached thread state, or null
     bool               paused_ = false;   ///< user-requested pause state
+    bool               thread_running_ = false; ///< session's worker thread is live
 
     static constexpr std::chrono::milliseconds kDebounceDelay{ 250 }; ///< settle time before the deferred dirty fires
     std::chrono::steady_clock::time_point last_edit_{};              ///< time of the most recent debounced edit

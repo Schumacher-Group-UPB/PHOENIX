@@ -267,6 +267,22 @@ struct GuiContext {
     std::optional<std::string> pending_launch;
 
     /**
+     * @brief Whether a launch is currently being built on the launch thread.
+     *
+     * initializeSolver() (device init + JIT warm-up + the initial matrix dump)
+     * used to run inline in the render thread, freezing the whole window for
+     * however long it took. It now runs on a worker: the Setup window keeps
+     * painting and disables its Launch button while this is true.
+     */
+    bool launch_busy = false;
+
+    /**
+     * @brief Human-readable stage of the in-flight launch ("Building solver…").
+     * Purely informative; the worker never writes GUI state.
+     */
+    const char* launch_stage = "";
+
+    /**
      * @brief Pending "save this .phoenix project" / "load this .phoenix project"
      * requests, raised by the Project dialogs and consumed at the same frame
      * boundaries as the launch/layout requests: saves after ImGui::Render()

@@ -20,6 +20,7 @@
 #include "gui/panels/panel_manager.hpp"
 #include "gui/widgets/controls.hpp"
 #include "gui/widgets/gui_widgets.hpp"
+#include "gui/widgets/image_overlays.hpp"
 #include "gui/widgets/plot_controls.hpp"
 #include "gui/windows/tracked_points.hpp"
 
@@ -502,7 +503,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                 for ( auto& pan : ctx.panels.panels ) {
                     if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
                         const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
-                        const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
+                        const float v = rowToScreenV( tp.row, pan.image.height ); // y-up image
                         const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
                         pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
                         pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
@@ -577,7 +578,7 @@ void TrackedPointsWindow::renderPointList( GuiContext& ctx ) {
                     if ( pan.selected == tp.matrix_idx && pan.image.width > 0 && pan.image.height > 0 ) {
                         pan.view_mode = MatrixPanel::ViewMode::Image2D;
                         const float u = ( tp.col + 0.5f ) / (float)pan.image.width;
-                        const float v = ( tp.row + 0.5f ) / (float)pan.image.height;
+                        const float v = rowToScreenV( tp.row, pan.image.height ); // y-up image
                         const float uv_sz = std::min( 1.0f / pan.zoom_scale, 1.0f );
                         pan.pan_u = std::clamp( u - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );
                         pan.pan_v = std::clamp( v - uv_sz * 0.5f, 0.0f, 1.0f - uv_sz );

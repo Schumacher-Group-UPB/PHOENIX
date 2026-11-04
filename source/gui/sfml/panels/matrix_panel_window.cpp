@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <string>
+#include <vector>
 #include "solver/solver.hpp"
 #include "gui/core/colormap_store.hpp"
 #include "gui/core/gui_context.hpp"
@@ -431,12 +434,26 @@ void renderMatrixPanelBody( GuiContext& ctx, MatrixPanel& p ) {
             bool        ok = false;
             std::string path;
             if ( p.view_mode == MatrixPanel::ViewMode::Image2D && p.image.tex ) {
-                // The 2D image is its own RenderTexture, so it can be copied
-                // texture-for-texture (true WYSIWYG of the raster).
+                // The 2D image is its own texture, so it can be copied
+                // texture-for-texture (true WYSIWYG of the raster). The view
+                // draws the quad V-flipped (physical +y up), so the raw texture
+                // rows are upside down relative to the screen: flip them back
+                // before writing, or the PNG would be mirrored vertically.
                 path = uniqueExportPath(
                     exportDir( sys, ExportKind::Screenshot ),
                     exportFileName( "matrix", matrix_label, t_stamp, "image", "png" ) );
-                ok = p.image.tex->copyToImage().saveToFile( path );
+                const sf::Image shot = p.image.tex->copyToImage();
+                const sf::Vector2u sz = shot.getSize();
+                if ( sz.x > 0 && sz.y > 0 ) {
+                    const std::size_t stride = (std::size_t)sz.x * 4u;
+                    std::vector<std::uint8_t> flipped( stride * (std::size_t)sz.y );
+                    const std::uint8_t* src = shot.getPixelsPtr();
+                    for ( unsigned y = 0; y < sz.y; ++y )
+                        std::memcpy( flipped.data() + (std::size_t)( sz.y - 1u - y ) * stride,
+                                     src + (std::size_t)y * stride, stride );
+                    sf::Image out( sz, flipped.data() );
+                    ok = out.saveToFile( path );
+                }
             } else {
                 // Line-cut and 3D have no RenderTexture, so the whole window is
                 // captured instead — the shared plot-panel fallback.

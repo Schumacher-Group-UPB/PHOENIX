@@ -349,18 +349,19 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
                              canvas_hovered, canvas_active, in_image,
                              /*allow_pan=*/ p.drag_mode == EnvelopeEditorPanel::DragMode::None );
 
-    // Coordinate helpers (V is screen-top=0, screen-bottom=1; py is physics up=positive)
+    // Coordinate helpers. V counts from the top of the drawn image; the quad is
+    // V-flipped so physical +y points up (data row 0 = -L/2 at the bottom).
     const float L_x = (float)sys.p.L_x, L_y = (float)sys.p.L_y;
     auto physToScreen = [&]( float phx, float phy ) -> ImVec2 {
         float u = ( phx + L_x * 0.5f ) / L_x;
-        float v = ( phy + L_y * 0.5f ) / L_y; // match data layout: row 0 = y=-L_y/2 at top
+        float v = 1.0f - ( phy + L_y * 0.5f ) / L_y;
         return { img_cursor.x + ( u - p.pan_u ) * p.zoom_scale * img_size.x,
                  img_cursor.y + ( v - p.pan_v ) * p.zoom_scale * img_size.y };
     };
     auto screenToPhys = [&]( ImVec2 sc ) -> std::pair<float, float> {
         float u = p.pan_u + ( sc.x - img_cursor.x ) / ( p.zoom_scale * img_size.x );
         float v = p.pan_v + ( sc.y - img_cursor.y ) / ( p.zoom_scale * img_size.y );
-        return { u * L_x - L_x * 0.5f, v * L_y - L_y * 0.5f };
+        return { u * L_x - L_x * 0.5f, ( 1.0f - v ) * L_y - L_y * 0.5f };
     };
 
     {
@@ -408,9 +409,9 @@ void EnvelopeEditorManager::renderSpatialCanvas( GuiContext& ctx, EnvelopeEditor
              && p.drag_component >= 0 && p.drag_component < (int)p.components.size() ) {
             if ( ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
                 auto& comp = p.components[p.drag_component];
-                // dx_phys: right=+, dy_phys: up=+ (screen down = physical down = negative)
+                // dx_phys: right=+; dy_phys: up=+ (the image is y-up, so screen down = -y)
                 float dx_phys = ( mouse.x - p.drag_start_mouse.x ) / ( p.zoom_scale * img_size.x ) * L_x;
-                float dy_phys = +( mouse.y - p.drag_start_mouse.y ) / ( p.zoom_scale * img_size.y ) * L_y;
+                float dy_phys = -( mouse.y - p.drag_start_mouse.y ) / ( p.zoom_scale * img_size.y ) * L_y;
                 if ( p.drag_mode == EnvelopeEditorPanel::DragMode::Move ) {
                     comp.x = p.drag_start_x + dx_phys;
                     comp.y = p.drag_start_y + dy_phys;

@@ -135,6 +135,9 @@ class SetupWindow {
      */
     bool tabs_initialized_ = false;
 
+    /** @brief Phase accumulator for the launch-progress spinner. */
+    float launch_spinner_ = 0.f;
+
     /** @brief Read the import manifest when the selected file changes. */
     void readImportManifestIfChanged();
 };

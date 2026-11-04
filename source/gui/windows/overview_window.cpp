@@ -3,8 +3,10 @@
 #include "gui/windows/overview_window.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 #include "imgui.h"
 #include "implot.h"
@@ -28,6 +30,138 @@
 
 namespace PHOENIX::Gui {
 
+namespace {
+
+/**
+ * @brief Sample-count presets behind every "Window" control in the Overview.
+ *
+ * `samples == 0` means "All": the full retained ring buffer (whose capacity is
+ * the Capacity bubble / MatrixStatsEntry::kMaxHist).
+ */
+struct WindowPreset {
+    const char* label;
+    int         samples;
+};
+
+constexpr WindowPreset kWindowPresets[] = {
+    { "All", 0 },      { "8192", 8192 }, { "4096", 4096 }, { "2048", 2048 },
+    { "1024", 1024 },  { "512", 512 },   { "256", 256 },   { "128", 128 },
+};
+constexpr int kWindowPresetCount = IM_ARRAYSIZE( kWindowPresets );
+
+/** @brief Resolve a preset index to a concrete sample count for @p cap capacity. */
+int windowSamples( int sel, int cap ) {
+    const int c = std::max( 10, cap );
+    const int i = std::clamp( sel, 0, kWindowPresetCount - 1 );
+    return kWindowPresets[i].samples > 0 ? std::min( kWindowPresets[i].samples, c ) : c;
+}
+
+/** @brief One-line "Window" combo; returns true when the selection changed. */
+bool windowCombo( const char* id, int& sel, int cap ) {
+    bool changed = false;
+    ImGui::SetNextItemWidth( 110.f );
+    if ( ImGui::BeginCombo( id, kWindowPresets[std::clamp( sel, 0, kWindowPresetCount - 1 )].label ) ) {
+        for ( int i = 0; i < kWindowPresetCount; ++i ) {
+            const bool on = ( i == sel );
+            if ( ImGui::Selectable( kWindowPresets[i].label, on ) ) {
+                sel     = i;
+                changed = true;
+            }
+            if ( on ) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    (void)cap;
+    return changed;
+}
+
+/**
+ * @brief Widen a value range so a (near-)constant series is drawn as a flat line
+ * through the MIDDLE of the card instead of being pinned to an edge.
+ *
+ * This is what used to make the envelope cards look empty: every envelope sat at
+ * exactly 1.0, the range collapsed to ~1e-30 and ImPlot drew the curve on the
+ * frame.
+ */
+void padValueRange( double& lo, double& hi ) {
+    const double mag      = std::max( std::abs( lo ), std::abs( hi ) );
+    const double min_span = std::max( 1e-6, 0.20 * mag ); // at least ±10 % of the magnitude
+    const double span     = hi - lo;
+    if ( !( span > 1e-12 * std::max( 1.0, mag ) ) ) {
+        const double c = 0.5 * ( lo + hi );
+        lo = c - 0.5 * min_span;
+        hi = c + 0.5 * min_span;
+        return;
+    }
+    if ( span < min_span ) {
+        const double c = 0.5 * ( lo + hi );
+        lo = c - 0.5 * min_span;
+        hi = c + 0.5 * min_span;
+        return;
+    }
+    const double pad = 0.06 * span;
+    lo -= pad;
+    hi += pad;
+}
+
+/** @brief Case-insensitive substring match for the tab filter boxes. */
+bool labelMatches( const char* filter, const std::string& label ) {
+    if ( !filter || !*filter ) return true;
+    std::string f( filter ), l( label );
+    const auto  lower = []( std::string& s ) {
+        for ( char& c : s ) c = (char)std::tolower( (unsigned char)c );
+    };
+    lower( f );
+    lower( l );
+    return l.find( f ) != std::string::npos;
+}
+
+/**
+ * @brief Right-align @p text on the current line (or start a new line if there is
+ * no room), optionally coloured. Used for the per-card readouts.
+ */
+void rightAligned( const std::string& text, const ImVec4* col = nullptr ) {
+    const float w = ImGui::CalcTextSize( text.c_str() ).x;
+    const float x = ImGui::GetWindowContentRegionMax().x - w;
+    if ( x > ImGui::GetCursorPosX() + 8.f ) ImGui::SameLine( x );
+    else                                    ImGui::SameLine();
+    if ( col ) ImGui::PushStyleColor( ImGuiCol_Text, *col );
+    ImGui::TextUnformatted( text.c_str() );
+    if ( col ) ImGui::PopStyleColor();
+}
+
+/** @brief Thin coloured accent bar in front of a card title. */
+void cardAccent( const ImVec4& col ) {
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float  h  = ImGui::GetTextLineHeight();
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        ImVec2( p0.x, p0.y + 2.f ), ImVec2( p0.x + 3.f, p0.y + h - 2.f ),
+        ImGui::GetColorU32( col ), 1.5f );
+    ImGui::Dummy( ImVec2( 3.f, 0.f ) );
+    ImGui::SameLine( 0.f, 7.f );
+}
+
+/**
+ * @brief Index of a CompBits flag inside standardComponents().
+ *
+ * CompBits are BIT FLAGS (CompAbs == 1, CompRe == 4, ...), while the component
+ * table is a dense array in that bit order — `table[CompIm]` would silently read
+ * past the end. Always go through this mapping.
+ */
+int compIndex( unsigned bit ) {
+    switch ( bit ) {
+        case CompAbs:  return 0;
+        case CompAbs2: return 1;
+        case CompRe:   return 2;
+        case CompIm:   return 3;
+        case CompArg:  return 4;
+        case CompZ:    return 5;
+        default:       return 0;
+    }
+}
+
+} // namespace
+
 void EnvelopeHistorySet::build( SystemParameters& sys ) {
     histories.clear();
 
@@ -48,7 +182,10 @@ void EnvelopeHistorySet::sample( SystemParameters& sys, SolverControl& ctl ) {
     // temporal_envelope is rewritten by the solver thread every iteration
     // (updateTemporal). Resizing only happens under ScopedSolverPause (apply/
     // startup), so guarding the read with the display mutex prevents torn reads.
-    auto lock = ctl.displayLock();
+    // Non-blocking: a solver publishing a frame must not freeze the GUI, and a
+    // skipped sample is harmless (the next frame records the next point).
+    std::unique_lock<std::mutex> lock;
+    if ( !ctl.lockDisplay( lock ) ) return;
 
     const size_t cap = (size_t)std::max( 10, max_hist );
 
@@ -128,7 +265,8 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
     // device stats channels for the displayed matrices now.
     if ( !registered_ && ctx.analysisEngine() ) rebuild( ctx );
 
-    auto  lock = ctx.solver_ctl.displayLock();
+    std::unique_lock<std::mutex> lock;
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // solver is publishing; retry next frame
     auto* eng  = ctx.analysisEngine();
     const float t = (float)ctx.system().p.t;
     const bool mirror_scan = ( ++counter_ % kSampleEvery == 0 );
@@ -193,7 +331,9 @@ void MatrixStatsSeries::sample( GuiContext& ctx ) {
 void OverviewWindow::render( GuiContext& ctx ) {
     if ( !open ) return;
 
-    ImGui::SetNextWindowSize( ImVec2( 620, 540 ), ImGuiCond_FirstUseEver );
+    // Large enough for a stack of cards; still FirstUseEver, so a saved layout
+    // wins and the user's own size is remembered by imgui.ini.
+    ImGui::SetNextWindowSize( ImVec2( 900, 700 ), ImGuiCond_FirstUseEver );
     beginWindow( ctx, "Overview##ovw", &open );
 
     tabBar( ctx, "##ovw_tabs", tabs( ctx ) );
@@ -218,11 +358,62 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
         return;
     }
 
-    // Shared ring-buffer capacity + memory readout.
-    // Every envelope history shares one retained cap; each still owns its own
-    // display-window slider below (a distinct feature). No hard ceiling on cap.
     int& cap = ctx.env_histories.max_hist;
-    auto body_cap = [&]() {
+    const int win = windowSamples( env_window_sel_, cap );
+    for ( auto& h : histories ) h.hist_window = win;
+
+    // --- pinned toolbar: one row of groups, nothing floats over the data -----
+    beginToolbarGroup( "Window" );
+    (void)windowCombo( "##ovw_env_win", env_window_sel_, cap );
+    attachTooltip( "Samples shown per envelope. All = the full retained buffer." );
+    endToolbarGroup();
+
+    toolbarSeparator( "Components" );
+    beginToolbarGroup( "Components" );
+    {
+        const auto comps = standardComponents();
+        // Base segments on the first three canonical components; translate to
+        // the CompBits the rest of the GUI uses (|z|, Re, Im).
+        unsigned local = 0;
+        if ( env_mask_ & CompAbs ) local |= 1u << 0;
+        if ( env_mask_ & CompRe )  local |= 1u << 1;
+        if ( env_mask_ & CompIm )  local |= 1u << 2;
+        const SegmentItem items[] = {
+            { "|z|", comps[compIndex( CompAbs )].col, "Absolute value" },
+            { "Re",  comps[compIndex( CompRe )].col,  "Real part" },
+            { "Im",  comps[compIndex( CompIm )].col,  "Imaginary part" },
+        };
+        if ( segmentedMulti( "##ovw_env_comps", items, 3, local, 0x7u ) )
+            env_mask_ = ( ( local & 1u ) ? CompAbs : 0u )
+                      | ( ( local & 2u ) ? CompRe : 0u )
+                      | ( ( local & 4u ) ? CompIm : 0u );
+    }
+    endToolbarGroup();
+
+    toolbarSeparator( "Scale" );
+    beginToolbarGroup( "Scale" );
+    (void)toggleChip( "Normalize##ovw_env_norm", env_normalize_, Theme::accent() );
+    attachTooltip( "Divide each envelope by its own maximum |z|." );
+    ImGui::SameLine();
+    (void)toggleChip( "Shared Y##ovw_env_shared", env_shared_y_, Theme::accent() );
+    attachTooltip( "Use one value range for every card, so curve heights are comparable." );
+    ImGui::SameLine();
+    (void)autoscaleButtons( "##ovw_env_auto", env_follow_ );
+    endToolbarGroup();
+
+    toolbarSeparator( "Filter" );
+    beginToolbarGroup( "Filter" );
+    ImGui::SetNextItemWidth( 150.f );
+    ImGui::InputTextWithHint( "##ovw_env_filter", "Search envelopes...", env_filter_, sizeof( env_filter_ ) );
+    endToolbarGroup();
+
+    // Capacity stays a one-click bubble: it is a buffer-sizing control, not a
+    // per-frame view option.
+    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
+    if ( !card_cap_ ) {
+        if ( toolbarBubble( ICON_DATABASE, "Capacity##bb_ovw_cap" ) ) card_cap_ = true;
+    } else {
+        toolbarCard( ICON_DATABASE, "Capacity" );
         const int old_cap = cap;
         ImGui::PushID( "env_cap" );
         const bool cap_changed = bufferCapRow( cap );
@@ -234,34 +425,19 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
                      * sizeof( float );
             if ( samples_used == 0 && !h.values.empty() ) samples_used = h.values.size();
         }
-        ImGui::TextDisabled( "%s",
-                             bufferMemoryText( samples_used, bytes, std::max( 10, cap ) ).c_str() );
+        ImGui::TextDisabled( "%s", bufferMemoryText( samples_used, bytes, std::max( 10, cap ) ).c_str() );
 
         // Shrink under the display lock — a paused solver otherwise keeps the
-        // oversized deques until the next sample() push (same rule the Time
-        // Evolution window's trimHistoryLocked follows).
+        // oversized deques until the next sample() push.
         if ( cap_changed && cap < old_cap ) {
             auto lock = ctx.solver_ctl.displayLock();
             ctx.env_histories.trimTo( cap );
         }
-    };
-
-    // --- collapsed control group (bubble toolbar) ----------------------------
-    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
-    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
-        if ( !*flag ) {
-            if ( toolbarBubble( icon, label ) ) *flag = true;
-        } else {
-            toolbarCard( icon, name );
-            body();
-            if ( toolbarCardEnd() ) *flag = false;
-        }
-    };
-    item( "Capacity", &card_cap_, ICON_DATABASE, "Capacity##bb_ovw_cap", body_cap );
+        if ( toolbarCardEnd() ) card_cap_ = false;
+    }
     toolbarBubbleBarEnd();
 
-    // Draggable divider: the capacity controls stay pinned above, the history
-    // list below scrolls in its own resizable pane.
+    // --- scrolling list of cards --------------------------------------------
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_env_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
@@ -270,143 +446,217 @@ void OverviewWindow::renderEnvelopes( GuiContext& ctx ) {
 
     // Canonical component colours (|z|, Re, Im) so the legend text and the
     // envelope curves can never drift from the shared component table.
-    const auto comps = standardComponents();
+    const auto comps   = standardComponents();
+    const bool show_abs = ( env_mask_ & CompAbs ) != 0;
+    const bool show_re  = ( env_mask_ & CompRe ) != 0;
+    const bool show_im  = ( env_mask_ & CompIm ) != 0;
 
-    for ( auto& h : histories ) {
+    if ( !show_abs && !show_re && !show_im ) {
+        ImGui::TextDisabled( "No components selected." );
+        ImGui::EndChild();
+        return;
+    }
+
+    // Build the visible cards first: the shared-Y option needs every card's
+    // range before anything is drawn.
+    struct EnvCard {
+        const EnvelopeHistory* h = nullptr;
+        std::vector<float>     t, abs_v, re_v, im_v;
+        double lo = 0.0, hi = 1.0;
+        float  last_abs = 0.f, mean_abs = 0.f;
+        int    total = 0;
+    };
+    std::vector<EnvCard> cards;
+    cards.reserve( histories.size() );
+
+    for ( const auto& h : histories ) {
         if ( h.values.empty() ) continue;
+        if ( !labelMatches( env_filter_, h.label ) ) continue;
 
-        const int eff_cap = std::max( 10, cap );
-        h.hist_window = std::clamp( h.hist_window, 10, eff_cap );
-        const int env_total  = (int)h.values.size();
-        const int env_window = std::min( h.hist_window, env_total );
-        const int env_offset = env_total - env_window;
-        (void)histWindowSlider( ( "##hw_env_" + h.label ).c_str(), h.hist_window, 10, eff_cap );
+        EnvCard c;
+        c.h     = &h;
+        c.total = (int)h.values.size();
+        const int n_win = std::min( win, c.total );
+        const int off   = c.total - n_win;
+        c.abs_v.assign( h.values.begin()    + off, h.values.end()    );
+        c.re_v.assign(  h.values_re.begin() + off, h.values_re.end() );
+        c.im_v.assign(  h.values_im.begin() + off, h.values_im.end() );
+        c.t.assign(     h.times.begin()     + off, h.times.end()     );
 
-        std::vector<float> abs_v( h.values.begin()    + env_offset, h.values.end()    );
-        std::vector<float> re_v ( h.values_re.begin() + env_offset, h.values_re.end() );
-        std::vector<float> im_v ( h.values_im.begin() + env_offset, h.values_im.end() );
-        const int n = (int)abs_v.size();
-
-        float gmin = *std::min_element( abs_v.begin(), abs_v.end() );
-        float gmax = *std::max_element( abs_v.begin(), abs_v.end() );
-        if ( !re_v.empty() ) {
-            gmin = std::min( gmin, *std::min_element( re_v.begin(), re_v.end() ) );
-            gmax = std::max( gmax, *std::max_element( re_v.begin(), re_v.end() ) );
-        }
-        if ( !im_v.empty() ) {
-            gmin = std::min( gmin, *std::min_element( im_v.begin(), im_v.end() ) );
-            gmax = std::max( gmax, *std::max_element( im_v.begin(), im_v.end() ) );
-        }
-        if ( gmax - gmin < 1e-30f ) gmax = gmin + 1e-30f;
-
-        ImGui::Text( "%s:", h.label.c_str() );
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompAbs].col );
-        ImGui::Text( "abs" );
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompRe].col );
-        ImGui::Text( "re" );
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor( ImGuiCol_Text, comps[CompIm].col );
-        ImGui::Text( "im" );
-        ImGui::PopStyleColor();
-
-        char overlay[64];
-        snprintf( overlay, sizeof( overlay ), "abs=%.3e", abs_v.back() );
-        ImGui::TextUnformatted( overlay );
-
-        std::vector<float> t_v( h.times.begin() + env_offset, h.times.end() );
-        const float  t_lo  = t_v.empty() ? 0.f : t_v.front();
-        const float  t_hi  = t_v.empty() ? 1.f : t_v.back();
-        const double t_now = (double)ctx.system().p.t;
-
-        const std::string plot_id = "##env_plot_" + h.label;
-        if ( ImPlot::BeginPlot( plot_id.c_str(), ImVec2( -1, 80 ),
-                                ImPlotFlags_NoTitle | ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect ) ) {
-            ImPlot::SetupAxes( "t (ps)", nullptr, ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations );
-            ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
-            ImPlot::SetupAxisLimits( ImAxis_Y1, gmin, gmax, ImPlotCond_Always );
-            { ImPlotSpec _s; _s.LineColor = comps[CompAbs].col;
-              ImPlot::PlotLine( ( "abs##" + h.label ).c_str(), t_v.data(), abs_v.data(), n, _s ); }
-            if ( !re_v.empty() ) {
-                ImPlotSpec _s; _s.LineColor = comps[CompRe].col;
-                ImPlot::PlotLine( ( "re##" + h.label ).c_str(), t_v.data(), re_v.data(), n, _s );
-            }
-            if ( !im_v.empty() ) {
-                ImPlotSpec _s; _s.LineColor = comps[CompIm].col;
-                ImPlot::PlotLine( ( "im##" + h.label ).c_str(), t_v.data(), im_v.data(), n, _s );
-            }
-            if ( t_now >= t_lo && t_now <= t_hi ) {
-                const double now_d = t_now;
-                ImPlotSpec _s; _s.LineColor = ImVec4( 1.f, 1.f, 0.f, 0.7f ); _s.LineWeight = 1.f;
-                ImPlot::PlotInfLines( ( "##now_" + h.label ).c_str(), &now_d, 1, _s );
-            }
-            ImPlot::EndPlot();
+        // Normalize scales by the card's own |z| maximum (never 0).
+        if ( env_normalize_ ) {
+            const float m = std::max( 1e-30f, *std::max_element( c.abs_v.begin(), c.abs_v.end() ) );
+            for ( float& v : c.abs_v ) v /= m;
+            for ( float& v : c.re_v )  v /= m;
+            for ( float& v : c.im_v )  v /= m;
         }
 
-        ImGui::Separator();
+        double lo = 1e30, hi = -1e30;
+        const auto acc = [&]( const std::vector<float>& v ) {
+            for ( float x : v ) { lo = std::min( lo, (double)x ); hi = std::max( hi, (double)x ); }
+        };
+        if ( show_abs ) acc( c.abs_v );
+        if ( show_re )  acc( c.re_v );
+        if ( show_im )  acc( c.im_v );
+        if ( lo > hi ) { lo = 0.0; hi = 1.0; }
+        padValueRange( lo, hi );
+        c.lo = lo;
+        c.hi = hi;
+
+        c.last_abs = c.abs_v.empty() ? 0.f : c.abs_v.back();
+        double sum = 0.0;
+        for ( float x : c.abs_v ) sum += (double)x;
+        c.mean_abs = c.abs_v.empty() ? 0.f : (float)( sum / (double)c.abs_v.size() );
+        cards.push_back( std::move( c ) );
+    }
+
+    if ( cards.empty() ) {
+        ImGui::TextDisabled( env_filter_[0] ? "No envelope matches the filter." : "No envelope samples yet." );
+        ImGui::EndChild();
+        return;
+    }
+
+    double shared_lo = 1e30, shared_hi = -1e30;
+    if ( env_shared_y_ ) {
+        for ( const auto& c : cards ) {
+            shared_lo = std::min( shared_lo, c.lo );
+            shared_hi = std::max( shared_hi, c.hi );
+        }
+    }
+
+    const ImVec4 dim_col = Theme::textDim();
+
+    for ( std::size_t ci = 0; ci < cards.size(); ++ci ) {
+        const EnvCard& c = cards[ci];
+        const std::string card_id = "##env_card_" + c.h->label;
+        const bool        vis     = sectionCardBegin( card_id.c_str(), 12.f, 8.f );
+        if ( vis ) {
+            cardAccent( comps[compIndex( CompAbs )].col );
+            ImGui::TextUnformatted( c.h->label.c_str() );
+
+            char meta[160];
+            snprintf( meta, sizeof( meta ), "%d/%d samples   mean=%.3e", (int)c.abs_v.size(),
+                      c.total, (double)c.mean_abs );
+            rightAligned( meta, &dim_col );
+
+            const std::string plot_id = "##env_plot_" + c.h->label;
+            const float plot_h = 130.f;
+            if ( ImPlot::BeginPlot( plot_id.c_str(), ImVec2( -1, plot_h ),
+                                    ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
+                                    ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMenus ) ) {
+                ImPlot::SetupAxes( "t (ps)", env_normalize_ ? "|z| / max" : "|z|",
+                                   ImPlotAxisFlags_None, ImPlotAxisFlags_None );
+                const double t_lo = c.t.empty() ? 0.0 : (double)c.t.front();
+                const double t_hi = c.t.empty() ? 1.0 : (double)c.t.back();
+                if ( env_follow_.x ) ImPlot::SetupAxisLimits( ImAxis_X1, t_lo, t_hi, ImPlotCond_Always );
+                if ( env_follow_.y ) {
+                    const double lo = env_shared_y_ ? shared_lo : c.lo;
+                    const double hi = env_shared_y_ ? shared_hi : c.hi;
+                    ImPlot::SetupAxisLimits( ImAxis_Y1, lo, hi, ImPlotCond_Always );
+                }
+
+                const int n = (int)c.t.size();
+                if ( show_abs ) {
+                    ImPlotSpec s; s.LineColor = comps[compIndex( CompAbs )].col; s.LineWeight = 1.6f;
+                    ImPlot::PlotLine( ( "|z|##" + c.h->label ).c_str(), c.t.data(), c.abs_v.data(), n, s );
+                }
+                if ( show_re ) {
+                    ImPlotSpec s; s.LineColor = comps[compIndex( CompRe )].col; s.LineWeight = 1.2f;
+                    ImPlot::PlotLine( ( "Re##" + c.h->label ).c_str(), c.t.data(), c.re_v.data(), n, s );
+                }
+                if ( show_im ) {
+                    ImPlotSpec s; s.LineColor = comps[compIndex( CompIm )].col; s.LineWeight = 1.2f;
+                    ImPlot::PlotLine( ( "Im##" + c.h->label ).c_str(), c.t.data(), c.im_v.data(), n, s );
+                }
+
+                const double t_now = (double)ctx.system().p.t;
+                if ( t_now >= t_lo && t_now <= t_hi ) {
+                    ImPlotSpec s; s.LineColor = ImVec4( 1.f, 1.f, 0.35f, 0.75f ); s.LineWeight = 1.f;
+                    ImPlot::PlotInfLines( ( "##now_" + c.h->label ).c_str(), &t_now, 1, s );
+                }
+                breakFollowOnInteraction( env_follow_ );
+                ImPlot::EndPlot();
+            }
+        }
+        sectionCardEnd();
     }
 
     ImGui::EndChild();
 }
 
 void OverviewWindow::renderPanels( GuiContext& ctx ) {
-    auto body_win = [&]() {
-        (void)histWindowSlider( "##hw_plots", hist_window_, 10, MatrixPanel::kMaxHist );
-        attachTooltip( "Number of history samples to display for all panels" );
-    };
+    // --- pinned toolbar ------------------------------------------------------
+    beginToolbarGroup( "Window" );
+    (void)windowCombo( "##ovw_pan_win", panel_window_sel_, MatrixPanel::kMaxHist );
+    attachTooltip( "History samples shown for every panel." );
+    endToolbarGroup();
 
-    // --- collapsed control group (bubble toolbar) ----------------------------
-    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
-    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
-        if ( !*flag ) {
-            if ( toolbarBubble( icon, label ) ) *flag = true;
-        } else {
-            toolbarCard( icon, name );
-            body();
-            if ( toolbarCardEnd() ) *flag = false;
-        }
-    };
-    item( "Window", &card_win_, ICON_CHART_SIMPLE, "Window##bb_ovw_win", body_win );
-    toolbarBubbleBarEnd();
+    toolbarSeparator( "Scale" );
+    beginToolbarGroup( "Scale" );
+    (void)autoscaleButtons( "##ovw_pan_auto", panel_follow_ );
+    endToolbarGroup();
 
-    // Draggable divider: controls pinned above, the panel list scrolls below.
+    const int win = windowSamples( panel_window_sel_, MatrixPanel::kMaxHist );
+
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_pan_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_pan_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
-    const auto comps = standardComponents(); // canonical series colours (|z| …)
+    const auto comps = standardComponents(); // canonical series colours (|z|)
+    const ImVec4 dim_col = Theme::textDim();
 
     int shown = 0;
     for ( auto& p : ctx.panels.panels ) {
         if ( p.hist_max.empty() ) continue;
         ++shown;
-        const auto maxv = lastN( p.hist_max, (size_t)hist_window_ );
-        const auto minv = lastN( p.hist_min, (size_t)hist_window_ );
-        char overlay[96];
-        if ( minv.size() == maxv.size() && !minv.empty() )
-            snprintf( overlay, sizeof( overlay ), "max=%.3e  min=%.3e", maxv.back(), minv.back() );
-        else
-            snprintf( overlay, sizeof( overlay ), "max=%.3e", maxv.back() );
-        ImGui::Text( "%s  %s", stripImGuiId( p.title ).c_str(), overlay );
-        const std::string plt_id = "##plt_" + p.title;
-        if ( ImPlot::BeginPlot( plt_id.c_str(), ImVec2( -1, 55 ),
-                                ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
-                                ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect ) ) {
-            ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_AutoFit );
-            { ImPlotSpec _s; _s.LineColor = comps[CompAbs].col;
-              ImPlot::PlotLine( ( "##plt_max_" + p.title ).c_str(), maxv.data(), (int)maxv.size(), 1.0, 0.0, _s ); }
-            if ( minv.size() == maxv.size() ) {
-                ImPlotSpec _s; _s.LineColor = ImVec4( 0.6f, 0.6f, 0.9f, 1.f );
-                ImPlot::PlotLine( ( "##plt_min_" + p.title ).c_str(), minv.data(), (int)minv.size(), 1.0, 0.0, _s );
+
+        const std::string label = stripImGuiId( p.title );
+        const std::string card  = "##pan_card_" + p.title;
+        const bool        vis   = sectionCardBegin( card.c_str(), 12.f, 8.f );
+        if ( vis ) {
+            const auto maxv = lastN( p.hist_max, (size_t)win );
+            const auto minv = lastN( p.hist_min, (size_t)win );
+
+            cardAccent( comps[compIndex( CompAbs )].col );
+            ImGui::TextUnformatted( label.c_str() );
+
+            char readout[128];
+            if ( !maxv.empty() && minv.size() == maxv.size() )
+                snprintf( readout, sizeof( readout ), "max=%.3e   min=%.3e", maxv.back(), minv.back() );
+            else if ( !maxv.empty() )
+                snprintf( readout, sizeof( readout ), "max=%.3e", maxv.back() );
+            else
+                readout[0] = '\0';
+            rightAligned( readout, &dim_col );
+
+            const std::string plt_id = "##plt_" + p.title;
+            if ( ImPlot::BeginPlot( plt_id.c_str(), ImVec2( -1, 90 ),
+                                    ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
+                                    ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMenus ) ) {
+                ImPlot::SetupAxes( "sample", "value", ImPlotAxisFlags_None, ImPlotAxisFlags_None );
+                if ( panel_follow_.y ) {
+                    double lo = 1e30, hi = -1e30;
+                    for ( float x : maxv ) { lo = std::min( lo, (double)x ); hi = std::max( hi, (double)x ); }
+                    for ( float x : minv ) { lo = std::min( lo, (double)x ); hi = std::max( hi, (double)x ); }
+                    if ( lo <= hi ) padValueRange( lo, hi );
+                    else            { lo = 0.0; hi = 1.0; }
+                    ImPlot::SetupAxisLimits( ImAxis_Y1, lo, hi, ImPlotCond_Always );
+                }
+                {
+                    ImPlotSpec s; s.LineColor = comps[compIndex( CompAbs )].col; s.LineWeight = 1.4f;
+                    ImPlot::PlotLine( ( "##plt_max_" + p.title ).c_str(), maxv.data(), (int)maxv.size(), 1.0, 0.0, s );
+                }
+                if ( minv.size() == maxv.size() && !minv.empty() ) {
+                    ImPlotSpec s; s.LineColor = ImVec4( 0.6f, 0.6f, 0.9f, 1.f ); s.LineWeight = 1.f;
+                    ImPlot::PlotLine( ( "##plt_min_" + p.title ).c_str(), minv.data(), (int)minv.size(), 1.0, 0.0, s );
+                }
+                breakFollowOnInteraction( panel_follow_ );
+                ImPlot::EndPlot();
             }
-            ImPlot::EndPlot();
         }
-        ImGui::Separator();
+        sectionCardEnd();
     }
     if ( shown == 0 )
         ImGui::TextDisabled( "No open panels with history yet." );
@@ -420,73 +670,116 @@ void OverviewWindow::renderMatrices( GuiContext& ctx ) {
         return;
     }
 
-    auto body_hist = [&]() {
-        (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
-        attachTooltip( "Draw a max-|z| history mini-plot under each matrix row" );
-        if ( show_matrix_history_ ) {
-            ImGui::SameLine();
-            // inlineInt needs an int field, but the layout field stays float; edit a
-            // copy and write it back, clamping to [16, kMaxHist] as the old slider did.
-            int window_samples = (int)matrix_hist_window_;
-            if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
-                            (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
-                matrix_hist_window_ =
-                    (float)std::clamp( window_samples, 16, (int)MatrixStatsEntry::kMaxHist );
-        }
-    };
+    // --- pinned toolbar ------------------------------------------------------
+    beginToolbarGroup( "History" );
+    (void)toggleChip( "Show histories##ovw_hist", show_matrix_history_, Theme::accent() );
+    attachTooltip( "Draw a max-|z| history mini-plot under each matrix card" );
+    if ( show_matrix_history_ ) {
+        ImGui::SameLine();
+        // inlineInt needs an int field, but the layout field stays float; edit a
+        // copy and write it back, clamping to [16, kMaxHist].
+        int window_samples = (int)matrix_hist_window_;
+        if ( inlineInt( "Window", "##ovw_mwin", &window_samples, 16,
+                        (int)MatrixStatsEntry::kMaxHist, 160.f, "window %d" ) )
+            matrix_hist_window_ =
+                (float)std::clamp( window_samples, 16, (int)MatrixStatsEntry::kMaxHist );
+    }
+    endToolbarGroup();
 
-    // --- collapsed control group (bubble toolbar) ----------------------------
-    toolbarBubbleBarBegin( ToolbarExpandMode::InlineOriginal );
-    auto item = [&]( const char* name, bool* flag, const char* icon, const char* label, auto&& body ) {
-        if ( !*flag ) {
-            if ( toolbarBubble( icon, label ) ) *flag = true;
-        } else {
-            toolbarCard( icon, name );
-            body();
-            if ( toolbarCardEnd() ) *flag = false;
-        }
-    };
-    item( "History", &card_hist_, ICON_CHART_LINE, "History##bb_ovw_hist", body_hist );
-    toolbarBubbleBarEnd();
+    toolbarSeparator( "Filter" );
+    beginToolbarGroup( "Filter" );
+    ImGui::SetNextItemWidth( 150.f );
+    ImGui::InputTextWithHint( "##ovw_mat_filter", "Search matrices...", mat_filter_, sizeof( mat_filter_ ) );
+    endToolbarGroup();
 
-    // Draggable divider: the controls stay pinned above, the matrix rows scroll
-    // in their own resizable pane.
     const float list_max  = std::max( 60.f, ImGui::GetContentRegionAvail().y - 8.f );
     float       list_pane = ( list_h_ > 0.f ) ? list_h_ : list_max;
     if ( draggableSplitterV( "##ovw_mat_split", list_pane, 60.f, list_max, /*pane_below=*/true ) )
         list_h_ = list_pane;
     ImGui::BeginChild( "##ovw_mat_list", ImVec2( 0.f, list_pane ), ImGuiChildFlags_None );
 
-    const int shown_max = std::min( (int)ctx.matrix_stats.entries.size(), ctx.matrices.count() );
+    const int  shown_max = std::min( (int)ctx.matrix_stats.entries.size(), ctx.matrices.count() );
+    const auto comps     = standardComponents();
+    const ImVec4 dim_col = Theme::textDim();
+    int        shown     = 0;
+
     for ( int i = 0; i < shown_max; i++ ) {
         const auto& e = ctx.matrix_stats.entries[i];
+        if ( !labelMatches( mat_filter_, e.label ) ) continue;
+        ++shown;
 
-        if ( e.max_abs.empty() ) {
-            ImGui::TextDisabled( "%s  n/a", e.label.c_str() );
-            continue;
-        }
-        char line[160];
-        snprintf( line, sizeof( line ),
-                  "%s  |z|max=%.3e  |z|²max=%.3e  Re[%.3e, %.3e]  Im[%.3e, %.3e]  mean=%.3e",
-                  e.label.c_str(), e.max_abs.back(), e.max_abs2.back(),
-                  e.min_re.back(), e.max_re.back(), e.min_im.back(), e.max_im.back(),
-                  e.mean_abs.back() );
-        ImGui::TextUnformatted( line );
+        const std::string card = "##mtx_card_" + e.label;
+        const bool        vis  = sectionCardBegin( card.c_str(), 12.f, 8.f );
+        if ( vis ) {
+            cardAccent( comps[compIndex( CompAbs )].col );
+            ImGui::PushID( e.label.c_str() );
 
-        if ( show_matrix_history_ ) {
-            const int n_win = std::min( (int)matrix_hist_window_, (int)e.max_abs.size() );
-            const auto hv   = lastN( e.max_abs, (size_t)n_win );
-            const std::string plt_id = "##mstat_" + e.label;
-            if ( ImPlot::BeginPlot( plt_id.c_str(), ImVec2( -1, 45 ),
-                                    ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
-                                    ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect ) ) {
-                ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_AutoFit );
-                ImPlotSpec _s; _s.LineColor = ImVec4( 0.3f, 0.9f, 0.7f, 1.f );
-                ImPlot::PlotLine( "##mstat_hm", hv.data(), (int)hv.size(), 1.0, 0.0, _s );
-                ImPlot::EndPlot();
+            if ( e.max_abs.empty() ) {
+                ImGui::TextUnformatted( e.label.c_str() );
+                rightAligned( "n/a", &dim_col );
+                ImGui::TextDisabled( "No samples yet." );
+                ImGui::PopID();
+                sectionCardEnd();
+                continue;
             }
+
+            ImGui::TextUnformatted( e.label.c_str() );
+            {
+                char head[96];
+                snprintf( head, sizeof( head ), "|z|max=%.3e   mean=%.3e",
+                          e.max_abs.back(), e.mean_abs.back() );
+                rightAligned( head, &dim_col );
+            }
+
+            // 2x3 metric grid: readable at a glance, unlike the old single line.
+            if ( ImGui::BeginTable( "##mtx_metrics", 3,
+                                    ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings ) ) {
+                const auto cell = []( const char* label, const char* value ) {
+                    ImGui::TableNextColumn();
+                    ImGui::TextDisabled( "%s", label );
+                    ImGui::TextUnformatted( value );
+                };
+                char buf[4][48];
+                snprintf( buf[0], sizeof( buf[0] ), "%.3e", e.max_abs.back() );
+                snprintf( buf[1], sizeof( buf[1] ), "%.3e", e.max_abs2.back() );
+                snprintf( buf[2], sizeof( buf[2] ), "%.3e", e.mean_abs.back() );
+                cell( "|z| max", buf[0] );
+                cell( "|z|^2 max", buf[1] );
+                cell( "mean |z|", buf[2] );
+
+                ImGui::TableNextRow();
+                snprintf( buf[0], sizeof( buf[0] ), "%.3e .. %.3e", e.min_re.back(), e.max_re.back() );
+                snprintf( buf[1], sizeof( buf[1] ), "%.3e .. %.3e", e.min_im.back(), e.max_im.back() );
+                snprintf( buf[2], sizeof( buf[2] ), "%d", (int)e.max_abs.size() );
+                cell( "Re range", buf[0] );
+                cell( "Im range", buf[1] );
+                cell( "samples", buf[2] );
+                ImGui::EndTable();
+            }
+
+            if ( show_matrix_history_ ) {
+                const int  n_win = std::min( (int)matrix_hist_window_, (int)e.max_abs.size() );
+                const auto hv    = lastN( e.max_abs, (size_t)n_win );
+                const auto hlo   = lastN( e.min_re, (size_t)n_win );
+                if ( ImPlot::BeginPlot( "##mstat", ImVec2( -1, 70 ),
+                                        ImPlotFlags_NoTitle | ImPlotFlags_NoLegend |
+                                        ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMenus ) ) {
+                    ImPlot::SetupAxes( nullptr, nullptr, ImPlotAxisFlags_NoDecorations,
+                                       ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_AutoFit );
+                    ImPlotSpec s; s.LineColor = ImVec4( 0.3f, 0.9f, 0.7f, 1.f ); s.LineWeight = 1.3f;
+                    ImPlot::PlotLine( "##mstat_hm", hv.data(), (int)hv.size(), 1.0, 0.0, s );
+                    ImPlot::EndPlot();
+                }
+                (void)hlo;
+            }
+
+            ImGui::PopID();
         }
+        sectionCardEnd();
     }
+
+    if ( shown == 0 )
+        ImGui::TextDisabled( "No matrix matches the filter." );
 
     ImGui::EndChild();
 }

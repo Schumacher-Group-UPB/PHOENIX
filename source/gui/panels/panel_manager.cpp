@@ -104,8 +104,8 @@ void PanelManager::updateDirty( GuiContext& ctx ) {
         if ( !ctx.matrices.validIndex( p.selected ) ) { p.needs_redraw = false; continue; }
         const auto& desc = ctx.matrices[p.selected];
         if ( !desc.available ) { p.needs_redraw = false; continue; }
-        p.needs_redraw = false;
-        blitLive( ctx, p, desc );
+        // Retry next frame if the solver held the display mutex mid-publish.
+        p.needs_redraw = !blitLive( ctx, p, desc );
     }
 }
 
@@ -138,26 +138,34 @@ void PanelManager::update( GuiContext& ctx, MatrixPanel& p ) {
         if ( p.download_counter++ % cadence != 0 && !p.needs_redraw ) return;
     }
 
-    // A full refresh supersedes any pending one-shot request.
+    // A full refresh supersedes any pending one-shot request. A busy display
+    // mutex means the solver is publishing a frame: skip the rebuild instead of
+    // blocking the render thread, and keep needs_redraw so the next frame
+    // retries (the mirror serial is consumed either way, so this cannot spin).
     p.needs_redraw = false;
-    blitLive( ctx, p, desc );
+    if ( !blitLive( ctx, p, desc ) ) p.needs_redraw = true;
 }
 
-void PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc ) {
+bool PanelManager::blitLive( GuiContext& ctx, MatrixPanel& p, const MatrixDescriptor& desc ) {
     ColorPalette& cp = ctx.colormaps.resolve( p.colormap_idx, isPhase( p.display_mode ) );
 
     // Use getDisplayData() instead of getHostPtr(): the GUI must not trigger a
     // device read from its own thread, and a multi-group envelope matrix must be
     // shown as the sum over its groups, not as group 0 alone. The mirror is
-    // refreshed on the solver thread under the same display mutex.
-    auto lock = ctx.solver_ctl.displayLock();
+    // refreshed on the solver thread under the same display mutex. The lock is
+    // taken non-blocking: a solver publishing a frame must never freeze the GUI.
+    std::unique_lock<std::mutex> lock;
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return false;
     if ( desc.complex_mat ) {
         const auto& hd = desc.complex_mat->getDisplayData();
         blit<Type::complex>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
     } else if ( desc.real_mat ) {
         const auto& hd = desc.real_mat->getDisplayData();
         blit<Type::real>( p, hd.data(), hd.size(), cp, /*append_history=*/true );
+    } else {
+        return false;
     }
+    return true;
 }
 
 void PanelManager::refreshResultIfDirty( GuiContext& ctx, MatrixPanel& p ) {

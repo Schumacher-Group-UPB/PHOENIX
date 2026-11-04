@@ -355,7 +355,7 @@ void SnapshotCompareWindow::renderFieldCanvas( GuiContext& ctx, PixelImage& img,
         const float frac_c = std::clamp( ( mouse.x - img_cursor.x ) / std::max( 1.f, layout.img_size.x ), 0.f, 1.f );
         const float frac_r = std::clamp( ( mouse.y - img_cursor.y ) / std::max( 1.f, layout.img_size.y ), 0.f, 1.f );
         const int   ci = std::clamp( (int)( ( pan_u_ + frac_c * cur_uv ) * img.width ), 0, img.width - 1 );
-        const int   ri = std::clamp( (int)( ( pan_v_ + frac_r * cur_uv ) * img.height ), 0, img.height - 1 );
+        const int   ri = screenVToRow( pan_v_ + frac_r * cur_uv, img.height );
         if ( !data.empty() ) {
             const size_t idx = (size_t)ri * img.width + ci;
             const double val = complexComponent( data[idx], mode );

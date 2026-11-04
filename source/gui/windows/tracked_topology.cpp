@@ -81,7 +81,8 @@ void TrackedTopologySeries::sample( GuiContext& ctx ) {
     auto* eng = ctx.analysisEngine();
     if ( !eng ) return;
 
-    auto lk = ctx.solver_ctl.displayLock();
+    std::unique_lock<std::mutex> lk;
+    if ( !ctx.solver_ctl.lockDisplay( lk ) ) return; // solver publishing; retry next frame
     for ( auto& tr : tracks ) {
         if ( tr.engine_idx < 0 ) continue;
         PHOENIX::Analysis::TopologySeriesView v;

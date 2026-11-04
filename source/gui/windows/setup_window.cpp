@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include "imgui.h"
+#include "imspinner.h"
 
 #include "backend/backend.hpp"
 #include "compute/device.hpp"
@@ -815,15 +816,28 @@ void SetupWindow::renderConfigureTab( GuiContext& ctx ) {
     attachTooltip( "Parse and range-check this configuration without starting anything." );
 
     ImGui::SameLine();
-    if ( accentButton( "Launch", ImVec2( 110.f, 0.f ) ) ) {
-        // Deferred on purpose: honouring it here would replace the session — and
-        // therefore the SystemParameters this very render call is reading — from
-        // inside the frame that is drawing it. GuiApp consumes it at the same
-        // boundary it consumes pending_stop.
-        ctx.pending_launch = effective;
-        have_report_       = false;
+    {
+        // A launch now builds its session on a worker thread; the window stays
+        // interactive, and Launch is disabled until the result is adopted.
+        ScopedDisabled lock( ctx.launch_busy );
+        if ( accentButton( ctx.launch_busy ? "Launching..." : "Launch", ImVec2( 110.f, 0.f ) ) ) {
+            // Deferred on purpose: honouring it here would replace the session — and
+            // therefore the SystemParameters this very render call is reading — from
+            // inside the frame that is drawing it. GuiApp consumes it at the same
+            // boundary it consumes pending_stop.
+            ctx.pending_launch = effective;
+            have_report_       = false;
+        }
     }
     attachTooltip( "Validate, build a fresh session from this runstring and start it." );
+    if ( ctx.launch_busy ) {
+        ImGui::SameLine();
+        ImGui::TextDisabled( "%s", ctx.launch_stage && *ctx.launch_stage ? ctx.launch_stage
+                                                                        : "Preparing run..." );
+        ImGui::SameLine();
+        const ImColor spin_col( Theme::accent() );
+        ImSpinner::SpinnerDots( "##launch_spin", &launch_spinner_, 4.f, 2.f, spin_col, 1.6f, 8 );
+    }
 
     if ( have_report_ ) {
         ImGui::Separator();

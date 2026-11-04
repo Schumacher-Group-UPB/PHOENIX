@@ -11,11 +11,14 @@
 #ifdef SFML_RENDER
 
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include "imgui.h"
 #include "imgui-SFML.h"
@@ -55,6 +58,26 @@
 namespace PHOENIX::Gui {
 
 namespace {
+
+/**
+ * @brief Wall-clock stage timer for the launch path.
+ *
+ * Launch used to be one opaque synchronous block; these lines make a slow
+ * launch attributable at a glance ("Launch: initializeSolver 1420.3 ms") instead
+ * of guessing. They run once per launch, so the log cost is irrelevant.
+ */
+struct StageTimer {
+    const char*                            name;
+    std::chrono::steady_clock::time_point  t0 = std::chrono::steady_clock::now();
+    explicit StageTimer( const char* n ) : name( n ) {}
+    ~StageTimer() {
+        const double ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t0 ).count();
+        if ( ms >= 5.0 )
+            PHOENIX::print::info( std::string( "Launch: " ) + name + " " +
+                                  PHOENIX::CLIO::to_str( ms ) + " ms" );
+    }
+};
 
 // Normalise a matrix name (lowercase, strip _/space/-) so a CLI analysis spec
 // can name a matrix by its declared name or its display label.
@@ -119,6 +142,13 @@ class GuiApp {
     SimulationSession& session() { return *session_; }
 
     ~GuiApp() {
+        // A launch still building on the worker must be joined before anything
+        // it touches is torn down; an un-consumed future destroys the finished
+        // session itself (its destructor halts + releases the solver).
+        if ( launch_job_ ) {
+            if ( launch_job_->thread.joinable() ) launch_job_->thread.join();
+            launch_job_.reset();
+        }
         // Popouts first: destroying the main surface must not leave other
         // ImGui-SFML contexts registered behind it. The offscreen capture
         // surface goes with them (it restores the main context on teardown).
@@ -166,6 +196,11 @@ class GuiApp {
         // user is one Import away from continuing a saved run.
         if ( project_directive_.verb == ProjectDirective::Verb::Import )
             ctx_.goto_setup_project_tab = true;
+
+        // The boot session may already have a solver (`-start`), but its worker
+        // thread is started by GuiMode::run AFTER this GUI exists: the per-frame
+        // refresh in doFrame() is what keeps SolverControl's "worker live" flag
+        // in step, so nothing is set here.
 
         // The boot session exists but usually has NO solver: GuiMode::run only
         // initializes one when -start was given. onSessionLaunched() handles both
@@ -420,7 +455,9 @@ class GuiApp {
 
         // --- 5. Unbind the solver from the pause/dirty protocol -----------
         // After this every SolverControl call is a no-op instead of a call
-        // through a pointer that is about to dangle.
+        // through a pointer that is about to dangle. Clearing the thread flag
+        // first means no pause request can wait for a worker that is already gone.
+        solver_ctl_.setThreadRunning( false );
         solver_ctl_.detachSolver();
 
         // --- 6. Destroy the solver ----------------------------------------
@@ -439,19 +476,44 @@ class GuiApp {
                              "Solver released. Panels, plots and tracked series are kept as results." );
     }
 
-    // Replace the session with a fresh one built from `runstring`.
-    //
-    // Called from the SAME frame boundary as onSessionStopped(), and for a
-    // stronger version of the same reason: this destroys the previous
-    // SystemParameters, which every window holds references into (envelope
-    // source_env pointers, the matrix registry's labels, the parameter editor's
-    // live values). Doing it mid-render is a use-after-free.
-    //
-    // Nothing is destroyed until the replacement is fully built: the candidate is
-    // parsed and range-checked first, and only a solver that actually
-    // initialized causes the swap. A rejected launch leaves the current session
-    // — including a finished run's retained results — completely untouched.
-    void applyLaunch( const std::string& runstring ) {
+    /** @brief Outcome of a launch built on the worker thread. */
+    struct LaunchResult {
+        std::unique_ptr<SimulationSession> session;  ///< built session, or null on failure
+        std::string                        error;    ///< failure message (when session is null)
+    };
+
+    /**
+     * @brief A launch in flight.
+     *
+     * initializeSolver() does device selection, kernel warm-up and the initial
+     * matrix dump — seconds of blocking work that used to run on the render
+     * thread and froze the window for its whole duration. Only that part runs on
+     * the worker; everything that touches GUI state (registries, layouts,
+     * panels, notifications) runs on the render thread in finishLaunch(), at a
+     * frame boundary.
+     */
+    struct LaunchJob {
+        std::thread   thread;
+        std::promise<LaunchResult> promise;
+        std::future<LaunchResult>  future;
+        std::vector<std::string>   warnings; ///< validator notes, kept for finishLaunch
+    };
+
+    /**
+     * @brief Start building a session from @p runstring on the launch thread.
+     *
+     * Parsing/validation stays on THIS thread on purpose: it is cheap, it gives
+     * immediate feedback, and it is what swaps the process-global active system
+     * document (System::selectActiveSystem), which every rendering window reads
+     * each frame — so it must never run concurrently with a frame. Only the
+     * expensive part (device init, JIT warm-up, the initial matrix dump) runs on
+     * the worker, and the worker never touches GuiApp state: the result travels
+     * back through the promise, whose future readiness is the happens-before
+     * edge for every field of LaunchResult.
+     */
+    void startLaunch( const std::string& runstring ) {
+        if ( launch_job_ ) return; // one launch at a time
+
         LaunchCandidate cand = prepareLaunch( runstring );
         if ( !cand.ok() ) {
             windows_.setup.setLaunchReport( false, cand.errors, cand.warnings );
@@ -461,17 +523,66 @@ class GuiApp {
             return;
         }
 
-        // Adopt the already-parsed parameters rather than re-parsing the same
-        // runstring: parsing is what created the workspace directory and printed
-        // the startup banner, and doing it twice would do both twice.
-        auto next = std::make_unique<SimulationSession>( std::move( cand.system ) );
-        if ( !next->initializeSolver() ) {
-            const std::string err = next->error();
-            windows_.setup.setLaunchReport( false, { "Solver initialization failed: " + err }, {} );
-            notifications_.push( NotificationLevel::Error, "Launch failed", err );
-            return; // `next` dies here; the current session never moved
-        }
+        launch_job_           = std::make_unique<LaunchJob>();
+        launch_job_->warnings = cand.warnings;
+        launch_job_->future   = launch_job_->promise.get_future();
+        launch_t0_            = std::chrono::steady_clock::now();
+        ctx_.launch_busy      = true;
+        ctx_.launch_stage     = "Building solver...";
 
+        LaunchJob* job = launch_job_.get();
+        // Adopt the already-parsed parameters rather than re-parsing: parsing
+        // created the workspace directory and printed the startup banner.
+        auto params = std::move( cand.system );
+        job->thread = std::thread( [job, params = std::move( params )]() mutable {
+            LaunchResult res;
+            try {
+                auto next = std::make_unique<SimulationSession>( std::move( params ) );
+                if ( next->initializeSolver() ) res.session = std::move( next );
+                else                            res.error   = next->error();
+            } catch ( const std::exception& e ) {
+                res.session.reset();
+                res.error = e.what();
+            } catch ( ... ) {
+                res.session.reset();
+                res.error = "unknown (non-std::exception)";
+            }
+            job->promise.set_value( std::move( res ) );
+        } );
+    }
+
+    /** @brief Consume a finished launch job; finish the launch on this thread. */
+    void pollLaunchJob() {
+        if ( !launch_job_ ) return;
+        LaunchJob& job = *launch_job_;
+        if ( job.future.wait_for( std::chrono::milliseconds( 0 ) ) != std::future_status::ready )
+            return;
+
+        LaunchResult       res      = job.future.get();
+        std::vector<std::string> warnings = std::move( job.warnings );
+        if ( job.thread.joinable() ) job.thread.join();
+        launch_job_.reset();
+        ctx_.launch_busy  = false;
+        ctx_.launch_stage = "";
+
+        if ( !res.session ) {
+            const std::string err = res.error.empty() ? "Configuration is invalid." : res.error;
+            windows_.setup.setLaunchReport( false, { err }, std::move( warnings ) );
+            notifications_.push( NotificationLevel::Error, "Launch failed", err );
+            return;
+        }
+        finishLaunch( std::move( res.session ), std::move( warnings ) );
+    }
+
+    // Adopt the session the launch thread built: everything from here on touches
+    // GUI state, so it all runs on the render thread at a frame boundary.
+    //
+    // Called from the SAME frame boundary as onSessionStopped(), and for a
+    // stronger version of the same reason: the swap destroys the previous
+    // SystemParameters, which every window holds references into (envelope
+    // source_env pointers, the matrix registry's labels, the parameter editor's
+    // live values). Doing it mid-render is a use-after-free.
+    void finishLaunch( std::unique_ptr<SimulationSession> next, std::vector<std::string> warnings ) {
         // Additive "Export at end": register the session's end-of-run .phoenix
         // write with the GUI extras provider so a full archive is produced
         // (headless never registers one).
@@ -510,8 +621,11 @@ class GuiApp {
         // and onSessionLaunched() below must run before anything renders again.
         // They do: this is a frame boundary with no ImGui frame open on any
         // surface.
-        owned_session_ = std::move( next );
-        session_       = owned_session_.get();
+        {
+            StageTimer stage( "session swap" );
+            owned_session_ = std::move( next );
+            session_       = owned_session_.get();
+        }
 
         ctx_.session = session_;
         solver_ctl_.attachSystem( session_->system() );
@@ -521,7 +635,10 @@ class GuiApp {
 
         // Rebuilds the matrix/envelope registries against the new solver, seeds
         // the staging from the new parameters and sets the mode.
-        onSessionLaunched();
+        {
+            StageTimer stage( "session registries" );
+            onSessionLaunched();
+        }
 
         // An import restores the GUI-only members (layout/snapshots/timeline)
         // AFTER the registries are rebuilt, and before the worker starts. The
@@ -562,14 +679,23 @@ class GuiApp {
             setup_.import_staged = false;
         }
 
-        windows_.setup.setLaunchReport( true, {}, cand.warnings );
+        windows_.setup.setLaunchReport( true, {}, std::move( warnings ) );
         session_->startThread();
+        // The worker is live from here on: pause requests must park it again.
+        solver_ctl_.setThreadRunning( true );
 
         // An import-and-run-now resumes the run; pause it so the restored
         // matrices/layout can be inspected first, unless the process was launched
         // with -start.
         if ( import_restore )
             solver_ctl_.setPaused( !session_->system().start_immediately );
+
+        {
+            const double ms = std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - launch_t0_ ).count();
+            PHOENIX::print::info( "Launch: session running " + PHOENIX::CLIO::to_str( ms ) +
+                                  " ms after the request" );
+        }
 
         notifications_.push( NotificationLevel::Info, "Run started",
                              setup_.start_paused ? "Solver created; paused before the first step."
@@ -730,7 +856,7 @@ class GuiApp {
     // is the base, overlaid by the boot CLI tokens (CLI > project), and the
     // Setup's own staged structural edits win at launch. `run_now` also composes
     // the launch runstring (import base + Setup overrides) and raises the
-    // pending launch, so applyLaunch restores the saved matrices/state.
+    // pending launch, so finishLaunch() restores the saved matrices/state.
     // Otherwise only the staged state + diff panel are populated.
     void stageProjectImport( const SetupImportRequest& req, bool run_now ) {
         PHOENIX::PhoenixLoadData project;
@@ -931,7 +1057,7 @@ class GuiApp {
     // GUI to destroy it last), while every session a Launch creates belongs here.
     // session_ points at whichever is current, owned_session_ holds the ones this
     // object made. Assigning owned_session_ is what retires the previous
-    // GUI-created session — see applyLaunch() for the ordering that makes that
+    // GUI-created session - see finishLaunch() for the ordering that makes that
     // safe.
     SimulationSession*                 session_ = nullptr;
     std::unique_ptr<SimulationSession> owned_session_;
@@ -992,6 +1118,11 @@ class GuiApp {
     // CLI analysis specs registered into the GUI models once (see
     // registerCliAnalysis). Prevents duplicates across a relaunch.
     bool cli_analysis_registered_ = false;
+
+    // A launch being built on the worker thread (see startLaunch/pollLaunchJob).
+    // At most one at a time; the Setup window disables Launch while it runs.
+    std::unique_ptr<LaunchJob>            launch_job_;
+    std::chrono::steady_clock::time_point launch_t0_{}; ///< when the request was raised
 
     // Load a layout file, logging any warnings once (shared by init()'s
     // auto-load and doFrame's pending-load).
@@ -1054,6 +1185,14 @@ class GuiApp {
             ctx_.frame = { st.display_t.load(), st.display_elapsed.load(), st.display_iteration.load(),
                            st.display_mirror_serial.load( std::memory_order_acquire ) };
         }
+
+        // Keep SolverControl's "worker live" flag in step. startThread() flips the
+        // session to Running; join() folds a finished thread to Finished. Without
+        // this an edit could either wait 2 s for a thread that is not there yet
+        // (build phase) or mutate memory while the worker is still iterating.
+        solver_ctl_.setThreadRunning( session_->hasSolver()
+                                      && session_->state() == SimulationSession::State::Running
+                                      && !session_->threadFinished() );
 
         // Update texture data and tracked series (skip when paused).
         // Also skipped without a solver: there is no new data after a stop, and
@@ -1128,7 +1267,7 @@ class GuiApp {
         // Capture a pending layout save after Render so the imgui.ini snapshot
         // reflects the finished frame's window geometry.
         if ( ctx_.pending_save_layout ) {
-            saveLayout( *ctx_.pending_save_layout, ctx_ );
+            (void)saveLayout( *ctx_.pending_save_layout, ctx_ );
             ctx_.pending_save_layout.reset();
         }
         // Same boundary for a project save: captureLayout() (above) sees the
@@ -1173,15 +1312,21 @@ class GuiApp {
                 onSessionStopped();
         }
 
+        // Poll the launch worker. Its result is adopted HERE, at the same boundary
+        // as the stop: the swap replaces the session (and every SystemParameters
+        // reference a window holds), which is only safe with no ImGui frame open
+        // on any surface. The build itself ran off-thread, so the window stayed
+        // responsive while it happened.
+        pollLaunchJob();
+
         // Consume the pending launch request. Same boundary, and after the stop:
-        // as a stop should act on the already-stopped state. applyLaunch()
-        // REPLACES the session, so every reference a window holds into the old
-        // SystemParameters dies here — which is only safe because no ImGui frame
-        // is open on any surface at this point.
+        // as a stop should act on the already-stopped state. startLaunch() only
+        // kicks off the worker; finishLaunch() performs the swap in a later
+        // pollLaunchJob() once the session is built.
         if ( ctx_.pending_launch ) {
             const std::string runstring = *ctx_.pending_launch;
             ctx_.pending_launch.reset();
-            applyLaunch( runstring );
+            startLaunch( runstring );
         }
 
         // Consume a pending Setup project import. Same frame boundary as the

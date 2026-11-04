@@ -41,9 +41,9 @@ void commitHistoryRegion( GuiContext& ctx, MatrixPanel& p, ImVec2 img_cursor, Im
         const float frac_c = ( pt.x - img_cursor.x ) / img_size.x;
         const float frac_r = ( pt.y - img_cursor.y ) / img_size.y;
         const float u      = std::clamp( p.pan_u + frac_c * uv_size, 0.f, 1.f );
-        const float v      = std::clamp( p.pan_v + frac_r * uv_size, 0.f, 1.f );
         const int   ci     = std::max( 0, std::min( w - 1, (int)( u * w ) ) );
-        const int   ri     = std::max( 0, std::min( h - 1, (int)( v * h ) ) );
+        // Screen V counts from the top of the y-up image; the data row is its flip.
+        const int   ri     = screenVToRow( p.pan_v + frac_r * uv_size, h );
         const int   sc     = fftShiftCoord( ci, w, p.fft_shift );
         const int   sr     = fftShiftCoord( ri, h, p.fft_shift );
         return std::pair<int, int>{ sc, sr };
@@ -163,8 +163,11 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
 
     if ( !p.image.tex ) return;
 
-    // UV viewport with SFML Y-flip (SFML textures have origin at bottom-left)
-    // pan_v=0 → top of image → SFML UV v=1; pan_v=1 → bottom → SFML UV v=0
+    // UV viewport for the matrix image. The texture uploads with data row 0
+    // first (row 0 = physical y = -L/2); drawing the quad V-flipped puts row 0
+    // at the BOTTOM of the image, i.e. +y points up. Every screen<->row mapping
+    // below must therefore go through rowToScreenV()/screenVToRow() (see
+    // image_overlays.hpp) so overlays land on the pixels they describe.
     const float  uv_size = 1.0f / p.zoom_scale;
     const ImVec2 uv0( p.pan_u,            1.0f - p.pan_v            );
     const ImVec2 uv1( p.pan_u + uv_size,  1.0f - p.pan_v - uv_size );
@@ -247,7 +250,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const float fc  = ( pt.x - img_cursor.x ) / img_size.x;
         const float fr  = ( pt.y - img_cursor.y ) / img_size.y;
         const int   ci  = std::clamp( (int)( ( p.pan_u + fc * uv2 ) * p.image.width ), 0, p.image.width - 1 );
-        const int   ri  = std::clamp( (int)( ( p.pan_v + fr * uv2 ) * p.image.height ), 0, p.image.height - 1 );
+        const int   ri  = screenVToRow( p.pan_v + fr * uv2, p.image.height );
         oc   = fftShiftCoord( ci, p.image.width, p.fft_shift );
         orow = fftShiftCoord( ri, p.image.height, p.fft_shift );
     };
@@ -256,7 +259,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const int   dr  = fftShiftCoord( src_r, p.image.height, p.fft_shift );
         const float uv2 = 1.0f / p.zoom_scale;
         sx = img_cursor.x + ( ( ( dc + 0.5f ) / (float)p.image.width - p.pan_u ) / uv2 ) * img_size.x;
-        sy = img_cursor.y + ( ( ( dr + 0.5f ) / (float)p.image.height - p.pan_v ) / uv2 ) * img_size.y;
+        sy = img_cursor.y + ( ( rowToScreenV( dr, p.image.height ) - p.pan_v ) / uv2 ) * img_size.y;
     };
     const auto cellToPhys = [&]( int c, int r ) {
         return std::pair<double, double>{ ( c + 0.5 ) * (double)sys.p.dx - 0.5 * (double)sys.p.L_x,
@@ -275,7 +278,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         // Value preview: read the live host mirror at the hovered source cell.
         double val = 0.0;
         bool   ok  = false;
-        if ( auto lock = ctx.solver_ctl.displayLock(); ctx.matrices.validIndex( p.selected ) ) {
+        std::unique_lock<std::mutex> lock;
+        if ( ctx.matrices.validIndex( p.selected ) && ctx.solver_ctl.lockDisplay( lock ) ) {
             const auto& desc = ctx.matrices[p.selected];
             const std::size_t idx = (std::size_t)r * (std::size_t)p.image.width + (std::size_t)c;
             if ( desc.complex_mat ) {
@@ -398,7 +402,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             const float reg_uv = 1.0f / p.zoom_scale;
             const auto toScreen = [&]( int c, int r ) {
                 const float u = ( c + 0.5f ) / (float)w;
-                const float v = ( r + 0.5f ) / (float)h;
+                const float v = rowToScreenV( r, h );
                 return ImVec2( img_cursor.x + ( ( u - p.pan_u ) / reg_uv ) * img_size.x,
                                img_cursor.y + ( ( v - p.pan_v ) / reg_uv ) * img_size.y );
             };
@@ -435,8 +439,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const float  cur_uv = 1.0f / p.zoom_scale;
         const int    ci     = std::max( 0, std::min( p.image.width - 1,
                                                      (int)( ( p.pan_u + frac_c * cur_uv ) * p.image.width ) ) );
-        const int    ri     = std::max( 0, std::min( p.image.height - 1,
-                                                     (int)( ( p.pan_v + frac_r * cur_uv ) * p.image.height ) ) );
+        const int    ri     = screenVToRow( p.pan_v + frac_r * cur_uv, p.image.height );
         const std::size_t idx_px = (std::size_t)fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
 
         double val = 0.0;
@@ -468,24 +471,29 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const float  frac_r = ( mpos.y - img_cursor.y ) / img_size.y;
         const float  cur_uv = 1.0f / p.zoom_scale;
         const float  tex_u  = p.pan_u + frac_c * cur_uv;
-        const float  tex_v  = p.pan_v + frac_r * cur_uv;
         const int    ci     = std::max( 0, std::min( p.image.width - 1, (int)( tex_u * p.image.width ) ) );
-        const int    ri     = std::max( 0, std::min( p.image.height - 1, (int)( tex_v * p.image.height ) ) );
+        const int    ri     = screenVToRow( p.pan_v + frac_r * cur_uv, p.image.height );
 
         // Host data is written by the solver thread under display_mutex — read
-        // it under the same lock (see panel_manager.cpp blit comment).
+        // it under the same lock (see panel_manager.cpp blit comment). Non-
+        // blocking: a hover readout must never freeze the frame.
         double val = 0.0;
-        if ( auto lock = ctx.solver_ctl.displayLock(); is_complex && desc.complex_mat ) {
-            const auto& hd = desc.complex_mat->getDisplayData();
-            if ( !hd.empty() ) {
-                const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
-                val = complexComponent( hd[idx_px], p.display_mode );
-            }
-        } else if ( desc.real_mat ) {
-            const auto& hd = desc.real_mat->getDisplayData();
-            if ( !hd.empty() ) {
-                const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
-                val = (double)hd[idx_px];
+        {
+            std::unique_lock<std::mutex> lock;
+            if ( ctx.solver_ctl.lockDisplay( lock ) ) {
+                if ( is_complex && desc.complex_mat ) {
+                    const auto& hd = desc.complex_mat->getDisplayData();
+                    if ( !hd.empty() ) {
+                        const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
+                        val = complexComponent( hd[idx_px], p.display_mode );
+                    }
+                } else if ( desc.real_mat ) {
+                    const auto& hd = desc.real_mat->getDisplayData();
+                    if ( !hd.empty() ) {
+                        const int idx_px = fftShiftIndex( ri, ci, p.image.width, p.image.height, p.fft_shift );
+                        val = (double)hd[idx_px];
+                    }
+                }
             }
         }
 
@@ -503,7 +511,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const int dc = fftShiftCoord( tp.col, p.image.width, p.fft_shift );
         const int dr = fftShiftCoord( tp.row, p.image.height, p.fft_shift );
         const float u  = ( dc + 0.5f ) / (float)p.image.width;
-        const float v  = ( dr + 0.5f ) / (float)p.image.height;
+        const float v  = rowToScreenV( dr, p.image.height );
         const float frac_c = ( u - p.pan_u ) / uv_size;
         const float frac_r = ( v - p.pan_v ) / uv_size;
         const float sx = img_cursor.x + frac_c * img_size.x;
@@ -540,9 +548,8 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const float  rfrac_r = ( rmouse.y - img_cursor.y ) / img_size.y;
         const float  rcur_uv = 1.0f / p.zoom_scale;
         const float  rtex_u  = p.pan_u + rfrac_c * rcur_uv;
-        const float  rtex_v  = p.pan_v + rfrac_r * rcur_uv;
         const int    rci = std::max( 0, std::min( p.image.width - 1, (int)( rtex_u * p.image.width ) ) );
-        const int    rri = std::max( 0, std::min( p.image.height - 1, (int)( rtex_v * p.image.height ) ) );
+        const int    rri = screenVToRow( p.pan_v + rfrac_r * rcur_uv, p.image.height );
         // Undo fft_shift so stored coords are always in original-matrix space
         const int    src_ri = fftShiftCoord( rri, p.image.height, p.fft_shift );
         const int    src_ci = fftShiftCoord( rci, p.image.width, p.fft_shift );
@@ -595,7 +602,7 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
             const int   mdc = fftShiftCoord( mtp.col, p.image.width, p.fft_shift );
             const int   mdr = fftShiftCoord( mtp.row, p.image.height, p.fft_shift );
             const float mu  = ( mdc + 0.5f ) / (float)p.image.width;
-            const float mv  = ( mdr + 0.5f ) / (float)p.image.height;
+            const float mv  = rowToScreenV( mdr, p.image.height );
             const float mx  = mini.p0.x + mu * mini.dim;
             const float my  = mini.p0.y + mv * mini.dim;
             if ( mx < mini.p0.x || mx > mini.p1.x || my < mini.p0.y || my > mini.p1.y ) continue;
@@ -712,7 +719,10 @@ void renderMatrixPanelImage2D( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
         const std::string& matname = ctx.matrices[p.selected].name;
         const auto physToScreen = [&]( double px, double py, float& sx, float& sy ) {
             const float u  = (float)( ( px + 0.5 * (double)sys.p.L_x ) / (double)sys.p.L_x );
-            const float vv = (float)( ( py + 0.5 * (double)sys.p.L_y ) / (double)sys.p.L_y );
+            // Physical +y points UP on screen: the data row grows with y, and the
+            // row -> screen mapping is flipped (see rowToScreenV).
+            const float rr = (float)( ( py + 0.5 * (double)sys.p.L_y ) / (double)sys.p.L_y );
+            const float vv = 1.0f - rr;
             sx = img_cursor.x + ( ( u - p.pan_u ) / uv_size ) * img_size.x;
             sy = img_cursor.y + ( ( vv - p.pan_v ) / uv_size ) * img_size.y;
         };

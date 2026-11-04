@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <cstddef>
 #include <cstdio>
+#include <mutex>
 #include <vector>
 #include "implot.h"
 #include "solver/solver.hpp"
@@ -164,9 +165,12 @@ void renderMatrixPanelLineCut( GuiContext& ctx, MatrixPanel& p, ImVec2 avail ) {
                 fillSlices( nullptr, p.result_real.data() );
             }
         } else {
-            // Host data is written by the solver thread under display_mutex —
+            // Host data is written by the solver thread under display_mutex -
             // read it under the same lock (see panel_manager.cpp blit comment).
-            auto lock = ctx.solver_ctl.displayLock();
+            // Non-blocking: skip this frame's cut while a solver frame publishes
+            // rather than freezing the GUI.
+            std::unique_lock<std::mutex> lock;
+            if ( !ctx.solver_ctl.lockDisplay( lock ) ) return;
             const auto& desc = ctx.matrices[p.selected];
             const Type::complex* cdata = nullptr;
             const Type::real*    rdata = nullptr;

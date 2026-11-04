@@ -19,6 +19,35 @@
 namespace PHOENIX::Gui {
 
 /**
+ * @brief Data row -> vertical texture coordinate, for the matrix-image family.
+ *
+ * THE single place the matrix view's orientation convention lives. Matrix layers
+ * (the 2D panel, the envelope preview, the snapshot comparison) upload their
+ * texels with data row 0 first (row 0 = physical y = -L/2) and then draw the
+ * quad V-flipped, so on screen row 0 is the BOTTOM of the image and +y points
+ * up. Every overlay, hit test, region picker and readout therefore has to go
+ * through these two helpers:
+ *
+ *   screen V (0 = top of the image) = rowToScreenV( row, height )
+ *   data row                       = screenVToRow( v, height )
+ *
+ * (Before the PixelImage refactor from an sf::RenderTexture to a plain
+ * sf::Texture these lived implicitly in the render-texture V inversion; keeping
+ * them here means the image and the overlays cannot drift again.)
+ */
+[[nodiscard]] inline float rowToScreenV( int row, int height ) {
+    if ( height <= 0 ) return 0.f;
+    return 1.0f - ( (float)row + 0.5f ) / (float)height;
+}
+
+/** @brief Screen V (0 = top of the image) -> data row, clamped to the grid. */
+[[nodiscard]] inline int screenVToRow( float v, int height ) {
+    if ( height <= 0 ) return 0;
+    const int r = (int)( ( 1.0f - v ) * (float)height );
+    return std::clamp( r, 0, height - 1 );
+}
+
+/**
  * @brief Minimap geometry returned by the overlay helpers, so callers can draw extra
  * markers on top (e.g. tracked-point dots).
  */
@@ -41,11 +70,14 @@ inline MinimapRect drawMinimap( ImDrawList* dl, ImTextureID tex_id,
     const ImVec2 mini_p1( mini_p0.x + mini_dim,         mini_p0.y + mini_dim );
 
     dl->AddRectFilled( mini_p0, mini_p1, IM_COL32( 0, 0, 0, 160 ) );
-    // Full-texture thumbnail (Y-flipped to match main view orientation)
+    // Full-texture thumbnail. The quad is drawn V-flipped exactly like the main
+    // image, so data row 0 (physical y = -L/2) sits at the BOTTOM here too.
     dl->AddImage( tex_id, mini_p0, mini_p1, ImVec2( 0, 1 ), ImVec2( 1, 0 ) );
     dl->AddRect( mini_p0, mini_p1, IM_COL32( 180, 180, 180, 200 ) );
 
-    // Viewport rectangle showing the currently visible region
+    // Viewport rectangle showing the currently visible region. Both this
+    // thumbnail and the main image are drawn V-flipped, so pan_v (a fraction
+    // from the TOP of the image) maps straight onto the thumbnail's y axis.
     const ImVec2 vp_p0( mini_p0.x + pan_u * mini_dim,
                         mini_p0.y + pan_v * mini_dim );
     const ImVec2 vp_p1( mini_p0.x + ( pan_u + cur_uv ) * mini_dim,

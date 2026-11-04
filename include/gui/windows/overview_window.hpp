@@ -14,6 +14,7 @@
 
 #include "gui/core/window_frame.hpp"
 #include "gui/panels/matrix_panel_state.hpp"
+#include "gui/widgets/plot_controls.hpp"
 
 namespace PHOENIX {
 class SystemParameters;
@@ -35,7 +36,7 @@ struct EnvelopeHistory {
     std::deque<float> values;       ///< |temporal_envelope| (abs) summed over groups
     std::deque<float> values_re;    ///< Re(temporal_envelope) summed over groups
     std::deque<float> values_im;    ///< Im(temporal_envelope) summed over groups
-    int hist_window = 1024; ///< how many samples to show (slider-controlled; cap is on the set)
+    int hist_window = 1024; ///< samples shown (set in bulk by the Overview's Window control)
 };
 
 /**
@@ -144,12 +145,27 @@ class OverviewWindow {
     /** @brief Render the per-matrix statistics table. */
     void renderMatrices( GuiContext& ctx );
 
-    int   hist_window_ = MatrixPanel::kMaxHist; ///< panel-history window slider
     bool  show_matrix_history_ = false;         ///< per-matrix history mini-plots
     float matrix_hist_window_ = 128.f;          ///< samples per matrix mini-plot
 
+    // ---- Envelopes tab ------------------------------------------------------
+    /** @brief Component toggles (CompBits) shared by every envelope card. */
+    unsigned    env_mask_    = CompAbs | CompRe | CompIm;
+    bool        env_normalize_ = false; ///< divide each card by its own max |z|
+    bool        env_shared_y_  = false; ///< one value range for all cards
+    AxisFollow  env_follow_{ true, true }; ///< per-card X/Y follow (auto scale)
+    int         env_window_sel_ = 0;    ///< index into envWindowPresets()
+    char        env_filter_[64] = "";   ///< substring filter on the slot label
+
+    // ---- Panels tab ---------------------------------------------------------
+    int        panel_window_sel_ = 0;   ///< index into envWindowPresets()
+    AxisFollow panel_follow_{ true, true };
+
+    // ---- Matrices tab -------------------------------------------------------
+    char mat_filter_[64] = "";          ///< substring filter on the matrix label
+
     /** @brief Collapsed-toolbar group flags (one per bubble; several may be open). */
-    bool card_hist_ = false, card_cap_ = false, card_win_ = false;
+    bool card_cap_ = false;
 
     /**
      * @brief Height of the scrolling list pane below the controls, shared by the

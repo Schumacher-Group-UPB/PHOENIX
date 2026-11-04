@@ -43,7 +43,8 @@ void TrackedPointSeries::sample( GuiContext& ctx ) {
     if ( points.empty() ) return;
 
     auto* eng  = ctx.analysisEngine();
-    auto  lock = ctx.solver_ctl.displayLock();
+    std::unique_lock<std::mutex> lock;
+    if ( !ctx.solver_ctl.lockDisplay( lock ) ) return; // solver publishing; retry next frame
     const int cap = std::max( 10, max_hist );
 
     for ( auto& tp : points ) {
