@@ -24,6 +24,16 @@ struct RunsConfig {
     bool        continue_on_error = false; ///< Keep going after a failed runstring (default: stop).
     std::string name = "run";      ///< Prefix for each per-run subdirectory.
     /**
+     * @brief `gui` keyword: render executed runs in the interactive GUI.
+     *
+     * A batch entry launched this way calls GuiMode instead of the headless
+     * harness. It blocks until the operator closes the window, then the batch
+     * continues with the next entry. `gui_runs` narrows the selection.
+     */
+    bool gui = false;
+    /// @brief Spec-line indices to render when `gui` is set (empty = every executed line).
+    std::vector<int> gui_runs;
+    /**
      * @brief Spec-line indices to reserve but not execute (`skip <n...>`).
      *
      * The line still consumes its `<name>_NNN` directory, so a resumed batch

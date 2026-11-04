@@ -36,6 +36,15 @@ These notebooks are sized like research, not like demos: expect minutes per
 simulation, and a `--runs` scan can take tens of minutes. Each notebook's
 README says what it produces and how long it takes.
 
+The first code cell of every notebook is a **global settings cell**
+([`../shared.py`](../shared.py)): checkboxes for quick/full mode, GUI
+visualization (all or selected run indices), runstring printing/export, and
+cache reuse.  It prints the resulting run count; the short cell below it
+re-applies the widgets after a change.  GUI rendering requires the
+`PHOENIX_GUI` build and `--runs ... gui` support; each window blocks until it
+is closed.  "Export runstrings" writes a copy-pasteable `runstrings.txt` next to
+the notebook.
+
 ## Index
 
 1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  

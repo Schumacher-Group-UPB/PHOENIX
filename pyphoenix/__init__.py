@@ -39,8 +39,10 @@ from pyphoenix.runner import (
     Batch,
     PhoenixError,
     Run,
+    prepare,
     run,
     run_batch,
+    runstring,
 )
 
 __all__ = [
@@ -51,6 +53,8 @@ __all__ = [
     "find_binary",
     "run",
     "run_batch",
+    "prepare",
+    "runstring",
     "Run",
     "Batch",
     "PhoenixError",

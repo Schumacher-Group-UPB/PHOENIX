@@ -182,7 +182,7 @@ def test_run_batch_quotes_spec_tokens(tmp_path, monkeypatch):
     line = (tmp_path / "runs" / "scan.spec.txt").read_text(encoding="utf-8").splitlines()[0]
     assert '"has space"' in line
     assert '"a#b"' in line
-    assert _split_args(line) == [*args, "--output", "type", "npy"]
+    assert _split_args(line) == [*args, "-headless", "--output", "type", "npy"]
 
 
 def _completed_run(root, name, index, line):
@@ -204,8 +204,8 @@ def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
     lines = [
-        "--system gpscalar --tmax 1 --output type npy",
-        "--system gpscalar --tmax 2 --output type npy",
+        "--system gpscalar --tmax 1 -headless --output type npy",
+        "--system gpscalar --tmax 2 -headless --output type npy",
     ]
     root.mkdir()
     (root / "scan.spec.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -243,7 +243,7 @@ def test_run_batch_skip_existing_marks_and_skips(tmp_path, monkeypatch):
 def test_run_batch_skip_existing_launches_nothing_when_all_done(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     _completed_run(root, "scan", 0, lines[0])
@@ -289,7 +289,7 @@ def test_run_batch_reruns_changed_lines(tmp_path, monkeypatch):
     root = tmp_path / "runs"
     root.mkdir()
     (root / "scan.spec.txt").write_text(
-        "--system gpscalar --tmax 1 --output type npy\n", encoding="utf-8"
+        "--system gpscalar --tmax 1 -headless --output type npy\n", encoding="utf-8"
     )
     _completed_run(root, "scan", 0, "old")
 
@@ -369,7 +369,7 @@ def test_run_batch_progress_can_be_disabled(tmp_path, monkeypatch, capsys):
 def test_run_batch_reports_when_everything_is_skipped(tmp_path, monkeypatch, capsys):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     _completed_run(root, "scan", 0, lines[0])
@@ -425,7 +425,7 @@ def test_run_batch_clean_removes_stale_outputs(tmp_path, monkeypatch):
 def test_run_batch_clean_leaves_skipped_runs_untouched(tmp_path, monkeypatch):
     binary = _binary(tmp_path)
     root = tmp_path / "runs"
-    lines = ["--system gpscalar --tmax 1 --output type npy"]
+    lines = ["--system gpscalar --tmax 1 -headless --output type npy"]
     root.mkdir()
     (root / "scan.spec.txt").write_text(lines[0] + "\n", encoding="utf-8")
     run_dir = _completed_run(root, "scan", 0, lines[0])
@@ -448,3 +448,105 @@ def test_run_batch_clean_leaves_skipped_runs_untouched(tmp_path, monkeypatch):
 
     assert (run_dir / "stale.npy").is_file()
     assert (run_dir / "psi.npy").is_file()
+
+def test_prepare_args_defaults_to_headless(tmp_path):
+    prepared = runner.prepare(["--system", "gpscalar"], path=tmp_path / "out")
+    assert "-headless" in prepared
+    assert prepared[-5:] == ["--path", str(tmp_path / "out"), "--output", "type", "npy"]
+
+
+def test_prepare_args_does_not_duplicate_headless(tmp_path):
+    prepared = runner.prepare(["-headless", "--system", "gpscalar"], path=tmp_path / "out")
+    assert prepared.count("-headless") == 1
+
+
+def test_prepare_args_gui_strips_render_switches(tmp_path):
+    prepared = runner.prepare(
+        ["-headless", "-norender", "-nosfml", "--system", "gpscalar"],
+        path=tmp_path / "out",
+        gui=True,
+    )
+    assert "-headless" not in prepared
+    assert "-norender" not in prepared
+    assert "-nosfml" not in prepared
+    assert "-start" in prepared
+
+
+def test_runstring_is_copy_pasteable(tmp_path):
+    binary = _binary(tmp_path)
+    text = runner.runstring(["--system", "gpscalar"], binary=binary, path="results")
+    assert str(binary) in text
+    assert "-headless" in text
+    assert "--output type npy" in text
+
+
+def test_run_gui_returns_the_created_run_directory(tmp_path, monkeypatch):
+    binary = tmp_path / "PHOENIX_GUI"
+    binary.write_text("", encoding="utf-8")
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
+        captured.update(command=command)
+        run_dir = tmp_path / "results" / "run_001"
+        run_dir.mkdir(parents=True)
+        (run_dir / "manifest.json").write_text("{}", encoding="utf-8")
+        return 0, "Run output directory: '%s'\n" % run_dir
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    result = runner.run(
+        ["--system", "gpscalar"], binary=binary, cwd=tmp_path, path="results", gui=True
+    )
+
+    assert "-start" in captured["command"]
+    assert "-headless" not in captured["command"]
+    assert captured["command"][-3:] == ["--output", "type", "npy"]
+    assert result.path == str((tmp_path / "results" / "run_001").resolve())
+    assert (tmp_path / "results" / "run_001" / runner.SIDECAR_NAME).is_file()
+    assert not (tmp_path / "results" / runner.SIDECAR_NAME).exists()
+
+
+def test_run_batch_gui_keyword(tmp_path, monkeypatch):
+    binary = tmp_path / "PHOENIX_GUI"
+    binary.write_text("", encoding="utf-8")
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
+        captured.update(command=command)
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    runner.run_batch(
+        [["--system", "gpscalar"], ["--system", "gpscalar"], ["--system", "gpscalar"]],
+        binary=binary,
+        cwd=tmp_path,
+        root="runs",
+        name="scan",
+        gui=[0, 2],
+        quiet=True,
+        progress=False,
+    )
+
+    assert captured["command"][-3:] == ["gui", "0", "2"]
+    line = (tmp_path / "runs" / "scan.spec.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert "-headless" in line
+
+
+def test_run_batch_gui_all(tmp_path, monkeypatch):
+    binary = tmp_path / "PHOENIX_GUI"
+    binary.write_text("", encoding="utf-8")
+    captured = {}
+
+    def fake_launch(command, *, cwd, quiet, env, on_line=None):
+        captured.update(command=command)
+        return 0, ""
+
+    monkeypatch.setattr(runner, "_launch", fake_launch)
+    runner.run_batch(
+        [["--system", "gpscalar"]],
+        binary=binary,
+        cwd=tmp_path,
+        gui=True,
+        quiet=True,
+        progress=False,
+    )
+    assert captured["command"][-1] == "gui"

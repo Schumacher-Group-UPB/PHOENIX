@@ -15,6 +15,10 @@ Only ``nbformat`` and ``nbclient`` are needed on top of the standard library::
 
     pip install nbformat nbclient ipykernel
 
+The reproduction notebooks render their global settings as ipywidgets.  Install
+``ipywidgets`` to see the checkboxes; without it the settings cell falls back to
+the printed defaults, so this script still executes them headlessly.
+
 Run ``python examples/run_notebooks.py --help`` for the options.
 """
 

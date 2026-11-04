@@ -5,13 +5,15 @@ would type in a terminal, split into a list::
 
     px.run(["--system", "gpscalar", "--N", 128, 128, ...])
 
-Two conveniences are applied to every launch:
+Three conveniences are applied to every launch:
 
 * ``--output type npy`` is appended and any user-supplied legacy format flag
   (``--outputFileType``/``--of``) is **removed**, because pyphoenix mode is
   NumPy-only.  This cannot be overridden through the wrapper: for ``txt`` or
   ``.ash`` output, launch the PHOENIX binary directly;
-* ``path=...`` can inject ``--path`` without hand-editing the list.
+* ``path=...`` can inject ``--path`` without hand-editing the list;
+* ``-headless`` is appended when missing, so a launch never opens a window by
+  accident. ``gui=True`` is the explicit opt-out (and switches on ``-start``).
 
 A launch record (:class:`Run` / :class:`Batch`) only says what was started and
 where it wrote.  Reading the results is separate: see :func:`pyphoenix.results`.
@@ -26,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,7 +40,16 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 from pyphoenix._version import __version__
 from pyphoenix.binary import find_binary
 
-__all__ = ["run", "run_batch", "Run", "Batch", "PhoenixError", "SIDECAR_NAME"]
+__all__ = [
+    "run",
+    "run_batch",
+    "prepare",
+    "runstring",
+    "Run",
+    "Batch",
+    "PhoenixError",
+    "SIDECAR_NAME",
+]
 
 PathLike = Union[str, os.PathLike]
 
@@ -51,7 +63,12 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 _PATH_FLAGS = ("--path", "--workspace", "--outputPath")
 _FORMAT_FLAGS = ("--outputFileType", "--of")
+#: Bare switches that turn the window off. A GUI launch drops all of them.
+_RENDER_OFF_FLAGS = ("-headless", "-norender", "-nosfml")
 _DATA_DIR = "data"
+
+#: PHOENIX's own line when the GUI picks its ``run_NNN`` output directory.
+_RUN_DIRECTORY = re.compile(r"Run output directory:\s*'([^']+)'")
 
 
 class PhoenixError(RuntimeError):
@@ -88,13 +105,103 @@ def _strip_flag(args: list[str], flags: Sequence[str]) -> list[str]:
     return out
 
 
-def _prepare_args(args: Sequence[object], path: Optional[PathLike]) -> list[str]:
+def _strip_bare_flags(args: list[str], flags: Sequence[str]) -> list[str]:
+    """Remove exact bare switches without consuming a following value."""
+    return [token for token in args if token not in flags]
+
+
+def _prepare_args(args: Sequence[object], path: Optional[PathLike], *, gui: bool = False) -> list[str]:
+    """The argv pyphoenix actually launches (and records).
+
+    Headless is the wrapper's default: ``-headless`` is appended when the
+    caller did not already pass it, so a printed runstring behaves like the
+    notebook run. ``gui=True`` is the explicit opt-out: every render-disabling
+    switch is removed and ``-start`` begins the run instead of opening the
+    Setup workspace.
+    """
     prepared = _strip_flag(_as_args(args), _FORMAT_FLAGS)
+    if gui:
+        prepared = _strip_bare_flags(prepared, _RENDER_OFF_FLAGS)
+        if "-start" not in prepared:
+            prepared.append("-start")
+    elif "-headless" not in prepared:
+        prepared.append("-headless")
     if path is not None:
         prepared = _strip_flag(prepared, _PATH_FLAGS)
         prepared.extend(["--path", os.fspath(path)])
     prepared.extend(["--output", "type", "npy"])
     return prepared
+
+
+def prepare(
+    args: Sequence[object],
+    *,
+    path: Optional[PathLike] = None,
+    gui: bool = False,
+) -> list[str]:
+    """The exact argument list :func:`run` would launch, without launching."""
+    return _prepare_args(args, path, gui=gui)
+
+
+def _shell_command(command: Sequence[str]) -> str:
+    if os.name == "nt":
+        return subprocess.list2cmdline([str(token) for token in command])
+    return shlex.join(str(token) for token in command)
+
+
+def runstring(
+    args: Sequence[object],
+    *,
+    binary: Optional[Union[str, os.PathLike]] = None,
+    directory: Optional[Union[str, os.PathLike]] = None,
+    path: Optional[PathLike] = None,
+    gui: bool = False,
+) -> str:
+    """A copy-pasteable shell command for the run :func:`run` would launch."""
+    executable = _resolve_binary(binary, directory)
+    return _shell_command([executable, *_prepare_args(args, path, gui=gui)])
+
+
+def _gui_indices(gui: Union[bool, int, str, Sequence[int], None]) -> Optional[list[int]]:
+    """Normalise the ``gui=`` argument: ``None`` = off, ``[]`` = all, else indices."""
+    if gui is None or gui is False:
+        return None
+    if gui is True:
+        return []
+    if isinstance(gui, str):
+        text = gui.strip().lower()
+        if text in ("", "all", "true", "yes"):
+            return []
+        if text in ("none", "false", "no", "off"):
+            return None
+        parts = [part for part in re.split(r"[,\s]+", text) if part]
+    elif isinstance(gui, int):
+        parts = [str(gui)]
+    else:
+        parts = [str(value) for value in gui]
+    indices = [int(part) for part in parts]
+    if any(index < 0 for index in indices):
+        raise ValueError("gui indices must be >= 0")
+    return indices
+
+
+def _gui_run_directory(output_path: str, stdout: str) -> str:
+    """The ``run_NNN`` directory the GUI created, or *output_path*."""
+    for line in reversed((stdout or "").splitlines()):
+        match = _RUN_DIRECTORY.search(line)
+        if match:
+            candidate = os.path.abspath(match.group(1))
+            if os.path.isdir(candidate):
+                return candidate
+    try:
+        candidates = [
+            item for item in Path(output_path).glob("run_*") if item.is_dir()
+        ]
+    except OSError:
+        candidates = []
+    if not candidates:
+        return output_path
+    return str(max(candidates, key=lambda item: item.stat().st_mtime).resolve())
 
 
 def _quote_token(token: str) -> str:
@@ -369,6 +476,7 @@ def run(
     env: Optional[dict] = None,
     record: bool = True,
     clean: bool = False,
+    gui: bool = False,
 ) -> Run:
     """Launch PHOENIX with a regular command-line argument list.
 
@@ -378,10 +486,18 @@ def run(
     NumPy-only and **cannot be overridden** through the wrapper (launch the
     PHOENIX binary directly for ``txt``/``.ash`` output).
 
+    Headless is the default: ``-headless`` is appended when missing, so a
+    missing flag can no longer open a window by accident. Pass ``gui=True`` to
+    run interactively instead: the render-disabling switches are removed,
+    ``-start`` begins the run, and the returned :class:`Run` points at the
+    ``run_NNN`` directory the GUI created (use a GUI-capable binary such as
+    ``PHOENIX_GUI``).
+
     With ``record=True`` (the default) the launched argv is written to
-    ``<output>/pyphoenix.json`` before the process starts and updated when it
-    exits, so :func:`pyphoenix.results` can find the run after a restart.
-    Reading data is not part of the returned :class:`Run`.
+    ``<run>/pyphoenix.json`` before the process starts and updated when it
+    exits, so :func:`pyphoenix.results` can find the run after a restart.  A
+    GUI run cannot know its directory before it starts, so its sidecar is
+    written once the directory is known.
 
     ``clean=True`` removes the output directory before launching.  Use it when
     re-running a configuration whose grid, time window or output selection has
@@ -389,7 +505,7 @@ def run(
     previous configuration behind (notably stale history frames).
     """
     executable = _resolve_binary(binary, directory)
-    prepared = _prepare_args(args, path)
+    prepared = _prepare_args(args, path, gui=gui)
     output_path = _path_from_args(prepared, cwd)
     command = [executable, *prepared]
 
@@ -401,7 +517,8 @@ def run(
     if record:
         started = time.monotonic()
         sidecar = _sidecar(prepared, command, executable, cwd, output_path)
-        _write_sidecar(output_path, sidecar)
+        if not gui:
+            _write_sidecar(output_path, sidecar)
 
     try:
         returncode, output = _launch(command, cwd=cwd, quiet=quiet, env=env)
@@ -415,17 +532,20 @@ def run(
             _write_sidecar(output_path, sidecar)
         raise
 
+    run_path = _gui_run_directory(output_path, output) if gui else output_path
+
     if sidecar is not None:
         sidecar.update(
             finished=_now_iso(),
             duration_s=round(time.monotonic() - started, 3),
             returncode=returncode,
         )
-        _write_sidecar(output_path, sidecar)
+        sidecar["path"] = run_path
+        _write_sidecar(run_path, sidecar)
 
     result = Run(
         args=prepared,
-        path=output_path,
+        path=run_path,
         command=command,
         cwd=str(cwd) if cwd is not None else None,
         returncode=returncode,
@@ -452,6 +572,7 @@ def run_batch(
     check: bool = True,
     env: Optional[dict] = None,
     record: bool = True,
+    gui: Union[bool, int, str, Sequence[int], None] = False,
 ) -> Batch:
     """Run many argument lists through PHOENIX's ``--runs`` batch mode.
 
@@ -477,8 +598,16 @@ def run_batch(
     PHOENIX starts each run, with elapsed time and a rough ETA, plus a summary
     when the batch finishes.  It works with ``quiet=True`` (which only silences
     PHOENIX's own output) and can be switched off with ``progress=False``.
+
+    ``gui=True`` (or ``"all"``) renders every executed line in the interactive
+    GUI via ``--runs ... gui``; a sequence of indices, or ``gui="0, 3"``, shows
+    only those lines. The batch blocks on each window until it is closed. The
+    GUI writes straight into ``<root>/<name>_NNN``, so results and
+    ``skip_existing`` work exactly as in a headless batch. Pass a GUI-capable
+    binary (``PHOENIX_GUI``); a build without SFML warns and runs headless.
     """
     executable = _resolve_binary(binary, directory)
+    gui_indices = _gui_indices(gui)
     prepared_runs = [_prepare_args(args, path=None) for args in runs]
     if not prepared_runs:
         raise ValueError("run_batch needs at least one run")
@@ -536,6 +665,9 @@ def run_batch(
         command.append("continue-on-error")
     if skip_indices:
         command.extend(["skip", *[str(index) for index in sorted(skip_indices)]])
+    if gui_indices is not None:
+        command.append("gui")
+        command.extend(str(index) for index in gui_indices)
 
     run_paths = [str(root_path / ("%s_%03d" % (name, index))) for index in range(len(lines))]
 

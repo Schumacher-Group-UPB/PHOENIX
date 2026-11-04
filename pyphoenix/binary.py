@@ -53,10 +53,26 @@ def _names_for(stem: str) -> tuple[str, ...]:
     return (stem,)
 
 
-def _candidates_in(root: Path) -> list[Path]:
+def _ordered_stems(prefer: Optional[str]) -> tuple[str, ...]:
+    """Executable stems in preference order.
+
+    ``prefer="gui"`` puts the SFML builds first (``PHOENIX_GUI*``);
+    ``prefer="headless"`` puts them last. The default keeps the historical
+    order, which prefers the plain headless ``PHOENIX``.
+    """
+    if prefer == "gui":
+        gui = tuple(stem for stem in PHOENIX_STEMS if "GUI" in stem)
+        return gui + tuple(stem for stem in PHOENIX_STEMS if "GUI" not in stem)
+    if prefer == "headless":
+        plain = tuple(stem for stem in PHOENIX_STEMS if "GUI" not in stem)
+        return plain + tuple(stem for stem in PHOENIX_STEMS if "GUI" in stem)
+    return PHOENIX_STEMS
+
+
+def _candidates_in(root: Path, prefer: Optional[str] = None) -> list[Path]:
     """Known executables directly in *root* and in *root*/bin, best first."""
     found: list[tuple[int, Path]] = []
-    for rank, stem in enumerate(PHOENIX_STEMS):
+    for rank, stem in enumerate(_ordered_stems(prefer)):
         for base in (root, root / "bin"):
             for name in _names_for(stem):
                 candidate = base / name
@@ -89,6 +105,7 @@ def _search_roots(cwd: Path, directory: Optional[Union[str, os.PathLike]]) -> It
 def find_binary(
     directory: Optional[Union[str, os.PathLike]] = None,
     path: Optional[Union[str, os.PathLike]] = None,
+    prefer: Optional[str] = None,
 ) -> str:
     """Return the path of a PHOENIX executable.
 
@@ -100,6 +117,10 @@ def find_binary(
     path:
         Explicit executable or directory.  An explicit executable wins over
         every search rule.
+    prefer:
+        ``"gui"`` ranks ``PHOENIX_GUI*`` builds first (needed for an
+        interactive launch); ``"headless"`` ranks them last. ``None`` keeps
+        the historical order.
 
     Raises
     ------
@@ -119,7 +140,7 @@ def find_binary(
     searched: list[str] = []
     for root in _search_roots(cwd, directory):
         searched.append(str(root))
-        candidates = _candidates_in(root)
+        candidates = _candidates_in(root, prefer)
         if candidates:
             return str(candidates[0].resolve())
 

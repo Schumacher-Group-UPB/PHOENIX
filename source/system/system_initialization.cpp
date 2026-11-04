@@ -2144,6 +2144,25 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "path", runs.path, "runs" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "name", runs.name, "runs" ) ) continue;
                 if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "continue-on-error", runs.continue_on_error ) ) continue;
+                // gui [all | <index...>]: render the selected spec lines in the
+                // interactive GUI. Bare `gui` and `gui all` mean every executed
+                // line. Numeric indices stop at the next keyword (`skip`, `path`).
+                if ( PHOENIX::CLIO::matchKeyword( argv, block_end, i, "gui", runs.gui ) ) {
+                    while ( i < block_end ) {
+                        const std::string value = argv[i];
+                        if ( value == "all" ) {
+                            runs.gui_runs.clear();
+                            ++i;
+                            continue;
+                        }
+                        char* end = nullptr;
+                        const long index = std::strtol( argv[i], &end, 10 );
+                        if ( !end || *end != '\0' ) break;
+                        if ( index >= 0 ) runs.gui_runs.push_back( (int)index );
+                        ++i;
+                    }
+                    continue;
+                }
                 if ( std::string( argv[i] ) == "skip" ) {
                     ++i;
                     while ( i < block_end ) {
@@ -2160,12 +2179,23 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                     i++;
                 }
             }
-            if ( runs.spec.empty() )
+            if ( runs.spec.empty() ) {
                 PHOENIX::print::error( "--runs needs a spec file as its first argument" );
-            else
+            } else {
+                std::string gui_text;
+                if ( runs.gui ) {
+                    gui_text = "  gui";
+                    if ( !runs.gui_runs.empty() ) {
+                        gui_text += " (";
+                        for ( std::size_t k = 0; k < runs.gui_runs.size(); ++k )
+                            gui_text += ( k ? " " : "" ) + std::to_string( runs.gui_runs[k] );
+                        gui_text += ")";
+                    }
+                }
                 PHOENIX::print::info( "Production batch: spec='" + runs.spec + "'  path=" +
                                       ( runs.path.empty() ? "<--path> (default)" : "'" + runs.path + "'" ) +
-                                      ( runs.continue_on_error ? "  continue-on-error" : "" ) );
+                                      ( runs.continue_on_error ? "  continue-on-error" : "" ) + gui_text );
+            }
         }
     }
 

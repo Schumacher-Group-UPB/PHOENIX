@@ -17,13 +17,14 @@
 namespace PHOENIX::GuiMode {
 
 int run( SystemParameters& system, const ProjectDirective& project,
-         const std::vector<std::string>& boot_tokens ) {
-    // Every GUI run gets its own <workspace>/run_NNN/ output folder, resolved in
-    // SimulationSession::initializeSolver() before anything writes a file. This is
-    // a RUN-MODE decision, set here and nowhere else: the headless harness,
-    // --harness and every existing script keep writing straight into --path, so
-    // their recorded output locations do not move.
-    PHOENIX::SimulationSession::setOutputAutoSuffix( true );
+         const std::vector<std::string>& boot_tokens, bool auto_suffix ) {
+    // Every interactive GUI run gets its own <workspace>/run_NNN/ output folder,
+    // resolved in SimulationSession::initializeSolver() before anything writes a
+    // file. This is a RUN-MODE decision: the headless harness, --harness and every
+    // existing script keep writing straight into --path, so their recorded output
+    // locations do not move. `--runs ... gui` passes false because its per-spec
+    // <root>/<name>_NNN directory is already unique.
+    PHOENIX::SimulationSession::setOutputAutoSuffix( auto_suffix );
 
     // Declaration order is load-bearing: PhoenixGUI holds a SimulationSession&
     // for its whole lifetime. Declaring the session FIRST means it is destroyed
@@ -118,6 +119,7 @@ int run( SystemParameters& system, const ProjectDirective& project,
 #else // !SFML_RENDER
 
     #include "harness.hpp"
+    #include "misc/print.hpp"
     #include "system/phoenix_cli.hpp"
 
 namespace PHOENIX::GuiMode {
@@ -127,7 +129,8 @@ namespace PHOENIX::GuiMode {
 // symbol defined means no dispatch site needs an #ifdef). Forward to the
 // headless harness rather than silently doing nothing, so the run still happens.
 int run( SystemParameters& system, const ProjectDirective& project,
-         const std::vector<std::string>& ) {
+         const std::vector<std::string>&, bool ) {
+    PHOENIX::print::warn( "GUI requested, but this build has no SFML renderer; running headless." );
     return PHOENIX::Harness::runSimulation( system, project );
 }
 

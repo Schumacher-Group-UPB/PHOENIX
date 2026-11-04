@@ -80,3 +80,14 @@ def test_missing_binary_raises(tmp_path, monkeypatch):
 
     with pytest.raises(binary.BinaryNotFoundError):
         binary.find_binary()
+
+def test_prefer_gui_selects_the_gui_build(tmp_path, monkeypatch):
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    _touch(cwd / "PHOENIX")
+    _touch(cwd / "PHOENIX_GUI")
+    monkeypatch.chdir(cwd)
+
+    assert os.path.basename(binary.find_binary()) == "PHOENIX"
+    assert os.path.basename(binary.find_binary(prefer="gui")) == "PHOENIX_GUI"
+    assert os.path.basename(binary.find_binary(prefer="headless")) == "PHOENIX"

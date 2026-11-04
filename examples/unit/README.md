@@ -31,8 +31,9 @@ and for performance figures [`../benchmark/`](../benchmark/README.md).
   folder.
 * A notebook works from its own directory or from the repository root; the
   first cell walks up to the checkout and imports
-  [`_unit.py`](_unit.py), a plot-only helper (binary discovery, run-once,
-  density/phase/k-space/waterfall panels, metadata card).
+  [`../shared.py`](../shared.py), the plot-only helper shared with the
+  reproduction notebooks (binary discovery, run-once, density/phase/k-space/
+  waterfall panels, metadata card).
 * Notebooks are committed **with their executed outputs**, so the plots are
   readable on GitHub without running anything. Re-executing one rewrites them.
 
@@ -122,7 +123,7 @@ help text you were reading.
 
 1. Pick the `-hv` section the flag lives in and add the notebook there.
 2. Copy the first cell of an existing notebook (it walks up to the checkout and
-   imports `_unit.py`) and keep the five-cell shape: *what the flag is* ->
+   imports `shared.py`) and keep the five-cell shape: *what the flag is* ->
    *run* -> *what landed on disk* -> *plots* -> *what to look for / gotchas*.
 3. Keep it small: 48x48 to 128x128, `--time` under ~100 ps, one run (or a
    handful through `U.batch`). If it needs a bespoke initial state, generate it

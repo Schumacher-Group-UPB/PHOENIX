@@ -38,10 +38,14 @@ namespace GuiMode {
  *                     `--project export` seeds the Setup's "Export at end").
  * @param boot_tokens  the original CLI tokens, used by the GUI to overlay
  *                     CLI>project precedence on a later Setup import.
+ * @param auto_suffix  true (interactive default): give this GUI run its own
+ *                     `<path>/run_NNN/` output folder. false (`--runs ... gui`):
+ *                     write straight into `--path`, which the batch has already
+ *                     made unique per spec line.
  * @return a process exit code.
  */
 int run( SystemParameters& system, const ProjectDirective& project = {},
-         const std::vector<std::string>& boot_tokens = {} );
+         const std::vector<std::string>& boot_tokens = {}, bool auto_suffix = true );
 
 } // namespace GuiMode
 } // namespace PHOENIX

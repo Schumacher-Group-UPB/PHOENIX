@@ -1,8 +1,10 @@
 #include "bench_runs.hpp"
 
 #include "dsl/kernel_format.hpp"
+#include "gui_mode.hpp"
 #include "harness.hpp"
 #include "misc/commandline_io.hpp"
+#include "session/simulation_session.hpp"
 #include "system/filehandler.hpp"
 #include "misc/print.hpp"
 #include "system/phoenix_cli.hpp"
@@ -51,6 +53,28 @@ std::vector<std::string> stripPath( const std::vector<std::string>& toks ) {
         }
         out.push_back( toks[i] );
     }
+    return out;
+}
+
+/**
+ * @brief Prepare a spec line for an interactive GUI launch.
+ *
+ * The batch keyword is an execution-time request, so any token that turns the
+ * window off on the line itself is dropped: `-headless`, `-norender` and
+ * `-nosfml` all set SystemParameters::disableRender, and PhoenixGUI then
+ * silently runs headless. `-start` makes the GUI begin the run immediately
+ * instead of opening the Setup workspace.
+ */
+std::vector<std::string> guiTokens( const std::vector<std::string>& toks ) {
+    std::vector<std::string> out;
+    out.reserve( toks.size() + 1 );
+    bool has_start = false;
+    for ( const auto& token : toks ) {
+        if ( token == "-headless" || token == "-norender" || token == "-nosfml" ) continue;
+        if ( token == "-start" ) has_start = true;
+        out.push_back( token );
+    }
+    if ( !has_start ) out.push_back( "-start" );
     return out;
 }
 
@@ -148,6 +172,12 @@ int run( const SystemParameters& system ) {
                           cfg.spec + "' into '" + root + "'" +
                           ( cfg.continue_on_error ? "  (continue-on-error)" : "" ) );
     PHOENIX::print::info( "Batch manifest: " + manifest_path );
+    if ( cfg.gui ) {
+        std::string which = cfg.gui_runs.empty() ? "all executed runs" : "indices";
+        if ( !cfg.gui_runs.empty() )
+            for ( int index : cfg.gui_runs ) which += " " + std::to_string( index );
+        PHOENIX::print::info( "Batch GUI: " + which + " (close each window to continue)" );
+    }
 
     int failures = 0;
     int skipped  = 0;
@@ -179,10 +209,14 @@ int run( const SystemParameters& system ) {
                                        { "started", nowIso() } } );
         const std::size_t slot = batch_doc["runs"].size() - 1;
         writeBatchManifest( manifest_path, batch_doc );
+        const bool render = cfg.gui &&
+                            ( cfg.gui_runs.empty() ||
+                              std::find( cfg.gui_runs.begin(), cfg.gui_runs.end(), index ) != cfg.gui_runs.end() );
         std::vector<std::string> args;
-        args.reserve( toks.size() + 3 );
+        args.reserve( toks.size() + 4 );
         args.push_back( "phoenix" );
-        for ( const auto& t : stripPath( toks ) ) args.push_back( t );
+        const std::vector<std::string> line = stripPath( toks );
+        for ( const auto& t : ( render ? guiTokens( line ) : line ) ) args.push_back( t );
         args.push_back( "--path" );
         args.push_back( run_dir );
         // Expand `--config <file>` per spec line, exactly as process argv is
@@ -196,7 +230,7 @@ int run( const SystemParameters& system ) {
         for ( auto& a : args ) argv.push_back( a.data() );
 
         PHOENIX::print::info( "[" + std::to_string( index + 1 ) + "/" + std::to_string( configs.size() ) +
-                              "] " + run_dir );
+                              "] " + run_dir + ( render ? "  (gui)" : "" ) );
 
         const auto started = std::chrono::steady_clock::now();
         int rc = 1;
@@ -210,8 +244,19 @@ int run( const SystemParameters& system ) {
             batch_doc["runs"][slot]["precision"] = DSL::precisionCeilingName( run_system.precision );
             batch_doc["runs"][slot]["backend"]   = run_system.backend;
             batch_doc["runs"][slot]["device"]    = run_system.cuda_device;
+            if ( render ) batch_doc["runs"][slot]["gui"] = true;
             writeBatchManifest( manifest_path, batch_doc );
-            rc = PHOENIX::Harness::runSimulation( run_system, PHOENIX::ProjectDirective{} );
+            if ( render ) {
+                // The per-line directory is already unique, so the GUI must not
+                // append another run_NNN level: the batch layout stays flat and
+                // pyphoenix can read this run like any headless one.
+                rc = PHOENIX::GuiMode::run( run_system, PHOENIX::ProjectDirective{}, {}, /*auto_suffix=*/false );
+            } else {
+                // Process-global flag: a preceding GUI line must not make this
+                // headless run write into a run_NNN subfolder.
+                PHOENIX::SimulationSession::setOutputAutoSuffix( false );
+                rc = PHOENIX::Harness::runSimulation( run_system, PHOENIX::ProjectDirective{} );
+            }
         } catch ( const std::exception& e ) {
             error = e.what();
             PHOENIX::print::error( "Run " + std::to_string( index ) + " failed: " + error );
