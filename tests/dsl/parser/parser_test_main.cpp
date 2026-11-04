@@ -1910,23 +1910,43 @@ static void emitCompileUtilityKernels( const Device& dev ) {
         }
     }
 
-    // fp16 full physics body: the real gp_scalar (reservoir + pump) with a half
-    // pump/potential buffer must emit + compile through the real pipeline.
+    // fp16 full physics body: the real GP computations (reservoir + pump) with a
+    // half-precision pump/potential buffer must emit + compile through the real
+    // pipeline. The bodies come from the embedded system documents, so this also
+    // gates the production path (gpscalar = scalar, gptetm = TE/TM twins).
     {
-        std::string label = "s18 gp_scalar fp16";
-        const std::string src = readFile( std::string( PHOENIX_KERNELS_DIR ) + "/gp_scalar.dsl" );
-        try {
-            PHOENIX::DSL::EmitConfig cfg = { .kernel_name = "gp_scalar_fp16",
-                                             .ceiling = PHOENIX::DSL::PrecisionCeiling::FP16,
-                                             .geometry = { 96, 96, 1, 0, 98 } };
-            cfg.flag_defines = { { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" } };
-            const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, "gp_scalar_fp16", cfg );
-            CHECK( k.source.find( "StructuredBuffer<half>" ) != std::string::npos,
-                   ( label + ": pump resolves to half" ).c_str() );
-            (void)compileKernel( dev, k, "s18_gp_scalar_fp16" );
-            CHECK( true, ( label + " emits + compiles" ).c_str() );
-        } catch ( const std::exception& e ) {
-            CHECK( false, ( label + ": " + e.what() ).c_str() );
+        using namespace PHOENIX::System;
+        const ScalarCatalog& cat = solverScalarCatalog();
+        struct Fp16System {
+            const char* name;
+            const char* text;
+        };
+        const Fp16System fp16_systems[] = {
+            { "gpscalar", kSystemSource_gpscalar },
+            { "gptetm", kSystemSource_gptetm },
+        };
+        for ( const Fp16System& sys : fp16_systems ) {
+            const std::string label = std::string( "s18 " ) + sys.name + " fp16";
+            try {
+                const SystemParseResult r = parseSystemSource( sys.text, sys.name );
+                CHECK( r.ok(), ( label + ": system parses" ).c_str() );
+                if ( !r.ok() ) continue;
+                const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+                CHECK( block != nullptr, ( label + ": has a compute block" ).c_str() );
+                if ( !block ) continue;
+                const PHOENIX::DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
+                PHOENIX::DSL::EmitConfig cfg = { .kernel_name = std::string( sys.name ) + "_fp16",
+                                                 .ceiling = PHOENIX::DSL::PrecisionCeiling::FP16,
+                                                 .geometry = { 96, 96, 1, 0, 98 } };
+                cfg.flag_defines = { { "PHOENIX_USE_RESERVOIR", "1" }, { "PHOENIX_USE_PUMP", "1" } };
+                const PHOENIX::DSL::DslKernel k = PHOENIX::DSL::emitKernel( src, cfg );
+                CHECK( k.source.find( "StructuredBuffer<half>" ) != std::string::npos,
+                       ( label + ": pump resolves to half" ).c_str() );
+                (void)compileKernel( dev, k, "s18_" + std::string( sys.name ) + "_fp16" );
+                CHECK( true, ( label + " emits + compiles" ).c_str() );
+            } catch ( const std::exception& e ) {
+                CHECK( false, ( label + ": " + e.what() ).c_str() );
+            }
         }
     }
 }
