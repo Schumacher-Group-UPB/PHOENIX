@@ -9,7 +9,7 @@ This folder holds three kinds of examples. They share one setup (a built
 | Track | Question it answers | Start here |
 |---|---|---|
 | [`unit/`](unit/README.md) | *What does this feature do, and what does it look like?* One small notebook per feature, driving the flag from the reference and plotting everything it produced. | [`unit/README.md`](unit/README.md) |
-| [`reproductions/`](reproductions/README.md) | *How do I reproduce the figures of a published result?* The full research notebooks (corner states, exceptional points, vortices, Monte Carlo, linear response, imprinted orbits). | [`reproductions/README.md`](reproductions/README.md) |
+| [`reproductions/`](reproductions/README.md) | *How do I reproduce the figures of a published result?* The full research notebooks (corner states, exceptional points, vortices, Monte Carlo, linear response, imprinted orbits, spinor exciton vortices). | [`reproductions/README.md`](reproductions/README.md) |
 | [`benchmark/`](benchmark/README.md) | *How fast is this machine, and what do the paper's performance figures look like here?* Figs. 4 and 5 of the PHOENIX paper via `--harness` and `--benchmark kernels`. | [`benchmark/README.md`](benchmark/README.md) |
 
 ## Running the notebooks
@@ -60,6 +60,7 @@ reimplementing it in NumPy. Per-notebook coverage:
 | `reproductions/example_4` | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
 | `reproductions/example_5` | `--fft` mask, `--output matrices` central strip, `--runs` probes |
 | `reproductions/example_6` | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
+| `reproductions/example_7` | custom four-component `.system`, `--imagTime` + `mu_shift`, `--matrixStats`, `--trackTopology` winding |
 | `benchmark/` | `--harness` step timing, `--benchmark kernels` isolated kernel timing |
 
 ## Reproductions
@@ -90,6 +91,12 @@ Selected further applications:
    instability in ring lattices imprinted by a radially modulated pump, including the
    collective motion of vortex constellations. The Python notebook is
    [`reproductions/example_6/example.ipynb`](reproductions/example_6/example.ipynb).
+
+7. [Vortices in Spinor Cold Exciton Condensates with Spin-Orbit Interaction](reproductions/example_7/README.md) [![arXiv](https://img.shields.io/badge/arXiv-1310.0877-b31b1b.svg)](https://arxiv.org/abs/1310.0877)  
+   Ground-state vortices in a four-component indirect-exciton condensate: half
+   vortices, warped vortices, a half-depleted solution and the Rashba-Dresselhaus
+   stripe phase. The Python notebook is
+   [`reproductions/example_7/example.ipynb`](reproductions/example_7/example.ipynb).
 
 ## Benchmarking
 

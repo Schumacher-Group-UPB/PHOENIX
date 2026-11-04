@@ -21,6 +21,7 @@ reimplementing the analysis in NumPy:
 | 4 — Monte Carlo | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
 | 5 — linear response | `--fft` mask, `--output matrices` central strip, `--runs` probes |
 | 6 — phase defects in imprinted orbits | `--trackTopology` core tracks, `--output matrices` orbit window, `--runs` scans and ensembles |
+| 7 — spinor exciton vortices | custom four-component `.system`, `--imagTime` + `mu_shift` relaxation, `--matrixStats`, `--trackTopology` winding |
 
 ## Running a reproduction
 
@@ -59,3 +60,8 @@ README says what it produces and how long it takes.
    instability in ring lattices imprinted by a radially modulated pump, including the
    collective motion of vortex constellations. The Python notebook is
    [`example_6/example.ipynb`](example_6/example.ipynb).
+
+7. [Vortices in Spinor Cold Exciton Condensates with Spin-Orbit Interaction](example_7/README.md) [![arXiv](https://img.shields.io/badge/arXiv-1310.0877-b31b1b.svg)](https://arxiv.org/abs/1310.0877)  
+   Ground-state vortices in a four-component indirect-exciton condensate: half
+   vortices, warped vortices, a half-depleted solution and the Rashba-Dresselhaus
+   stripe phase. The Python notebook is [`example_7/example.ipynb`](example_7/example.ipynb).
