@@ -9,6 +9,14 @@ if(PHOENIX_BACKEND_VULKAN)
 endif()
 string(JOIN ", " _SUMMARY_BACKENDS_STR ${_SUMMARY_BACKENDS})
 
+# Plain variables instead of generator expressions: a `$<...>` inside a custom
+# command argument loses its shell quoting in the Unix Makefiles generator, so
+# the literal parentheses of "GUI (SFML+ImGui)" break `/bin/sh`.
+set(_SUMMARY_SFML_STATIC "")
+if(SFML_STATIC)
+    set(_SUMMARY_SFML_STATIC " [static]")
+endif()
+
 add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo ""
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
@@ -22,7 +30,7 @@ add_custom_target(FinalMessage ALL
     COMMAND ${CMAKE_COMMAND} -E echo "=============================================="
     COMMAND ${CMAKE_COMMAND} -E echo ">> Summary:"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Precision       : host fp64, device runtime --precision"
-    COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI (SFML+ImGui): ${SFML} $<$<BOOL:${SFML_STATIC}>:[static]>"
+    COMMAND ${CMAKE_COMMAND} -E echo "   -  GUI SFML+ImGui  : ${SFML}${_SUMMARY_SFML_STATIC}"
     COMMAND ${CMAKE_COMMAND} -E echo "   -  Test targets    : ${ENABLE_TESTS}"
     COMMAND ${CMAKE_COMMAND} -E echo "Phoenix is now ready!"
     COMMENT "Final build summary"
