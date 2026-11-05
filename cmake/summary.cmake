@@ -48,5 +48,5 @@ endif()
 
 if(NOT ENABLE_TESTS)
     add_custom_command(TARGET FinalMessage PRE_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the verification executables (PHOENIX_dsl_parser_test, PHOENIX_vulkan_*), use: -DENABLE_TESTS=ON")
+        COMMAND ${CMAKE_COMMAND} -E echo "     i  To build the verification executables PHOENIX_dsl_parser_test and the PHOENIX_vulkan tests, use: -DENABLE_TESTS=ON")
 endif()
