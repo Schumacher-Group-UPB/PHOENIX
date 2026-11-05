@@ -108,6 +108,11 @@ WindowTable buildWindowTable( GuiContext& ctx, bool include_other_mode ) {
 
     table.push_back( { "Overview##ovw", "Overview", []( GuiContext& c ) { c.windows.overview.render( c ); },
                        &w.overview.open, tabLabels( w.overview.tabs( ctx ) ) } );
+    // Data-only: it owns a captured copy of the finished run, so it is listed in
+    // both modes. Default-closed; GuiApp::onSessionStopped() opens it.
+    table.push_back( { "Run Summary##runsum", "Run Summary",
+                       []( GuiContext& c ) { c.windows.run_summary.render( c ); },
+                       &w.run_summary.open } );
     table.push_back( { kTimeEvolutionWindowId, "Time Evolution", []( GuiContext& c ) { c.windows.tracked_points.render( c ); },
                        &w.tracked_points.open } );
 

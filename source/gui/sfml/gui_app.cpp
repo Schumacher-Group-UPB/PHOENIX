@@ -215,6 +215,10 @@ class GuiApp {
     void onSessionLaunched() {
         auto& sys = session_->system();
 
+        // A new run invalidates the previous run's summary; keeping the window
+        // open is fine, it simply returns to its "run in progress" placeholder.
+        windows_.run_summary.reset();
+
         // Keep the picker's catalogue in step with the system this session
         // actually runs: a `--system <path>` (or a `.phoenix` embedded
         // definition) must be selectable and re-embeddable from the picker.
@@ -429,7 +433,14 @@ class GuiApp {
         // by the matrix it was showing while the descriptor is intact. After
         // this every panel is frozen and unbound, so nothing on their render or
         // update path can reach a descriptor at all.
-        freezePanelsAsResults();
+        const std::vector<int> frozen_panels = freezePanelsAsResults();
+
+        // --- 1b. Snapshot the finished run's statistics -------------------
+        // Still before matrices_.detach() and session_->stop(): this reads the
+        // final host mirrors for the per-matrix table. The window then owns the
+        // copy, so it keeps rendering after the solver is gone.
+        windows_.run_summary.capture( ctx_, frozen_panels );
+        windows_.run_summary.open = true;
 
         // --- 2. Copy the process-global timing stores into the window -----
         // TimeIt and KernelCostStore belong to the process, not to the run:
@@ -473,7 +484,8 @@ class GuiApp {
         ctx_.mode = AppMode::Setup;
 
         notifications_.push( NotificationLevel::Info, "Run stopped",
-                             "Solver released. Panels, plots and tracked series are kept as results." );
+                             "Solver released. Panels, plots and tracked series are kept as results; "
+                             "the Run Summary window holds the final statistics." );
     }
 
     /** @brief Outcome of a launch built on the worker thread. */
@@ -922,8 +934,13 @@ class GuiApp {
 
     // Convert every panel into an immutable result panel: frozen, unbound from
     // the registry, rendering only from state it owns.
-    void freezePanelsAsResults() {
+    //
+    // Returns the ids of the panels frozen by THIS stop. The Run Summary uses
+    // them to decide what its Dismiss button owns; result panels kept from an
+    // earlier run are deliberately not included.
+    std::vector<int> freezePanelsAsResults() {
         auto& sys = session_->system();
+        std::vector<int> frozen_ids;
         for ( auto& p : panels_.panels ) {
             if ( p.is_result ) continue; // already a result of an earlier run
 
@@ -1006,7 +1023,9 @@ class GuiApp {
             // SetNextWindowDockID puts it back in the node it came from. No
             // window ID that imgui.ini pins for a NON-panel window is touched.
             p.title = label + " [result]##view_" + std::to_string( p.panel_id );
+            frozen_ids.push_back( p.panel_id );
         }
+        return frozen_ids;
     }
 
     // The GUI now drives itself off its CURRENT session instead of being handed

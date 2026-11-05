@@ -300,9 +300,18 @@ void ParametersWindow::render( GuiContext& ctx ) {
     const ParamEditContext edit_ctx = ctx.paramEditContext();
 
     // Editing mode card: Live Apply switch + the batch Apply Now action.
+    //
+    // Pinned ABOVE the scrolling body. Both controls apply to changes made
+    // further down the list, so a long parameter list must never be able to
+    // scroll them out of reach.
     sectionCardBegin( "##edit_card" );
     renderLiveApplyHeader( ctx );
     sectionCardEnd();
+
+    // Every category card and the defaults card live in this child; it takes
+    // the remaining height and owns the scrollbar, so the header above stays
+    // fixed while the list scrolls under it.
+    ImGui::BeginChild( "##params_body", ImVec2( 0, 0 ), ImGuiChildFlags_None );
 
     // Group the visible rows by category first, so each section's table can size
     // its label column to the rows it will actually draw.
@@ -474,6 +483,8 @@ void ParametersWindow::render( GuiContext& ctx ) {
         }
     }
     sectionCardEnd();
+
+    ImGui::EndChild();
 
     renderRestartPopup();
 

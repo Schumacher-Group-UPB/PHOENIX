@@ -35,6 +35,19 @@ class PanelManager {
     void add( GuiContext& ctx, int initial_selected = 0 );
 
     /**
+     * @brief Create a result panel from values retained by the Run Summary.
+     *
+     * Used after the solver is gone: the panel owns the moved buffer, has no
+     * registry row (`selected == -1`) and renders through the same result path
+     * as a panel frozen at stop. Returns the new panel id, or 0 when there is
+     * nothing to display.
+     */
+    [[nodiscard]] int addResult( GuiContext& ctx, const std::string& label,
+                                 std::vector<Type::complex>&& complex_data,
+                                 std::vector<Type::real>&& real_data, bool is_complex,
+                                 int N_c, int N_r, double L_x, double L_y, double t );
+
+    /**
      * @brief Restore a panel from persisted layout state. Resolves the stored matrix
      * label back to a registry index; returns false when the matrix is not
      * present in this simulation (caller should warn and skip).

@@ -30,6 +30,7 @@ constexpr std::pair<const char*, bool& (*)( WindowRegistry& )> kOpenWindows[] = 
     // A layout saved without these keys leaves them at their default (open).
     { "snapshots",        []( WindowRegistry& w ) -> bool& { return w.snapshots.open; } },
     { "overview",         []( WindowRegistry& w ) -> bool& { return w.overview.open; } },
+    { "run_summary",      []( WindowRegistry& w ) -> bool& { return w.run_summary.open; } },
     { "observables",      []( WindowRegistry& w ) -> bool& { return w.observables.open; } },
     { "topology",         []( WindowRegistry& w ) -> bool& { return w.topology.open; } },
     { "mode",             []( WindowRegistry& w ) -> bool& { return w.mode.open; } },

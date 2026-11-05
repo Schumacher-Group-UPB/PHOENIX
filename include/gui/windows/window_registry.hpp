@@ -18,6 +18,7 @@
 #include "gui/windows/overview_window.hpp"
 #include "gui/windows/parameters_window.hpp"
 #include "gui/windows/project_dialog.hpp"
+#include "gui/windows/run_summary_window.hpp"
 #include "gui/windows/runstring_window.hpp"
 #include "gui/windows/snapshots_window.hpp"
 #include "gui/windows/snapshot_compare_window.hpp"
@@ -50,6 +51,7 @@ struct WindowRegistry {
     ParametersWindow    parameters;           ///< Live editing of runtime parameters.
     DtScheduleWindow    dt_schedule;          ///< Interactive timeline editor for the dt schedule.
     OverviewWindow      overview;             ///< Envelope histories and per-matrix statistics.
+    RunSummaryWindow    run_summary;          ///< Final statistics of the last finished run.
     ObservablesWindow   observables;          ///< User-defined figures of merit.
     TopologyWindow      topology;             ///< Topological-charge / vortex tracker.
     ModeWindow          mode;                 ///< Mode-projection tracks.

@@ -40,6 +40,44 @@ void PanelManager::add( GuiContext& ctx, int initial_selected ) {
     panels.push_back( std::move( p ) );
 }
 
+int PanelManager::addResult( GuiContext& ctx, const std::string& label,
+                             std::vector<Type::complex>&& complex_data,
+                             std::vector<Type::real>&& real_data, bool is_complex,
+                             int N_c, int N_r, double L_x, double L_y, double t ) {
+    if ( N_c <= 0 || N_r <= 0 ) return 0;
+    if ( complex_data.empty() && real_data.empty() ) return 0;
+
+    const int id = next_panel_id_++;
+
+    MatrixPanel p;
+    p.selected      = -1; // unbound: no registry row belongs to this panel
+    p.panel_id      = id;
+    p.open          = true;
+    p.title         = label + " [result]##view_" + std::to_string( id );
+    p.saved_dock_id = ctx.dock.default_dock_id;
+    p.is_result     = true;
+    p.frozen        = true;
+
+    p.result_is_complex = is_complex;
+    p.result_complex    = std::move( complex_data );
+    p.result_real       = std::move( real_data );
+    p.result_N_c        = N_c;
+    p.result_N_r        = N_r;
+    p.result_label      = label;
+    p.result_L_x        = (float)L_x;
+    p.result_L_y        = (float)L_y;
+    p.result_t          = t;
+
+    p.subsample_3d = std::max( 1, std::max( N_c, N_r ) / 200 );
+    p.image.init( N_c, N_r, p.subsample_3d );
+    // Painted by the panel's own refreshResultIfDirty() on its first render;
+    // there is no live updateAll() path without a solver.
+    p.result_dirty = true;
+
+    panels.push_back( std::move( p ) );
+    return id;
+}
+
 bool PanelManager::addFromState( GuiContext& ctx, const PanelLayoutState& state ) {
     if ( state.panel_id >= next_panel_id_ )
         next_panel_id_ = state.panel_id + 1;

@@ -46,6 +46,7 @@ void MenuBar::render( GuiContext& ctx, const WindowTable& table ) {
         }
         if ( ImGui::BeginMenu( "Analysis" ) ) {
             ImGui::MenuItem( "Overview",       nullptr, &w.overview.open );
+            ImGui::MenuItem( "Run Summary",    nullptr, &w.run_summary.open );
             ImGui::MenuItem( "Time Evolution", nullptr, &w.tracked_points.open );
             ImGui::MenuItem( "Kymograph",      nullptr, &w.tracked_cuts.open );
             ImGui::MenuItem( "Observables",    nullptr, &w.observables.open );
