@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y \
     libfreetype-dev \
     libharfbuzz-dev \
     libgl-dev \
+    libgtk-3-dev \
     ca-certificates \
     gnupg \
     software-properties-common \
