@@ -28,8 +28,9 @@ std::string num( double v ) {
 }
 
 // Peak theoretical bandwidth in GB/s: 2 (DDR) * clock * bus width / 8.
-// CUDA 13 does not expose memoryClockRate/memoryBusWidth on cudaDeviceProp, so
-// the same two numbers come from cudaDeviceGetAttribute there.
+// CUDA 13 removed memoryClockRate from cudaDeviceProp, so the same two numbers
+// come from cudaDeviceGetAttribute there (memoryBusWidth still exists, but the
+// attribute keeps both reads in one form).
 double peakBandwidthGBs( int index, const cudaDeviceProp& prop ) {
 #if defined( CUDART_VERSION ) && ( CUDART_VERSION >= 13000 )
     (void)prop;

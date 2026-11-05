@@ -1,10 +1,18 @@
 if(PHOENIX_BACKEND_CUDA)
-    find_program(NVCC_EXECUTABLE nvcc)
-    if(NOT NVCC_EXECUTABLE)
-        message(FATAL_ERROR "PHOENIX_BACKEND_CUDA=ON but nvcc not found")
-    endif()
+    # Let -T cuda=<version> (Visual Studio generator) or an explicit
+    # -DCMAKE_CUDA_COMPILER select the toolkit. Only fall back to PATH
+    # discovery when neither did: forcing PATH's nvcc here would silently
+    # ignore -T cuda=13.x on machines that also have an older toolkit first
+    # on PATH (the VS generator overrides the cache entry later, but the
+    # intent must stay explicit).
+    if(NOT CMAKE_CUDA_COMPILER AND NOT CMAKE_GENERATOR_TOOLSET MATCHES "^cuda=")
+        find_program(NVCC_EXECUTABLE nvcc)
+        if(NOT NVCC_EXECUTABLE)
+            message(FATAL_ERROR "PHOENIX_BACKEND_CUDA=ON but nvcc not found")
+        endif()
 
-    set(CMAKE_CUDA_COMPILER "${NVCC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
+        set(CMAKE_CUDA_COMPILER "${NVCC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
+    endif()
     enable_language(CUDA)
 endif()
 
@@ -81,16 +89,24 @@ if(PHOENIX_BACKEND_CUDA)
     # toolkit the binary was built against.
     if(WIN32)
         # The imported targets expose the .lib, not the DLL, so resolve the real
-        # DLL names from the toolkit bin directory (cudart64_12.dll, ...).
+        # DLL names from the toolkit. CUDA 12.x keeps them in <toolkit>/bin;
+        # CUDA 13+ moved them to <toolkit>/bin/x64.
+        set(PHOENIX_CUDA_DLL_SEARCH_DIRS "${CUDAToolkit_BIN_DIR}")
+        if(EXISTS "${CUDAToolkit_BIN_DIR}/x64")
+            list(APPEND PHOENIX_CUDA_DLL_SEARCH_DIRS "${CUDAToolkit_BIN_DIR}/x64")
+        endif()
+
         function(phoenix_cuda_dll_name out_var pattern)
-            file(GLOB _hits "${CUDAToolkit_BIN_DIR}/${pattern}")
-            foreach(_hit IN LISTS _hits)
-                get_filename_component(_name "${_hit}" NAME)
-                # Skip the '.alt' variants (e.g. nvrtc64_120_0.alt.dll).
-                if(NOT _name MATCHES "\\.alt\\.")
-                    set(${out_var} "${_name}" PARENT_SCOPE)
-                    return()
-                endif()
+            foreach(_dir IN LISTS PHOENIX_CUDA_DLL_SEARCH_DIRS)
+                file(GLOB _hits "${_dir}/${pattern}")
+                foreach(_hit IN LISTS _hits)
+                    get_filename_component(_name "${_hit}" NAME)
+                    # Skip the '.alt' variants (e.g. nvrtc64_120_0.alt.dll).
+                    if(NOT _name MATCHES "\\.alt\\.")
+                        set(${out_var} "${_name}" PARENT_SCOPE)
+                        return()
+                    endif()
+                endforeach()
             endforeach()
             set(${out_var} "" PARENT_SCOPE)
         endfunction()
@@ -101,26 +117,50 @@ if(PHOENIX_BACKEND_CUDA)
         phoenix_cuda_dll_name(_cufft_dll "cufft64_*.dll")
         phoenix_cuda_dll_name(_nvrtc_dll "nvrtc64_*.dll")
 
-        if(_cufft_dll AND _nvrtc_dll)
-            target_link_options(${EXE_NAME} PRIVATE
-                "/DELAYLOAD:${_cufft_dll}"
-                "/DELAYLOAD:${_nvrtc_dll}"
-                # The driver (nvcuda.dll) is delay-loaded too so the binary starts
-                # even on a machine with no NVIDIA driver at all.
-                "/DELAYLOAD:nvcuda.dll"
-            )
-            target_link_libraries(${EXE_NAME} PRIVATE delayimp)
-            target_compile_definitions(${EXE_NAME} PRIVATE
-                PHOENIX_CUDA_DLL_CUFFT="${_cufft_dll}"
-                PHOENIX_CUDA_DLL_NVRTC="${_nvrtc_dll}"
-                PHOENIX_CUDA_DLL_DRIVER="nvcuda.dll"
-            )
-            message(STATUS "PHOENIX: CUDA toolkit DLLs delay-loaded: ${_cufft_dll}, ${_nvrtc_dll}, nvcuda.dll")
-        else()
-            message(WARNING "PHOENIX: could not locate the CUDA toolkit DLLs under '${CUDAToolkit_BIN_DIR}'; "
-                            "the executable will link them as normal imports (load-time requirement).")
+        if(NOT _cufft_dll OR NOT _nvrtc_dll)
+            message(FATAL_ERROR
+                "PHOENIX: could not locate the CUDA toolkit DLLs under "
+                "'${CUDAToolkit_BIN_DIR}' or its 'x64' subdirectory.\n"
+                "  cuFFT: '${_cufft_dll}'\n"
+                "  NVRTC: '${_nvrtc_dll}'\n"
+                "The CUDA toolkit installation appears incomplete; install its "
+                "runtime components or point CMAKE_CUDA_COMPILER_TOOLKIT_ROOT at "
+                "a complete toolkit.")
         endif()
+
+        target_link_options(${EXE_NAME} PRIVATE
+            "/DELAYLOAD:${_cufft_dll}"
+            "/DELAYLOAD:${_nvrtc_dll}"
+            # The driver (nvcuda.dll) is delay-loaded too so the binary starts
+            # even on a machine with no NVIDIA driver at all.
+            "/DELAYLOAD:nvcuda.dll"
+        )
+        target_link_libraries(${EXE_NAME} PRIVATE delayimp)
+        target_compile_definitions(${EXE_NAME} PRIVATE
+            PHOENIX_CUDA_DLL_CUFFT="${_cufft_dll}"
+            PHOENIX_CUDA_DLL_NVRTC="${_nvrtc_dll}"
+            PHOENIX_CUDA_DLL_DRIVER="nvcuda.dll"
+        )
+        message(STATUS "PHOENIX: CUDA toolkit DLLs delay-loaded: ${_cufft_dll}, ${_nvrtc_dll}, nvcuda.dll")
     endif()
+
+    # Build-time toolkit root. The runtime uses it to load the matching DLLs
+    # (CUDA 13 moved them to bin/x64) and the JIT uses it for NVRTC headers and
+    # nvdisasm, instead of trusting whichever toolkit CUDA_PATH happens to name.
+    if(CMAKE_CUDA_COMPILER_TOOLKIT_ROOT)
+        set(_cuda_toolkit_root "${CMAKE_CUDA_COMPILER_TOOLKIT_ROOT}")
+    else()
+        get_filename_component(_cuda_toolkit_root "${CUDAToolkit_BIN_DIR}" DIRECTORY)
+    endif()
+    set(_cuda_generated_dir "${CMAKE_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${_cuda_generated_dir}")
+    file(WRITE "${_cuda_generated_dir}/cuda_toolkit_path.hpp"
+        "// Generated by cmake/target_gpu.cmake -- do not edit.\n"
+        "#pragma once\n"
+        "#define PHOENIX_CUDA_TOOLKIT_ROOT R\"PHX(${_cuda_toolkit_root})PHX\"\n")
+    target_include_directories(${EXE_NAME} PRIVATE "${_cuda_generated_dir}")
+
+    message(STATUS "PHOENIX: CUDA toolkit ${CUDAToolkit_VERSION} at ${_cuda_toolkit_root}")
 endif()
 
 target_link_libraries(${EXE_NAME} PRIVATE PHOENIX::fftw PHOENIX::fftwf)

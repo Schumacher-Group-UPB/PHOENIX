@@ -53,7 +53,7 @@ We use a simple Makefile to create binaries for either Windows or Linux. How to 
 
 If you get syntax or missing file errors, your Visual Studio installation may be incompatible with your current CUDA version. Try updating or downgrading either CUDA or VS, depending on what's older on your system. Older versions of VS can be downloaded [from here](https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history#fixed-version-bootstrappers). Don't forget to add the new VS installation to your path. You can download older version for CUDA directly from NVIDIA's website. 
 
-Current working combinations: VS Community Edition or VS Build Tools 17.9.2 - CUDA 12.4
+Current working combinations: VS Community Edition or VS Build Tools 17.9.2 - CUDA 12.4, and VS 2022 (MSVC 19.44) - CUDA 12.8 / CUDA 13.3. Select the toolkit with `-T cuda=<version>` when configuring.
 
 ### Build without rendering
 1 - Clone the repository using 
@@ -175,6 +175,7 @@ Congratulations on performing your first GPU-accelerated calculation using PHOEN
 - **Cause**: Version mismatch between Visual Studio and CUDA.  
 - **Solution**: Update or downgrade one of the components. Compatible combinations:  
   - VS Community 17.9.2 + CUDA 12.4
+  - VS 2022 (MSVC 19.44) + CUDA 12.8 or CUDA 13.3
 
 ### Missing SFML DLLs
 Ensure the required `.dll` files are copied to the folder containing your executable.

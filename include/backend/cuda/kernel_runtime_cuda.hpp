@@ -10,7 +10,7 @@
  * caching, debug dumping and the launch bookkeeping — lives in the base class.
  * What is genuinely CUDA is exactly three things:
  *   - the toolchain probe (compute capability -> -arch, device name + driver
- *     version for the cache identity, CUDA_PATH -> NVRTC include path),
+ *     version for the cache identity, build toolkit -> NVRTC include path),
  *   - making the primary context current on each compile worker thread,
  *   - the compile itself (JitCompiler: slangc -> CUDA C++ -> NVRTC -> CudaModule)
  *     and the CudaKernelProgram that cuLaunchKernel's the resulting CUfunction.

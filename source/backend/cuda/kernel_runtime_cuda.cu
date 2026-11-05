@@ -5,6 +5,7 @@
 
 #include "backend/cuda/kernel_runtime_cuda.hpp"
 
+#include "backend/cuda/cuda_availability.hpp"
 #include "backend/cuda/ptx_opcount.hpp"
 
 #include <cstdio>
@@ -79,17 +80,17 @@ std::string resolveNvdisasm() {
 #else
     const char slash = '/';
 #endif
-    const auto addBin = [&]( const char* env ) {
-        const char* v = std::getenv( env );
-        if ( !v || !*v ) return;
-        std::string d( v );
+    const auto addBinDir = [&]( std::string d ) {
+        if ( d.empty() ) return;
         if ( d.back() != slash ) d.push_back( slash );
         d += "bin";
         d.push_back( slash );
         dirs.push_back( std::move( d ) );
     };
-    addBin( "CUDA_PATH" );
-    addBin( "CUDA_HOME" );
+    // The toolkit the binary was built against first (toolkitRoot already folds
+    // in PHOENIX_CUDA/CUDA_PATH), then CUDA_HOME and the PATH directories.
+    addBinDir( PHOENIX::CUDA::toolkitRoot() );
+    if ( const char* h = std::getenv( "CUDA_HOME" ); h && *h ) addBinDir( h );
     for ( std::string& d : pathDirectories() ) dirs.push_back( std::move( d ) );
 
     const std::string exe = std::string( "nvdisasm" ) + kExeSuffix;
@@ -116,10 +117,12 @@ KernelRuntimeCUDA::~KernelRuntimeCUDA() {
 void KernelRuntimeCUDA::probeToolchain( DSL::JitToolchain& tool ) {
     // The half path needs the CUDA toolkit headers (cuda_fp16.h) on NVRTC's
     // include path (JitCompiler adds --include-path <cuda_include> for kernels
-    // that resolve to float16). Derive the toolkit root from CUDA_PATH, which
-    // the CUDA installer always sets on Windows.
-    if ( const char* cuda_path = std::getenv( "CUDA_PATH" ); cuda_path && *cuda_path )
-        tool.cuda_include = std::string( cuda_path ) + "/include";
+    // that resolve to float16). Use the toolkit the binary was built against,
+    // not CUDA_PATH: with 12.x and 13.x both installed, CUDA_PATH often names
+    // the older one and NVRTC would then see mismatched headers.
+    const std::string cuda_root = PHOENIX::CUDA::toolkitRoot();
+    if ( !cuda_root.empty() )
+        tool.cuda_include = cuda_root + "/include";
 
     // `--jit debug asm` disassembles NVRTC's cubin into SASS; nvdisasm ships
     // with the toolkit. Resolved here (solver thread) so a missing tool is
