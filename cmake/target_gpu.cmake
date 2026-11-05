@@ -59,9 +59,12 @@ target_compile_options(${EXE_NAME} PRIVATE
 )
 
 if(PHOENIX_BACKEND_CUDA)
+    # nvcc forwards -Xcompiler arguments verbatim to the host compiler, so each
+    # flag must be guarded by the host compiler id: gcc reads `/openmp` as an
+    # input file and dies with "cannot specify '-o' with '-c' ... multiple files".
     target_compile_options(${EXE_NAME} PRIVATE
-        $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/openmp>
-        $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fopenmp>
+        $<$<COMPILE_LANGUAGE:CUDA>:$<$<CXX_COMPILER_ID:MSVC>:-Xcompiler=/openmp>>
+        $<$<COMPILE_LANGUAGE:CUDA>:$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=-fopenmp>>
     )
 endif()
 target_compile_options(${EXE_NAME} PRIVATE
