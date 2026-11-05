@@ -1,0 +1,212 @@
+name: Build binaries
+
+# Reusable binary build: one job per (OS, backend) combination, six in total.
+# `release.yml` calls this on a version tag; `workflow_dispatch` runs it by hand
+# for a dry run. Nothing is published from here - every job leaves a download
+# artifact behind and the caller decides what to do with them.
+#
+# Runners are pinned deliberately:
+#   * ubuntu-24.04  - the newest image whose GCC 13 is supported by CUDA 12.8
+#                     (26.04 ships GCC 15, which nvcc 12.8 rejects) and the
+#                     newest image actions/python-versions still builds 3.9 for.
+#   * windows-2022  - matches the documented VS 2022 + CUDA 12.8 combination
+#                     (see manual_windows.md); windows-latest drifts.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version embedded in the binary (e.g. v0.8.2); empty = development build'
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version embedded in the binary (e.g. v0.8.2); empty = development build'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, os: windows, name: cuda,        cuda: 'ON',  vulkan: 'OFF' }
+          - { runner: windows-2022, os: windows, name: vulkan,      cuda: 'OFF', vulkan: 'ON'  }
+          - { runner: windows-2022, os: windows, name: cuda_vulkan, cuda: 'ON',  vulkan: 'ON'  }
+          - { runner: ubuntu-24.04,  os: linux,   name: cuda,        cuda: 'ON',  vulkan: 'OFF' }
+          - { runner: ubuntu-24.04,  os: linux,   name: vulkan,      cuda: 'OFF', vulkan: 'ON'  }
+          - { runner: ubuntu-24.04,  os: linux,   name: cuda_vulkan, cuda: 'ON',  vulkan: 'ON'  }
+
+    env:
+      NAME: ${{ matrix.name }}
+      OS_KIND: ${{ matrix.os }}
+      CUDA_FLAG: ${{ matrix.cuda }}
+      VULKAN_FLAG: ${{ matrix.vulkan }}
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Record the version to embed
+        shell: bash
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RAW_VERSION}" ]; then
+            echo "PHOENIX_VERSION=${RAW_VERSION}" >> "$GITHUB_ENV"
+            echo "Embedding version ${RAW_VERSION}"
+          else
+            echo "No version supplied - CMake stamps a development build"
+          fi
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxext-dev \
+            libudev-dev libfreetype-dev libharfbuzz-dev libgl-dev
+
+      # CUDA is only needed for the cuda / cuda_vulkan variants; the vulkan-only
+      # build configures without a CUDA language enabled at all.
+      - name: Install CUDA toolkit
+        if: matrix.cuda == 'ON'
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.8.0'
+
+      # Slang is fetched as a full clone (GIT_SHALLOW is off in cmake/dsl.cmake),
+      # which dominates a cold configure. Cache the fetched sources across runs;
+      # the key includes cmake/** so a dependency change invalidates it.
+      - name: Cache fetched dependencies
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: deps-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            deps-${{ matrix.os }}-
+
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          common=(
+            -B build -S .
+            -DBUILD_ARCH=gpu
+            -DSFML=ON -DSFML_STATIC=ON
+            -DSFML_BUILD_NETWORK=OFF -DSFML_BUILD_AUDIO=OFF
+            -DPHOENIX_BACKEND_CUDA="${CUDA_FLAG}"
+            -DPHOENIX_BACKEND_VULKAN="${VULKAN_FLAG}"
+            -DPHOENIX_EXE_SUFFIX="_${NAME}"
+          )
+          if [ "${OS_KIND}" = "windows" ]; then
+            toolset=()
+            if [ "${CUDA_FLAG}" = "ON" ]; then
+              toolset=(-T cuda=12.8)
+            fi
+            cmake "${common[@]}" "${toolset[@]}" \
+              -G "Visual Studio 17 2022" \
+              "-DARCH=86;89;90;100;120" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_CONFIGURATION_TYPES=Release
+          else
+            cmake "${common[@]}" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DARCH=all
+          fi
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      # The bundle is self-contained for the solver itself: the executable plus
+      # the Slang toolchain it was compiled against. CUDA / Vulkan / the MSVC
+      # runtime stay documented prerequisites and are never shipped.
+      - name: Stage the release bundle
+        shell: bash
+        run: cmake --install build --config Release --prefix stage --component phoenix_bundle
+
+      - name: Verify the bundle ships the executable and the Slang toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${OS_KIND}" = "windows" ]; then
+            exe="stage/PHOENIX_GUI_${NAME}.exe"
+            slangc="stage/slangc.exe"
+          else
+            exe="stage/bin/PHOENIX_GUI_${NAME}"
+            slangc="stage/bin/slangc"
+          fi
+          for f in "${exe}" "${slangc}" stage/REQUIREMENTS.md; do
+            if [ ! -f "$f" ]; then
+              echo "::error::missing from release bundle: $f"
+              find stage -maxdepth 2 -type f | sort
+              exit 1
+            fi
+          done
+          # slangc is dynamically linked against the compiler library. Without
+          # it every runtime kernel compile fails on a machine with a cold JIT
+          # cache - exactly what a fresh download is.
+          if ! find stage -maxdepth 2 -type f -iname '*slang*compiler*' | grep -q .; then
+            echo "::error::no Slang compiler library (slang-compiler.dll / libslang-compiler.so) in the bundle"
+            find stage -maxdepth 2 -type f | sort
+            exit 1
+          fi
+          # ... and it must actually load: on Linux a missing SONAME symlink only
+          # surfaces as "error while loading shared libraries".
+          if [ "${OS_KIND}" != "windows" ]; then
+            out="$("${slangc}" 2>&1)" && rc=0 || rc=$?
+            if printf '%s' "${out}" | grep -qi 'error while loading shared libraries'; then
+              echo "::error::slangc cannot load its libraries"
+              printf '%s\n' "${out}"
+              exit 1
+            fi
+            echo "slangc starts (exit code ${rc}, nonzero without arguments)"
+          fi
+          find stage -maxdepth 2 -type f | sort
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${OS_KIND}" = "windows" ]; then
+            "./stage/PHOENIX_GUI_${NAME}.exe" --help > /dev/null
+          else
+            "./stage/bin/PHOENIX_GUI_${NAME}" --help > /dev/null
+          fi
+
+      - name: Package archive and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${OS_KIND}" = "windows" ]; then
+            artifact="PHOENIX_GUI_windows_${NAME}.zip"
+            (cd stage && 7z a "../${artifact}" . > /dev/null)
+          else
+            artifact="PHOENIX_GUI_linux_${NAME}.tar.gz"
+            tar -czf "${artifact}" -C stage .
+          fi
+          sha256sum "${artifact}" > "${artifact}.sha256"
+          cat "${artifact}.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PHOENIX_GUI_${{ matrix.os }}_${{ matrix.name }}
+          path: PHOENIX_GUI_*
+          if-no-files-found: error
+          retention-days: 14

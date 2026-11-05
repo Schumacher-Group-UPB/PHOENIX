@@ -2,7 +2,7 @@
 ---
 
 # Highly optimized Solver for the Nonlinear 2D Schrödinger Equation (GPU or CPU)
-[![ScienceDirect](https://img.shields.io/badge/ScienceDirect-Available-green)](https://www.sciencedirect.com/science/article/pii/S0010465525001912) [![Build CPU](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/c-cpp.yml/badge.svg)](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/c-cpp.yml) [![Build GPU](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/nvcc-cpp.yml/badge.svg)](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/nvcc-cpp.yml) [![Issues](https://img.shields.io/github/issues/Schumacher-Group-UPB/PHOENIX.svg?maxAge=2592000)](https://github.com/Schumacher-Group-UPB/PHOENIX/issues) 
+[![ScienceDirect](https://img.shields.io/badge/ScienceDirect-Available-green)](https://www.sciencedirect.com/science/article/pii/S0010465525001912) [![Release](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/release.yml/badge.svg)](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/release.yml) [![pyphoenix](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/pyphoenix.yml/badge.svg)](https://github.com/Schumacher-Group-UPB/PHOENIX/actions/workflows/pyphoenix.yml) [![Issues](https://img.shields.io/github/issues/Schumacher-Group-UPB/PHOENIX.svg?maxAge=2592000)](https://github.com/Schumacher-Group-UPB/PHOENIX/issues) 
 
 PHOENIX is a high-performance solver for the nonlinear two-dimensional Schrödinger equation that can operate on CPUs and GPUs (CUDA-accelerated). Originally designed for simulating exciton-polariton condensates, it has a broad range of applications in fields of nonlinear optics and atomic condensates. 
 
@@ -62,7 +62,10 @@ NumPy matrices and tracker CSVs.  Launching and reading are separate calls, so a
 can re-open finished results after a restart instead of simulating again.  There is no
 configuration object or analysis library to maintain alongside PHOENIX.  Install it from
 the repository root with `pip install .` (see [`pyphoenix/README.md`](pyphoenix/README.md)
-for the API and examples).
+for the API and examples).  Every release also ships the package on its own, so a clone is
+not required: download `pyphoenix-<version>-src.zip` (or the `.tar.gz` / `.whl`) from the
+[releases page](https://github.com/Schumacher-Group-UPB/PHOENIX/releases), unpack it and run
+`pip install .`.
 
 ```bash
 pip install .
