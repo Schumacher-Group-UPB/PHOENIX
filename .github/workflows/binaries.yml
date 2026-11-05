@@ -84,11 +84,28 @@ jobs:
 
       # CUDA is only needed for the cuda / cuda_vulkan variants; the vulkan-only
       # build configures without a CUDA language enabled at all.
-      - name: Install CUDA toolkit
-        if: matrix.cuda == 'ON'
+      #
+      # Linux uses the apt method with a minimal package set: the runner has
+      # ~14 GB free and the default runfile install pulls the full toolkit plus
+      # samples plus a cached copy of the installer, which dies with
+      # "zstd: ... No space left on device".
+      - name: Install CUDA toolkit (Linux)
+        if: matrix.os == 'linux' && matrix.cuda == 'ON'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: '12.8.0'
+          method: network
+          # cuFFT / cuRAND ship as "lib*" packages, everything else as "cuda-*".
+          sub-packages: '["nvcc","cudart-dev","nvrtc-dev","cccl","nvdisasm"]'
+          non-cuda-sub-packages: '["libcufft-dev","libcurand-dev","libnvjitlink-dev"]'
+          use-github-cache: false
+
+      - name: Install CUDA toolkit (Windows)
+        if: matrix.os == 'windows' && matrix.cuda == 'ON'
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.8.0'
+          use-github-cache: false
 
       # Slang is fetched as a full clone (GIT_SHALLOW is off in cmake/dsl.cmake),
       # which dominates a cold configure. Cache the fetched sources across runs;
