@@ -77,12 +77,16 @@ ExternalProject_Add(fftw3-build
     EXCLUDE_FROM_ALL TRUE
 )
 
+# Both builds install into the same prefix, so they must not run in parallel:
+# concurrent `file INSTALL` steps race on the shared headers and fail with
+# "cannot set modification time on .../fftw3.f". Serialise them explicitly.
 ExternalProject_Add(fftw3f-build
     DOWNLOAD_COMMAND ""
     SOURCE_DIR   "${_fftw_src}"
     BINARY_DIR   "${_fftw_float_build}"
     CMAKE_ARGS   ${_fftw_common_args} -DENABLE_FLOAT=ON
     BUILD_BYPRODUCTS "${PHOENIX_FFTW_FLOAT_LIB}"
+    DEPENDS      fftw3-build
     EXCLUDE_FROM_ALL TRUE
 )
 
