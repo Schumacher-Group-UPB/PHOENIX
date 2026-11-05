@@ -308,7 +308,10 @@ def _batch_line(line: str) -> Optional[tuple[int, int, str, bool]]:
     skipped = rest.endswith("(skipped)")
     if skipped:
         rest = rest[: -len("(skipped)")].strip()
-    name = os.path.basename(rest.rstrip("/\\")) or rest
+    # Split on both separators: a batch banner may describe a run directory
+    # written on another platform (shared results), so `os.path.basename` is
+    # wrong here - it only knows the host's separator.
+    name = re.split(r"[/\\]", rest.rstrip("/\\"))[-1] or rest
     return index, total, name, skipped
 
 
