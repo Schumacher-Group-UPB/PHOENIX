@@ -155,7 +155,7 @@ long long DispatcherVulkan::fusedSharedMemoryBudget() const {
     const unsigned int bytes = impl_->context.capabilities().max_compute_shared_memory_size;
     // 0 means the probe did not fill it; the conservative static CUDA budget is
     // the safe floor rather than a zero budget no tile could ever fit.
-    return bytes > 0 ? long long( bytes ) : 48ll * 1024;
+    return bytes > 0 ? static_cast<long long>( bytes ) : 48ll * 1024;
 }
 
 std::unique_ptr<Compute::Device::FFT> DispatcherVulkan::getFFT() {
