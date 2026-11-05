@@ -108,15 +108,20 @@ jobs:
           use-github-cache: false
 
       # Slang is fetched as a full clone (GIT_SHALLOW is off in cmake/dsl.cmake),
-      # which dominates a cold configure. Cache the fetched sources across runs;
-      # the key includes cmake/** so a dependency change invalidates it.
+      # which dominates a cold configure. Cache the fetched sources across runs.
+      #
+      # The key is per (OS, backend): the cached `_deps` contains the dependency
+      # subbuild CMake caches, which record the generator toolset. Sharing them
+      # between a CUDA (`-T cuda=12.8`) and a Vulkan-only configuration fails with
+      # "generator toolset: cuda=12.8 does not match the toolset used previously",
+      # and a bare `deps-<os>-` restore-key happily crosses that boundary.
       - name: Cache fetched dependencies
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: deps-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
+          key: deps-${{ matrix.os }}-${{ matrix.name }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
           restore-keys: |
-            deps-${{ matrix.os }}-
+            deps-${{ matrix.os }}-${{ matrix.name }}-
 
       - name: Configure
         shell: bash
