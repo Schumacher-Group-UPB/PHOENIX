@@ -208,9 +208,39 @@ jobs:
           set -euo pipefail
           if [ "${OS_KIND}" = "windows" ]; then
             "./stage/PHOENIX_GUI_${NAME}.exe" --help > /dev/null
-          else
-            "./stage/bin/PHOENIX_GUI_${NAME}" --help > /dev/null
+            exit 0
           fi
+
+          # A Linux CUDA binary resolves libcuda.so.1 at load time and the runner
+          # has no NVIDIA driver. The toolkit ships a stub driver for exactly
+          # this case: use it so the startup path is still exercised.
+          extra_libs=""
+          if [ "${CUDA_FLAG}" = "ON" ]; then
+            stub=""
+            for candidate in /usr/local/cuda-*/lib64/stubs/libcuda.so \
+                             /usr/local/cuda-*/targets/x86_64-linux/lib/stubs/libcuda.so; do
+              if [ -f "${candidate}" ]; then
+                stub="${candidate}"
+                break
+              fi
+            done
+            if [ -z "${stub}" ]; then
+              # No stub: at least prove nothing else is missing at load time.
+              missing="$(ldd "./stage/bin/PHOENIX_GUI_${NAME}" | awk '/not found/ {print $1}' | grep -v '^libcuda\.so\.1$' || true)"
+              if [ -n "${missing}" ]; then
+                echo "::error::missing runtime libraries: ${missing}"
+                exit 1
+              fi
+              echo "::warning::no CUDA stub driver found - only libcuda.so.1 is unresolved; skipping the smoke test"
+              exit 0
+            fi
+            mkdir -p build/smoke-stub
+            cp "${stub}" build/smoke-stub/libcuda.so.1
+            extra_libs="${PWD}/build/smoke-stub"
+          fi
+
+          LD_LIBRARY_PATH="${extra_libs}${extra_libs:+:}${LD_LIBRARY_PATH:-}" \
+            "./stage/bin/PHOENIX_GUI_${NAME}" --help > /dev/null
 
       - name: Package archive and checksum
         shell: bash
