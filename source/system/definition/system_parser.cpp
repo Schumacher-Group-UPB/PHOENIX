@@ -1418,6 +1418,19 @@ void Parser::addKernel( KernelKind kind, const std::string& body, int line_no ) 
     KernelBlock block;
     block.kind = kind;
     block.line = line_no;
+    // `auto` (SSFM nonlinear only): derive the space-diagonal RHS from the
+    // compute block instead of authoring (and maintaining) a second copy.
+    if ( trim( body ) == "auto" ) {
+        if ( kind != KernelKind::SsfmNonlinear ) {
+            error( line_no, 1, std::string( "'auto' is only valid in the '-- Kernel SSFM Nonlinear --' block (found in '" )
+                                   + kernelKindName( kind ) + "')" );
+            return;
+        }
+        block.auto_body = true;
+        block.body.clear();
+        doc.kernels.push_back( std::move( block ) );
+        return;
+    }
     block.body = body;
     std::vector<std::string> ids;
     scanBody( body, line_no + 1, block.inputs, block.outputs, ids );
@@ -1492,6 +1505,28 @@ void Parser::validateKernelSet() {
     if ( !has_compute ) error( 1, 1, "missing required '-- Kernel --' (compute) block" );
     if ( ssfm_count > 0 && ssfm_count < 3 )
         error( first_ssfm_line, 1, "SSFM blocks must be declared all three (Linear/Nonlinear/Independent) or none" );
+
+    // `auto` derives the nonlinear step from the compute block, so the compute
+    // block must actually produce a right-hand side for every state component;
+    // otherwise the generated exponential would consume an unwritten buffer.
+    const KernelBlock* auto_block = nullptr;
+    for ( const KernelBlock& k : doc.kernels )
+        if ( k.auto_body ) auto_block = &k;
+    if ( auto_block ) {
+        const KernelBlock* compute = doc.kernel( KernelKind::Compute );
+        if ( compute ) {
+            for ( const int mi : doc.stateMatrices() ) {
+                const std::string& name = doc.matrices[(std::size_t)mi].name;
+                bool assigned = false;
+                for ( const BindingDecl& b : compute->outputs )
+                    if ( b.name == name ) { assigned = true; break; }
+                if ( !assigned )
+                    error( auto_block->line, 1,
+                           "kernel 'ssfm-nonlinear' ('auto'): the '-- Kernel --' block never assigns out(" + name +
+                               "), so the derived nonlinear step has no right-hand side for that state" );
+            }
+        }
+    }
 }
 
 // Matrix cross-references and on-disk name uniqueness.

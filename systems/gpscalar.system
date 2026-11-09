@@ -134,24 +134,22 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     out(psi)[i] = wf_plus;
 
 -- Kernel SSFM Linear --
-    var N_c = row_stride;
+    // Exact free-particle half step in k space: exp(-i * linear * dt/2) with
+    // linear = h_bar_s * k^2 / (2 m_eff). The wave numbers are the built-in
+    // spectral helpers (periodic length N * dx, not L_x/L_y).
     var N2 = stage_stride;
-    var N_r = stage_stride / row_stride;
-
-    var r = i / N_c;
-    var c = i % N_c;
-    var row = float(r);
-    var col = float(c);
-
-    // Periodic length is N * dx (the grid spacing), not L_x/L_y.
-    var k_x = 2.0 * 3.1415926535 * (col <= float(N_c / 2) ? col : -float(N_c) + col) / (float(N_c) * dx);
-    var k_y = 2.0 * 3.1415926535 * (row <= float(N_r / 2) ? row : -float(N_r) + row) / (float(N_r) * dy);
+    var k_x = ssfm_kx(i, row_stride, dx);
+    var k_y = ssfm_ky(i, row_stride, stage_stride, dy);
     var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
 
     var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
     out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(N2)), cexp(phase));
 
 -- Kernel SSFM Nonlinear --
+    // The nonlinear step is the space-diagonal part of the RHS: an exponential
+    // of the per-cell rate. It is written out (rather than `auto`) because the
+    // compute body also carries the additive pulse source, which the split must
+    // apply in the Independent step instead.
     var in_wf = in(psi)[i];
     var in_psi_norm = cabs2(in_wf);
     var in_rv = csub(in_wf, in_wf);

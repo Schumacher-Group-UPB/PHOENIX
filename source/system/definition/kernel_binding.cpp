@@ -19,6 +19,49 @@ bool isIdentChar( unsigned char c ) {
     return std::isalnum( c ) || c == '_';
 }
 
+/**
+ * @brief Wrap a space-diagonal RHS body into the SSFM nonlinear step.
+ *
+ * The generated body captures each state component's input first, runs the
+ * (zeroed) compute body – which writes `out_<m>[i] = rhs` – and then advances
+ * the state from it:
+ *   - a `& fft` component (wavefunction) is advanced by the *diagonal*
+ *     propagator `psi * exp(dt * rhs / psi)`: the compute RHS is a rate for the
+ *     field, so dividing by the field yields the per-cell rate the exponential
+ *     needs (every surviving term is proportional to the field);
+ *   - every other component (reservoir) takes a first-order Euler step, exactly
+ *     like the hand-written SSFM blocks.
+ * The per-component `#if <guard>` of a gated matrix is preserved, so a
+ * component compiled out never touches its (unallocated) buffer.
+ */
+std::string autoNonlinearBody( const SystemDocument& doc, const std::string& rhs_body ) {
+    std::string pre;
+    std::string post;
+    for ( const int mi : doc.stateMatrices() ) {
+        const MatrixDecl& m = doc.matrices[(std::size_t)mi];
+        const std::string in = "in_" + m.name;
+        const std::string out = "out_" + m.name;
+        const std::string tmp = "phx_ssfm_in_" + m.name;
+        const std::string rate = "phx_ssfm_rate_" + m.name;
+        const std::string zero = "csub(" + tmp + ", " + tmp + ")"; // typed complex zero
+        const std::string guard_open = m.only_when ? ( "#if " + *m.only_when + "\n" ) : std::string();
+        const std::string guard_close = m.only_when ? std::string( "#endif\n" ) : std::string();
+        pre += guard_open + "    var " + tmp + " = " + in + "[i];\n" + guard_close;
+        post += guard_open;
+        if ( m.fft ) {
+            // rhs / psi. The quotient is bounded (every surviving term is
+            // proportional to the field), so a tiny field is harmless; only an
+            // exact zero needs the guard, and there the update is zero anyway.
+            post += "    var " + rate + " = cabs2(" + tmp + ") > 0.0 ? cdiv(" + out + "[i], " + tmp + ") : " + zero + ";\n";
+            post += "    " + out + "[i] = cmul(" + tmp + ", cexp(cmul_scalar(" + rate + ", dt)));\n";
+        } else {
+            post += "    " + out + "[i] = cadd(" + tmp + ", cmul_scalar(" + out + "[i], dt));\n";
+        }
+        post += guard_close;
+    }
+    return pre + "\n" + rhs_body + "\n" + post;
+}
+
 } // namespace
 
 const ScalarCatalog& solverScalarCatalog() {
@@ -106,6 +149,39 @@ std::string rewriteKernelAccessors( const std::string& body ) {
 DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const KernelBlock& block,
                                          const ScalarCatalog& catalog,
                                          const std::string& hamiltonian_stencil ) {
+    // `-- Kernel SSFM Nonlinear -- auto`: derive the step from the compute
+    // block. Every non-diagonal contribution (a built-in stencil call, or a
+    // hand-written neighbour read of a state buffer) becomes a typed zero,
+    // leaving the space-diagonal RHS, which autoNonlinearBody() advances.
+    if ( block.auto_body ) {
+        const KernelBlock* compute = doc.kernel( KernelKind::Compute );
+        if ( !compute )
+            throw std::runtime_error( "kernel binding: 'auto' needs a '-- Kernel --' (compute) block" );
+        // Reuse the compute block's binding/scalar resolution (inputs, outputs,
+        // parameters), then replace its expanded body with the zeroed one.
+        DSL::DslSource src = dslSourceFromKernelBlock( doc, *compute, catalog, hamiltonian_stencil );
+
+        std::string body = DSL::zeroStencilCalls( rewriteKernelAccessors( compute->body ), hamiltonian_stencil );
+        std::vector<std::string> state_buffers;
+        state_buffers.reserve( doc.stateMatrices().size() );
+        for ( const int mi : doc.stateMatrices() )
+            state_buffers.push_back( "in_" + doc.matrices[(std::size_t)mi].name );
+        body = DSL::zeroNeighbourReads( body, state_buffers );
+
+        src.body = autoNonlinearBody( doc, body );
+
+        // The generated propagation line reads `dt`; declare it unless the
+        // compute body already did.
+        bool has_dt = false;
+        for ( const DSL::DeclaredScalar& s : src.scalars )
+            if ( s.name == "dt" ) { has_dt = true; break; }
+        if ( !has_dt ) {
+            if ( const ScalarTypeEntry* dt = catalog.find( "dt" ) )
+                src.scalars.push_back( { dt->name, dt->types } );
+        }
+        return src;
+    }
+
     DSL::DslSource src;
     std::unordered_set<std::string> added;
 

@@ -761,6 +761,18 @@ class Solver : public PHOENIX::Bench::Sink {
     virtual void step( bool variable_time_step );
 
     /**
+     * @brief Whether `step()` executes the recorded plan's folded batch steps.
+     *
+     * The dispatcher's solverSequence() records the step content once per
+     * batched step, so a scheme that drives its step through it (every Butcher
+     * tableau) advances exactly `batch_steps_` per iterate() call. A scheme with
+     * a hand-written step body that launches its kernels directly (SSFM) runs
+     * ONE step per call, so it must opt out — otherwise `t` advances
+     * batch_steps_ * dt while the state advances dt.
+     */
+    virtual bool batchesFixedSteps() const { return true; }
+
+    /**
      * @brief Releases the device-owning members in dependency order.
      *
      * Not defaulted: the shared full-grid staging buffers live in a STATIC cache

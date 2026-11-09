@@ -144,6 +144,8 @@ SkeletonOutput emitSkeleton( SkeletonBackend backend, const std::string& kernel_
     src += "\n";
     src += kDslPrelude_philox;
     src += "\n";
+    src += kDslPrelude_spectral;
+    src += "\n";
 
     // Geometry is always baked.
     out.defines["PHOENIX_GEOM_N_C"] = std::to_string( cfg.geometry.N_c );

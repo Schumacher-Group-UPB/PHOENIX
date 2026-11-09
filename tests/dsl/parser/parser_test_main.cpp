@@ -652,14 +652,15 @@ static void unitSummationHook() {
     const DslKernel koff = emitFor( gp.document, "psi", true, false );
     CHECK( !usedOf( koff, "dW" ), "no dW when stochastic is off" );
 
-    // gptetm: the per-component slice keeps only its own statement.
+    // gptetm: the per-component slice keeps only its own statement, and the
+    // minus slice reads the MINUS reservoir (a copy-paste bug read n_plus).
     const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
     CHECK( te.ok() && te.document.summation.has_value(), "gptetm hook present" );
     if ( te.ok() && te.document.summation ) {
         const DslKernel kte = emitFor( te.document, "psi_minus", true, true );
-        CHECK( kte.source.find( "out[i] = out[i] + w_sum * dW[i] * csqrt((R * in_n_plus[i] + gamma_c) / (4.0 * dV));" )
+        CHECK( kte.source.find( "out[i] = out[i] + w_sum * dW[i] * csqrt((R * in_n_minus[i] + gamma_c) / (4.0 * dV));" )
                    != std::string::npos,
-               "gptetm minus slice binds in_n_plus" );
+               "gptetm minus slice binds in_n_minus" );
         CHECK( kte.source.find( "psi_plus" ) == std::string::npos, "gptetm minus slice drops the plus statement" );
     }
 }
@@ -2718,6 +2719,169 @@ static void unitStencilBinding() {
     CHECK( !parseSystemSource( bad_hook, "stencil_bad_hook" ).ok(), "stencil in summation hook rejected" );
 }
 
+// `-- Kernel SSFM Nonlinear -- auto`: the derived operator-split step.
+static void unitSsfmAuto() {
+    std::printf( "-- unit: SSFM 'auto' nonlinear block --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+    const ScalarCatalog& cat = solverScalarCatalog();
+
+    const auto diagnosticSays = []( const SystemParseResult& r, const std::string& needle ) {
+        for ( const Diagnostic& d : r.diagnostics )
+            if ( d.message.find( needle ) != std::string::npos ) return true;
+        return false;
+    };
+    const auto declaresDt = []( const DSL::DslSource& src ) {
+        for ( const DSL::DeclaredScalar& s : src.scalars )
+            if ( s.name == "dt" ) return true;
+        return false;
+    };
+
+    // nlse2d: one & fft component, so the auto step is an exponential.
+    {
+        const SystemParseResult r = parseSystemSource( kSystemSource_nlse2d, "nlse2d" );
+        CHECK( r.ok(), "nlse2d parses" );
+        if ( !r.ok() ) return;
+        CHECK( r.document.hasSsfm(), "nlse2d declares the SSFM trio" );
+        const MatrixDecl* psi = r.document.matrix( "psi" );
+        CHECK( psi && psi->fft, "nlse2d psi carries & fft (SSFM spectrum scratch)" );
+        const KernelBlock* block = r.document.kernel( KernelKind::SsfmNonlinear );
+        CHECK( block && block->auto_body && block->body.empty(), "nlse2d SSFM nonlinear is 'auto'" );
+        if ( block ) {
+            const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
+            CHECK( src.body.find( "var phx_ssfm_in_psi = in_psi[i];" ) != std::string::npos,
+                   "auto captures the component input" );
+            CHECK( src.body.find( "cabs2(phx_ssfm_in_psi) > 0.0 ? cdiv(out_psi[i], phx_ssfm_in_psi)" )
+                       != std::string::npos,
+                   "auto divides the RHS by the field" );
+            CHECK( src.body.find( "out_psi[i] = cmul(phx_ssfm_in_psi, cexp(cmul_scalar(phx_ssfm_rate_psi, dt)));" )
+                       != std::string::npos,
+                   "auto applies the diagonal propagator" );
+            CHECK( src.body.find( "in_psi[i + 1]" ) == std::string::npos, "auto drops the x derivative term" );
+            CHECK( src.body.find( "in_psi[i - row_stride]" ) == std::string::npos, "auto drops the y derivative term" );
+            CHECK( declaresDt( src ), "auto declares dt for the propagation line" );
+        }
+    }
+
+    // A source-free two-component system: the wavefunction takes the diagonal
+    // (multiplicative) propagator, the reservoir the Euler branch, and every
+    // hand-written neighbour read is dropped.
+    {
+        const std::string text =
+            "-- Matrices --\n"
+            "u : complex64 | complex32 & state & fft\n"
+            "n : complex64 | complex32 & state\n"
+            "-- Kernel --\n"
+            "    var wf = in(u)[i];\n"
+            "    var rv = in(n)[i];\n"
+            "    out(u)[i] = cadd(cmi_conjugate(cmul_scalar(wf, cabs2(wf))), cadd(in(u)[i + 1], in(u)[i - 1]));\n"
+            "    out(n)[i] = csub(in(n)[i], cadd(in(n)[i + row_stride], in(n)[i - row_stride]));\n"
+            "-- Kernel SSFM Linear --\n"
+            "    out(u)[i] = in(u)[i];\n"
+            "-- Kernel SSFM Nonlinear --\n"
+            "auto\n"
+            "-- Kernel SSFM Independent --\n"
+            "    out(u)[i] = in(u)[i];\n"
+            "    out(n)[i] = in(n)[i];\n";
+        const SystemParseResult r = parseSystemSource( text, "auto_twin" );
+        CHECK( r.ok(), "synthetic twin system parses" );
+        if ( r.ok() ) {
+            const KernelBlock* block = r.document.kernel( KernelKind::SsfmNonlinear );
+            CHECK( block && block->auto_body, "synthetic twin SSFM nonlinear is 'auto'" );
+            if ( block ) {
+                const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
+                CHECK( src.body.find( "var phx_ssfm_in_u = in_u[i];" ) != std::string::npos,
+                       "auto captures the & fft component" );
+                CHECK( src.body.find( "cdiv(out_u[i], phx_ssfm_in_u)" ) != std::string::npos,
+                       "auto divides the RHS by the field (diagonal propagator)" );
+                CHECK( src.body.find( "in_u[i + 1]" ) == std::string::npos
+                           && src.body.find( "in_u[i - 1]" ) == std::string::npos,
+                       "auto drops hand-written neighbour reads" );
+                CHECK( src.body.find( "in_n[i + row_stride]" ) == std::string::npos,
+                       "auto drops neighbour reads of a reservoir too" );
+                CHECK( src.body.find( "out_n[i] = cadd(phx_ssfm_in_n, cmul_scalar(out_n[i], dt));" )
+                           != std::string::npos,
+                       "auto Euler-steps the reservoir" );
+            }
+        }
+    }
+
+    // gptetm's SSFM linear step is a HERMITIAN 2x2 rotation: both off-diagonals
+    // must be present (c and conj(c)) and the angle must be real. Using the
+    // same complex symbol twice made the propagator grow in k, which showed up
+    // as a divergence within a handful of steps on a noisy initial condition.
+    {
+        const SystemParseResult r = parseSystemSource( kSystemSource_gptetm, "gptetm" );
+        CHECK( r.ok(), "gptetm parses" );
+        if ( r.ok() ) {
+            const KernelBlock* lin = r.document.kernel( KernelKind::SsfmLinear );
+            CHECK( lin != nullptr, "gptetm declares the SSFM linear block" );
+            if ( lin ) {
+                const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *lin, cat );
+                CHECK( src.body.find( "cconj(cross)" ) != std::string::npos,
+                       "gptetm SSFM linear uses the conjugated cross symbol" );
+                CHECK( src.body.find( "cos(angle)" ) != std::string::npos
+                           && src.body.find( "sin(angle)" ) != std::string::npos,
+                       "gptetm SSFM linear rotates by a real angle" );
+                CHECK( src.body.find( "cexp" ) != std::string::npos,
+                       "gptetm SSFM linear keeps the kinetic exponential" );
+            }
+        }
+    }
+
+    // `auto` is only legal on the SSFM nonlinear block.
+    {
+        const std::string compute_auto =
+            "-- Matrices --\n"
+            "a : complex32 & state\n"
+            "-- Kernel --\n"
+            "auto\n"
+            "-- Kernel SSFM Linear --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Nonlinear --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Independent --\n"
+            "out(a)[i] = in(a)[i];\n";
+        const SystemParseResult r = parseSystemSource( compute_auto, "compute_auto" );
+        CHECK( !r.ok() && diagnosticSays( r, "'auto' is only valid" ), "'auto' rejected in -- Kernel --" );
+
+        const std::string independent_auto =
+            "-- Matrices --\n"
+            "a : complex32 & state\n"
+            "-- Kernel --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Linear --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Nonlinear --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Independent --\n"
+            "auto\n";
+        const SystemParseResult r2 = parseSystemSource( independent_auto, "independent_auto" );
+        CHECK( !r2.ok() && diagnosticSays( r2, "'auto' is only valid" ), "'auto' rejected in SSFM Independent" );
+    }
+
+    // `auto` needs the compute block to produce an RHS for every state.
+    {
+        const std::string unassigned =
+            "-- Matrices --\n"
+            "a : complex32 & state\n"
+            "b : complex32 & state\n"
+            "-- Kernel --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "-- Kernel SSFM Linear --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "out(b)[i] = in(b)[i];\n"
+            "-- Kernel SSFM Nonlinear --\n"
+            "auto\n"
+            "-- Kernel SSFM Independent --\n"
+            "out(a)[i] = in(a)[i];\n"
+            "out(b)[i] = in(b)[i];\n";
+        const SystemParseResult r = parseSystemSource( unassigned, "unassigned" );
+        CHECK( !r.ok() && diagnosticSays( r, "never assigns out(b)" ),
+               "'auto' rejected when the compute block skips a state" );
+    }
+}
+
 static void unitDocumentKernel() {
     std::printf( "-- unit: system document kernel binding --\n" );
     using namespace PHOENIX;
@@ -2744,9 +2908,11 @@ static void unitDocumentKernel() {
     // The embedded built-ins parse through the one system parser.
     const SystemParseResult gp = parseSystemSource( kSystemSource_gpscalar, "gpscalar" );
     const SystemParseResult te = parseSystemSource( kSystemSource_gptetm, "gptetm" );
+    const SystemParseResult nlse = parseSystemSource( kSystemSource_nlse2d, "nlse2d" );
     CHECK( gp.ok(), "gpscalar embedded system parses" );
     CHECK( te.ok(), "gptetm embedded system parses" );
-    if ( !gp.ok() || !te.ok() ) return;
+    CHECK( nlse.ok(), "nlse2d embedded system parses" );
+    if ( !gp.ok() || !te.ok() || !nlse.ok() ) return;
 
     const ScalarCatalog& cat = solverScalarCatalog();
     const KernelBlock* compute = gp.document.kernel( KernelKind::Compute );
@@ -2803,7 +2969,8 @@ static void unitDocumentKernel() {
     }
 
     // The built-ins declare the full SSFM set (capability gate).
-    CHECK( gp.document.hasSsfm() && te.document.hasSsfm(), "built-ins declare all three SSFM blocks" );
+    CHECK( gp.document.hasSsfm() && te.document.hasSsfm() && nlse.document.hasSsfm(),
+           "all built-ins declare the three SSFM blocks" );
 
     // The step verbs iterate the declared state component list.
     // A 1-component and an N-component system must emit distinct binding sets
@@ -3094,23 +3261,31 @@ static void compileDocumentKernels( const Device& dev ) {
             const KernelBlock* block = r.document.kernel( kinds[ki] );
             if ( !block ) continue;
             const DSL::DslSource src = dslSourceFromKernelBlock( r.document, *block, cat );
-            DSL::EmitConfig cfg;
             const bool ssfm = ( kinds[ki] != KernelKind::Compute );
-            cfg.kernel_name = std::string( sys.name ) + "_" + kind_names[ki];
-            cfg.ceiling = DSL::PrecisionCeiling::FP32;
-            cfg.geometry = ssfm ? PHOENIX::DSL::GridGeometry{ 96, 96, 0, 0, 96 }
-                                : PHOENIX::DSL::GridGeometry{ 96, 96, 1, 1, 98 };
-            cfg.bake_set["w"] = "0.5";
-            cfg.flag_defines = { { "PHOENIX_USE_TETM", "1" }, { "PHOENIX_USE_RESERVOIR", "1" },
-                                 { "PHOENIX_USE_PUMP", "1" }, { "PHOENIX_USE_PULSE", "1" },
-                                 { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
-            const std::string label = std::string( "doc " ) + sys.name + " " + kind_names[ki];
-            try {
-                const DSL::DslKernel k = DSL::emitKernel( src, cfg );
-                (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_" + kind_names[ki] );
-                CHECK( true, ( label + " emits + compiles" ).c_str() );
-            } catch ( const std::exception& e ) {
-                CHECK( false, ( label + ": " + e.what() ).c_str() );
+            // Both precision ceilings: fp64 is the one that catches untyped
+            // literals smuggled into a generic (cmul_scalar / cexp) call.
+            const DSL::PrecisionCeiling ceilings[] = { DSL::PrecisionCeiling::FP32,
+                                                       DSL::PrecisionCeiling::FP64 };
+            for ( const DSL::PrecisionCeiling ceiling : ceilings ) {
+                DSL::EmitConfig cfg;
+                cfg.kernel_name = std::string( sys.name ) + "_" + kind_names[ki];
+                cfg.ceiling = ceiling;
+                cfg.geometry = ssfm ? PHOENIX::DSL::GridGeometry{ 96, 96, 0, 0, 96 }
+                                    : PHOENIX::DSL::GridGeometry{ 96, 96, 1, 1, 98 };
+                cfg.bake_set["w"] = "0.5";
+                cfg.flag_defines = { { "PHOENIX_USE_TETM", "1" }, { "PHOENIX_USE_RESERVOIR", "1" },
+                                     { "PHOENIX_USE_PUMP", "1" }, { "PHOENIX_USE_PULSE", "1" },
+                                     { "PHOENIX_USE_POTENTIAL", "1" }, { "PHOENIX_USE_STOCHASTIC", "1" } };
+                const std::string precision =
+                    ceiling == DSL::PrecisionCeiling::FP64 ? " fp64" : " fp32";
+                const std::string label = std::string( "doc " ) + sys.name + " " + kind_names[ki] + precision;
+                try {
+                    const DSL::DslKernel k = DSL::emitKernel( src, cfg );
+                    (void)compileKernel( dev, k, "doc_" + std::string( sys.name ) + "_" + kind_names[ki] + precision );
+                    CHECK( true, ( label + " emits + compiles" ).c_str() );
+                } catch ( const std::exception& e ) {
+                    CHECK( false, ( label + ": " + e.what() ).c_str() );
+                }
             }
         }
 
@@ -3502,6 +3677,7 @@ int main( int argc, char** argv ) {
     unitStencilEmitter();
     unitStencilHalo();
     unitStencilBinding();
+    unitSsfmAuto();
     unitDocumentKernel();
     unitFusedEmitter();
 

@@ -374,6 +374,18 @@ struct KernelBlock {
     std::vector<std::string> identifiers; ///< Every identifier in the body (declaration order).
     std::string body;                     ///< Verbatim Slang.
     int line = 0;                         ///< Source line.
+
+    /**
+     * @brief True when the block was declared as the single token `auto`.
+     *
+     * Only legal on `-- Kernel SSFM Nonlinear --`. The body is then synthesized
+     * by the kernel-binding bridge from the `-- Kernel --` (compute) body: every
+     * built-in stencil call and every non-centre state read is replaced by a
+     * typed zero, leaving the space-diagonal RHS, which the generated body
+     * exponentiates (wavefunctions) or Euler-steps (reservoir components).
+     * `body` is empty for an auto block.
+     */
+    bool auto_body = false;
 };
 
 /** @brief The optional system-wide `-- Summation Hook --` block. */

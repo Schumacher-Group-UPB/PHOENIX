@@ -343,6 +343,22 @@ static void testBuiltins() {
                && gtk->body.find( "out(psi_minus)[i] = result;" ) != std::string::npos,
            "gptetm compute body has both twin branches" );
     CHECK( gtk && gtk->body.find( "in_wf_plus" ) == std::string::npos, "gptetm accessor rewrite applied" );
+
+    // nlse2d: one state component with an FFT scratch and the full SSFM trio;
+    // its nonlinear block is derived (`auto`) from the compute block.
+    const SystemParseResult nl = parseSystemSource( Builtin::text( "nlse2d" ), "nlse2d" );
+    if ( !nl.ok() ) {
+        std::printf( "%s\n", formatDiagnostics( nl.diagnostics, "nlse2d" ).c_str() );
+    }
+    CHECK( nl.ok(), "nlse2d parses" );
+    CHECK( nl.document.hasSsfm(), "nlse2d declares the SSFM trio" );
+    const MatrixDecl* nlpsi = nl.document.matrix( "psi" );
+    CHECK( nlpsi && nlpsi->fft, "nlse2d psi carries & fft" );
+    const KernelBlock* nlauto = nl.document.kernel( KernelKind::SsfmNonlinear );
+    CHECK( nlauto && nlauto->auto_body && nlauto->body.empty(), "nlse2d SSFM nonlinear is 'auto'" );
+    const KernelBlock* nlind = nl.document.kernel( KernelKind::SsfmIndependent );
+    CHECK( nlind && !nlind->auto_body && nlind->body.find( "out(psi)[i] = in(psi)[i];" ) != std::string::npos,
+           "nlse2d SSFM independent copies the state" );
 }
 
 // Per-kind symbol namespaces

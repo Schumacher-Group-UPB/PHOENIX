@@ -549,4 +549,107 @@ bool usesStencilFunction( const std::string& body ) {
     return used;
 }
 
+std::string zeroStencilCalls( const std::string& body, const std::string& hamiltonian_stencil ) {
+    // Validate the selector even when the body has no generic call: a typo in
+    // --solver hamilton should fail loudly, not silently select the default.
+    canonicalSelectorOrThrow( hamiltonian_stencil );
+
+    return scanBody(
+        body, hamiltonian_stencil,
+        [&]( const std::string& name, const Resolved& r, const std::vector<std::string>& args ) -> std::string {
+            // Same arity/argument checks as the real expansion, so a malformed
+            // call fails identically in both modes.
+            if ( r.spec->mixed ) {
+                requireArity( name, args, 2, "(buffer, index)" );
+            } else {
+                requireArity( name, args, r.hamiltonian ? 3 : 2,
+                              r.hamiltonian ? "(buffer, index, prefactor)" : "(buffer, index)" );
+            }
+            requireBufferAndIndex( name, args );
+            const std::string& buf = args[0];
+            const std::string idx = args[1].empty() ? std::string( "i" ) : args[1];
+            // A complex zero of the buffer's own element type: no neighbour
+            // read, no precision-typed literal.
+            return "(" + buf + "[" + idx + "] - " + buf + "[" + idx + "])";
+        } );
+}
+
+std::string zeroNeighbourReads( const std::string& body, const std::vector<std::string>& names ) {
+    std::set<std::string> wanted( names.begin(), names.end() );
+    std::string out;
+    out.reserve( body.size() + 64 );
+    const std::size_t n = body.size();
+    std::size_t p = 0;
+
+    while ( p < n ) {
+        const char c = body[p];
+        if ( c == '/' && p + 1 < n && body[p + 1] == '/' ) {
+            const std::size_t nl = body.find( '\n', p );
+            const std::size_t end = nl == std::string::npos ? n : nl;
+            out.append( body, p, end - p );
+            p = end;
+            continue;
+        }
+        if ( c == '/' && p + 1 < n && body[p + 1] == '*' ) {
+            const std::size_t close = body.find( "*/", p + 2 );
+            const std::size_t end = close == std::string::npos ? n : close + 2;
+            out.append( body, p, end - p );
+            p = end;
+            continue;
+        }
+        if ( c == '"' || c == '\'' ) {
+            const char q = c;
+            const std::size_t close = body.find( q, p + 1 );
+            const std::size_t end = close == std::string::npos ? n : close + 1;
+            out.append( body, p, end - p );
+            p = end;
+            continue;
+        }
+        // A `.member` access is never a buffer read: copy the dot and the member
+        // name verbatim so a member named like a buffer is not rewritten.
+        if ( c == '.' ) {
+            out.push_back( c );
+            ++p;
+            if ( p < n && isIdentStart( static_cast<unsigned char>( body[p] ) ) ) {
+                std::size_t e = p + 1;
+                while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+                out.append( body, p, e - p );
+                p = e;
+            }
+            continue;
+        }
+        if ( isIdentStart( static_cast<unsigned char>( c ) ) ) {
+            std::size_t e = p + 1;
+            while ( e < n && isIdentChar( static_cast<unsigned char>( body[e] ) ) ) ++e;
+            const std::string name = body.substr( p, e - p );
+            if ( wanted.count( name ) ) {
+                std::size_t k = e;
+                while ( k < n && std::isspace( static_cast<unsigned char>( body[k] ) ) ) ++k;
+                if ( k < n && body[k] == '[' ) {
+                    int depth = 0;
+                    std::size_t close = std::string::npos;
+                    for ( std::size_t q = k; q < n; ++q ) {
+                        if ( body[q] == '[' ) ++depth;
+                        else if ( body[q] == ']' && --depth == 0 ) { close = q; break; }
+                    }
+                    if ( close != std::string::npos ) {
+                        const std::string idx = trim( body.substr( k + 1, close - k - 1 ) );
+                        if ( idx != "i" ) {
+                            out += "(" + name + "[i] - " + name + "[i])";
+                            p = close + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.append( body, p, e - p );
+            p = e;
+            continue;
+        }
+        out.push_back( c );
+        ++p;
+    }
+    return out;
+}
+
 } // namespace PHOENIX::DSL

@@ -69,6 +69,35 @@ StencilExpansion expandStencilCalls( const std::string& body,
                                      const std::string& hamiltonian_stencil = "5cell" );
 
 /**
+ * @brief Expand every built-in stencil call in @p body to a TYPED ZERO.
+ *
+ * Used by the SSFM `auto` block: the operator split needs the space-diagonal
+ * part of the compute RHS only, so every derivative/stencil term is removed.
+ * Each call is replaced by `<buf>[i] - <buf>[i]` (a complex zero of the
+ * buffer's own element type), so no neighbour is ever read (the SSFM kernels
+ * are full-grid with halo 0) and no precision literal has to be invented.
+ *
+ * @param body                 accessor-rewritten Slang body (`in(psi)` already
+ *                             `in_psi`); comments and string literals are
+ *                             skipped.
+ * @param hamiltonian_stencil  selector used to validate generic calls.
+ * @throws std::runtime_error on a malformed call or an unknown selector.
+ */
+std::string zeroStencilCalls( const std::string& body,
+                              const std::string& hamiltonian_stencil = "5cell" );
+
+/**
+ * @brief Replace every non-centre read of the named buffers with a typed zero.
+ *
+ * `name[i]` (exactly the centre index) is kept; `name[i + 1]`,
+ * `name[i - row_stride]`, ... become `name[i] - name[i]`. Comments, string
+ * literals and `.member` accesses are skipped. Used by the SSFM `auto` block to
+ * drop hand-written neighbour reads (a cross-Hamiltonian written inline, say)
+ * the same way it drops built-in stencil calls.
+ */
+std::string zeroNeighbourReads( const std::string& body, const std::vector<std::string>& names );
+
+/**
  * @brief Maximum neighbour radius of every stencil call in @p body.
  * @return 0 when the body contains no built-in stencil call.
  */

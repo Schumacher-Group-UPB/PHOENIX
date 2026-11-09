@@ -232,25 +232,46 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     #endif
 
 -- Kernel SSFM Linear --
-    var N_c = row_stride;
+    // Linear half step of the TE/TM pair. The linear operator is the HERMITIAN
+    // 2x2 operator
+    //     M = [[ kinetic,        cross_k          ],
+    //          [ conj(cross_k),  kinetic          ]]
+    // with kinetic = h_bar_s*k^2/(2 m_eff) and cross_k the spectral symbol of
+    // the mixed-derivative cross-Hamiltonian acting on the OTHER component:
+    //     (d2/dx2 - d2/dy2) - 2i d2/dxdy   ->   c = -(kx^2 - ky^2) + 2i kx ky.
+    // The two off-diagonals must be conjugates of each other (c for
+    // psi_minus -> psi_plus, conj(c) for the reverse): using c twice makes M
+    // non-Hermitian and the propagator grows exponentially in k.
+    //
+    // |c|^2 = (kx^2 - ky^2)^2 + 4 kx^2 ky^2 = (kx^2 + ky^2)^2, so the
+    // exponential is closed-form and is a single REAL rotation:
+    //     exp(-i*theta*M) = cos(theta*k^2) I - i sin(theta*k^2)/k^2 * M,
+    //     theta = dt/2 * delta_LT / h_bar_s.
     var N2 = stage_stride;
-    var N_r = stage_stride / row_stride;
+    var k_x = ssfm_kx(i, row_stride, dx);
+    var k_y = ssfm_ky(i, row_stride, stage_stride, dy);
 
-    var r = i / N_c;
-    var c = i % N_c;
-    var row = float(r);
-    var col = float(c);
+    var k2 = k_x * k_x + k_y * k_y;
+    var kinetic = h_bar_s / 2.0 / m_eff * k2;
+    var cross = cmake(-(k_x * k_x - k_y * k_y), 2.0 * k_x * k_y);
 
-    // Periodic length is N * dx (the grid spacing), not L_x/L_y.
-    var k_x = 2.0 * 3.1415926535 * (col <= float(N_c / 2) ? col : -float(N_c) + col) / (float(N_c) * dx);
-    var k_y = 2.0 * 3.1415926535 * (row <= float(N_r / 2) ? row : -float(N_r) + row) / (float(N_r) * dy);
-    var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
+    var e_kin = cdiv_scalar(cexp(cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, kinetic), dt), 2.0)), float(N2));
+    var theta = 0.5 * dt * delta_LT * one_over_h_bar_s;
+    var angle = theta * k2;
+    var inv_k2 = k2 > 0.0 ? 1.0 / k2 : 0.0;
+    var s_over = sin(angle) * inv_k2;
+    var op_pm = cmul(cmul_scalar(minus_i, s_over), cross);        // -i sin(angle)/k^2 * c
+    var op_mp = cmul(cmul_scalar(minus_i, s_over), cconj(cross)); // -i sin(angle)/k^2 * conj(c)
+    var diag = cos(angle);
 
-    var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
-    out(psi_plus)[i] = cmul(cdiv_scalar(in(psi_plus)[i], float(N2)), cexp(phase));
-    out(psi_minus)[i] = cmul(cdiv_scalar(in(psi_minus)[i], float(N2)), cexp(phase));
+    out(psi_plus)[i] = cmul(e_kin, cadd(cmul_scalar(in(psi_plus)[i], diag), cmul(op_pm, in(psi_minus)[i])));
+    out(psi_minus)[i] = cmul(e_kin, cadd(cmul_scalar(in(psi_minus)[i], diag), cmul(op_mp, in(psi_plus)[i])));
 
 -- Kernel SSFM Nonlinear --
+    // The nonlinear step is the space-diagonal part of the RHS (the δ_LT cross
+    // term is linear, so it lives in the Linear step above). Written out rather
+    // than `auto` because the compute body also carries the additive pulse
+    // source, which the split applies in the Independent step.
     var p_wf = in(psi_plus)[i];
     var m_wf = in(psi_minus)[i];
     var np = cabs2(p_wf);
@@ -349,11 +370,17 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     }
     out(psi_minus)[i] = cadd(in(psi_minus)[i], result);
 
+    // Swap the reservoirs: the nonlinear step advanced them into the buffer.
+    #if PHOENIX_USE_RESERVOIR
+        out(n_plus)[i] = in(n_plus)[i];
+        out(n_minus)[i] = in(n_minus)[i];
+    #endif
+
 -- Summation Hook --
     #if PHOENIX_USE_STOCHASTIC
         #if PHOENIX_USE_RESERVOIR
             out(psi_plus)[i] = out(psi_plus)[i] + w_sum * dW[i] * csqrt((R * in(n_plus)[i] + gamma_c) / (4.0 * dV));
-            out(psi_minus)[i] = out(psi_minus)[i] + w_sum * dW[i] * csqrt((R * in(n_plus)[i] + gamma_c) / (4.0 * dV));
+            out(psi_minus)[i] = out(psi_minus)[i] + w_sum * dW[i] * csqrt((R * in(n_minus)[i] + gamma_c) / (4.0 * dV));
         #else
             out(psi_plus)[i] = out(psi_plus)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));
             out(psi_minus)[i] = out(psi_minus)[i] + w_sum * dW[i] * sqrt(gamma_c / (4.0 * dV));

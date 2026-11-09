@@ -732,6 +732,13 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             mergeGuardDefines( cfg.flag_defines, system.guard_defines );
             const DSL::DslSource src = documentSource( System::KernelKind::SsfmNonlinear, "SSFM nonlinear" );
+            // An 'auto' nonlinear block is synthesized from the compute body,
+            // which interpolates envelopes over the RK stage abscissa `w`. The
+            // SSFM has no stages, so bake w = 0 (the `_amp` value at t), exactly
+            // what the hand-written SSFM bodies use.
+            const System::KernelBlock* nonlinear =
+                System::activeDocument().kernel( System::KernelKind::SsfmNonlinear );
+            if ( nonlinear && nonlinear->auto_body ) cfg.bake_set["w"] = literal( 0.0 );
             applyEnvelopes();
             bakeScalars( src, cfg );
             meta = DSL::emitKernel( src, cfg );

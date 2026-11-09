@@ -18,7 +18,13 @@ class SSFM : public Solver {
     SSFM( SystemParameters& system );
 
     /** @brief Advance the state by one step of the scheme. */
-    void step( bool variable_time_step );
+    void step( bool variable_time_step ) override;
+
+    /**
+     * @brief SSFM launches its kernels directly (no recorded plan), so one
+     *        step() call is one step: never fold batched steps into `t`.
+     */
+    bool batchesFixedSteps() const override { return false; }
 };
 
 } // namespace PHOENIX

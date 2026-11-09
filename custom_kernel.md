@@ -29,13 +29,72 @@ The built-ins are plain text:
 mask/shift, halo exchange, reductions, RNG/noise, bandwidth probe). They are embedded at configure
 time. The GP physics bodies live only in the system files above — the JIT reads them from there.
 
+#### Operator splitting (SSFM)
+
+Three rules cover everything a split-step system needs:
+
+1. **Every propagated wavefunction needs `& fft`.** The iterator keys on it to find the state's
+   spectrum scratch (`MatrixContainer::StateComponent::has_fft`); a state without it is treated as a
+   reservoir (advanced in the spatial buffer, never transformed).
+2. **All linear (k-space) terms belong in the Linear block.** That includes couplings between
+   components: the block is a full-grid kernel whose `in(<state>)` bindings are *spectra*, so it can
+   read several components and write their half-stepped spatial results (see `gptetm.system`'s
+   TE/TM cross-Hamiltonian). The block runs twice per step (Strang), so it is a `dt/2` half step.
+3. **The Nonlinear block is the space-diagonal part only.** Derivative/stencil terms are rejected
+   there (no halo); see below for deriving it automatically.
+
+**Spectral wave numbers.** `ssfm_kx` / `ssfm_ky` (prelude `spectral.slang`) give the k grid of a
+full-grid kernel, so no linear block has to re-derive it from `i`, `row_stride` and `dx`:
+
+```
+var k_x = ssfm_kx(i, row_stride, dx);
+var k_y = ssfm_ky(i, row_stride, stage_stride, dy);
+var linear = h_bar_s / 2.0 / m_eff * (k_x * k_x + k_y * k_y);
+var phase = cdiv_scalar(cmul_scalar(cmul_scalar(minus_i, linear), dt), 2.0);
+out(psi)[i] = cmul(cdiv_scalar(in(psi)[i], float(stage_stride)), cexp(phase));
+```
+
+The wave numbers are those of the periodic length `N * dx` (not `L_x`), matching what the FFT
+actually transforms.
+
+**SSFM is periodic.** The spectra are wrapped, so `--boundary zero` / `absorber` is not applied by
+the spectral step (the factory warns when the runstring asks for one). Use `--boundary periodic`, or
+an RK/adaptive scheme when the run needs a wall.
+
+**Deriving the nonlinear step: `auto`.** When the compute RHS is proportional to the field (no
+additive source), the nonlinear block can just say:
+
+```
+-- Kernel SSFM Nonlinear --
+auto
+```
+
+The engine then takes the `-- Kernel --` body, replaces every built-in stencil call and every
+non-centre state read (`in(m)[i ± …]`) by a typed zero, and advances each component from what is
+left: `psi * exp(dt * rhs / psi)` for a `& fft` component (the diagonal propagator) and
+`n + dt * rhs` for a reservoir. `w` is baked as 0 (the `_amp` value at `t`, as in a hand-written
+SSFM body) and the compute block must assign `out(m)[i]` for every state — both are parse-checked.
+Because the derived step is multiplicative it **cannot** absorb an additive source: a pulse (or any
+term that is not `something * psi`) must stay in the Independent block, which is why `gpscalar` and
+`gptetm` keep explicit nonlinear bodies.
+
+**Linear couplings (worked example).** The TE/TM cross-Hamiltonian
+`(∂²/∂x² - ∂²/∂y²) - 2i ∂²/∂x∂y` has the spectral symbol `-(k_x² - k_y²) + 2i k_x k_y`, so the
+coupled half step is the exact exponential of the **Hermitian** 2×2 operator
+`[[kinetic, c], [conj(c), kinetic]]` — the two off-diagonals must be conjugates of each other; using
+the same complex symbol on both makes the operator non-Hermitian and the propagator grows
+exponentially in k. Because `|c|² = (k_x² + k_y²)²`, the exponential is a single real rotation and
+needs no complex trig: see `-- Kernel SSFM Linear --` in
+[`systems/gptetm.system`](systems/gptetm.system). A first-order cross term would not conserve norm.
+
 #### Structure of a kernel block
 
 A block body is verbatim Slang over the declared resources. The reserved names are `i`,
 `row_stride`, `stage_stride` (and `local_tid` / `group_id` in the SSFM Linear skeleton). State
 matrices are read/written through `in(<matrix>)[i]` / `out(<matrix>)[i]`; other declared matrices are
 read by name. Scalars are declared in `-- Parameters --` and read by name (vector-loaded, or baked
-into the source with `-bake`).
+into the source with `-bake`). The SSFM linear block additionally has the spectral helpers
+`ssfm_kx(i, row_stride, dx)` / `ssfm_ky(i, row_stride, stage_stride, dy)`.
 
 Feature selection is baked at codegen: guards declared in `-- Guards --` become `#define`s and the
 body uses ordinary `#if`.
@@ -84,7 +143,9 @@ tiler uses the same value (its tile halo must cover `stages * radius`). Costs ac
 memory/exchange, and smaller fused tiles.
 
 Stencils are only valid in the `-- Kernel --` block. The SSFM blocks are full-grid kernels without a
-halo and the summation hook is sliced per component; a stencil there is a parse error.
+halo and the summation hook is sliced per component; a stencil there is a parse error. (The SSFM
+`auto` nonlinear block is the one exception in spirit: it *reads* the compute body's stencil calls and
+replaces each with a typed zero, so no halo is ever touched.)
 
 Example:
 

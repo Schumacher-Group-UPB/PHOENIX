@@ -374,6 +374,11 @@ int Solver::computeBatchSteps( bool force_fixed_time_step ) {    // --solver bat
     };
     // Anything with a per-step host action or a variable dt stays un-batched.
     if ( is_adaptive_ && system.use_adaptive_timestep ) return refuse( "adaptive time stepping is on" );
+    // The batched plan advances the state k steps per iterate() call only when
+    // step() drives the dispatcher's recorded sequence. A scheme with its own
+    // step body (SSFM) runs exactly one step, so batching would advance `t` by
+    // k*dt while the state moves dt.
+    if ( !batchesFixedSteps() ) return refuse( "the solver does not fold batched steps" );
     if ( system.p.dt <= 0 ) return refuse( "the timestep is not positive" );
     if ( system.use_imaginary_time && system.imag_time_amplitude != 0.0 ) return refuse( "imaginary-time propagation is on" );
     if ( system.evaluateStochastic() ) return refuse( "stochastic noise is enabled" );

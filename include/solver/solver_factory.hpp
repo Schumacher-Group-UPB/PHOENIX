@@ -119,6 +119,18 @@ class SolverFactory {
                 "Iterator 'SSFM' is unavailable for system '" + System::activeDocument().name
                 + "': it declares no SSFM kernel blocks. Available iterators: " + available );
         }
+        // SSFM propagates through the FFT, i.e. in a PERIODIC box: it has no
+        // halo and therefore never sees `--boundary zero`/`absorber`. A wall in
+        // the runstring is silently periodic for the spectral step, which is a
+        // different model from the one the same run gets with an RK scheme, so
+        // say so once instead of leaving the mismatch to the physics.
+        if ( key == "SSFM" && !( system.p.boundary_x.isPeriodic() && system.p.boundary_y.isPeriodic() ) )
+            PHOENIX::print::warn(
+                "SSFM is a spectral method in a periodic box: the requested '" +
+                std::string( boundaryKindName( system.p.boundary_x.kind ) ) + "'/'" +
+                boundaryKindName( system.p.boundary_y.kind ) +
+                "' boundary is not applied (the FFT wraps). Use --boundary periodic for this run, or an "
+                "RK/adaptive scheme for a wall/absorber." );
         auto it = registry_.find( key );
         if ( it != registry_.end() ) {
             return it->second.creator( system );
