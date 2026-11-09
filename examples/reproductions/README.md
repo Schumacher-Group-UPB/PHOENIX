@@ -15,7 +15,7 @@ reimplementing the analysis in NumPy:
 
 | Example | Native features |
 |---|---|
-| 1 — corner states | `--matrixStats`, `--trackPoint ... fft`, `--fft`, `--output matrices` |
+| 1 — curved zigzag superlattices | `--matrixStats`, `--trackMode`, `--runs` curvature/depth campaign |
 | 2 — exceptional points | `--trackCut ... tfft`, `--matrixStats`, `--runs` batch scan |
 | 3 — vortices | `--fft`, `--trackTopology`, `--matrixStats`, `--runs` batch scan |
 | 4 — Monte Carlo | `--fft`, `--matrixStats`, `--output matrices`, `--runs` batch campaign |
@@ -47,8 +47,9 @@ the notebook.
 
 ## Index
 
-1. [Example 1: Coherent Excitation of Polariton Topological Corner States](example_1/README.md)  
-   Explore the stability of topological corner states in large AAH-SSH potential lattices using efficient time-domain simulations.
+1. [Example 1: Topological Edge States in Curved Zigzag Superlattices](example_1/README.md) [![DOI](https://img.shields.io/badge/PRB-113%2C%20115302-b31b1b.svg)](https://doi.org/10.1103/rhs6-7mmk)  
+   Band structures, edge states and curvature/depth existence maps of a two-sublattice
+   zigzag polariton lattice, plus the nonlinear regime driven by a homogeneous pump.
 
 2. [Example 2: Algorithm-Assisted Localization of Exceptional Points](example_2/README.md)  
    Demonstrates the localization of exceptional points in reservoir-coupled polariton condensates using numerical optimization.
