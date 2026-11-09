@@ -580,7 +580,8 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
         if ( !block )
             throw std::runtime_error( std::string( "KernelRuntime: active system '" ) + doc.name
                                       + "' has no " + what + " kernel block" );
-        return System::dslSourceFromKernelBlock( doc, *block, System::solverScalarCatalog() );
+        return System::dslSourceFromKernelBlock( doc, *block, System::solverScalarCatalog(),
+                                                 system.hamilton_stencil );
     };
 
     DSL::EmitConfig cfg;
@@ -677,6 +678,7 @@ KernelRuntime::Emitted KernelRuntime::emitKernel( const Key& key, const std::str
             fo.subgrid_N_r = int( system.p.subgrid_N_r );
             fo.halo = int( system.p.halo_size );
             fo.row_offset = int( system.p.subgrid_row_offset );
+            fo.stencil_radius = int( system.stencil_radius );
             fo.tile_c = key.fused_tile_c;
             fo.tile_r = key.fused_tile_r;
             fo.complex_dt = key.complex_dt;
@@ -1407,10 +1409,14 @@ void KernelRuntime::stallForOverdueCompiles() {
 void KernelRuntime::prewarm() {
     const auto& sys = solverSystem( solver_ );
 
+    // SSFM (and anything with no halo) has no RK stage to warm; its
+    // p.halo_size is 0, so `halo - radius` would be negative.
+    if ( sys.p.halo_size == 0 ) return;
+
     Key key;
     key.family = Family::Physics;
     key.stage = 1;
-    key.ch = int( sys.p.halo_size ) - 1; // currentHaloFor(halo_size, 1)
+    key.ch = int( sys.p.halo_size ) - int( sys.stencil_radius ); // currentHaloFor(halo_size, radius)
 
     Emitted em = emitKernel( key, key.cacheKey() );
     {
@@ -1727,10 +1733,15 @@ void KernelRuntime::bakeScalars( const DSL::DslSource& src, DSL::EmitConfig& cfg
         if ( s.name == "w" ) continue;
         const ScalarValue v = scalarValue( s.name );
         const DSL::VectorType sel = DSL::resolveType( s.types, cfg.ceiling, s.name );
+        // Slang lexes an unsuffixed decimal as `float`, so a bare `double(0.15)`
+        // rounds to fp32 before the cast. The `lf` suffix makes the literal
+        // double-precision; fp32 (and fp16) keep the shorter form.
+        const bool wide = sel == DSL::VectorType::Float64 || sel == DSL::VectorType::Complex64;
+        const std::string suffix = wide ? "lf" : "";
         if ( sel == DSL::VectorType::Complex32 || sel == DSL::VectorType::Complex64 )
-            cfg.bake_set[s.name] = literal( v.re ) + ", " + literal( v.im );
+            cfg.bake_set[s.name] = literal( v.re ) + suffix + ", " + literal( v.im ) + suffix;
         else
-            cfg.bake_set[s.name] = literal( v.re );
+            cfg.bake_set[s.name] = literal( v.re ) + suffix;
     }
 }
 

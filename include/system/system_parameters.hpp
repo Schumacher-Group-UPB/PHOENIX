@@ -224,6 +224,22 @@ class SystemParameters {
     bool use_adaptive_timestep = false; ///< True when adaptive timestepping is requested (the `adaptive` keyword).
 
     /**
+     * @brief Built-in 2D Laplacian selected for the generic kernel names
+     *        (`hamilton_2d` / `derivative_stencil_2d`).
+     *
+     * `--solver <scheme> hamilton <5cell|9cell|9cell4th>`; default `5cell` keeps
+     * the historical five-point stencil. A system body that names a concrete
+     * stencil (`derivative_stencil_2d_9cell_4th`) pins it regardless of this
+     * setting. The DSL emitter expands the generic call to the selected
+     * stencil's code, so the choice is baked into the emitted kernel (and its
+     * JIT cache key) and changes nothing at runtime.
+     */
+    std::string hamilton_stencil = "5cell";
+    bool hamilton_stencil_explicit = false; ///< true when set on the CLI (for toRunstring + logging)
+    /** @brief Neighbour radius of the selected built-in stencil (set by the solver). */
+    Type::uint32 stencil_radius = 1;
+
+    /**
      * @brief Step batching for the recorded plan (`--solver ... batch ...`).
      *
      * `Auto` (default) folds the largest count that divides the interval to the

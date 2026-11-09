@@ -173,7 +173,10 @@ void Dispatcher::calculateK( Type::real w, BufferRole input_role ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "calculateK" );
+    // Each stage consumes `stencil_radius` halo rings (radius 1 is the
+    // historical one-ring behaviour): stage s launches on halo - s*radius.
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
+        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "calculateK" );
     const LaunchShape shape = defaultLaunchShape( system.block_size, system.p.subgrid_N_c + 2 * current_halo, system.p.subgrid_N_r + 2 * current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
@@ -225,7 +228,8 @@ void Dispatcher::intermediateSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "intermediateSumK" );
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
+        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "intermediateSumK" );
     const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 
@@ -269,7 +273,8 @@ void Dispatcher::finalSumK( const std::vector<double>& weights ) {
     auto& system = solver_.system;
     auto& matrix = solver_.matrix;
 
-    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u : currentHaloFor( system.p.halo_size, Index, "finalSumK" );
+    const Type::uint32 current_halo = fixedGhostHalos( system ) ? 0u
+        : currentHaloFor( system.p.halo_size, Index * system.stencil_radius, "finalSumK" );
     const LaunchShape shape = summationLaunchShape( system.block_size, system.p.subgrid_N_c, system.p.subgrid_N_r, current_halo );
     const Type::uint32 subgrid = current_subgrid_;
 

@@ -50,6 +50,7 @@
 #include "dsl/kernel_args.hpp"
 #include "dsl/parser.hpp"
 #include "dsl/slang_frontend.hpp"
+#include "dsl/stencil_emitter.hpp"
 #include "dsl/substitution.hpp"
 #include "dsl/summation_emitter.hpp"
 #include "backend/device_arguments.hpp"
@@ -2481,6 +2482,242 @@ static void roundTripHalo( const Device& dev ) {
 
 // system-document -> DSL kernel binding
 
+// Built-in stencil emitter: every variant's cell set, coefficient text and
+// scalar requirements, plus the generic -> selected resolution, comments/
+// strings, argument parsing and error paths.
+static void unitStencilEmitter() {
+    std::printf( "-- unit: built-in stencil emitter --\n" );
+    using namespace PHOENIX::DSL;
+
+    // --- 5-cell: the historical text, exactly (this is what a migrated
+    // gpscalar/nlse2d body compiles to). ---
+    {
+        const StencilExpansion e =
+            expandStencilCalls( "var lap = derivative_stencil_2d_5cell(in_psi, i);" );
+        CHECK( e.body.find( "derivative_stencil_2d_5cell" ) == std::string::npos,
+               "5cell call replaced" );
+        CHECK( e.body.find( "in_psi[i]" ) != std::string::npos, "5cell centre cell" );
+        CHECK( e.body.find( "in_psi[i + row_stride]" ) != std::string::npos, "5cell +y cell" );
+        CHECK( e.body.find( "in_psi[i - row_stride]" ) != std::string::npos, "5cell -y cell" );
+        CHECK( e.body.find( "in_psi[i + 1]" ) != std::string::npos, "5cell +x cell" );
+        CHECK( e.body.find( "in_psi[i - 1]" ) != std::string::npos, "5cell -x cell" );
+        CHECK( e.body.find( "m2_over_dx2_p_dy2" ) != std::string::npos, "5cell centre scalar" );
+        CHECK( e.body.find( "one_over_dy2" ) != std::string::npos, "5cell y weight" );
+        CHECK( e.body.find( "one_over_dx2" ) != std::string::npos, "5cell x weight" );
+        auto has = [&]( const char* n ) {
+            for ( const std::string& s : e.scalars )
+                if ( s == n ) return true;
+            return false;
+        };
+        CHECK( has( "m2_over_dx2_p_dy2" ) && has( "one_over_dy2" ) && has( "one_over_dx2" ),
+               "5cell scalar list" );
+        CHECK( stencilRadius( "derivative_stencil_2d_5cell" ) == 1, "5cell radius" );
+    }
+
+    // --- 3x3 isotropic 9-cell: all four corners and the anisotropic weights. ---
+    {
+        const StencilExpansion e =
+            expandStencilCalls( "derivative_stencil_2d_9cell(in_psi, i)" );
+        CHECK( e.body.find( "in_psi[i + row_stride + 1]" ) != std::string::npos, "9cell +y+x corner" );
+        CHECK( e.body.find( "in_psi[i - row_stride - 1]" ) != std::string::npos, "9cell -y-x corner" );
+        CHECK( e.body.find( "in_psi[i + row_stride - 1]" ) != std::string::npos, "9cell +y-x corner" );
+        CHECK( e.body.find( "in_psi[i - row_stride + 1]" ) != std::string::npos, "9cell -y+x corner" );
+        CHECK( e.body.find( "(5.0)" ) != std::string::npos, "9cell 5/6 weight" );
+        CHECK( e.body.find( "12.0" ) != std::string::npos, "9cell 1/12 corner weight" );
+        CHECK( stencilRadius( "derivative_stencil_2d_9cell" ) == 1, "9cell radius" );
+    }
+
+    // --- radius-2 4th-order plus: the +/-2 cells must be present. ---
+    {
+        const StencilExpansion e =
+            expandStencilCalls( "derivative_stencil_2d_9cell_4th(in_psi, i)" );
+        CHECK( e.body.find( "in_psi[i + 2]" ) != std::string::npos, "9cell_4th +2x cell" );
+        CHECK( e.body.find( "in_psi[i - 2]" ) != std::string::npos, "9cell_4th -2x cell" );
+        CHECK( e.body.find( "in_psi[i + 2 * row_stride]" ) != std::string::npos, "9cell_4th +2y cell" );
+        CHECK( e.body.find( "in_psi[i - 2 * row_stride]" ) != std::string::npos, "9cell_4th -2y cell" );
+        CHECK( e.body.find( "12.0" ) != std::string::npos, "9cell_4th 1/12 weight" );
+        CHECK( stencilRadius( "derivative_stencil_2d_9cell_4th" ) == 2, "9cell_4th radius" );
+    }
+
+    // --- 1D second derivatives along each axis. ---
+    {
+        const StencilExpansion x3 = expandStencilCalls( "derivative_stencil_1d_x_3cell(in_psi, i)" );
+        CHECK( x3.body.find( "in_psi[i + 1]" ) != std::string::npos, "1d x 3cell +x" );
+        CHECK( x3.body.find( "row_stride" ) == std::string::npos, "1d x 3cell has no row access" );
+        const StencilExpansion y3 = expandStencilCalls( "derivative_stencil_1d_y_3cell(in_psi, i)" );
+        CHECK( y3.body.find( "in_psi[i + row_stride]" ) != std::string::npos, "1d y 3cell +y" );
+        CHECK( y3.body.find( "in_psi[i + 1]" ) == std::string::npos, "1d y 3cell has no column access" );
+
+        const StencilExpansion x5 = expandStencilCalls( "derivative_stencil_1d_x_5cell(in_psi, i)" );
+        CHECK( x5.body.find( "in_psi[i + 2]" ) != std::string::npos, "1d x 5cell +2x" );
+        const StencilExpansion y5 = expandStencilCalls( "derivative_stencil_1d_y_5cell(in_psi, i)" );
+        CHECK( y5.body.find( "in_psi[i + 2 * row_stride]" ) != std::string::npos, "1d y 5cell +2y" );
+    }
+
+    // --- mixed derivative: all four corners, both groupings, dx and dy. ---
+    {
+        const StencilExpansion a = expandStencilCalls( "mixed_derivative_2d_dxdy(in_psi, i)" );
+        CHECK( a.body.find( "in_psi[i + row_stride + 1]" ) != std::string::npos, "mix ++" );
+        CHECK( a.body.find( "in_psi[i - row_stride - 1]" ) != std::string::npos, "mix --" );
+        CHECK( a.body.find( "in_psi[i + row_stride - 1]" ) != std::string::npos, "mix +-" );
+        CHECK( a.body.find( "in_psi[i - row_stride + 1]" ) != std::string::npos, "mix -+" );
+        CHECK( a.body.find( "4.0 * dx * dy" ) != std::string::npos, "mix normalisation" );
+        const StencilExpansion b = expandStencilCalls( "mixed_derivative_2d_dydx(in_psi, i)" );
+        CHECK( a.body != b.body, "dxdy and dydx use different groupings" );
+        CHECK( stencilRadius( "mixed_derivative_2d_dxdy" ) == 1, "mixed radius" );
+    }
+
+    // --- Hamiltonian wrapper: prefactor applied to the Laplacian. ---
+    {
+        const StencilExpansion e =
+            expandStencilCalls( "hamilton_2d(in_psi, i, m_eff_scaled)", "5cell" );
+        CHECK( e.body.find( "cmul_scalar(" ) != std::string::npos, "hamilton prefactor multiply" );
+        CHECK( e.body.find( "m_eff_scaled" ) != std::string::npos, "hamilton keeps the prefactor" );
+    }
+
+    // --- Generic selection: 5cell / 9cell / 9cell4th. ---
+    {
+        const StencilExpansion a = expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "5cell" );
+        const StencilExpansion b = expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "9cell" );
+        const StencilExpansion c = expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "9cell4th" );
+        CHECK( a.body.find( "i + row_stride + 1" ) == std::string::npos, "generic 5cell has no corners" );
+        CHECK( b.body.find( "i + row_stride + 1" ) != std::string::npos, "generic 9cell has corners" );
+        CHECK( c.body.find( "i + 2 * row_stride" ) != std::string::npos, "generic 9cell4th reaches radius 2" );
+        CHECK( maxStencilRadius( "derivative_stencil_2d(in_psi, i)", "5cell" ) == 1,
+               "generic 5cell radius" );
+        CHECK( maxStencilRadius( "derivative_stencil_2d(in_psi, i)", "9cell4th" ) == 2,
+               "generic 9cell4th radius" );
+        CHECK( maxStencilRadius( "derivative_stencil_2d_9cell_4th(in_psi, i)", "5cell" ) == 2,
+               "concrete radius ignores the selector" );
+        CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d(in_psi, i)", "nope" ), "unknown selector throws" );
+    }
+
+    // --- Comments and string literals are untouched; the real call is not. ---
+    {
+        const std::string body =
+            "// derivative_stencil_2d_5cell(in_psi, i)\n"
+            "var s = \"derivative_stencil_2d_5cell(in_psi, i)\";\n"
+            "var lap = derivative_stencil_2d_5cell(in_psi, i);\n";
+        const StencilExpansion e = expandStencilCalls( body );
+        CHECK( e.body.find( "// derivative_stencil_2d_5cell(in_psi, i)" ) != std::string::npos,
+               "stencil comment untouched" );
+        CHECK( e.body.find( "\"derivative_stencil_2d_5cell(in_psi, i)\"" ) != std::string::npos,
+               "stencil string untouched" );
+        CHECK( e.body.find( "var lap = (" ) != std::string::npos, "stencil call expanded" );
+    }
+
+    // --- Nested/multi-line argument lists and commas inside calls. ---
+    {
+        const StencilExpansion e = expandStencilCalls(
+            "var lap = derivative_stencil_2d_5cell(\n"
+            "    in_psi,\n"
+            "    (i + stage_stride)\n"
+            ");" );
+        CHECK( e.body.find( "in_psi[(i + stage_stride) + row_stride]" ) != std::string::npos,
+               "nested index argument kept" );
+    }
+
+    // --- Error paths. ---
+    CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d_5cell(in_psi)" ), "wrong arity throws" );
+    CHECK_THROWS( expandStencilCalls( "derivative_stencil_2d_5cell(x + 1, i)" ), "non-identifier buffer throws" );
+    CHECK_THROWS( expandStencilCalls( "hamilton_2d(in_psi, i)" ), "hamilton arity throws" );
+    CHECK_THROWS( expandStencilCalls( "mixed_derivative_2d_dxdy(in_psi)" ), "mixed arity throws" );
+
+    // --- Metadata. ---
+    CHECK( isStencilFunction( "hamilton_2d" ) && isStencilFunction( "derivative_stencil_2d" ),
+           "generic names are stencil functions" );
+    CHECK( !isStencilFunction( "cadd" ), "ordinary helper is not a stencil" );
+    CHECK( usesStencilFunction( "x = hamilton_2d(in_psi, i, p);" ), "usesStencilFunction true" );
+    CHECK( !usesStencilFunction( "x = cadd(a, b);" ), "usesStencilFunction false" );
+    CHECK( canonicalHamiltonianStencil( "9cell_4th" ) == "9cell4th", "selector alias canonicalised" );
+    CHECK( canonicalHamiltonianStencil( "9cell4th" ) == "9cell4th", "selector canonical" );
+}
+
+// The halo is sized by the stencil radius: a radius-r derivative consumes r
+// rings per stage. RK4 therefore needs 8,6,4,2 input rings for r=2 instead of
+// the historical 4,3,2,1 (r=1). This is the contract Solver::initialize() and
+// the dispatcher implement with p.halo_size = k_max*r and
+// currentHaloFor(halo, stage*r).
+static void unitStencilHalo() {
+    std::printf( "-- unit: stencil halo sizing --\n" );
+    const int k = 4;
+    auto required_rings = [&]( int radius, int stage ) { return radius * ( k - stage + 1 ); };
+    auto launch_rings = [&]( int radius, int stage ) { return k * radius - stage * radius; };
+
+    CHECK( required_rings( 1, 1 ) == 4 && required_rings( 1, 2 ) == 3 &&
+               required_rings( 1, 3 ) == 2 && required_rings( 1, 4 ) == 1,
+           "radius 1 RK4 needs 4,3,2,1" );
+    CHECK( required_rings( 2, 1 ) == 8 && required_rings( 2, 2 ) == 6 &&
+               required_rings( 2, 3 ) == 4 && required_rings( 2, 4 ) == 2,
+           "radius 2 RK4 needs 8,6,4,2" );
+    for ( int r = 1; r <= 2; ++r )
+        for ( int s = 1; s <= k; ++s )
+            CHECK( launch_rings( r, s ) + r == required_rings( r, s ),
+                   "launch halo + radius equals the required input halo" );
+    CHECK( launch_rings( 1, 1 ) == 3 && launch_rings( 1, 4 ) == 0, "radius 1 launch chain 3,2,1,0" );
+    CHECK( launch_rings( 2, 1 ) == 6 && launch_rings( 2, 4 ) == 0, "radius 2 launch chain 6,4,2,0" );
+}
+
+
+// The system-document side: the generic names resolve through the selector at
+// codegen, the required halo radius follows the selection, and a stencil in the
+// SSFM blocks / summation hook is rejected (they have no halo / are sliced).
+static void unitStencilBinding() {
+    std::printf( "-- unit: stencil system binding --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+
+    const std::string good =
+        "-- Matrices --\n"
+        "psi : complex64 | complex32 & state & output\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = derivative_stencil_2d(in(psi), i);\n";
+    const SystemParseResult r = parseSystemSource( good, "stencil_good" );
+    CHECK( r.ok(), "generic-stencil system parses" );
+    if ( !r.ok() ) return;
+
+    const KernelBlock* k = r.document.kernel( KernelKind::Compute );
+    CHECK( k != nullptr, "generic-stencil system has a compute block" );
+    CHECK( requiredStencilRadius( r.document, "5cell" ) == 1, "5cell needs radius 1" );
+    CHECK( requiredStencilRadius( r.document, "9cell4th" ) == 2, "9cell4th needs radius 2" );
+
+    const ScalarCatalog& cat = solverScalarCatalog();
+    if ( k ) {
+        const DSL::DslSource s5 = dslSourceFromKernelBlock( r.document, *k, cat, "5cell" );
+        CHECK( s5.body.find( "derivative_stencil_2d(in_psi" ) == std::string::npos,
+               "generic call expanded in the bound body" );
+        CHECK( s5.body.find( "i + row_stride + 1" ) == std::string::npos, "5cell binding has no corner" );
+        const DSL::DslSource s9 = dslSourceFromKernelBlock( r.document, *k, cat, "9cell4th" );
+        CHECK( s9.body.find( "i + 2 * row_stride" ) != std::string::npos,
+               "9cell4th binding reaches radius 2" );
+        auto hasScalar = [&]( const std::string& n ) {
+            for ( const DSL::DeclaredScalar& s : s9.scalars )
+                if ( s.name == n ) return true;
+            return false;
+        };
+        CHECK( hasScalar( "one_over_dx2" ) && hasScalar( "one_over_dy2" ),
+               "built-in scalars declared by the binding" );
+    }
+
+    const std::string bad_ssfm =
+        "-- Matrices --\n"
+        "psi : complex32 & state\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i];\n"
+        "-- Kernel SSFM Linear --\n"
+        "    out(psi)[i] = derivative_stencil_2d(in(psi), i);\n";
+    CHECK( !parseSystemSource( bad_ssfm, "stencil_bad_ssfm" ).ok(), "stencil in SSFM rejected" );
+
+    const std::string bad_hook =
+        "-- Matrices --\n"
+        "psi : complex32 & state\n"
+        "-- Kernel --\n"
+        "    out(psi)[i] = in(psi)[i];\n"
+        "-- Summation Hook --\n"
+        "    out(psi)[i] = derivative_stencil_2d(in(psi), i);\n";
+    CHECK( !parseSystemSource( bad_hook, "stencil_bad_hook" ).ok(), "stencil in summation hook rejected" );
+}
+
 static void unitDocumentKernel() {
     std::printf( "-- unit: system document kernel binding --\n" );
     using namespace PHOENIX;
@@ -2772,6 +3009,57 @@ static void unitFusedEmitter() {
                           ( std::string( sys.name ) + " adaptive fused plan rejected" ).c_str() );
         }
     }
+    // Radius-2 stencil: the tile halo must be stages*radius and each stage's
+    // valid region shrinks by `radius` rings, not one. This is the emitter side
+    // of the RK4 8,6,4,2 input-ring contract.
+    {
+        const std::string src_text =
+            "-- Matrices --\n"
+            "psi : complex64 | complex32 & state & output\n"
+            "-- Kernel --\n"
+            "    out(psi)[i] = derivative_stencil_2d_9cell_4th(in(psi), i);\n";
+        const SystemParseResult r = parseSystemSource( src_text, "stencil_r2_fused" );
+        CHECK( r.ok(), "radius-2 fused system parses" );
+        if ( r.ok() ) {
+            const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+            CHECK( block != nullptr, "radius-2 fused system has a compute block" );
+            if ( block ) {
+                const DSL::DslSource physics = dslSourceFromKernelBlock( r.document, *block, cat, "5cell" );
+                const SchemeSpec spec = syntheticFixedScheme( 4 );
+                DSL::FusedOptions o;
+                o.physics = physics;
+                o.plan = buildPlan( spec, false );
+                o.flags = flags;
+                o.subgrid_N_c = 32;
+                o.subgrid_N_r = 32;
+                o.halo = 8; // 4 stages * radius 2
+                o.row_offset = 32 + 2 * 8;
+                o.tile_c = 2;
+                o.tile_r = 2;
+                o.stencil_radius = 2;
+                o.ceiling = DSL::PrecisionCeiling::FP32;
+                for ( int mi : r.document.stateMatrices() ) {
+                    const MatrixDecl& m = r.document.matrices[std::size_t( mi )];
+                    DSL::FusedComponent c;
+                    c.name = m.name;
+                    c.types = m.types;
+                    o.components.push_back( std::move( c ) );
+                }
+                const DSL::FusedSpec f = DSL::emitFusedSource( o );
+                CHECK( f.geometry.stencil_radius == 2, "radius-2 fused geometry records the radius" );
+                CHECK( f.geometry.tw == 2 + 2 * 8, "radius-2 fused tile halo" );
+                CHECK( f.source.body.find( "phx_sy >= 2" ) != std::string::npos, "K1 shrink = r" );
+                CHECK( f.source.body.find( "phx_sy >= 4" ) != std::string::npos, "K2 shrink = 2r" );
+                CHECK( f.source.body.find( "phx_sy >= 6" ) != std::string::npos, "K3 shrink = 3r" );
+                CHECK( f.source.body.find( "phx_sy >= 8" ) != std::string::npos, "K4/final shrink = Sr" );
+                // H < S*r must be refused: the first stage would read outside the
+                // loaded tile (and, in a real run, outside the padded buffer).
+                o.halo = 7;
+                o.row_offset = 32 + 2 * 7;
+                CHECK_THROWS( DSL::emitFusedSource( o ), "radius-2 fused requires halo >= S*r" );
+            }
+        }
+    }
 }
 
 #ifdef PHOENIX_BACKEND_CUDA
@@ -2958,6 +3246,238 @@ static void compileFusedKernels( const Device& dev ) {
             }
         }
     }
+
+    // Radius-2 fused-RK: the tile halo must be stages*radius (8 for RK4) and
+    // each stage's region must shrink by 2 rings. Emit AND compile it, so a
+    // guard/geometry regression fails here rather than at run time.
+    {
+        const std::string text =
+            "-- Matrices --\n"
+            "psi : complex64 | complex32 & state & output\n"
+            "-- Kernel --\n"
+            "    out(psi)[i] = derivative_stencil_2d_9cell_4th(in(psi), i);\n";
+        const SystemParseResult r = parseSystemSource( text, "stencil_r2_fused_dev" );
+        CHECK( r.ok(), "radius-2 fused device system parses" );
+        if ( r.ok() ) {
+            const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+            CHECK( block != nullptr, "radius-2 fused device compute block" );
+            if ( block ) {
+                const DSL::DslSource physics = dslSourceFromKernelBlock( r.document, *block, cat );
+                const SchemeSpec spec = syntheticFixedScheme( 4 );
+                DSL::FusedOptions o;
+                o.physics = physics;
+                o.plan = buildPlan( spec, false );
+                o.flags = flags;
+                o.subgrid_N_c = 32;
+                o.subgrid_N_r = 32;
+                o.halo = 8;
+                o.row_offset = 32 + 2 * 8;
+                o.tile_c = 2;
+                o.tile_r = 2;
+                o.stencil_radius = 2;
+                o.ceiling = DSL::PrecisionCeiling::FP32;
+                for ( int mi : r.document.stateMatrices() ) {
+                    const MatrixDecl& m = r.document.matrices[std::size_t( mi )];
+                    DSL::FusedComponent c;
+                    c.name = m.name;
+                    c.types = m.types;
+                    o.components.push_back( std::move( c ) );
+                }
+                try {
+                    const DSL::FusedSpec f = DSL::emitFusedSource( o );
+                    DSL::EmitConfig cfg;
+                    cfg.kernel_name = "fused_stencil_r2_dev";
+                    cfg.ceiling = DSL::PrecisionCeiling::FP32;
+                    cfg.geometry = { 32, 32, 8, 0, 32 + 2 * 8 };
+                    cfg.kind = DSL::SkeletonKind::Fused;
+                    cfg.fused_tile_c = f.geometry.tile_c;
+                    cfg.fused_tile_r = f.geometry.tile_r;
+                    cfg.fused_blocks_c = f.geometry.blocks_c;
+                    cfg.fused_blocks_r = f.geometry.blocks_r;
+                    cfg.fused_stages = f.geometry.stages;
+                    cfg.flag_defines = flags;
+                    const DSL::DslKernel k = DSL::emitKernel( f.source, cfg );
+                    (void)compileKernel( dev, k, "fused_stencil_r2_dev" );
+                    CHECK( true, "radius-2 fused stencil emits + compiles" );
+                } catch ( const std::exception& e ) {
+                    CHECK( false, ( std::string( "radius-2 fused stencil: " ) + e.what() ).c_str() );
+                }
+            }
+        }
+    }
+}
+
+// Built-in stencil device round-trip: go through the REAL path (system parser ->
+// kernel binding -> emitter -> slangc -> NVRTC), run on a padded grid and compare
+// every computed cell against the analytic derivative of a polynomial. The
+// polynomial is continued into the halo, so the interior-border cells can only
+// match if the kernel reads the correct halo cells (the whole point of a
+// radius-2 stencil's two-ring halo). ch walks the actual stage chain
+// (H - s*radius), so the launch/border geometry of every stage is covered.
+static void roundTripStencils( const Device& dev ) {
+    std::printf( "-- device: built-in stencil cell/halo round-trip --\n" );
+    using namespace PHOENIX;
+    using namespace PHOENIX::System;
+
+    auto dbl = []( double v ) {
+        std::ostringstream os;
+        os.precision( 17 );
+        os << v;
+        std::string s = os.str();
+        if ( s.find( '.' ) == std::string::npos && s.find( 'e' ) == std::string::npos
+             && s.find( 'E' ) == std::string::npos )
+            s += ".0";
+        // Slang's default float literal is fp32; `lf` keeps the baked fp64
+        // constants exact (the same suffix the summation emitter uses).
+        s += "lf";
+        return s;
+    };
+
+    enum class Field { Quadratic, Quartic, MixedProduct };
+    struct Case {
+        const char* name;
+        const char* call;
+        const char* selector;
+        int radius;
+        int order;      // 2 -> quadratic is exact; 4 -> quartic is exact
+        Field field;
+    };
+    const Case cases[] = {
+        { "2d_5cell", "derivative_stencil_2d_5cell(in(psi), i)", "5cell", 1, 2, Field::Quadratic },
+        { "2d_9cell", "derivative_stencil_2d_9cell(in(psi), i)", "5cell", 1, 2, Field::Quadratic },
+        { "2d_9cell_4th", "derivative_stencil_2d_9cell_4th(in(psi), i)", "5cell", 2, 4, Field::Quartic },
+        { "1d_x_3cell", "derivative_stencil_1d_x_3cell(in(psi), i)", "5cell", 1, 2, Field::Quadratic },
+        { "1d_x_5cell", "derivative_stencil_1d_x_5cell(in(psi), i)", "5cell", 2, 4, Field::Quartic },
+        { "1d_y_3cell", "derivative_stencil_1d_y_3cell(in(psi), i)", "5cell", 1, 2, Field::Quadratic },
+        { "1d_y_5cell", "derivative_stencil_1d_y_5cell(in(psi), i)", "5cell", 2, 4, Field::Quartic },
+        { "mixed_dxdy", "mixed_derivative_2d_dxdy(in(psi), i)", "5cell", 1, 2, Field::MixedProduct },
+        { "mixed_dydx", "mixed_derivative_2d_dydx(in(psi), i)", "5cell", 1, 2, Field::MixedProduct },
+        { "hamilton_2d_5cell", "hamilton_2d(in(psi), i, pref)", "5cell", 1, 2, Field::Quadratic },
+        { "hamilton_2d_9cell_4th", "hamilton_2d(in(psi), i, pref)", "9cell4th", 2, 4, Field::Quartic },
+    };
+
+    const int n = 8;
+    const double dx = 0.7;
+    const double dy = 0.4;
+    const double A = 1.0 / ( dx * dx );
+    const double B = 1.0 / ( dy * dy );
+    const double pref = 2.5;
+    const double tol = 1e-9;
+
+    for ( const Case& c : cases ) {
+        const std::string source =
+            "-- Parameters --\n"
+            "pref : float64 | float32 = 2.5\n"
+            "-- Matrices --\n"
+            "psi : complex64 | complex32 & state & output\n"
+            "-- Kernel --\n"
+            "    out(psi)[i] = " + std::string( c.call ) + ";\n";
+        const SystemParseResult r = parseSystemSource( source, std::string( "stencil_" ) + c.name );
+        CHECK( r.ok(), ( std::string( "stencil " ) + c.name + " system parses" ).c_str() );
+        if ( !r.ok() ) continue;
+        const KernelBlock* block = r.document.kernel( KernelKind::Compute );
+        CHECK( block != nullptr, ( std::string( "stencil " ) + c.name + " has a compute block" ).c_str() );
+        if ( !block ) continue;
+
+        const DSL::DslSource src = dslSourceFromKernelBlock(
+            r.document, *block, solverScalarCatalog(), c.selector );
+        CHECK( src.body.find( "derivative_stencil" ) == std::string::npos
+                   && src.body.find( "hamilton_2d" ) == std::string::npos,
+               ( std::string( "stencil " ) + c.name + " call expanded" ).c_str() );
+
+        const int H = 3 * c.radius;
+        const int row_offset = n + 2 * H;
+        const size_t padded = size_t( row_offset ) * row_offset;
+        for ( int stage = 1; stage <= 3; ++stage ) {
+            const int ch = H - stage * c.radius; // r=1 -> 2,1,0 ; r=2 -> 4,2,0
+
+            DSL::EmitConfig cfg;
+            cfg.kernel_name = std::string( "stencil_" ) + c.name + "_s" + std::to_string( stage );
+            cfg.ceiling = DSL::PrecisionCeiling::FP64;
+            cfg.geometry = { n, n, H, ch, row_offset };
+            cfg.bake_set = { { "one_over_dx2", dbl( A ) },
+                             { "one_over_dy2", dbl( B ) },
+                             { "m2_over_dx2_p_dy2", dbl( -2.0 * ( A + B ) ) },
+                             { "dx", dbl( dx ) },
+                             { "dy", dbl( dy ) },
+                             { "pref", dbl( pref ) } };
+            const DSL::DslKernel k = DSL::emitKernel( src, cfg );
+            const CompiledKernel ck = compileKernel( dev, k, cfg.kernel_name );
+
+            std::vector<D2> host_in( padded );
+            for ( int row = 0; row < row_offset; ++row ) {
+                for ( int col = 0; col < row_offset; ++col ) {
+                    const double x = double( col - H ) * dx;
+                    const double y = double( row - H ) * dy;
+                    double f = 0.0;
+                    if ( c.field == Field::Quadratic ) f = x * x + y * y;
+                    else if ( c.field == Field::Quartic ) f = x * x * x * x + y * y * y * y;
+                    else f = x * x * y * y;
+                    host_in[size_t( row ) * row_offset + col] = D2{ f, 0.5 * f };
+                }
+            }
+
+            void* in_dev = nullptr;
+            void* out_dev = nullptr;
+            cudaCheck( cudaMalloc( &in_dev, padded * sizeof( D2 ) ), "malloc stencil in" );
+            cudaCheck( cudaMalloc( &out_dev, padded * sizeof( D2 ) ), "malloc stencil out" );
+            cudaCheck( cudaMemset( out_dev, 0x5A, padded * sizeof( D2 ) ), "poison stencil out" );
+            cudaCheck( cudaMemcpy( in_dev, host_in.data(), padded * sizeof( D2 ), cudaMemcpyHostToDevice ),
+                       "copy stencil in" );
+
+            OwnedArgVectors owned;
+            auto plan = makeLaunchPlan( k, { { "in_psi", in_dev }, { "out_psi", out_dev } }, padded, {}, owned );
+            const int domain = n + 2 * ch;
+            const int grid = ( domain * domain + 255 ) / 256;
+            launch( ck.module, ck.entry.c_str(), grid, plan.pointers() );
+            cudaCheck( cudaDeviceSynchronize(), "sync stencil" );
+
+            std::vector<D2> host_out( padded );
+            cudaCheck( cudaMemcpy( host_out.data(), out_dev, padded * sizeof( D2 ), cudaMemcpyDeviceToHost ),
+                       "pull stencil out" );
+
+            int mismatches = 0;
+            double worst = 0.0;
+            const int lo = H - ch;
+            const int hi = H + n + ch; // exclusive
+            for ( int row = lo; row < hi; ++row ) {
+                for ( int col = lo; col < hi; ++col ) {
+                    const double x = double( col - H ) * dx;
+                    const double y = double( row - H ) * dy;
+                    double lap = 0.0;
+                    const std::string name = c.name;
+                    if ( name == "2d_5cell" || name == "2d_9cell" ) lap = 4.0;
+                    else if ( name == "2d_9cell_4th" ) lap = 12.0 * ( x * x + y * y );
+                    else if ( name == "1d_x_3cell" ) lap = 2.0;
+                    else if ( name == "1d_x_5cell" ) lap = 12.0 * x * x;
+                    else if ( name == "1d_y_3cell" ) lap = 2.0;
+                    else if ( name == "1d_y_5cell" ) lap = 12.0 * y * y;
+                    else if ( name == "mixed_dxdy" || name == "mixed_dydx" ) lap = 4.0 * x * y;
+                    else if ( name == "hamilton_2d_5cell" ) lap = pref * 4.0;
+                    else if ( name == "hamilton_2d_9cell_4th" ) lap = pref * 12.0 * ( x * x + y * y );
+
+                    const D2 got = host_out[size_t( row ) * row_offset + col];
+                    const double er = std::abs( got.re - lap );
+                    const double ei = std::abs( got.im - 0.5 * lap );
+                    const double scale = std::max( 1.0, std::abs( lap ) );
+                    worst = std::max( { worst, er / scale, ei / scale } );
+                    if ( er > tol * scale || ei > tol * scale ) {
+                        if ( mismatches == 0 )
+                            std::printf( "    first mismatch row %d col %d: got (%.17g, %.17g) expected (%.17g, %.17g)\n",
+                                         row, col, got.re, got.im, lap, 0.5 * lap );
+                        ++mismatches;
+                    }
+                }
+            }
+            std::printf( "  %-20s stage %d (ch=%d): worst %.3e\n", c.name, stage, ch, worst );
+            CHECK( mismatches == 0,
+                   ( std::string( "stencil " ) + c.name + " stage " + std::to_string( stage ) +
+                     " matches the analytic derivative (interior borders + halo)" ).c_str() );
+
+            cudaFree( in_dev );
+            cudaFree( out_dev );
+        }
+    }
 }
 
 #endif // PHOENIX_BACKEND_CUDA
@@ -2979,6 +3499,9 @@ int main( int argc, char** argv ) {
     unitSummationHook();
     unitDeviceArguments();
     unitJitCache();
+    unitStencilEmitter();
+    unitStencilHalo();
+    unitStencilBinding();
     unitDocumentKernel();
     unitFusedEmitter();
 
@@ -3016,6 +3539,7 @@ int main( int argc, char** argv ) {
         emitCompileUtilityKernels( dev );
         compileDocumentKernels( dev );
         compileFusedKernels( dev );
+        roundTripStencils( dev );
         roundTripStridedReduce( dev );
         roundTripFusedStats( dev );
         unitHaloMapSpans();

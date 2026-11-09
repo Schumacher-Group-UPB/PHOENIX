@@ -111,15 +111,21 @@ PHOENIX_USE_STOCHASTIC : stochastic_amplitude > 0.0
     var vertical_plus = cmul_scalar(cadd(in(psi_plus)[i + row_stride], in(psi_plus)[i - row_stride]), one_over_dy2);
     var horizontal_minus = cmul_scalar(cadd(in(psi_minus)[i + 1], in(psi_minus)[i - 1]), one_over_dx2);
     var vertical_minus = cmul_scalar(cadd(in(psi_minus)[i + row_stride], in(psi_minus)[i - row_stride]), one_over_dy2);
-    var cross_scale = cdiv_scalar(cdiv_scalar(half_i, dx), dy);
+    // Mixed derivative: the built-in 4-corner stencil (textbook d2/dxdy). The
+    // old cross scale was half_i/(dx dy) on the unnormalised corner sum, i.e.
+    // 2i * d2/dxdy. `mixed + mixed` is the exact 2x without a precision-typed
+    // literal, so this also works for fp64.
+    var mixed_minus = mixed_derivative_2d_dxdy(in(psi_minus), i);
+    var mixed_plus = mixed_derivative_2d_dxdy(in(psi_plus), i);
     var hamilton_cross_plus = csub(
         csub(horizontal_minus, vertical_minus),
-        cmul(cross_scale, csub(csub(cadd(in(psi_minus)[i + row_stride + 1], in(psi_minus)[i - row_stride - 1]), in(psi_minus)[i + row_stride - 1]), in(psi_minus)[i - row_stride + 1])));
+        cmul(cadd(mixed_minus, mixed_minus), imag_unit));
     var hamilton_cross_minus = cadd(
         csub(horizontal_plus, vertical_plus),
-        cmul(cross_scale, csub(csub(cadd(in(psi_plus)[i + row_stride + 1], in(psi_plus)[i - row_stride - 1]), in(psi_plus)[i + row_stride - 1]), in(psi_plus)[i - row_stride + 1])));
-    var hamilton_regular_plus = cadd(cadd(cmul_scalar(p_wf, m2_over_dx2_p_dy2), horizontal_plus), vertical_plus);
-    var hamilton_regular_minus = cadd(cadd(cmul_scalar(m_wf, m2_over_dx2_p_dy2), horizontal_minus), vertical_minus);
+        cmul(cadd(mixed_plus, mixed_plus), imag_unit));
+    // Regular Laplacian: the runtime-selected built-in 2D stencil.
+    var hamilton_regular_plus = derivative_stencil_2d(in(psi_plus), i);
+    var hamilton_regular_minus = derivative_stencil_2d(in(psi_minus), i);
 
     // Reservoir locals: only needed when the reservoir feature is compiled in.
     // With the feature off the reservoir buffer may not even be allocated, so

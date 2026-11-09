@@ -73,6 +73,10 @@ struct FusedOptions {
     int row_offset = 0;            ///< padded subgrid row stride (N_c + 2*halo)
     int tile_c = 0;                ///< interior tile width (cells)
     int tile_r = 0;                ///< interior tile height (cells)
+    /// Neighbour radius of the physics stencil (1 = the historical 5/3-point
+    /// bodies; 2 = a 4th-order 9-cell/5-cell stencil). Each stage consumes this
+    /// many rings, so the tile halo must be at least stages*radius.
+    int stencil_radius = 1;
 
     bool complex_dt = false;       ///< apply the step as -i*dt (imaginary time)
     PrecisionCeiling ceiling = PrecisionCeiling::FP64; ///< run precision ceiling
@@ -92,6 +96,7 @@ struct FusedGeometry {
     int tw = 0;            ///< tile width including halo
     int th = 0;            ///< tile height including halo
     int halo = 0;          ///< solver halo_size
+    int stencil_radius = 1;///< neighbour radius of the inlined physics stencil
     int blocks_c = 0;      ///< tiles along the width
     int blocks_r = 0;      ///< tiles along the height
     int stages = 0;        ///< number of RK stages inlined

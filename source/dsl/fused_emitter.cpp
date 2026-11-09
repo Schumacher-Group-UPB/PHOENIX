@@ -331,6 +331,8 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         throw std::runtime_error( "emitFusedSource: fused execution is fixed-step only" );
     if ( opts.halo < 1 )
         throw std::runtime_error( "emitFusedSource: halo must be >= 1" );
+    if ( opts.stencil_radius < 1 )
+        throw std::runtime_error( "emitFusedSource: stencil_radius must be >= 1" );
     if ( opts.tile_c < 1 || opts.tile_r < 1 )
         throw std::runtime_error( "emitFusedSource: tile must be >= 1x1" );
 
@@ -357,6 +359,15 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     }
     if ( stages < 1 || final_weights.empty() )
         throw std::runtime_error( "emitFusedSource: malformed fixed plan" );
+
+    // A radius-R derivative consumes R rings per stage. The tile halo H is the
+    // solver's halo_size; it must cover all S stages (H >= S*R), otherwise the
+    // first stage already reads outside the loaded tile.
+    const int stencil_radius = opts.stencil_radius;
+    if ( opts.halo < stages * stencil_radius )
+        throw std::runtime_error( "emitFusedSource: halo " + std::to_string( opts.halo ) +
+                                  " is smaller than stages*stencil_radius (" +
+                                  std::to_string( stages * stencil_radius ) + ")" );
 
     // -- Active state components (from the physics outputs, filtered by flags) -
     const VectorType complex_sel = resolveType(
@@ -404,6 +415,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
     // -- Geometry --------------------------------------------------------------
     FusedGeometry geo;
     geo.halo = opts.halo;
+    geo.stencil_radius = stencil_radius;
     geo.tile_c = opts.tile_c;
     geo.tile_r = opts.tile_r;
     geo.tw = opts.tile_c + 2 * opts.halo;
@@ -499,7 +511,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
             body += "    const int phx_sy = phx_cell / phx_TW;\n";
             body += "    const int phx_sx = phx_cell % phx_TW;\n";
             body += "    const int phx_li = phx_cell;\n";
-            body += "    if (" + regionGuard( st - 1, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
+            body += "    if (" + regionGuard( ( st - 1 ) * stencil_radius, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
             for ( const Active& a : active ) {
                 const std::string sum = weightedSum( row_of[st - 1], real_type, a.name );
                 body += "        x_" + a.name + "[phx_cell] = "
@@ -514,7 +526,7 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
         body += "    const int phx_sy = phx_cell / phx_TW;\n";
         body += "    const int phx_sx = phx_cell % phx_TW;\n";
-        body += "    if (" + regionGuard( st, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
+        body += "    if (" + regionGuard( st * stencil_radius, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
         body += "        const int phx_li = phx_cell;\n";
         body += "        const int i = phx_row * (phx_r0 + phx_sy) + (phx_c0 + phx_sx);\n";
         body += "        var w = " + real_type + "(" + weightLiteral( w_of[st] ) + ");\n";
@@ -522,12 +534,15 @@ FusedSpec emitFusedSource( const FusedOptions& opts ) {
         body += "    }\n}\nGroupMemoryBarrierWithGroupSync();\n";
     }
 
-    // Final sum + hook + store, per component.
+    // Final sum + hook + store, per component. The write region is the tile
+    // interior: the intersection of all K stages, but never smaller than the
+    // tile's own halo (the tile interior is [H, P-1-H]).
+    const int final_lo = std::max( stages * stencil_radius, geo.halo );
     for ( const Active& a : active ) {
         body += "for (int phx_cell = phx_tid; phx_cell < phx_elems; phx_cell += PHOENIX_BLOCK_SIZE)\n{\n";
         body += "    const int phx_sy = phx_cell / phx_TW;\n";
         body += "    const int phx_sx = phx_cell % phx_TW;\n";
-        body += "    if (" + regionGuard( stages, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
+        body += "    if (" + regionGuard( final_lo, geo.tw, geo.th, "phx_r0", "phx_c0" ) + ")\n    {\n";
         body += "        const int phx_li = phx_cell;\n";
         body += "        const int i = phx_row * (phx_r0 + phx_sy) + (phx_c0 + phx_sx);\n";
         const std::string sum = weightedSum( final_weights, real_type, a.name );

@@ -6,6 +6,7 @@
 
 #include "system/definition/system_document.hpp"
 
+#include "dsl/stencil_emitter.hpp"
 #include "system/definition/builtin_scalars.hpp"
 #include "system/definition/formula_eval.hpp"
 
@@ -1614,6 +1615,14 @@ void Parser::validateBodies() {
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( k.body, k.line + 1, in, out, ids );
+        // Built-in stencils are macro-expanded by the kernel-binding bridge,
+        // which only has a halo in the RK compute block. The SSFM bodies are
+        // full-grid kernels (halo 0) and would read out of bounds.
+        if ( k.kind != KernelKind::Compute )
+            for ( const std::string& id : ids )
+                if ( DSL::isStencilFunction( id ) )
+                    error( k.line, 1, where + ": built-in stencil '" + id +
+                                          "' is only valid in the -- Kernel -- block" );
         // A state matrix is reachable only through in()/out(). A bare state
         // reference (the accessor scanner consumes its target, so a state name
         // surviving in `ids` is bare) is a document error.
@@ -1637,6 +1646,10 @@ void Parser::validateBodies() {
         std::vector<std::string> ids;
         std::vector<BindingDecl> in, out;
         scanBody( doc.summation->body, doc.summation->line + 1, in, out, ids );
+        for ( const std::string& id : ids )
+            if ( DSL::isStencilFunction( id ) )
+                error( doc.summation->line, 1, "summation hook: built-in stencil '" + id +
+                                                   "' is only valid in the -- Kernel -- block" );
         for ( const std::string& id : ids ) {
             const int mi = doc.findMatrix( id );
             if ( mi >= 0 && doc.matrices[(std::size_t)mi].role == MatrixRole::State )

@@ -83,11 +83,31 @@ std::string rewriteKernelAccessors( const std::string& body );
  * `doc` supplies the declared matrix types; `catalog` supplies the scalar types.
  * Accessor bindings become `in_<m>` / `out_<m>` matrix declarations, bare matrix
  * references keep their name, and every referenced catalog scalar is declared.
- * The body is accessor-rewritten. Never throws on a malformed document (the
- * parser has already validated it); an unknown matrix reference is skipped.
+ * The body is accessor-rewritten.
+ *
+ * Built-in stencil calls are expanded here (see `dsl/stencil_emitter.hpp`):
+ * `hamilton_2d` / `derivative_stencil_2d` resolve through
+ * @p hamiltonian_stencil; concrete `derivative_stencil_*` names are exact. The
+ * built-in scalars the expansion introduces are declared from the catalog in
+ * catalog order. Built-in stencils are only legal in the Compute (RK) block
+ * because the SSFM blocks are full-grid kernels without a halo and the
+ * summation hook is sliced per component; a misplaced call throws.
+ *
+ * Never throws on a malformed document (the parser has already validated it);
+ * an unknown matrix reference is skipped.
  */
 DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const KernelBlock& block,
-                                         const ScalarCatalog& catalog );
+                                         const ScalarCatalog& catalog,
+                                         const std::string& hamiltonian_stencil = "5cell" );
+
+/**
+ * @brief Maximum halo radius required by the system's built-in stencil calls.
+ *
+ * Scans every kernel body (a concrete name has its own radius; the generic
+ * names resolve through @p hamiltonian_stencil). Returns 1 when the system
+ * uses no built-in stencil, i.e. the historical radius-1 assumption.
+ */
+int requiredStencilRadius( const SystemDocument& doc, const std::string& hamiltonian_stencil = "5cell" );
 
 /**
  * @brief Fill `opts`'s summation-hook fields from the active system document's

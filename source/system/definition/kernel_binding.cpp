@@ -1,8 +1,11 @@
 #include "system/definition/kernel_binding.hpp"
 
+#include "dsl/stencil_emitter.hpp"
 #include "system/definition/builtin_scalars.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <stdexcept>
 #include <unordered_set>
 
 namespace PHOENIX::System {
@@ -101,9 +104,18 @@ std::string rewriteKernelAccessors( const std::string& body ) {
 }
 
 DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const KernelBlock& block,
-                                         const ScalarCatalog& catalog ) {
+                                         const ScalarCatalog& catalog,
+                                         const std::string& hamiltonian_stencil ) {
     DSL::DslSource src;
     std::unordered_set<std::string> added;
+
+    // Built-in stencils are only safe in the RK compute kernel: the SSFM blocks
+    // are full-grid kernels with no halo (a stencil would read out of bounds)
+    // and the summation hook is sliced per component by the emitter.
+    if ( block.kind != KernelKind::Compute && DSL::usesStencilFunction( block.body ) )
+        throw std::runtime_error( "kernel binding: built-in stencil calls are only valid in the "
+                                  "-- Kernel -- (compute) block, not in '" +
+                                  std::string( kernelKindName( block.kind ) ) + "'" );
 
     // Inputs: accessors become `in_<m>`, bare references keep the matrix name.
     for ( const BindingDecl& b : block.inputs ) {
@@ -122,11 +134,20 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.outputs.push_back( { name, m->types, false } );
     }
 
+    // Built-in stencil calls are macro-like: expand them to plain accessor text
+    // BEFORE the emitter sees the body, so the fused-RK `in_<c>[...]` rewrite
+    // (and the sequential path) compile the same expression a hand-written body
+    // would. The expansion reports the built-in scalars it introduced; declare
+    // those in catalog order alongside the names the body already mentions.
+    const DSL::StencilExpansion expanded =
+        DSL::expandStencilCalls( rewriteKernelAccessors( block.body ), hamiltonian_stencil );
+    std::unordered_set<std::string> forced( expanded.scalars.begin(), expanded.scalars.end() );
+
     // Scalars: every catalog entry the body references, in catalog order.
     std::unordered_set<std::string> ids( block.identifiers.begin(), block.identifiers.end() );
     std::unordered_set<std::string> scalar_added;
     for ( const ScalarTypeEntry& e : catalog.entries )
-        if ( ids.count( e.name ) && scalar_added.insert( e.name ).second )
+        if ( ( ids.count( e.name ) || forced.count( e.name ) ) && scalar_added.insert( e.name ).second )
             src.scalars.push_back( { e.name, e.types } );
 
     // Every system-declared parameter the body references (base or derived,
@@ -152,8 +173,15 @@ DSL::DslSource dslSourceFromKernelBlock( const SystemDocument& doc, const Kernel
         src.scalars.push_back( { n, { DSL::VectorType::Int32 } } );
     }
 
-    src.body = rewriteKernelAccessors( block.body );
+    src.body = std::move( expanded.body );
     return src;
+}
+
+int requiredStencilRadius( const SystemDocument& doc, const std::string& hamiltonian_stencil ) {
+    int radius = 1; // the historical radius-1 assumption when no built-in stencil is used
+    for ( const KernelBlock& k : doc.kernels )
+        radius = std::max( radius, DSL::maxStencilRadius( k.body, hamiltonian_stencil ) );
+    return radius;
 }
 
 namespace {
@@ -173,6 +201,13 @@ void applySummationHook( const SystemDocument& doc, const ScalarCatalog& catalog
                          const std::map<std::string, int>& guard_defines,
                          const std::string& component, DSL::SummationOptions& opts ) {
     if ( component.empty() || !doc.summation || doc.summation->body.empty() ) return;
+
+    // The hook is sliced per component and runs after the fused stage tiles; a
+    // built-in stencil there has no valid halo/tile semantics. Reject it
+    // instead of emitting something that silently reads the wrong buffer.
+    if ( DSL::usesStencilFunction( doc.summation->body ) )
+        throw std::runtime_error( "kernel binding: built-in stencil calls are not valid in the "
+                                  "-- Summation Hook -- (they are only valid in -- Kernel --)" );
 
     const SummationHook& hook = *doc.summation;
     opts.hook_body = hook.body;

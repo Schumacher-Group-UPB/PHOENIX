@@ -40,6 +40,65 @@ into the source with `-bake`).
 Feature selection is baked at codegen: guards declared in `-- Guards --` become `#define`s and the
 body uses ordinary `#if`.
 
+#### Built-in derivative stencils
+
+The DSL ships macro-like stencil calls that expand to plain Slang cells before the kernel is
+compiled. They are not runtime functions: the DSL emitter replaces the call with `in_<m>[i ± …]`
+text (so the fused-RK path can still rewrite the accesses into its shared tiles) and the result is
+exactly what a hand-written body would say.
+
+**The generic names are selected at run time** (the choice is baked into the emitted kernel):
+
+```
+--solver RK4 sequential hamilton 5cell      # five-point (default, historical)
+--solver RK4 fused      hamilton 9cell      # 3x3 isotropic 9-cell
+--solver RK4 fused      hamilton 9cell4th   # nine-cell "plus", fourth order
+```
+
+| Generic call | Description |
+|---|---|
+| `hamilton_2d(in(m), i, prefactor)` | selected kinetic Hamiltonian: `prefactor * laplacian(m)` |
+| `derivative_stencil_2d(in(m), i)` | selected 2D Laplacian |
+
+`hamiltonian_2d` is accepted as an alias of `hamilton_2d`. A body that names a **concrete**
+stencil pins it and ignores `--solver hamilton`:
+
+| Concrete call | Cells | Radius | Order |
+|---|---|---|---|
+| `derivative_stencil_2d_5cell(in(m), i)` | 5 | 1 | 2 |
+| `derivative_stencil_2d_9cell(in(m), i)` | 9 (3x3) | 1 | 2 (isotropic) |
+| `derivative_stencil_2d_9cell_4th(in(m), i)` | 9 (plus) | 2 | 4 |
+| `derivative_stencil_1d_x_3cell` / `_y_3cell` | 3 | 1 | 2 |
+| `derivative_stencil_1d_x_5cell` / `_y_5cell` | 5 | 2 | 4 |
+| `mixed_derivative_2d_dxdy` / `_dydx(in(m), i)` | 4 | 1 | 2 |
+
+`hamilton_2d_5cell` / `hamilton_2d_9cell` / `hamilton_2d_9cell_4th` are the concrete Hamiltonian
+wrappers. The 1D names are true second derivatives along one axis
+(`d2/dx2` or `d2/dy2`); the mixed derivative is the textbook
+`(u₊₊ + u₋₋ − u₊₋ − u₋₊) / (4 dx dy)`.
+
+The stencil's neighbour radius sizes the halo. A radius-2 stencil needs two rings per RK stage:
+for RK4 the per-stage input halos become **8, 6, 4, 2** instead of the radius-1 **4, 3, 2, 1**.
+`solver_initialization` therefore sets `halo = max(scheme halo, k_max * radius)`, and the fused
+tiler uses the same value (its tile halo must cover `stages * radius`). Costs accordingly: more halo
+memory/exchange, and smaller fused tiles.
+
+Stencils are only valid in the `-- Kernel --` block. The SSFM blocks are full-grid kernels without a
+halo and the summation hook is sliced per component; a stencil there is a parse error.
+
+Example:
+
+```
+-- Kernel --
+    var hamilton = hamilton_2d(in(psi), i, m_eff_scaled);
+    var wf_plus = cmul_scalar(cmi_conjugate(hamilton), one_over_h_bar_s);
+    ...
+    out(psi)[i] = wf_plus;
+```
+
+Custom inline stencils remain fully supported; `derivative_stencil_2d_5cell` can be mixed with a
+hand-written cross term (as `gptetm.system` does for its TE/TM mixed derivative).
+
 ---
 
 ### Declaration syntax

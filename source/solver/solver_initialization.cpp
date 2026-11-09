@@ -12,6 +12,7 @@
 #include "solver/subgrid_geometry.hpp"
 #include "system/definition/active_system.hpp"
 #include "system/definition/envelope_compute.hpp"
+#include "system/definition/kernel_binding.hpp"
 #include "backend/autotuner.hpp"
 #include "backend/bandwidth_probe.hpp"
 #include "misc/kernel_cost.hpp"
@@ -53,6 +54,19 @@ void Solver::initialize() {
         throw std::runtime_error( "Solver: halo_size (" + std::to_string( halo_size_ ) +
                                   ") must be >= k_max (" + std::to_string( k_max_ ) + ")." );
 
+    // Built-in stencil radius. A radius-r derivative consumes r rings of
+    // validity per stage, so stage s launches on (halo - s*r) rings:
+    //   r=1, RK4 -> 4,3,2,1 input rings (the historical behaviour)
+    //   r=2, RK4 -> 8,6,4,2 input rings
+    // The fused emitter's tile halo must cover the same S*r rings, so one
+    // sizing serves both execution paths. SSFM has halo 0 and no RK stages.
+    system.stencil_radius = Type::uint32( std::max(
+        1, System::requiredStencilRadius( System::activeDocument(), system.hamilton_stencil ) ) );
+    if ( halo_size_ > 0 )
+        system.p.halo_size = std::max( halo_size_, k_max_ * system.stencil_radius );
+    else
+        system.p.halo_size = 0;
+
     // Launch-shape autotuning: sweep block size + subgrid layout once per
     // {device, driver, precision, grid, feature flags}, cache the winner. Runs
     // BEFORE the geometry derivation below so the tuned layout flows into the
@@ -75,7 +89,9 @@ void Solver::initialize() {
 
     PHOENIX::print::debug( "Launch shape: block_size=" + std::to_string( system.block_size )
                          + "  subgrids=" + std::to_string( system.p.subgrids_columns ) + "x" + std::to_string( system.p.subgrids_rows )
-                         + "  halo=" + std::to_string( halo_size_ ) );
+                         + "  halo=" + std::to_string( system.p.halo_size )
+                         + "  stencil_radius=" + std::to_string( system.stencil_radius )
+                         + ( system.hamilton_stencil_explicit ? "  hamilton=" + system.hamilton_stencil : "" ) );
 
     // Achievable memory bandwidth, for the benchmark roofline. Only when
     // benchmarking is on: it costs a few tens of ms and is useless otherwise.

@@ -39,10 +39,10 @@ initial_state : complex64 | complex32 = 0.0 & input & envelope
     var wf = in(psi)[i];
     var norm = cabs2(wf);
 
-    // Five-point Laplacian: wf * (-2/dx^2 - 2/dy^2) + neighbours / dx^2,dy^2.
-    var laplacian = cmul_scalar(wf, m2_over_dx2_p_dy2);
-    laplacian = cadd(laplacian, cmul_scalar(cadd(in(psi)[i + row_stride], in(psi)[i - row_stride]), one_over_dy2));
-    laplacian = cadd(laplacian, cmul_scalar(cadd(in(psi)[i + 1], in(psi)[i - 1]), one_over_dx2));
+    // Built-in 2D Laplacian. The concrete stencil is selected at run time with
+    // `--solver ... hamilton 5cell|9cell|9cell4th` (or pinned in a custom
+    // system by naming a concrete stencil, e.g. derivative_stencil_2d_9cell_4th).
+    var laplacian = derivative_stencil_2d(in(psi), i);
 
     // i/(2m) * laplacian = cmi_conjugate(laplacian) * (-1/(2m)).
     var rhs = cmul_scalar(cmi_conjugate(laplacian), -0.5 / m);

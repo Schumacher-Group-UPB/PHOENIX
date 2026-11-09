@@ -14,6 +14,7 @@
 #include "system/system_parameters.hpp"
 #include "system/parameter_registry.hpp"
 #include "system/filehandler.hpp"
+#include "dsl/stencil_emitter.hpp"
 #include "misc/matrix_io.hpp"
 #include "misc/commandline_io.hpp"
 #include "misc/print.hpp"
@@ -218,6 +219,8 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
     iterator = "RK4";
     execution_mode = ExecutionMode::Fused;
     execution_mode_explicit = false;
+    hamilton_stencil = "5cell";
+    hamilton_stencil_explicit = false;
     use_adaptive_timestep = false;
     imag_time_amplitude = 0.0;
     use_imaginary_time = false;
@@ -1037,6 +1040,20 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
                 } else if ( kw == "nobatch" ) {
                     batch_mode     = BatchMode::Off;
                     batch_explicit = true;
+                } else if ( kw == "hamilton" ) {
+                    if ( k + 1 < argc && is_value_token( argv[k + 1] ) ) {
+                        const std::string canonical = PHOENIX::DSL::canonicalHamiltonianStencil( argv[k + 1] );
+                        if ( canonical.empty() ) {
+                            PHOENIX::print::warn( std::string( "--solver hamilton: expected 5cell | 9cell | 9cell4th, got '" ) +
+                                                  argv[k + 1] + "'; ignored." );
+                        } else {
+                            hamilton_stencil          = canonical;
+                            hamilton_stencil_explicit = true;
+                            ++k;
+                        }
+                    } else {
+                        PHOENIX::print::warn( "--solver hamilton needs a stencil name (5cell | 9cell | 9cell4th); ignored." );
+                    }
                 } else if ( kw == "batch" ) {
                     if ( k + 1 >= argc || !is_value_token( argv[k + 1] ) ) {
                         PHOENIX::print::warn( "--solver batch needs <N> | auto | nobatch; ignored." );
@@ -1083,6 +1100,7 @@ void PHOENIX::SystemParameters::init( int argc, char** argv ) {
             if ( block_size_explicit )   log += ", blocksize " + std::to_string( block_size );
             if ( subgrids_explicit )     log += ", subgrid " + std::to_string( p.subgrids_columns ) + "x" + std::to_string( p.subgrids_rows );
             if ( fused_tile_explicit )   log += ", tile " + std::to_string( fused_tile_c ) + "x" + std::to_string( fused_tile_r );
+            if ( hamilton_stencil_explicit ) log += ", hamilton " + hamilton_stencil;
             if ( batch_explicit ) {
                 log += ", batch ";
                 log += ( batch_mode == BatchMode::Off ) ? std::string( "off" )
@@ -2365,7 +2383,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
     // the autotuner always fill block_size and the subgrid layout, so emitting a
     // derived value would pin it in every relaunch and freeze the tuning axes.
     if ( iterator != "RK4" || execution_mode != ExecutionMode::Sequential || use_adaptive_timestep
-         || block_size_explicit || subgrids_explicit || fused_tile_explicit || batch_explicit ) {
+         || block_size_explicit || subgrids_explicit || fused_tile_explicit || batch_explicit
+         || hamilton_stencil_explicit ) {
         ss << "--solver " << iterator;
         if ( execution_mode != ExecutionMode::Sequential )
             ss << " " << executionModeName( execution_mode );
@@ -2382,6 +2401,8 @@ std::string PHOENIX::SystemParameters::toRunstring() const {
             ss << " batch " << ( batch_mode == BatchMode::Off ? std::string( "nobatch" )
                                 : batch_mode == BatchMode::Auto ? std::string( "auto" )
                                                                 : std::to_string( batch_steps ) );
+        if ( hamilton_stencil_explicit )
+            ss << " hamilton " << hamilton_stencil;
         ss << "\n";
     }
     if ( backend != BackendRegistry::defaultBackend().name )
